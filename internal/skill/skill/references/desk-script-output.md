@@ -10,7 +10,7 @@ Paste this block at the top of the script, unchanged. It is bash 3.2-safe.
 
 ```bash
 # --- desk prelude: readable output (bash 3.2-safe; inline it, never source it) ---
-_c() { [ -n "${DESK_COLOR:-}" ] && return 0; [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ] && [ -t "$1" ]; }
+_c() { [ -z "${NO_COLOR:-}" ] || return 1; [ -n "${DESK_COLOR:-}" ] && return 0; [ "${TERM:-dumb}" != dumb ] && [ -t "$1" ]; }
 if _c 1; then B=$'\033[1m' C=$'\033[36m' G=$'\033[32m' Y=$'\033[33m' R=$'\033[31m' D=$'\033[2m' X=$'\033[0m'; else B='' C='' G='' Y='' R='' D='' X=''; fi
 if _c 2; then EY=$Y ER=$R EX=$X; else EY='' ER='' EX=''; fi
 case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in *UTF-8*|*utf8*) OK='✓' NO='✗' BAR='━━';; *) OK='+' NO='x' BAR='==';; esac
@@ -20,24 +20,25 @@ info()    { printf '  %s· %s%s\n' "$D" "$*" "$X"; }
 warn()    { printf '  %s! WARN%s  %s\n' "$EY" "$EX" "$*" >&2; }
 fail()    { printf '  %s%s FAIL%s  %s\n' "$ER" "$NO" "$EX" "$*" >&2; }
 kv()      { printf '  %-22s %s\n' "$1" "$2"; }
-quote()   { local out rc; out="$("$@" 2>&1)"; rc=$?; [ -n "$out" ] && printf '%s\n' "$out" | sed 's/^/      │ /'; return $rc; }
+quote()   { local out rc; out="$("$@" 2>&1)" && rc=0 || rc=$?; [ -n "$out" ] && printf '%s\n' "$out" | sed 's/^/      │ /'; return $rc; }
 verdict() { # verdict PASS|FAIL "one line": prints the last line, then exits 0 or 1
   if [ "$1" = PASS ]; then printf '\n%sPASS%s  %s\n' "$B$G" "$X" "$2"; exit 0; fi
   printf '\n%sFAIL%s  %s\n' "$B$R" "$X" "$2"; exit 1; }
-die()     { fail "$1"; verdict FAIL "${2:-$1}"; }
+die()     { fail "${1:-failed}"; verdict FAIL "${2:-${1:-failed}}"; }
 # --- end prelude ---
 ```
 
 - **A word carries every status** (`ok`, `WARN`, `FAIL`, `PASS`); glyph and color are extras. The glyphs fall back to ASCII when the locale is not UTF-8.
-- Color is on when the stream is a TTY, `NO_COLOR` is unset and `TERM` is not `dumb`; stdout and stderr are checked separately. `DESK_COLOR=1` forces it, for remote steps whose stdout is not the local TTY: `ssh -t host "DESK_COLOR=1 bash /tmp/x.sh"`.
-- `quote` indents in normal color, not dim: faint text can vanish in some terminals. It keeps the command's exit code.
+- Color is on when the stream is a TTY, `NO_COLOR` is unset and `TERM` is not `dumb`; stdout and stderr are checked separately. `NO_COLOR` always wins. `DESK_COLOR=1` forces color where output is piped but a person still reads it, such as a remote step whose output is captured: `ssh host "DESK_COLOR=1 bash /tmp/x.sh"` (`ssh -t` gives the remote a TTY already).
+- `quote` indents in normal color, not dim: faint text can vanish in some terminals. It keeps the command's exit code, and prints the evidence even under `set -e`.
+- `verdict` takes exactly `PASS` or `FAIL`; anything else exits 1.
 - `verdict` always exits (0 for PASS, 1 for FAIL), so there is exactly one verdict line. `die` is `fail` plus `verdict FAIL`.
 
 ## Rules
 
 1. **Open with what it changes and what it will ask for**: `Reads only` or `Rewrites the 443 rule on ms-a2`, then `asks for: sudo on ms-a2 once, a 1Password ssh approval`.
 2. **Number the steps** with `step`. Every check ends in `ok`, `warn` or `fail` saying what it means, not what the tool printed.
-3. **Translate, don't dump.** Pick fields from `systemctl show` into `kv`; summarize iptables or JSON in one sentence (`443 rule present -> 10.42.0.119`). Raw output goes through `quote`, and only when it is evidence.
+3. **Translate, don't dump.** Pick fields from `systemctl show` into `kv`; summarize iptables or JSON in one sentence (`443 rule present -> 10.42.0.119`). Raw output goes through `quote`, and only when it is evidence. Never quote a step that handles a secret.
 4. **Quiet transport noise**: `ssh -o LogLevel=ERROR` (drops `Connection ... closed.`), `curl -sS`, `kubectl ... -o name`.
 5. **sudo once per host.** sudo caches per tty, and every `ssh -t` is a new tty. Do all of a host's sudo work in one `ssh -t` session whose first command is `sudo -v -p '[ms-a2] sudo to <reason>: '`. Copy the remote part over with `scp` and run it with `bash`: a `bash -s` heredoc leaves sudo no stdin. Inline the prelude in the remote part too.
 6. **End with one `verdict`**; its exit code is the run's.
