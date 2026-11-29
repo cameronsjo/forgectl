@@ -1,13 +1,5 @@
 # Changelog
 
-## [0.72.1](https://github.com/cameronsjo/forgectl/compare/v0.72.0...v0.72.1) (2026-11-29)
-
-
-### Bug Fixes
-
-* **launch:** drop --ide from the interactive session posture ([22f140e](https://github.com/cameronsjo/forgectl/commit/22f140e52fd472a2ac9e7cd2adac159d07e0bc07))
-* **launch:** drop --ide from the interactive session posture ([c9dc88e](https://github.com/cameronsjo/forgectl/commit/c9dc88e481069a1fef507f103f53e064e42f1cd9)), closes [#1536](https://github.com/cameronsjo/forgectl/issues/1536)
-
 ## [0.72.0](https://github.com/cameronsjo/forgectl/compare/v0.71.1...v0.72.0) (2026-11-26)
 
 
