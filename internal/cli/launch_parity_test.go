@@ -19,7 +19,7 @@ import (
 // launch.BuildInvocation (forgectl#329), and a refactor of that path is exactly
 // where a banner line or an injected env var goes missing without any test
 // going red. The other integration tests here assert *shapes* — "the banner
-// contains --effort high", "OTEL_EXPORTER is otlp". A dropped `--ide`, a banner
+// contains --effort high", "OTEL_EXPORTER is otlp". A dropped `--add-dir`, a banner
 // that lost its arrow, or an env entry that stopped being sorted all survive a
 // contains-check. So these assert the whole recorded value.
 //
@@ -190,7 +190,7 @@ func TestParity_ClaudeOrdinaryLaunch(t *testing.T) {
 		"--permission-mode", "plan",
 		// no --allow-dangerously-skip-permissions: the harness's stdout is a
 		// pipe, and a piped run withholds it (forgectl#899)
-		"--ide", "--exclude-dynamic-system-prompt-sections",
+		"--exclude-dynamic-system-prompt-sections",
 		"--model", "sonnet",
 		"--effort", "high",
 		"--add-dir", "/tmp/parity-shared",

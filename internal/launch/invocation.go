@@ -238,7 +238,6 @@ func applyWorkerFloor(p Profile) (Profile, error) {
 	// A worker edits its own worktree. Extra directories from the repo profile
 	// would let acceptEdits or workspace-write reach past it, so they are dropped.
 	p.AddDir = nil
-	p.Detached = true
 	return p, nil
 }
 

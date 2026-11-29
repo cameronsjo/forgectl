@@ -553,8 +553,8 @@ func resumeSessionWith(cmd *cobra.Command, cfg config.Config, boundary *config.L
 	}
 
 	// --dry-run is the headless escape. Resuming exec-replaces this process
-	// with an INTERACTIVE claude (ResumeArgs injects --ide, which rules out a
-	// -p/--print form), so without this there is no way to ask "what would
+	// with an INTERACTIVE claude (ResumeArgs injects --resume and --exclude-dynamic-
+	// system-prompt-sections, which rule out a -p/--print form), so without this there is no way to ask "what would
 	// this do" from a script. Matches `pr <ref> --dry-run` and
 	// `workflow run --dry-run`.
 	if dryRun {

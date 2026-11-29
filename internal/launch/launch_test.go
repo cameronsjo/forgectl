@@ -86,7 +86,7 @@ func TestPiArgs_OmitsUnconfiguredSelectors(t *testing.T) {
 func TestSessionArgs_FullPosture(t *testing.T) {
 	p := Profile{Model: "opus", Effort: "medium", PermissionMode: "plan", AllowDanger: true, AddDir: []string{"/x", "/y"}}
 	got := SessionArgs(p)
-	want := []string{"--permission-mode", "plan", "--allow-dangerously-skip-permissions", "--ide", "--exclude-dynamic-system-prompt-sections", "--model", "opus", "--effort", "medium", "--add-dir", "/x", "--add-dir", "/y"}
+	want := []string{"--permission-mode", "plan", "--allow-dangerously-skip-permissions", "--exclude-dynamic-system-prompt-sections", "--model", "opus", "--effort", "medium", "--add-dir", "/x", "--add-dir", "/y"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("SessionArgs =\n  %v\nwant\n  %v", got, want)
 	}
@@ -158,7 +158,7 @@ func TestResumeArgs_TargetsTheGivenSession(t *testing.T) {
 	got := ResumeArgs(p, "abc-123", false)
 	want := []string{
 		"--permission-mode", "plan", "--allow-dangerously-skip-permissions",
-		"--ide", "--exclude-dynamic-system-prompt-sections", "--model", "opus",
+		"--exclude-dynamic-system-prompt-sections", "--model", "opus",
 		"--effort", "medium", "--resume", "abc-123", "--add-dir", "/x",
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -248,7 +248,7 @@ func TestPrintArgs_PermissionModeOnly(t *testing.T) {
 func TestBuilderArgs_NoIdeOrExcludeFlags(t *testing.T) {
 	p := Profile{PermissionMode: "plan", Model: "sonnet"}
 	got := BuilderArgs(p, nil)
-	for _, bad := range []string{"--ide", "--exclude-dynamic-system-prompt-sections", "--resume"} {
+	for _, bad := range []string{"--exclude-dynamic-system-prompt-sections", "--resume"} {
 		if containsStr(got, bad) {
 			t.Errorf("BuilderArgs should not include %q, got %v", bad, got)
 		}

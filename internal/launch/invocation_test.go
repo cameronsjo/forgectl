@@ -920,7 +920,7 @@ func TestBuildInvocation_PipedRunWithholdsOnlyAllowDanger(t *testing.T) {
 		}},
 		{"session piped", nil, false, PostureClaudeSession, []string{
 			"--permission-mode", "plan",
-			"--ide", "--exclude-dynamic-system-prompt-sections",
+			"--exclude-dynamic-system-prompt-sections",
 			"--model", "opus",
 			"--effort", "low",
 			"--add-dir", "/shared",
@@ -928,7 +928,7 @@ func TestBuildInvocation_PipedRunWithholdsOnlyAllowDanger(t *testing.T) {
 		{"session terminal", nil, true, PostureClaudeSession, []string{
 			"--permission-mode", "plan",
 			danger,
-			"--ide", "--exclude-dynamic-system-prompt-sections",
+			"--exclude-dynamic-system-prompt-sections",
 			"--model", "opus",
 			"--effort", "low",
 			"--add-dir", "/shared",

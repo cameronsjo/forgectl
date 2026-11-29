@@ -557,15 +557,15 @@ func TestWorkerClaudeSettingsJSON(t *testing.T) {
 	}
 }
 
-// TestSessionArgsKeepsTheIDEForOrdinaryLaunches: only a worker is detached.
-func TestSessionArgsKeepsTheIDEForOrdinaryLaunches(t *testing.T) {
-	p := Profile{PermissionMode: "plan", Model: "opus"}
-	if !slices.Contains(SessionArgs(p), "--ide") {
-		t.Fatal("an ordinary session lost --ide")
+// TestNoSessionAutoConnectsAnIDE: neither a launch nor a resume injects --ide
+// (forgectl#1536); an editor connects only by the user's own /ide.
+func TestNoSessionAutoConnectsAnIDE(t *testing.T) {
+	p := Profile{PermissionMode: "plan", Model: "opus", AllowDanger: true}
+	if args := SessionArgs(p); slices.Contains(args, "--ide") {
+		t.Fatalf("SessionArgs %q injects --ide", args)
 	}
-	p.Detached = true
-	if slices.Contains(SessionArgs(p), "--ide") {
-		t.Fatal("a detached session kept --ide")
+	if args := ResumeArgs(p, "abc", false); slices.Contains(args, "--ide") {
+		t.Fatalf("ResumeArgs %q injects --ide", args)
 	}
 }
 
