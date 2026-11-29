@@ -172,7 +172,7 @@ func TestResumeSession_StdoutTerminalDecidesAllowDanger(t *testing.T) {
 			if has := slices.Contains(*got, danger); has != terminal {
 				t.Errorf("argv %q: contains %s = %t, want %t", *got, danger, has, terminal)
 			}
-			for _, keep := range []string{"--permission-mode", "--model", "--ide", "--resume", session.ID} {
+			for _, keep := range []string{"--permission-mode", "--model", "--resume", session.ID} {
 				if !slices.Contains(*got, keep) {
 					t.Errorf("argv %q lost %s; only the danger flag may be withheld", *got, keep)
 				}

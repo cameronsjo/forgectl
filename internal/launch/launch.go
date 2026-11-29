@@ -22,15 +22,17 @@ import (
 )
 
 // SessionArgs builds the full interactive posture: plan-mode default, bypass
-// reachable (when allowed), IDE + lean system prompt, the profile's model and
+// reachable (when allowed), lean system prompt, the profile's model and
 // effort, then each --add-dir.
+//
+// No --ide: no session auto-connects to an editor (forgectl#1536). Auto-connect
+// is a suspected source of periodic typing stalls on Windows
+// (anthropics/claude-code#6849), and it handed the editor's MCP tools to every
+// session; `/ide` connects one by hand.
 func SessionArgs(p Profile) []string {
 	args := []string{"--permission-mode", p.PermissionMode}
 	if p.AllowDanger {
 		args = append(args, "--allow-dangerously-skip-permissions")
-	}
-	if !p.Detached {
-		args = append(args, "--ide")
 	}
 	args = append(args, "--exclude-dynamic-system-prompt-sections", "--model", p.Model)
 	args = appendEffort(args, p)
@@ -66,7 +68,7 @@ func ResumeArgs(p Profile, sessionID string, fork bool) []string {
 	if p.AllowDanger {
 		args = append(args, "--allow-dangerously-skip-permissions")
 	}
-	args = append(args, "--ide", "--exclude-dynamic-system-prompt-sections", "--model", p.Model)
+	args = append(args, "--exclude-dynamic-system-prompt-sections", "--model", p.Model)
 	args = appendEffort(args, p)
 	args = append(args, "--resume", sessionID)
 	if fork {
@@ -80,8 +82,8 @@ func ResumeArgs(p Profile, sessionID string, fork bool) []string {
 
 // BuilderArgs applies the profile's core posture, then appends the user's claude
 // args verbatim. Injected flags go first so a user override (e.g. --model) wins
-// under Claude Code's last-flag-wins parsing. Interactive-only flags (--ide,
-// --exclude-…, --resume) are intentionally omitted — they break -p/--print,
+// under Claude Code's last-flag-wins parsing. Interactive-only flags
+// (--exclude-…, --resume) are intentionally omitted — they break -p/--print,
 // which `forgectl launch` routes to PrintArgs instead but the `forgectl pr`
 // review dispatch still sends here.
 //

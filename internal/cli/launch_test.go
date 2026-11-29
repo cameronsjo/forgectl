@@ -819,7 +819,7 @@ func TestIntegration_LeadingSeparatorIsConsumed(t *testing.T) {
 				"--permission-mode", "plan",
 				// Piped stdout: the session posture withholds
 				// --allow-dangerously-skip-permissions too (forgectl#899).
-				"--ide", "--exclude-dynamic-system-prompt-sections",
+				"--exclude-dynamic-system-prompt-sections",
 				"--model", "sonnet",
 				"--effort", "high",
 				"--add-dir", h.cwd + "/shared",
@@ -1722,7 +1722,7 @@ func TestIntegration_BareLaunch_NoPromptAndBanners(t *testing.T) {
 		"--permission-mode", "plan",
 		// no --allow-dangerously-skip-permissions: the harness's stdout is a
 		// pipe, and a piped run withholds it (forgectl#899)
-		"--ide", "--exclude-dynamic-system-prompt-sections",
+		"--exclude-dynamic-system-prompt-sections",
 		"--model", "sonnet",
 		"--effort", "high",
 		"--add-dir", h.cwd + "/shared",
