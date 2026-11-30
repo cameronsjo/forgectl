@@ -13,24 +13,24 @@ Paste this block at the top of the script, unchanged. It is bash 3.2-safe.
 _c() { [ -z "${NO_COLOR:-}" ] || return 1; [ -n "${DESK_COLOR:-}" ] && return 0; [ "${TERM:-dumb}" != dumb ] && [ -t "$1" ]; }
 if _c 1; then B=$'\033[1m' C=$'\033[36m' G=$'\033[32m' Y=$'\033[33m' R=$'\033[31m' D=$'\033[2m' X=$'\033[0m'; else B='' C='' G='' Y='' R='' D='' X=''; fi
 if _c 2; then EY=$Y ER=$R EX=$X; else EY='' ER='' EX=''; fi
-case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in *UTF-8*|*utf8*) OK='✓' NO='✗' BAR='━━';; *) OK='+' NO='x' BAR='==';; esac
+case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in *UTF-8*|*utf-8*|*utf8*|*UTF8*) OK='✓' NO='✗' BAR='━━';; *) OK='+' NO='x' BAR='==';; esac
 step()    { printf '\n%s%s Step %s of %s · %s%s\n' "$B$C" "$BAR" "$1" "$2" "$3" "$X"; }
 ok()      { printf '  %s%s ok%s    %s\n' "$G" "$OK" "$X" "$*"; }
 info()    { printf '  %s· %s%s\n' "$D" "$*" "$X"; }
 warn()    { printf '  %s! WARN%s  %s\n' "$EY" "$EX" "$*" >&2; }
 fail()    { printf '  %s%s FAIL%s  %s\n' "$ER" "$NO" "$EX" "$*" >&2; }
-kv()      { printf '  %-22s %s\n' "$1" "$2"; }
+kv()      { printf '  %-22s %s\n' "$1" "${2:-}"; }
 quote()   { local out rc; out="$("$@" 2>&1)" && rc=0 || rc=$?; [ -n "$out" ] && printf '%s\n' "$out" | sed 's/^/      │ /'; return $rc; }
 verdict() { # verdict PASS|FAIL "one line": prints the last line, then exits 0 or 1
-  if [ "$1" = PASS ]; then printf '\n%sPASS%s  %s\n' "$B$G" "$X" "$2"; exit 0; fi
-  printf '\n%sFAIL%s  %s\n' "$B$R" "$X" "$2"; exit 1; }
+  if [ "$1" = PASS ]; then printf '\n%sPASS%s  %s\n' "$B$G" "$X" "${2:-}"; exit 0; fi
+  printf '\n%sFAIL%s  %s\n' "$B$R" "$X" "${2:-}"; exit 1; }
 die()     { fail "${1:-failed}"; verdict FAIL "${2:-${1:-failed}}"; }
 # --- end prelude ---
 ```
 
 - **A word carries every status** (`ok`, `WARN`, `FAIL`, `PASS`); glyph and color are extras. The glyphs fall back to ASCII when the locale is not UTF-8.
 - Color is on when the stream is a TTY, `NO_COLOR` is unset and `TERM` is not `dumb`; stdout and stderr are checked separately. `NO_COLOR` always wins. `DESK_COLOR=1` forces color where output is piped but a person still reads it, such as a remote step whose output is captured: `ssh host "DESK_COLOR=1 bash /tmp/x.sh"` (`ssh -t` gives the remote a TTY already).
-- `quote` indents in normal color, not dim: faint text can vanish in some terminals. It keeps the command's exit code, and prints the evidence even under `set -e`.
+- `quote` indents in normal color, not dim: faint text can vanish in some terminals. It keeps the command's exit code, and prints the evidence even under `set -e`. A failing `quote` then ends the script with no verdict line, so write `quote cmd || die "what failed"`.
 - `verdict` takes exactly `PASS` or `FAIL`; anything else exits 1.
 - `verdict` always exits (0 for PASS, 1 for FAIL), so there is exactly one verdict line. `die` is `fail` plus `verdict FAIL`.
 
