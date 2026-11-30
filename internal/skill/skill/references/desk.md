@@ -10,7 +10,7 @@ Run `forgectl desk status` first. Its first line names the desk directory. The d
 
 ## Queue it
 
-1. Write the script to a scratch `.sh` file outside the repo, so it is never committed.
+1. Write the script to a scratch `.sh` file outside the repo, so it is never committed. Start it with the prelude and follow the output rules in `references/desk-script-output.md`; the operator scans the output, so every desk script gets them, however short-lived.
 2. Queue it with one line on what it does and one on why it needs a person:
 
    ```bash
