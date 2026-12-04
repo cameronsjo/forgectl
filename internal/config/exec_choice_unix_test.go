@@ -3,6 +3,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,6 +24,20 @@ func TestReadPathTrust(t *testing.T) {
 		return p
 	}
 	me := os.Geteuid()
+	// Owned by someone else: a file I own, judged for another uid. As root
+	// that file is root-owned, which is trusted for everyone, so root hands
+	// the file to another uid and judges it for itself instead.
+	const strangerUID = 4242
+	stranger, strangerAsker := write("e", 0o600), me+1
+	if me == 0 {
+		if err := os.Chown(stranger, strangerUID, -1); err != nil {
+			if errors.Is(err, syscall.EPERM) {
+				t.Skipf("root without CAP_CHOWN cannot stage a file owned by someone else: %v", err)
+			}
+			t.Fatal(err)
+		}
+		strangerAsker = 0
+	}
 	tests := []struct {
 		name string
 		path string
@@ -33,7 +48,7 @@ func TestReadPathTrust(t *testing.T) {
 		{"0644 owned by me", write("b", 0o644), me, ""},
 		{"group writable", write("c", 0o664), me, "writable by group or other"},
 		{"world writable", write("d", 0o606), me, "writable by group or other"},
-		{"owned by someone else", write("e", 0o600), me + 1, "not you or root"},
+		{"owned by someone else", stranger, strangerAsker, "not you or root"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

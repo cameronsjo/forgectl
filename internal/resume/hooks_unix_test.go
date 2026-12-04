@@ -5,12 +5,14 @@ package resume
 import (
 	"syscall"
 	"time"
+
+	"github.com/cameronsjo/forgectl/internal/proctest"
 )
 
 // processGone waits up to d for pid to disappear, killing it if it does not.
 func processGone(pid int, d time.Duration) bool {
 	deadline := time.Now().Add(d)
-	for syscall.Kill(pid, 0) == nil {
+	for proctest.Running(pid) {
 		if time.Now().After(deadline) {
 			_ = syscall.Kill(pid, syscall.SIGKILL) // clean up the survivor
 			return false
