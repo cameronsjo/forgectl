@@ -1,7 +1,8 @@
 //go:build unix
 
-// Package proctest holds process helpers for tests that start and stop child
-// processes.
+// Package proctest is a shared test helper: process checks for tests that
+// start and stop child processes. It builds only on unix, so importers need a
+// unix build tag.
 package proctest
 
 import (

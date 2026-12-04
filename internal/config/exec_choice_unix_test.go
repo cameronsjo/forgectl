@@ -3,6 +3,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,6 +31,9 @@ func TestReadPathTrust(t *testing.T) {
 	stranger, strangerAsker := write("e", 0o600), me+1
 	if me == 0 {
 		if err := os.Chown(stranger, strangerUID, -1); err != nil {
+			if errors.Is(err, syscall.EPERM) {
+				t.Skipf("root without CAP_CHOWN cannot stage a file owned by someone else: %v", err)
+			}
 			t.Fatal(err)
 		}
 		strangerAsker = 0
