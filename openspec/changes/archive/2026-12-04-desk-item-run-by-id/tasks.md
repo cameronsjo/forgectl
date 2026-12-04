@@ -41,5 +41,5 @@
 
 - [x] 6.1 design.md § Verification rows at or above the 0.1 baseline with 0 fail; the no-deleted-test recipe prints nothing; `go vet`; `golangci-lint` v2.13.1.
 - [x] 6.2 Pre-PR polish pass (review and fix, docs); an Opus security review of the diff before merge.
-- [ ] 6.3 PR body carries the release-note override block from design.md and links the `cameronsjo/forgectl` issue (Q4); archive this change (`scripts/openspec.sh archive desk-item-run-by-id`) in the PR that finishes it.
+- [x] 6.3 PR body carries the release-note override block from design.md and links the `cameronsjo/forgectl` issue (Q4); archive this change (`scripts/openspec.sh archive desk-item-run-by-id`) in the PR that finishes it.
 - [x] 6.4 Last: re-check `docs/commands/desk.md` and the README usage roster against the shipped `desk run` flags and `desk status` fields after review fixes.
