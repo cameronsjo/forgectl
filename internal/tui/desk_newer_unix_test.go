@@ -89,6 +89,24 @@ func TestInstalledNewer(t *testing.T) {
 	}
 }
 
+// processRunning reports whether pid is a live process. A stopped child whose
+// parent has exited is reparented to PID 1, and where PID 1 does not reap
+// orphans (a container or VM init without a reaper) it stays a zombie that
+// kill(pid, 0) still finds. On Linux a zombie therefore counts as stopped.
+func processRunning(pid int) bool {
+	if syscall.Kill(pid, 0) != nil {
+		return false
+	}
+	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return true // no procfs (macOS), where kill(pid, 0) is the whole answer
+	}
+	// The state field follows the parenthesized command name, which can itself hold ')'.
+	s := string(stat)
+	i := strings.LastIndexByte(s, ')')
+	return i < 0 || i+2 >= len(s) || s[i+2] != 'Z'
+}
+
 func mustRead(t *testing.T, p string) string {
 	t.Helper()
 	b, err := os.ReadFile(p) //nolint:gosec // G304: a test temp file
@@ -252,7 +270,7 @@ func TestBinaryVersion_LeftoverChildStillAnswers(t *testing.T) {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(2 * time.Second)
-	for syscall.Kill(pid, 0) == nil {
+	for processRunning(pid) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the leftover child %d is still running", pid)
 		}
