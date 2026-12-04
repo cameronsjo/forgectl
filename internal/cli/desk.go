@@ -501,8 +501,8 @@ holds a variable of an agent session (Claude Code, codex, pi), of a terminal
 pane (herdr, hc, tmux, cmux), of a forgectl worker, or of a desk item
 (FORGECTL_DESK_ITEM, which every item runs with). The message names each
 variable; an agent that sees it stops and reports the item name and full
-sha256 to the operator. The app passes --dir and its own environment minus
-those variables, and the item runs with that environment.
+sha256 to the operator. The app names the desk with --dir, and the item runs
+with the environment the app starts desk run with (ADR-0016).
 
 With --json, stdout is one object {"outcome","rc","resume","detail"}: rc is the
 script's exit code for finished, null otherwise; resume is a desk watch command

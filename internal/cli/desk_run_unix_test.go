@@ -20,6 +20,7 @@ import (
 
 	"github.com/cameronsjo/forgectl/internal/desk"
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/spf13/cobra"
 )
 
 // productionDeskEnviron is deskEnviron as the package set it, captured before
@@ -623,5 +624,45 @@ func TestDeskRun_NestedRunIsRefused(t *testing.T) {
 	}
 	if !h.inPending(inner) {
 		t.Error("the inner item left pending/")
+	}
+}
+
+// A launch that failed without releasing leaves the item claimed in running/:
+// desk run must not call it skipped (or released), since nothing moved it to
+// skipped/.
+func TestDeskRun_StillClaimedIsNotReportedSkipped(t *testing.T) {
+	dir := newDeskDir(t)
+	name, sha := queueItem(t, "claimed.sh", "echo claimed\n")
+	if _, err := openTestDesk(t, dir).Claim(name, sha); err != nil {
+		t.Fatal(err)
+	}
+	cmd := &cobra.Command{}
+	var out, errOut bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+	_ = reportDeskRun(cmd, "", name, deskRunResult{outcome: deskRunSkipped, why: "desk run: did not start"}, true)
+	var v deskRunVerdict
+	if err := json.Unmarshal(out.Bytes(), &v); err != nil {
+		t.Fatalf("verdict: %v\n%s", err, out.String())
+	}
+	if v.Outcome != deskRunNotWaiting {
+		t.Errorf("outcome %q for an item still claimed in running/, want %q", v.Outcome, deskRunNotWaiting)
+	}
+}
+
+// Text mode prints the log only for a run this call started: pressing Run on
+// an item that already finished must not show the earlier run's output as if
+// it were this press's result.
+func TestDeskRun_NotWaitingPrintsNoEarlierOutput(t *testing.T) {
+	h := newDeskRunHarness(t)
+	name, sha := h.add("earlier.sh", "echo EARLIER-RUN-OUTPUT\n")
+	v, stderr, code := h.run(nil, name, sha, "--deadline", "60")
+	wantOutcome(t, v, stderr, code, "finished", 0)
+	out, _, code := h.exec(nil, "desk", "run", name, "--sha", sha)
+	if code != exitFailed || !strings.Contains(out, "outcome=not_waiting") {
+		t.Fatalf("exit %d, stdout %q; want 1 and outcome=not_waiting", code, out)
+	}
+	if strings.Contains(out, "EARLIER-RUN-OUTPUT") {
+		t.Errorf("not_waiting printed the earlier run's output: %q", out)
 	}
 }

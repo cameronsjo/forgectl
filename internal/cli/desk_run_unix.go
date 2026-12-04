@@ -208,7 +208,7 @@ func runDeskRun(cmd *cobra.Command, deps module.Deps, dirFlag string, args []str
 	// leave a claimed item with no owner. The signals are caught, not
 	// ignored: an ignored signal would stay ignored in the supervisor.
 	held := make(chan os.Signal, 1)
-	signal.Notify(held, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	signal.Notify(held, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
 	releaseHold := func() bool {
 		signal.Stop(held)
 		select {
@@ -224,17 +224,40 @@ func runDeskRun(cmd *cobra.Command, deps module.Deps, dirFlag string, args []str
 		releaseHold()
 		v, ok := deskRunClaimVerdict(name, err)
 		if !ok {
+			// An I/O failure partway through Claim can have released the
+			// item to skipped/ (its claim-meta path does) or left it claimed
+			// in running/ (its later paths do): report where it is as an
+			// outcome, not as a bare failure. reportDeskRun turns skipped
+			// into not_waiting when the item is still claimed.
+			if det, read := deskRunDetail(dirFlag, name); read && !deskRunStillPending(det.Item.State) {
+				return reportDeskRun(cmd, dirFlag, name, deskRunResult{
+					outcome: deskRunSkipped, why: fmt.Sprintf("desk run: %s was released without running: %v", name, err),
+				}, asJSON)
+			}
 			return err
 		}
 		return reportDeskRun(cmd, dirFlag, name, v, asJSON)
 	}
 	if _, err := d.Launch(c); err != nil {
 		releaseHold()
+		// Launch releases the claim on most failures, but not when it cannot
+		// find the claim in running/; reportDeskRun reads where the item is
+		// and does not call a claim that is still held "skipped".
 		return reportDeskRun(cmd, dirFlag, name, deskRunResult{
-			outcome: deskRunSkipped, why: fmt.Sprintf("desk run: %s did not start and was released: %v", name, err),
+			outcome: deskRunSkipped, why: fmt.Sprintf("desk run: %s did not start: %v", name, err),
 		}, asJSON)
 	}
 	return followDeskRun(cmd, dirFlag, name, deadline, releaseHold, asJSON)
+}
+
+// deskRunStillPending is whether state is one an item has while it is still
+// in pending/, so nothing a failed claim did has moved it.
+func deskRunStillPending(state string) bool {
+	switch desk.State(state) {
+	case desk.StateWaiting, desk.StateHeld, desk.StateRefused:
+		return true
+	}
+	return false
 }
 
 // deskRunPreClaim reads the item before any claim (design D6) and returns the
@@ -393,6 +416,12 @@ func reportDeskRun(cmd *cobra.Command, dirFlag, name string, v deskRunResult, as
 			if v.outcome == deskRunNotRunnable && det.Item.State == string(desk.StateSkipped) {
 				out.Outcome, v.outcome = deskRunSkipped, deskRunSkipped
 			}
+			// A launch that failed without releasing leaves the item claimed
+			// in running/: it is not skipped, and it is no longer waiting.
+			if v.outcome == deskRunSkipped && det.Item.State != string(desk.StateSkipped) {
+				out.Outcome, v.outcome = deskRunNotWaiting, deskRunNotWaiting
+				v.why += fmt.Sprintf("; it is still claimed (%s); read forgectl desk status %s --json", det.Item.State, name)
+			}
 		} else if !asJSON {
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: desk run: could not read %s's detail\n", name)
 		}
@@ -408,7 +437,9 @@ func reportDeskRun(cmd *cobra.Command, dirFlag, name string, v deskRunResult, as
 			rc = strconv.Itoa(*v.rc)
 		}
 		w.printf("outcome=%s\nrc=%s\nresume=%s\n", v.outcome, rc, safeText(v.resume))
-		if out.Detail != nil && out.Detail.Output != nil {
+		// Only a run this call started prints its output: an item that was
+		// already done (not_waiting) shows an earlier run's log otherwise.
+		if launched && out.Detail != nil && out.Detail.Output != nil {
 			for line := range strings.Lines(*out.Detail.Output) {
 				w.printf("%s\n", safeText(strings.TrimSuffix(line, "\n")))
 			}
