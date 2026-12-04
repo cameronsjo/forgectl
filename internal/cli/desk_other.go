@@ -34,6 +34,13 @@ func runDeskWatch(*cobra.Command, module.Deps, string, string, int, int) error {
 	return errDeskUnsupported()
 }
 
+func runDeskRun(*cobra.Command, module.Deps, string, []string, string, int, bool, bool) error {
+	return errDeskUnsupported()
+}
+
+// deskRunRefusal: desk run refuses every call off Unix in runDeskRun.
+func deskRunRefusal(*cobra.Command, bool) error { return nil }
+
 func runDeskSkip(*cobra.Command, module.Deps, string, string, string, bool) error {
 	return errDeskUnsupported()
 }

@@ -125,6 +125,8 @@ afterwards is skipped as "changed" instead of run.
   forgectl desk plan NAME|FILE   check a batch manifest: waves, warnings, sha256
   forgectl desk status [NAME]    the queue, or one item in detail
   forgectl desk watch NAME       stream a run's events; exit with its outcome
+  forgectl desk run NAME --sha SHA
+                                 for an app's own Run control; agents never call it
   forgectl desk runs             every run and how far it got
   forgectl desk show NAME        one run as a flow; --events, --at N to replay
   forgectl desk skip NAME        skip a waiting item, or clear a lost run
@@ -168,6 +170,7 @@ bytes, not anything the script sources, calls or downloads.`,
 		newDeskPlanCmd(&dir, deps),
 		newDeskStatusCmd(&dir, deps),
 		newDeskWatchCmd(&dir, deps),
+		newDeskRunCmd(&dir, deps),
 		newDeskRunsCmd(&dir, deps),
 		newDeskShowCmd(&dir, deps),
 		newDeskLensCmd(),
@@ -474,6 +477,77 @@ watch printed.` + deskWatchResponsesHelp,
 	cmd.Flags().Int64Var(&since, "since", 0, "with --responses: start at this log offset (a previous watch's resume point)")
 	cmd.Flags().IntVar(&deadline, "deadline", 0, "stop after S seconds with exit 75 and a resume= line (0: wait for the run; unset: "+strconv.Itoa(deskWatchDefaultDeadline)+" when stdin is not a terminal)")
 	cmd.Flags().IntVar(&skip, "skip", 0, "leave out the first N event lines (a previous watch's resume point)")
+	return cmd
+}
+
+func newDeskRunCmd(dir *string, deps module.Deps) *cobra.Command {
+	var sha string
+	var deadline int
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "run <name> --sha <sha256>",
+		Short: "Run one waiting item by name for an app's Run control (agents: never call this; see desk runs to list runs)",
+		Long: `Not for agents: never call desk run. desk runs lists runs; desk run starts one.
+
+run is for an app that draws its own press-to-run control. A person at a
+terminal runs items with y on the dashboard instead. run makes the same claim
+y makes: --sha must be the item's full sha256 (64 lowercase hex digits) as the
+person saw it, and it must still be the hash the item was queued with and the
+hash of its bytes. Then it starts the item's supervisor, follows the run, and
+prints the result.
+
+It refuses with exit 4, before reading anything else, when its environment
+holds a variable of an agent session (Claude Code, codex, pi), of a terminal
+pane (herdr, hc, tmux, cmux), of a forgectl worker, or of a desk item
+(FORGECTL_DESK_ITEM, which every item runs with). The message names each
+variable; an agent that sees it stops and reports the item name and full
+sha256 to the operator. The app passes --dir and its own environment minus
+those variables, and the item runs with that environment.
+
+With --json, stdout is one object {"outcome","rc","resume","detail"}: rc is the
+script's exit code for finished, null otherwise; resume is a desk watch command
+when outcome is running, "" otherwise; detail is desk status NAME --json without
+the script text, null for not_found. In text, outcome=, rc= and resume= lines
+and then the run's output.
+
+Outcomes and exit codes:
+   0  finished, rc 0
+   1  finished with another rc; lost; skipped (claimed, then released);
+      wrong_sha (--sha is not the queued hash; the item stays waiting);
+      changed (the bytes changed; the item moved to skipped/);
+      not_runnable (TTY, held, not yet hashed, kind mismatch, name taken);
+      not_waiting (claimed, running, done or skipped already: read
+      desk status NAME --json or follow it with desk watch NAME);
+      not_found
+   2  usage: a bad name, --sha missing or not 64 lowercase hex, a directory
+      that is not a desk (run never creates one)
+   4  refused: an agent session, a terminal pane or a desk item
+  75  the deadline passed first; outcome running, and the run goes on
+ 130  interrupted after the run started; the run goes on
+ 141  stdout closed after the run started; the run goes on, and the resume
+      command is on stderr
+
+With no --deadline it waits for the run when stdin is a terminal, and stops
+after ` + strconv.Itoa(deskWatchDefaultDeadline) + ` seconds otherwise. Stopping run never stops the run.`,
+		// Any count is accepted here so the environment check in RunE comes
+		// before the argument check: an agent always gets 4, never 2.
+		Args:         cobra.ArbitraryArgs,
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runDeskRun(cmd, deps, *dir, args, sha, deadline, cmd.Flags().Changed("deadline"), asJSON)
+		},
+	}
+	// cobra parses flags before RunE, so an unknown flag would exit 2 before
+	// the environment check; the check runs here too.
+	cmd.SetFlagErrorFunc(func(c *cobra.Command, err error) error {
+		if rerr := deskRunRefusal(c, argvWantsJSON(c)); rerr != nil {
+			return rerr
+		}
+		return err
+	})
+	cmd.Flags().StringVar(&sha, "sha", "", "the item's full sha256, as the person saw it (required)")
+	cmd.Flags().IntVar(&deadline, "deadline", 0, "stop following after S seconds with exit 75; the run goes on (0: wait for it; unset: "+strconv.Itoa(deskWatchDefaultDeadline)+" when stdin is not a terminal)")
+	cmd.Flags().BoolVar(&asJSON, "json", false, `print {"outcome","rc","resume","detail"} as one JSON object; detail is desk status NAME --json without the script text`)
 	return cmd
 }
 

@@ -127,6 +127,21 @@ func openDeskDirFor(cmd *cobra.Command, deps module.Deps, flag string) (*desk.De
 	return d, nil
 }
 
+// openExistingDeskFor is openDeskDirFor for a verb that must not create a
+// desk (desk run): a directory that is not a desk is a usage error (exit 2)
+// that names it, so a mistyped --dir or DESK_DIR is not turned into an empty
+// desk that then reports the item missing. The desk it opens has the same
+// operator-signal clearing.
+func openExistingDeskFor(cmd *cobra.Command, deps module.Deps, flag, verb string) (*desk.Desk, error) {
+	if err := requireDesk(flag, verb); err != nil {
+		if errors.Is(err, errNoDesk) {
+			return nil, withJSONUsageCode(WithExitCode(err, deskExitUsage))
+		}
+		return nil, err
+	}
+	return openDeskDirFor(cmd, deps, flag)
+}
+
 func runDeskDashboard(cmd *cobra.Command, deps module.Deps, dirFlag string, frame bool) error {
 	if !frame && !deskHasTerminal() {
 		return WithExitCode(tui.ErrDeskNeedsTerminal, deskExitUsage)
@@ -1076,28 +1091,9 @@ func runDeskWatch(cmd *cobra.Command, deps module.Deps, dirFlag, name string, de
 	}
 	defer d.Close() //nolint:errcheck // read side
 	name = resolveDeskName(d, name)
-	if deadline == deskWatchDeadlineUnset {
-		// No --deadline: wait for the run when stdin is a terminal (a person
-		// at it, even with stdout piped to tee), but never without bound for
-		// a caller with no terminal on stdin (forgectl#1094).
-		deadline = 0
-		if !deskStdinIsTerminal() {
-			deadline = deskWatchDefaultDeadline
-		}
-	}
-	// A write to a closed stdout must come back as EPIPE, not kill the
-	// process with SIGPIPE before it can say where to resume.
-	signal.Ignore(syscall.SIGPIPE)
-	defer signal.Reset(syscall.SIGPIPE)
-	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	watchCtx, stopWatch := context.WithCancel(ctx)
-	defer stopWatch()
-	if deadline > 0 {
-		var cancel context.CancelFunc
-		watchCtx, cancel = context.WithTimeout(watchCtx, time.Duration(deadline)*time.Second)
-		defer cancel()
-	}
+	deadline = deskWatchDeadline(deadline)
+	ctx, watchCtx, stopWatch, release := deskFollowContexts(cmd.Context(), deadline)
+	defer release()
 	w := &stickyWriter{w: cmd.OutOrStdout()}
 	// OSC 7501: the existing NotifyContext above already turns a signal into
 	// an interrupted return, so the outcome mapping covers it and no
@@ -1124,15 +1120,15 @@ func runDeskWatch(cmd *cobra.Command, deps module.Deps, dirFlag, name string, de
 		}
 	}
 	state, seen, err := d.WatchNotify(watchCtx, name, skip, deskWatchInterval, emit, func(st desk.WatchState) { reportDeskWatchState(status, name, st) })
+	stopped := deskFollowStopped(ctx, err)
 	switch {
 	case w.err != nil:
 		// stdout is gone, so the resume point goes in the error, on stderr.
-		return WithExitCode(fmt.Errorf("desk watch: stdout closed (%w); resume with %s",
-			w.err, watchResume(name, skip+printed, deadline, dirFlag)), deskExitBrokenPipe)
-	case errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil:
+		return deskStdoutClosed("desk watch", w.err, watchResume(name, skip+printed, deadline, dirFlag))
+	case stopped == deskFollowDeadline:
 		w.printf("resume=%s\n", watchResume(name, seen, deadline, dirFlag))
 		return WithExitCode(fmt.Errorf("desk watch: %s did not finish within %ds", name, deadline), deskExitTempFail)
-	case err != nil && ctx.Err() != nil:
+	case stopped == deskFollowInterrupted:
 		w.printf("resume=%s\n", watchResume(name, seen, deadline, dirFlag))
 		return WithExitCode(fmt.Errorf("desk watch: interrupted while watching %s", name), deskExitInterrupted)
 	case errors.Is(err, desk.ErrNotFound):
@@ -1168,6 +1164,74 @@ func runDeskWatch(cmd *cobra.Command, deps module.Deps, dirFlag, name string, de
 	}
 	finished = true
 	return nil
+}
+
+// deskWatchDeadline applies desk watch's rule to a --deadline that was not
+// given (deskWatchDeadlineUnset): wait for the run when stdin is a terminal (a
+// person at it, even with stdout piped to tee), but never without bound for a
+// caller with no terminal on stdin (forgectl#1094). A given deadline is
+// returned as it is.
+func deskWatchDeadline(deadline int) int {
+	switch {
+	case deadline != deskWatchDeadlineUnset:
+		return deadline
+	case deskStdinIsTerminal():
+		return 0
+	}
+	return deskWatchDefaultDeadline
+}
+
+// deskFollowContexts sets up following one run, for desk watch and desk run:
+// ctx ends on SIGINT or SIGTERM; watchCtx, under it, also ends on stopWatch
+// and, when deadline is above 0, after deadline seconds. Until release runs,
+// SIGPIPE is ignored, so a write to a closed stdout comes back as EPIPE
+// instead of killing the process before it can say where to resume. Call it
+// after any child is started: an ignored signal stays ignored across exec.
+func deskFollowContexts(parent context.Context, deadline int) (ctx, watchCtx context.Context, stopWatch context.CancelFunc, release func()) {
+	signal.Ignore(syscall.SIGPIPE)
+	ctx, stopSignals := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+	watchCtx, stopWatch = context.WithCancel(ctx)
+	stopDeadline := context.CancelFunc(func() {})
+	if deadline > 0 {
+		watchCtx, stopDeadline = context.WithTimeout(watchCtx, time.Duration(deadline)*time.Second)
+	}
+	return ctx, watchCtx, stopWatch, func() {
+		stopDeadline()
+		stopWatch()
+		stopSignals()
+		signal.Reset(syscall.SIGPIPE)
+	}
+}
+
+// deskFollowStop is why a follow returned.
+type deskFollowStop int
+
+const (
+	// deskFollowEnded: the watch returned on its own (the run ended, was
+	// lost or skipped, or the watch failed).
+	deskFollowEnded deskFollowStop = iota
+	// deskFollowDeadline: the deadline passed first.
+	deskFollowDeadline
+	// deskFollowInterrupted: a signal ended ctx.
+	deskFollowInterrupted
+)
+
+// deskFollowStopped reads why WatchNotify returned err under the contexts
+// deskFollowContexts made.
+func deskFollowStopped(ctx context.Context, err error) deskFollowStop {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil:
+		return deskFollowDeadline
+	case err != nil && ctx.Err() != nil:
+		return deskFollowInterrupted
+	}
+	return deskFollowEnded
+}
+
+// deskStdoutClosed is the 141 error for a follower whose stdout went away:
+// stdout cannot carry the resume point, so the error on stderr does.
+func deskStdoutClosed(verb string, werr error, resume string) error {
+	return WithExitCode(fmt.Errorf("%s: stdout closed (%w); resume with %s", verb, werr, resume), deskExitBrokenPipe)
 }
 
 // reportDeskWatchState reports what the watched item is doing. WatchWaiting is
