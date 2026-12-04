@@ -935,6 +935,42 @@ func TestTTYRunStartsInHomeWithACleanEnvironment(t *testing.T) {
 	}
 }
 
+// TestTTYRunCarriesTheItemMarker: a TTY item starts with FORGECTL_DESK_ITEM
+// set to its own name, once, whatever the dashboard's environment held.
+func TestTTYRunCarriesTheItemMarker(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(desk.EnvItem, "99-outer")
+	h := newDeskHarness(t)
+	h.drop("01-console.sh", ttyScript("console"))
+	h.scan()
+	snap, err := h.d.Scan()
+	if err != nil || len(snap.Pending) != 1 {
+		t.Fatalf("scan: %v, %d pending", err, len(snap.Pending))
+	}
+	c, err := h.backend.Claim("01-console", snap.Pending[0].Meta.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rcPath := filepath.Join(t.TempDir(), "rc")
+	if err := os.WriteFile(rcPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := newTTYRun(h.backend, c, rcPath, func(string) []string { return []string{"/bin/true"} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = r.finish(nil) })
+	var marks []string
+	for _, kv := range r.cmd.Env {
+		if strings.HasPrefix(kv, desk.EnvItem+"=") {
+			marks = append(marks, kv)
+		}
+	}
+	if !slices.Equal(marks, []string{desk.EnvItem + "=01-console"}) {
+		t.Errorf("marker entries = %q, want exactly %s=01-console", marks, desk.EnvItem)
+	}
+}
+
 // TestAManifestWithATTYLineRunsDetached: "# TTY: yes" in a manifest does
 // not make it a TTY item. y runs it detached, as a batch; script(1) never
 // starts, so bash never reads the manifest as a script.

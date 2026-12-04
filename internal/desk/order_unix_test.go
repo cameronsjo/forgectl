@@ -422,7 +422,7 @@ func TestClaimRefusesWhenARunArrivesAfterTheCheck(t *testing.T) {
 func TestApplyItemEnv(t *testing.T) {
 	t.Setenv("BASH_ENV", "/tmp/hook")
 	cmd := exec.Command("/bin/true") //nolint:noctx // never started
-	if err := ApplyItemEnv(cmd); err != nil {
+	if err := ApplyItemEnv(cmd, "01-x"); err != nil {
 		t.Fatal(err)
 	}
 	home, _ := HomeDir()
@@ -435,7 +435,7 @@ func TestApplyItemEnv(t *testing.T) {
 
 	t.Setenv("HOME", "relative")
 	cmd = exec.Command("/bin/true") //nolint:noctx // never started
-	if err := ApplyItemEnv(cmd); err == nil || cmd.Dir != "" || cmd.Env != nil {
+	if err := ApplyItemEnv(cmd, "01-x"); err == nil || cmd.Dir != "" || cmd.Env != nil {
 		t.Errorf("relative HOME: err %v, Dir %q, Env %d entries; want an error and cmd untouched", err, cmd.Dir, len(cmd.Env))
 	}
 }

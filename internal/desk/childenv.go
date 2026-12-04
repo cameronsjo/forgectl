@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -57,16 +58,21 @@ func HomeDir() (string, error) {
 }
 
 // ApplyItemEnv sets where and with what environment an approved item's
-// process starts: cmd.Dir is [HomeDir] and cmd.Env is [ChildEnv]. Every path
-// that launches an item (the supervisor, a script, a batch step, a TTY item)
-// goes through it, so none can inherit the desk's own cwd or bash's startup
-// hooks. It returns HomeDir's error and leaves cmd unchanged then. A caller
-// that adds variables appends them to cmd.Env afterwards.
-func ApplyItemEnv(cmd *exec.Cmd) error {
+// process starts: cmd.Dir is [HomeDir] and cmd.Env is [ChildEnv] with any
+// inherited [EnvItem] replaced by EnvItem=name, the item's own name. Every
+// path that launches an item (the supervisor, a script, a batch step, a TTY
+// item) goes through it, so none can inherit the desk's own cwd or bash's
+// startup hooks, and every one carries the marker that keeps `desk run` from
+// starting another item from inside it. It returns HomeDir's error and leaves
+// cmd unchanged then. A caller that adds variables appends them to cmd.Env
+// afterwards.
+func ApplyItemEnv(cmd *exec.Cmd, name string) error {
 	home, err := HomeDir()
 	if err != nil {
 		return err
 	}
-	cmd.Dir, cmd.Env = home, ChildEnv()
+	env := ChildEnv()
+	env = slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, EnvItem+"=") })
+	cmd.Dir, cmd.Env = home, append(env, EnvItem+"="+name)
 	return nil
 }

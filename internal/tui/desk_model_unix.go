@@ -1348,7 +1348,7 @@ func newTTYRun(d deskBackend, c *desk.Claimed, rcPath string, argv func(rcPath s
 	// (launch-failed) rather than recording a run. Only Dir and Env are read
 	// from itemEnv: script(1) is not chosen until the log exists.
 	itemEnv := &osexec.Cmd{}
-	if err := desk.ApplyItemEnv(itemEnv); err != nil {
+	if err := desk.ApplyItemEnv(itemEnv, c.Name); err != nil {
 		_ = os.Remove(rcPath)
 		return nil, errors.Join(err, d.Release(c.Name, desk.SkipLaunchFailed))
 	}

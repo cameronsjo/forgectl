@@ -1,21 +1,21 @@
 ## 0. Before the build
 
-- [ ] 0.1 Merge `origin/main` and re-run design.md § Verification B1-B7; record the new counts as the baseline.
-- [ ] 0.2 Opus security review of the control's file set before `desk run` is written: `internal/desk/claim_unix.go`, `supervise_unix.go`, `childenv.go`, `batch_unix.go`, `desk_unix.go`, `queue_unix.go`, `read_unix.go`; `internal/exec/sensitive.go` (the key lists); `internal/cli/desk_unix.go` (`openDeskDirFor`, `runDeskAdd`); `internal/termsafe/json.go`; `docs/adr/0012-desk-threat-model.md`.
-- [ ] 0.3 Measure which session markers codex and pi set in their shell tool, key names only (design.md live-state row 11); add any marker to the refusal set in 3.2, or record the gap for ADR-0016.
+- [x] 0.1 Merge `origin/main` and re-run design.md § Verification B1-B7; record the new counts as the baseline.
+- [x] 0.2 Opus security review of the control's file set before `desk run` is written: `internal/desk/claim_unix.go`, `supervise_unix.go`, `childenv.go`, `batch_unix.go`, `desk_unix.go`, `queue_unix.go`, `read_unix.go`; `internal/exec/sensitive.go` (the key lists); `internal/cli/desk_unix.go` (`openDeskDirFor`, `runDeskAdd`); `internal/termsafe/json.go`; `docs/adr/0012-desk-threat-model.md`.
+- [x] 0.3 Measure which session markers codex and pi set in their shell tool, key names only (design.md live-state row 11); add any marker to the refusal set in 3.2, or record the gap for ADR-0016.
 
 ## 1. Meta, marker and staging facts
 
-- [ ] 1.1 Tests first: meta round trip for `folder`, `session`, `run_by`; `add` records an absolute folder through `deskGetwd` and a UUID-shaped `CLAUDE_CODE_SESSION_ID`, and records `""` for a relative folder, a non-UUID id, or a control, bidi or invisible character; `ApplyItemEnv(cmd, name)` sets `FORGECTL_DESK_ITEM` for an item, a batch step and a TTY run; a caller-set variable that is not refused reaches the item; `Claim` with a wrong hash returns `ErrWrongSHA` (also `ErrChanged`) and leaves the item pending.
-- [ ] 1.2 `Meta.Folder`, `Meta.Session`, `Meta.RunBy`, `ErrWrongSHA` wrapping `ErrChanged`, `EnvItem` (`internal/desk/desk.go`); `SetStaging`, `SetRunBy` (`internal/desk/desk_unix.go`); `RunByDashboard`, `RunByCLI` and the `ErrWrongSHA` return (`internal/desk/claim_unix.go`); `PendingBytes`, `PendingItem` read-only (`internal/desk/read_unix.go`).
-- [ ] 1.3 `ApplyItemEnv` takes the item name and sets the marker; update its callers (`supervise_unix.go`, `batch_unix.go`, `internal/tui/desk_model_unix.go`).
-- [ ] 1.4 `add` writes the staging facts (`internal/desk/add_unix.go`); `runDeskAdd` reads `deskGetwd` and `CLAUDE_CODE_SESSION_ID`; `runDeskDashboard` sets `run_by` to `dashboard`; a test pins `run_by` for `y`, `a` and `desk run`.
+- [x] 1.1 Tests first: meta round trip for `folder`, `session`, `run_by`; `add` records an absolute folder through `deskGetwd` and a UUID-shaped `CLAUDE_CODE_SESSION_ID`, and records `""` for a relative folder, a non-UUID id, or a control, bidi or invisible character; `ApplyItemEnv(cmd, name)` sets `FORGECTL_DESK_ITEM` for an item, a batch step and a TTY run; a caller-set variable that is not refused reaches the item; `Claim` with a wrong hash returns `ErrWrongSHA` (also `ErrChanged`) and leaves the item pending.
+- [x] 1.2 `Meta.Folder`, `Meta.Session`, `Meta.RunBy`, `ErrWrongSHA` wrapping `ErrChanged`, `EnvItem` (`internal/desk/desk.go`); `SetStaging`, `SetRunBy` (`internal/desk/desk_unix.go`); `RunByDashboard`, `RunByCLI` and the `ErrWrongSHA` return (`internal/desk/claim_unix.go`); `PendingBytes`, `PendingItem` read-only (`internal/desk/read_unix.go`).
+- [x] 1.3 `ApplyItemEnv` takes the item name and sets the marker; update its callers (`supervise_unix.go`, `batch_unix.go`, `internal/tui/desk_model_unix.go`).
+- [x] 1.4 `add` writes the staging facts (`internal/desk/add_unix.go`); `runDeskAdd` reads `deskGetwd` and `CLAUDE_CODE_SESSION_ID`; `runDeskDashboard` sets `run_by` to `dashboard`; a test pins `run_by` for `y`, `a` and `desk run`.
 
 ## 2. Item detail JSON
 
-- [ ] 2.1 Tests first (design.md V3-V5, V10): `--script` fills `script`, without it `null`; `script_sha256`, `script_utf8`, `script_hidden_runes` and their `null` forms; U+202E gives a non-zero `script_hidden_runes`; `hash_matches` true, false and `null` per D4, including a hand-dropped item; `staged.*` `""` when not recorded; `output` capped at 64 KiB on a rune boundary with `output_cut` and `output_utf8`, `null` for a name-reused item, never a private step's raw log; `item.run_by`; `desk status` creates, moves and writes nothing; the deskweb page's JSON key set is pinned.
-- [ ] 2.2 Split `deskDetail(d, snap, name, now, withScript)` out of `printDeskDetail`; extend `deskDetailJSON` (`output*` before `script*`) and `deskItemJSON`; add `--script`; text form prints `staged_folder=`, `staged_session=`, `run_by=` through `safeText`.
-- [ ] 2.3 Update the key-set pin at `internal/cli/desk_unix_test.go:387` with the new keys only.
+- [x] 2.1 Tests first (design.md V3-V5, V10): `--script` fills `script`, without it `null`; `script_sha256`, `script_utf8`, `script_hidden_runes` and their `null` forms; U+202E gives a non-zero `script_hidden_runes`; `hash_matches` true, false and `null` per D4, including a hand-dropped item; `staged.*` `""` when not recorded; `output` capped at 64 KiB on a rune boundary with `output_cut` and `output_utf8`, `null` for a name-reused item, never a private step's raw log; `item.run_by`; `desk status` creates, moves and writes nothing; the deskweb page's JSON key set is pinned.
+- [x] 2.2 Split `deskDetail(d, snap, name, now, withScript)` out of `printDeskDetail`; extend `deskDetailJSON` (`output*` before `script*`) and `deskItemJSON`; add `--script`; text form prints `staged_folder=`, `staged_session=`, `run_by=` through `safeText`.
+- [x] 2.3 Update the key-set pin at `internal/cli/desk_unix_test.go:387` with the new keys only.
 
 ## 3. `desk run`
 

@@ -10,11 +10,13 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/cameronsjo/forgectl/internal/desk"
 	"github.com/cameronsjo/forgectl/internal/desk/ask"
 )
 
@@ -682,5 +684,58 @@ func TestCrossSiteGETIsRefused(t *testing.T) {
 	rec := f.do("GET", "/", nil, map[string]string{"Sec-Fetch-Site": "cross-site"}, true)
 	if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "Rotate the SSH key") {
 		t.Fatalf("cross-site GET: status %d", rec.Code)
+	}
+}
+
+// The page carries no staging facts, script text or run output: its one JSON
+// endpoint has the key set pinned here, its script rows have the fields
+// pinned here, and an item staged with a folder and a session shows neither.
+// staged.*, script and output are local-only `desk status` fields; a remote
+// surface that forwards them needs its own review first.
+func TestPage_JSONKeySetIsPinned(t *testing.T) {
+	f := newFixture(t)
+	deskDir := filepath.Join(t.TempDir(), "desk")
+	d, err := desk.Open(deskDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	d.SetStaging("/work/STAGED-FOLDER", "1e5af1a4-336d-4dd8-98a3-72947b0d8b02")
+	src := filepath.Join(t.TempDir(), "staged.sh")
+	if err := os.WriteFile(src, []byte("echo SCRIPT-BODY-TEXT\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Add(src, "a staged item", "a test", false); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.opts.Scripts = func() ([]Script, error) { return ReadScripts(deskDir) }
+	f.login()
+
+	rec := f.do("GET", "/api/version", nil, nil, true)
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &keys); err != nil {
+		t.Fatalf("/api/version: %v\n%s", err, rec.Body.String())
+	}
+	if len(keys) != 1 || keys["v"] == nil {
+		t.Errorf("/api/version keys = %v, want only v", keys)
+	}
+
+	var fields []string
+	st := reflect.TypeFor[Script]()
+	for i := range st.NumField() {
+		fields = append(fields, st.Field(i).Name)
+	}
+	if got := strings.Join(fields, ","); got != "Name,Kind,State,What,Why,SHA256" {
+		t.Errorf("Script fields = %s; a new field reaches the page, so review it first", got)
+	}
+
+	body := f.do("GET", "/", nil, nil, true).Body.String()
+	if !strings.Contains(body, "a staged item") {
+		t.Fatal("the staged item is not on the page; the test proves nothing")
+	}
+	for _, leak := range []string{"STAGED-FOLDER", "1e5af1a4-336d-4dd8-98a3-72947b0d8b02", "SCRIPT-BODY-TEXT"} {
+		if strings.Contains(body, leak) {
+			t.Errorf("the page shows %q", leak)
+		}
 	}
 }

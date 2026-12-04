@@ -48,6 +48,10 @@ type Desk struct {
 	// terminal and terminalCore are stamped into the meta of every item Add
 	// queues.
 	terminal, terminalCore string
+	// folder and session are stamped into the meta of every item Add queues
+	// (see SetStaging); runBy into the meta of every item Claim takes (see
+	// SetRunBy).
+	folder, session, runBy string
 	onLeave                func(Meta)
 	onReturn               func(Meta)
 
@@ -70,6 +74,28 @@ func (d *Desk) SetSignalPane(pane string) { d.signalPane = pane }
 // session, and core, the selection of the hc core that address belongs to,
 // in the meta of every item this Desk adds from now on.
 func (d *Desk) SetTerminal(terminal, core string) { d.terminal, d.terminalCore = terminal, core }
+
+// SetStaging records folder, the directory the queuing session ran in, and
+// session, its Claude Code session id, in the meta of every item this Desk
+// adds from now on. Both are the stager's own report: a folder that is not
+// absolute or holds a control, bidi or invisible character, and a session
+// that is not UUID-shaped, are recorded as "" (see [StagingFolder],
+// [StagingSession]).
+func (d *Desk) SetStaging(folder, session string) {
+	d.folder, d.session = StagingFolder(folder), StagingSession(session)
+}
+
+// SetRunBy records who claims items through this Desk: [RunByDashboard] or
+// [RunByCLI], written into the meta of every item Claim takes from now on.
+// Any other value records nothing.
+func (d *Desk) SetRunBy(by string) {
+	switch by {
+	case RunByDashboard, RunByCLI:
+		d.runBy = by
+	default:
+		d.runBy = ""
+	}
+}
 
 // OnLeavePending registers fn to run, with the item's meta, after an item
 // leaves pending/ by a claim or a skip. It is how an operator signal raised

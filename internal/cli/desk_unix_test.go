@@ -384,7 +384,7 @@ func TestDeskStatus(t *testing.T) {
 	}
 	out, _, err = deskRun(t, deskDeps(), "status", done, "--json")
 	wantExit(t, err, 0)
-	if got, want := jsonKeys(t, []byte(out)), []string{"events", "events_exists", "item", "log", "record", "steps", "summary"}; !reflect.DeepEqual(got, want) {
+	if got, want := jsonKeys(t, []byte(out)), []string{"events", "events_exists", "hash_matches", "item", "log", "output", "output_cut", "output_utf8", "record", "script", "script_hidden_runes", "script_sha256", "script_utf8", "staged", "steps", "summary"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("detail --json keys = %v, want %v", got, want)
 	}
 	_, _, err = deskRun(t, deskDeps(), "status", "77-missing")

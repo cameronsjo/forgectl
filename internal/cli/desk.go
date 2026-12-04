@@ -367,7 +367,7 @@ is not a manifest or was not found; 2 usage.`,
 }
 
 func newDeskStatusCmd(dir *string, deps module.Deps) *cobra.Command {
-	var asJSON, full bool
+	var asJSON, full, withScript bool
 	cmd := &cobra.Command{
 		Use:   "status [name]",
 		Short: "Show the queue, or one item and its batch summary",
@@ -398,11 +398,12 @@ Exit codes: 0 shown; 1 no such item, or the desk could not be read; 2 usage.`,
 			if len(args) == 1 {
 				name = args[0]
 			}
-			return runDeskStatus(cmd, deps, *dir, name, asJSON, full)
+			return runDeskStatus(cmd, deps, *dir, name, asJSON, full, withScript)
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, `print the queue as {"dir","taken","found","pending","running","done","skipped"}, or with NAME the item as {"item","log","events","events_exists","record","steps","summary"}`)
+	cmd.Flags().BoolVar(&asJSON, "json", false, `print the queue as {"dir","taken","found","pending","running","done","skipped"}, or with NAME the item as {"item","log","events","events_exists","record","steps","summary","staged","hash_matches","output","output_cut","output_utf8","script_sha256","script_utf8","script_hidden_runes","script"}`)
 	cmd.Flags().BoolVar(&full, "full", false, "print each item's WHAT whole instead of cut at 72 characters")
+	cmd.Flags().BoolVar(&withScript, "script", false, "with NAME and --json, fill \"script\" with the item's bytes as text (null without it)")
 	return cmd
 }
 

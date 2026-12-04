@@ -84,7 +84,7 @@
 - **AND** the run still finishes and records its exit code
 
 ### Requirement: No run by name from an agent session
-Before anything else, `desk run` MUST exit 4 when its environment holds, even with an empty value, a variable forgectl drops from every hc call as a launching session's handle, or `FORGECTL_DESK_ITEM`. The message MUST name every such variable, never a value, and tell the caller to report the item to the operator instead of retrying.
+Before anything else, `desk run` MUST exit 4 when its environment holds, even with an empty value, a variable forgectl drops from every hc call as a launching session's handle, a codex or pi session marker, or `FORGECTL_DESK_ITEM`. The message MUST name every such variable, never a value, and tell the caller to report the item to the operator instead of retrying.
 
 #### Scenario: Agent runs its own item
 - **WHEN** a Claude Code session (with `CLAUDECODE=1`) runs `forgectl desk run 07-fix --sha <its own hash>`
