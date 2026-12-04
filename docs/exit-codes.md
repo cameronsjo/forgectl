@@ -8,7 +8,7 @@ One table for every forgectl verb ([ADR-0015](adr/0015-exit-code-table.md), [#10
 | 1 | `failed` | The verb ran and the result did not hold: a failed step, drift, a partial result, a refusal that carries its reason, a degraded `--strict` report. The default for an error with no class. | Read the output. Re-run once if it names a transient cause; otherwise stop and report. |
 | 2 | `usage` | Nothing was attempted, and the caller or operator can fix it: a bad flag or argument, an unknown verb, a malformed name, something absent or unconfigured (no terminal, no herdr pane, no backend on `PATH`), a config that does not parse. | Stop. Fix the call or setup. Do not retry it unchanged. |
 | 3 | `unauthorized` | A credential is missing, rejected, or may not do this. | Stop. Escalate to whoever owns the credential. |
-| 4 | `refused` | A safety rule said no, and the same inputs will not pass. Today `surface send` between two workers while `peer_messages` is off. | Stop. Escalate. |
+| 4 | `refused` | A safety rule said no, and the same inputs will not pass. Today `surface send` between two workers while `peer_messages` is off, and `desk run` from an agent session, a terminal pane or a desk item ([ADR-0016](adr/0016-desk-run-from-a-non-terminal-caller.md); code `refused`, with `refused_keys`). | Stop. Escalate. |
 | 5 | `unreachable` | Reserved. No verb emits it. | |
 | 6 | `not_found` | Reserved. No verb emits it. | |
 
@@ -16,7 +16,7 @@ One table for every forgectl verb ([ADR-0015](adr/0015-exit-code-table.md), [#10
 
 ## Outside the table
 
-- **75** (`desk watch` reached `--deadline`, and the last line holds the resume command; `surface send` queued a message it could not deliver yet, and a later `send`, `flush` or hook event retries it), **130** (interrupted) and **141** (stdout closed). `resume` also uses 130 for a cancelled pick.
+- **75** (`desk watch` reached `--deadline`, and the last line holds the resume command; `desk run` reached its deadline while the run goes on, and the verdict's `resume` holds the `desk watch` command; `surface send` queued a message it could not deliver yet, and a later `send`, `flush` or hook event retries it), **130** (interrupted) and **141** (stdout closed); `desk run` uses both only after the run has started, and the run goes on. `resume` also uses 130 for a cancelled pick.
 - **Pass-through verbs** return a child's code: `launch`, `surface _exec`, `docs read` (the reader's status), `k8s` (kubectl's, including a remote command's), and `desk watch` for its run's rc. Their help says so. 126, 127 and 128 and above are never assigned for forgectl's own errors, apart from 130 and 141.
 
 ## Where usage keeps exit 1

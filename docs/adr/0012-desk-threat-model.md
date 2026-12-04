@@ -24,6 +24,8 @@ The person approving an item is the control. The desk's job is to make sure that
 - **Symlink, hard-link and FIFO substitution.** Pending items are opened with `O_NOFOLLOW`, and anything other than a regular file with a link count of 1 is refused. The desk's other readers open with `O_NONBLOCK` and refuse anything but a regular file, so a FIFO cannot hang them; `desk add` and `desk plan` do the same for the file they are given. Every path below the desk is resolved through a directory descriptor pinned when the desk opens, so a swapped directory is refused rather than followed.
 - **Hostile text in the terminal.** Item names, `# WHAT:` and `# WHY:` lines, script lines, log tails, event lines and notification text are rendered through `internal/termsafe`, so a script cannot move the cursor, set the window title, or hide text from the person reading it. A meta file's `sha256` must be 64 lowercase hex characters, or the item is refused and the hash is never shown. `--what`, `--why` and `--reason` refuse control and bidi characters, so the header lines written into a script are plain text for `cat` and editors too.
 
+A second run path, `desk run NAME --sha` for an app's press-to-run control, and how it refuses agent sessions, is [ADR-0016](0016-desk-run-from-a-non-terminal-caller.md).
+
 ### It does not defend against a same-uid process
 
 A process running as the same user can already press keys in the desk's terminal (through the multiplexer, for example) and edit any file in the desk directory between scans. The desk does not try to stop it. That boundary belongs to the agent's own guardrails, which are what made the agent hand the script over in the first place.
