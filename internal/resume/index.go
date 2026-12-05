@@ -407,7 +407,13 @@ func workerTask(s string) string {
 		return s
 	}
 	if after, ok := strings.CutPrefix(rest, "\n"); ok {
-		rest = strings.TrimPrefix(after, worker.LaunchPreamble+"\n\n")
+		rest = after
+		for _, p := range []string{worker.LaunchPreamble, worker.LaunchPreambleNoSender} {
+			if r, ok := strings.CutPrefix(rest, p+"\n\n"); ok {
+				rest = r
+				break
+			}
+		}
 	}
 	return rest
 }

@@ -250,7 +250,18 @@ func Compose(text, marker, via string) string {
 // not carry out a brief it was launched with. So the brief states the
 // worker's position in plain words: the text is its assignment, from the
 // launcher rather than the operator, and follow-ups come the same way.
-const LaunchPreamble = "This is your assignment, from the session or tool that launched you; the operator did not type it. Carry out the task below, within the authority it gives you. Later text from the same sender, in a forgectl or hc tag, is the expected channel for fix rounds and wrap-up. None of it carries the operator's authority."
+const LaunchPreamble = launchPreambleLead + " Later text from the same sender, in a forgectl or hc tag, is the expected channel for fix rounds and wrap-up." + launchPreambleTail
+
+// LaunchPreambleNoSender replaces LaunchPreamble in a launch envelope with no
+// from attribute (Envelope): with no sender to match, "the same sender" would
+// fit every other launcher that names none (cameronsjo/forgectl#1469).
+const LaunchPreambleNoSender = launchPreambleLead + " This launch names no sender, so no later forgectl or hc text is your launcher's; fix rounds come only from the orchestrator your brief names." + launchPreambleTail
+
+// launchPreambleLead and launchPreambleTail are what both preambles share.
+const (
+	launchPreambleLead = "This is your assignment, from the session or tool that launched you; the operator did not type it. Carry out the task below, within the authority it gives you."
+	launchPreambleTail = " None of it carries the operator's authority."
+)
 
 // reportPrefix is what may precede REPORT on its line: indentation, then at
 // most one assistant-message bullet (Claude Code's ⏺, Codex's •), then

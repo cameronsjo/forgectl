@@ -31,7 +31,7 @@ func TestEnvelopeShape(t *testing.T) {
 // Mutation that turns it red: write a fixed fallback name when validSender
 // rejects from.
 func TestEnvelopeOmitsUnknownSender(t *testing.T) {
-	for _, from := range []string{"", `t1" kind="launch`, "a b", strings.Repeat("x", maxSenderLen+1), "-x", "forgectl", "ForgeCtl"} {
+	for _, from := range []string{"", `t1" kind="launch`, "a b", strings.Repeat("x", maxSenderLen+1), "-x", "forgectl", "ForgeCtl", "forgectl.1", "FORGECTL:x", "forgectl_a"} {
 		if got := Envelope(from, KindBrief, "x"); got != `<forgectl kind="brief">x</forgectl>` {
 			t.Errorf("from %q gave %q", from, got)
 		}
@@ -62,6 +62,40 @@ func TestPlainShellLaunchersShareNoSender(t *testing.T) {
 	if !strings.HasPrefix(briefA, `<forgectl kind="brief">`) {
 		t.Fatalf("plain-shell brief %q is not in forgectl's envelope", briefA)
 	}
+	// Two orchestrators in tmux panes inside one hc terminal inherit the
+	// same HC_TERMINAL_ID; neither may name it.
+	inTmux := func(k string) string {
+		return map[string]string{"HC_TERMINAL_ID": "t1k", "TMUX": "/tmp/tmux-0/default,1,0"}[k]
+	}
+	if got := Envelope(Sender(inTmux), KindLaunch, "task"); strings.Contains(got, "from=") {
+		t.Errorf("tmux-pane launch names the outer terminal: %q", got)
+	}
+}
+
+// TestSenderlessLaunchDropsTheSameSenderClause: a launch with no from
+// attribute never tells the worker that later text from "the same sender" is
+// its channel, since every other sender-less launch would match; it opens
+// with LaunchPreambleNoSender instead. A launch with a sender keeps
+// LaunchPreamble.
+//
+// Mutation that turns it red: drop the preamble swap in Envelope.
+func TestSenderlessLaunchDropsTheSameSenderClause(t *testing.T) {
+	body := Compose("Fix it.", strings.Repeat("0", 2*markerBytes), ViaLaunch)
+	for _, from := range []string{"", "forgectl", `t1" x`} {
+		got := Envelope(from, KindLaunch, body)
+		if strings.Contains(got, "same sender") {
+			t.Errorf("from %q: sender-less launch keeps the same-sender clause:\n%s", from, got)
+		}
+		if !strings.HasPrefix(got, "<forgectl kind=\"launch\">\n"+LaunchPreambleNoSender+"\n\nFix it.") {
+			t.Errorf("from %q: launch does not open with LaunchPreambleNoSender:\n%s", from, got)
+		}
+	}
+	if got := Envelope("t1k", KindLaunch, body); !strings.Contains(got, "\n"+LaunchPreamble+"\n\nFix it.") {
+		t.Errorf("a launch with a sender lost LaunchPreamble:\n%s", got)
+	}
+	if strings.Contains(LaunchPreambleNoSender, "same sender") || envelopeTagLike.MatchString(LaunchPreambleNoSender) {
+		t.Fatalf("LaunchPreambleNoSender %q names the same sender or holds a tag", LaunchPreambleNoSender)
+	}
 }
 
 // TestEnvelopeNeverCarriesTheMailSender: mail notices name forgectl itself
@@ -83,17 +117,33 @@ func TestEnvelopeNeverCarriesTheMailSender(t *testing.T) {
 	}
 }
 
-// TestSender reads the hc terminal first, then the herdr pane, else gives
-// ""; a value of the wrong shape, or forgectl's own name, is skipped.
+// TestSender reads the herdr pane in a herdr pane and the hc terminal
+// otherwise, and gives "" under a multiplexer, for an id of the wrong shape,
+// or for one that is forgectl's own name (forgectl#1469).
+//
+// Mutation that turns it red: drop the multiplexer check, or read
+// HC_TERMINAL_ID first again.
 func TestSender(t *testing.T) {
 	for _, c := range []struct {
 		env  map[string]string
 		want string
 	}{
-		{map[string]string{"HC_TERMINAL_ID": "t1k", "HERDR_PANE_ID": "w1-p2"}, "t1k"},
+		{map[string]string{"HC_TERMINAL_ID": "t1k"}, "t1k"},
 		{map[string]string{"HERDR_PANE_ID": "w1-p2"}, "w1-p2"},
-		{map[string]string{"HC_TERMINAL_ID": `t1"x`, "HERDR_PANE_ID": "w1-p2"}, "w1-p2"},
-		{map[string]string{"HC_TERMINAL_ID": "forgectl", "HERDR_PANE_ID": "w1-p2"}, "w1-p2"},
+		// A herdr pane wins over an hc id beside it, as herdr.DetectHost
+		// decides: the hc id is the outer terminal's.
+		{map[string]string{"HC_TERMINAL_ID": "t1k", "HERDR_PANE_ID": "w1-p2"}, "w1-p2"},
+		{map[string]string{"HC_TERMINAL_ID": "t1k", "HERDR_ENV": "1"}, ""},
+		{map[string]string{"HC_TERMINAL_ID": "t1k", "HERDR_SOCKET_PATH": "/s", "HERDR_PANE_ID": `w1"x`}, ""},
+		// Under a multiplexer neither id is trusted: a tmux, screen or
+		// zellij server copies its starting environment into every pane.
+		{map[string]string{"HC_TERMINAL_ID": "t1k", "TMUX": "/tmp/tmux-0/default,1,0"}, ""},
+		{map[string]string{"HERDR_PANE_ID": "w1-p2", "STY": "1.pts-0.host"}, ""},
+		{map[string]string{"HC_TERMINAL_ID": "t1k", "ZELLIJ": "0"}, ""},
+		{map[string]string{"HC_TERMINAL_ID": `t1"x`}, ""},
+		{map[string]string{"HC_TERMINAL_ID": "forgectl"}, ""},
+		{map[string]string{"HC_TERMINAL_ID": "Forgectl-2"}, ""},
+		{map[string]string{"HC_TERMINAL_ID": "forgectlx"}, "forgectlx"},
 		{map[string]string{}, ""},
 	} {
 		if got := Sender(func(k string) string { return c.env[k] }); got != c.want {

@@ -5,11 +5,13 @@ The worker text envelope names its sender in `from`. When forgectl did not know 
 ## What Changes
 
 - When the launching terminal is unknown, or its id is unusable, the envelope has no `from` attribute: `<forgectl kind="launch|brief">…</forgectl>`. forgectl never writes a stand-in sender.
-- The name `forgectl` stays reserved for mail notices: a terminal id that spells it, in any case, is skipped like any unusable id, so no launch or brief envelope carries it.
+- Under tmux, screen or zellij, which copy the outer terminal's ids into every pane, the sender is unknown too; in a herdr pane `HERDR_PANE_ID` wins over an inherited `HC_TERMINAL_ID`, as host detection decides.
+- A launch with no sender opens with a preamble that says so, instead of naming "the same sender" as the fix-round channel.
+- The name `forgectl` stays reserved for mail notices: a terminal id that spells it, in any case, or starts with it before a separator, is skipped like any unusable id, so no launch or brief envelope carries it.
 
 ## Impact
 
-- `internal/surface/worker/envelope.go`, `docs/herdr.md`.
-- Receivers: cadence's structured-prompting contract takes a launcher from the launch envelope's `from` and already treats `forgectl` as no launcher; a missing `from` gives no launcher either.
+- `internal/surface/worker/envelope.go`, `internal/surface/worker/brief.go`, `internal/resume/index.go`, `internal/skill/skill/SKILL.md`, `docs/herdr.md`.
+- Receivers: cadence's structured-prompting contract (rows 9 and 10) requires `from=` and only excepts `forgectl`; a from-less envelope matches neither row, so a companion cadence change must make `from` optional before this ships.
 - Out of scope: the low-priority crafted-input gaps in the body neutralizer noted on #1469.
 - Issues: #1469.
