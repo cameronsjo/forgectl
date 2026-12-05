@@ -67,6 +67,9 @@ type Reporter struct {
 	// where forgectl is the foreground program of a herdr-core terminal, and
 	// wrong under tmux, where the terminal is shared by every pane: see New.
 	root bool
+	// id is the record id an id'd report carries; empty means programID.
+	// WithID sets it. The app key stays programID either way.
+	id string
 }
 
 // New builds a Reporter over f (callers pass os.Stderr, so piped stdout and
@@ -108,6 +111,21 @@ func ForWriter(w io.Writer, tmux bool) *Reporter { return &Reporter{w: w, tmx: t
 
 // ForWriterRoot is ForWriter for a host that needs root reports (see Reporter).
 func ForWriterRoot(w io.Writer, tmux bool) *Reporter { return &Reporter{w: w, tmx: tmux, root: true} }
+
+// WithID returns a copy of r whose id'd reports carry id instead of
+// programID, so they form a separate record that another forgectl process's
+// clear (which carries programID) leaves alone. Pass a sibling id such as
+// "forgectl-desk", never a child such as "forgectl/desk": a clear on a parent
+// id also removes every record beneath it. A root Reporter sends no id, so
+// WithID changes nothing for it. A nil or disabled r stays disabled.
+func (r *Reporter) WithID(id string) *Reporter {
+	if r == nil {
+		return nil
+	}
+	c := *r
+	c.id = id
+	return &c
+}
 
 // Enabled reports whether this Reporter will write.
 func (r *Reporter) Enabled() bool { return r != nil && r.w != nil }
@@ -173,7 +191,11 @@ func (r *Reporter) send(state, msg, extra string) {
 	var b strings.Builder
 	b.WriteString("state=" + state)
 	if !r.root {
-		b.WriteString(":id=" + programID)
+		id := r.id
+		if id == "" {
+			id = programID
+		}
+		b.WriteString(":id=" + id)
 	}
 	b.WriteString(":app=" + programID)
 	b.WriteString(extra)

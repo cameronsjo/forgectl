@@ -94,6 +94,13 @@ func (s deskSignal) enabled() bool {
 	if s.cfg.MacOSSignal() && deskMacSupported(s.deps) {
 		return true
 	}
+	return s.herdrLive()
+}
+
+// herdrLive reports whether the herdr signal goes out from this process: it is
+// on, herdr is found, and this process is in a herdr session. The OSC 7501
+// waiting row defers to exactly this condition (waitingRow).
+func (s deskSignal) herdrLive() bool {
 	_, ok := s.herdrPath()
 	return ok && herdr.CheckSession(deskLookupEnv) == nil
 }
@@ -285,6 +292,14 @@ func (s deskSignal) clearBanner(m desk.Meta) {
 	_ = deskMacRemove(ctx, s.deps, group)
 }
 
+// deskStatusID is the dashboard's OSC 7501 record id. It is a sibling of the
+// id every other forgectl command reports under, not a child of it: a TTY desk
+// item runs in the dashboard's terminal, and a forgectl command it calls ends
+// with a clear of its own record, which would remove the dashboard's row if
+// the two shared an id (a clear on a parent id removes every record beneath
+// it, so a child such as "forgectl/desk" would not help either).
+const deskStatusID = "forgectl-desk"
+
 // waitingRow reports the waiting count over OSC 7501 for a host that has no
 // herdr 0.9 CLI (cmux, plain herdr without the fork, anything that reads the
 // Program Status Protocol). It returns the hook for tui.DeskOptions.OnWaiting
@@ -299,15 +314,26 @@ func (s deskSignal) clearBanner(m desk.Meta) {
 // waiting, clears it when none are, and release clears it on
 // every return from the dashboard, a panic included. A killed dashboard leaves
 // its row only where the host does not drop it (docs/commands/workflow.md).
+// The row carries its own record id (deskStatusID). On a host that takes the
+// root record there is no id, so a child's clear still removes the row; the
+// dashboard re-sends the count after each TTY item (tui.DeskOptions.OnWaiting),
+// which puts it back.
 //
-// Inside a herdr session (herdr.CheckSession) it reports nothing: that path
-// already has the herdr notification and the pane's blocked state, and a
-// second report would double it. Opting out (FORGECTL_NO_PROGRAM_STATUS) and
-// the worker-pane guard live in the Reporter.
+// It reports nothing exactly when the herdr signal goes out (herdrLive): that
+// path already has the herdr notification and the pane's blocked state, and a
+// second report would double it. In a herdr session where that path is off
+// (the herdr CLI is not found, or notify_herdr is false), the row reports, so
+// the session is not left with no signal at all. Opting out
+// (FORGECTL_NO_PROGRAM_STATUS) and the worker-pane guard live in the Reporter.
+//
+// raised is shared by both closures with no lock. That is safe because the
+// hook runs only on the TUI's update loop and release runs only after the
+// dashboard's Run has returned, so the two never run at once.
 func (s deskSignal) waitingRow(r *progstatus.Reporter) (onWaiting func(int), release func()) {
-	if !r.Enabled() || herdr.CheckSession(deskLookupEnv) == nil {
+	if !r.Enabled() || s.herdrLive() {
 		return nil, func() {}
 	}
+	r = r.WithID(deskStatusID)
 	raised := false
 	onWaiting = func(n int) {
 		switch {

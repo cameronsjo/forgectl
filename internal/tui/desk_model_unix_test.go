@@ -1709,6 +1709,25 @@ func TestDesk_HToggleSwapsTimelineAndHistory(t *testing.T) {
 	}
 }
 
+// TestDesk_OnWaitingResendsAfterATTYItem: a TTY item runs in the dashboard's
+// terminal, so what it ran may have cleared the dashboard's row. The next scan
+// re-sends the count even when it has not changed.
+func TestDesk_OnWaitingResendsAfterATTYItem(t *testing.T) {
+	h := newDeskHarness(t)
+	var got []int
+	h.m.opts.OnWaiting = func(n int) { got = append(got, n) }
+	h.drop("01-console.sh", ttyScript("console"))
+	h.drop("02-alpha.sh", plainScript("alpha"))
+	h.scan() // reports 2
+	runTTY(t, h, "01-console")
+	h.drop("03-beta.sh", plainScript("beta")) // back to 2 waiting
+	h.scan()
+	h.scan() // unchanged since the re-send: reports nothing
+	if want := []int{2, 2}; !slices.Equal(got, want) {
+		t.Fatalf("OnWaiting calls = %v, want %v", got, want)
+	}
+}
+
 func TestDesk_OnWaitingReportsTheCountWhenItChanges(t *testing.T) {
 	h := newDeskHarness(t)
 	var got []int
