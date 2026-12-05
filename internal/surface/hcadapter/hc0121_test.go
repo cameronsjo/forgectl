@@ -58,7 +58,7 @@ func TestHc0121GetRecordWithUnknownFieldsParses(t *testing.T) {
 	if res := a.Close(context.Background(), ref); res.State() != backend.CloseClosed {
 		t.Fatalf("Close = %v, want closed", res)
 	}
-	if want := []string{"server", "get", "kill", "rm"}; !slices.Equal(f.verbs, want) {
+	if want := []string{"server", "get", "kill", "get", "rm"}; !slices.Equal(f.verbs, want) {
 		t.Fatalf("Close verbs = %v, want %v", f.verbs, want)
 	}
 
