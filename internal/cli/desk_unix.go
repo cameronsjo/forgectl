@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -230,6 +231,9 @@ func printDeskFrame(out io.Writer, d *desk.Desk, deps module.Deps, home string, 
 			}
 		}
 	}
+	tails, failSteps := tui.LoadDeskFailures(d, snap, deskNow())
+	opts.FailTails = tails
+	maps.Copy(opts.Steps, failSteps)
 	width := envSize("COLUMNS", deskFrameWidth)
 	height := envSize("LINES", deskFrameHeight)
 	frame := tui.RenderDeskFrame(snap, width, height, deskNow(), opts)

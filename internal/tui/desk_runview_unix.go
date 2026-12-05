@@ -321,6 +321,7 @@ func (m deskModel) runViewKey(key string) (tea.Model, tea.Cmd) {
 	switch key {
 	case "q", "esc", "r":
 		m.rv = nil
+		m.refreshLanding()
 	case "left", "h":
 		seek(v.at - 1)
 	case "right", "l":

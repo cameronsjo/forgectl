@@ -81,7 +81,22 @@ var (
 // answerable — this repo's own estate runs agents that way. Read the gate as
 // "raises the cost and covers the ptyless case", not as a boundary.
 func resolveEnvTarget(anyFile bool, file, cwd string, th theme.Theme) (envpkg.Target, error) {
-	target, err := envpkg.ResolveTarget(file, cwd)
+	return clearEnvTarget(envpkg.ResolveTarget, anyFile, file, cwd, th)
+}
+
+// resolveEnvReadTarget is resolveEnvTarget for the verbs that print key names
+// and nothing else (keys, check): the same allowlist and --any-file gate, over
+// envpkg.ResolveReadTarget, which needs no repository (forgectl#1545). The
+// secret-leak guard suggests these two verbs for a .env-shaped file at any
+// path, so they must work on one outside a checkout.
+func resolveEnvReadTarget(anyFile bool, file, cwd string, th theme.Theme) (envpkg.Target, error) {
+	return clearEnvTarget(envpkg.ResolveReadTarget, anyFile, file, cwd, th)
+}
+
+// clearEnvTarget resolves file with resolve, then applies the env-file-name
+// allowlist and the --any-file confirmation that can override it.
+func clearEnvTarget(resolve func(file, cwd string) (envpkg.Target, error), anyFile bool, file, cwd string, th theme.Theme) (envpkg.Target, error) {
+	target, err := resolve(file, cwd)
 	if err != nil {
 		return envpkg.Target{}, err
 	}
@@ -113,17 +128,20 @@ func resolveEnvTarget(anyFile bool, file, cwd string, th theme.Theme) (envpkg.Ta
 		// that does not exist and that someone will reasonably try to type.
 		return refuse(errors.New("an interactive terminal is required for --any-file"))
 	}
-	// Prompts with the repo-relative resolved path: resolved so a human
-	// cannot approve a file they never saw (a `.env` symlinked to
+	// Prompts with the resolved path, never an absolute one: resolved so a
+	// human cannot approve a file they never saw (a `.env` symlinked to
 	// `.git/config` must read ".git/config"), and relative because the
 	// absolute form carries a machine-specific prefix into a transcript
-	// (forgectl#481).
-	ok, err := confirmAnyFile(th, fmt.Sprintf("%q is not a recognized env file (.env, .env.*, or *.env) — operate on it anyway?", target.Rel()))
+	// (forgectl#481). Inside the repository that is the repo-relative path;
+	// for a read-only target outside it, Quoted shows the typed path plus
+	// "(resolves to …)" relative to the typed path's directory when they
+	// differ.
+	ok, err := confirmAnyFile(th, fmt.Sprintf("%s is not a recognized env file (.env, .env.*, or *.env) — operate on it anyway?", target.Quoted()))
 	if err != nil {
 		return refuse(err)
 	}
 	if !ok {
-		return refuse(fmt.Errorf("refusing %s: --any-file confirmation declined", termsafe.QuotePath(target.Rel())))
+		return refuse(fmt.Errorf("refusing %s: --any-file confirmation declined", target.Quoted()))
 	}
 	return target, nil
 }
@@ -188,8 +206,9 @@ func newEnvCmdForClient(client *envpkg.Client, sopsClient sopsSetter, clip *clip
 output, or a session transcript: key names are always visible, values never
 print. --file defaults to .env (relative to the current directory).
 
-Every env verb runs inside a git repository: the file must sit inside the
-checkout that holds the current directory. Outside one, env exits 1 and says so.
+set, get and redact run inside a git repository: the file must sit inside the
+checkout that holds the current directory. Outside one, they exit 1 and say so.
+keys and check print key names only, so they read a file at any path.
 
   forgectl env keys                    list KEY names only — never values
   forgectl env set KEY                 value from piped stdin, no-echo
@@ -275,7 +294,7 @@ func newEnvKeysCmd(file *string, anyFile *bool, th theme.Theme) *cobra.Command {
 			if err != nil {
 				return termsafe.Error(err)
 			}
-			target, err := resolveEnvTarget(*anyFile, *file, cwd, th)
+			target, err := resolveEnvReadTarget(*anyFile, *file, cwd, th)
 			if err != nil {
 				return err
 			}
@@ -596,7 +615,7 @@ Exit codes: 0 the file matches the example · 1 keys are missing or extra · 2 t
 				return termsafe.Error(err)
 			}
 
-			fileTarget, err := resolveEnvTarget(*anyFile, *file, cwd, th)
+			fileTarget, err := resolveEnvReadTarget(*anyFile, *file, cwd, th)
 			if err != nil {
 				return err
 			}
@@ -609,7 +628,7 @@ Exit codes: 0 the file matches the example · 1 keys are missing or extra · 2 t
 				return err
 			}
 
-			exampleTarget, err := resolveEnvTarget(*anyFile, example, cwd, th)
+			exampleTarget, err := resolveEnvReadTarget(*anyFile, example, cwd, th)
 			if err != nil {
 				return err
 			}
@@ -702,13 +721,12 @@ func notFoundCheckError(cmd *cobra.Command, target envpkg.Target, wordingFmt str
 // frame (forgectl#858) through the shared --json contract (jsonFailure,
 // forgectl#862). Any failure the command has not already rendered itself
 // (notFoundCheckError's object, the drift exit) — a refused --file/--example
-// name, a file outside the repository, a parse failure, a bad flag or stray
-// argument — is written as one object with env check's own code
+// name, a parse failure, a bad flag or stray argument — is written as one object with env check's own code
 // "check_failed" and handed back as a silentCodedError carrying the exit code
 // the error already had, so --json never changes an exit code. path is the
 // repo-relative path of the one file the failure is about when
-// resolveEnvTarget got far enough to know it (envTargetError), and "" when
-// there is no single resolved file (outside the repository, a bad flag).
+// clearEnvTarget got far enough to know it (envTargetError), and "" when
+// there is no single resolved file (a parse failure, a bad flag).
 // Without --json, err passes through untouched to the human renderer.
 func checkJSONFailure(cmd *cobra.Command, err error, asJSON bool) error {
 	return jsonFailure(cmd, err, asJSON, "check_failed")

@@ -109,6 +109,11 @@ reach it (allow_danger on, and stdout a terminal); otherwise, or when no mode
 is recorded, the posture's mode applies and a note on stderr says why.
 ` + "`resume restart`" + ` and the update watcher relaunch with this flag.
 
+A session started in Code Mode (experimental) resumes with
+CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 set, because claude refuses to resume it
+otherwise. resume reads that from the session's transcript; no flag is needed,
+and --dry-run prints the variable on an env line.
+
 Exit codes: 0 resumed; 1 no session matched, the filter was ambiguous and there
 was no way to pick; 2 the target is still running
 (recoverable — use --fork); 130 the pick was cancelled (Esc or Ctrl+C). Note that ` + "`resume ls`" + ` exits 0 with an empty
@@ -537,6 +542,10 @@ func resumeSessionWith(cmd *cobra.Command, cfg config.Config, boundary *config.L
 		_, _ = fmt.Fprintf(errOut, "forgectl: %s\n", note)
 	}
 	args := launch.ResumeArgs(profile, s.ID, fork)
+	// A session started in Code Mode cannot be resumed without it: claude
+	// refuses with "started in Code Mode (experimental), which is off". The
+	// transcript says whether it was, so no flag is needed (forgectl#1534).
+	codeMode := codeModeEnv(s)
 
 	// Before the dry-run branch and before any task is restored: a refusal here
 	// is a pure function of the config, so it must not arrive after this command
@@ -565,6 +574,9 @@ func resumeSessionWith(cmd *cobra.Command, cfg config.Config, boundary *config.L
 		// Escaped and NOT capped: this line is the review of what resume would
 		// exec, and a cut would hide the tail of the argv (#782's rule).
 		_, _ = fmt.Fprintf(out, "exec    %s %s\n", termsafe.SafeLine(claudePath), termsafe.SafeLine(strings.Join(args, " ")))
+		for k, v := range codeMode {
+			_, _ = fmt.Fprintf(out, "env     %s=%s (the session was started in Code Mode)\n", k, v)
+		}
 		_, _ = fmt.Fprintf(out, "tasks   %d held%s\n", len(s.Tasks), forkTaskNote(fork))
 		if blocked != nil {
 			_, _ = fmt.Fprintf(out, "blocked live — pid %d; add --fork to branch instead\n", s.Pid)
@@ -610,10 +622,16 @@ func resumeSessionWith(cmd *cobra.Command, cfg config.Config, boundary *config.L
 
 	// Same layering BuildInvocation does: removals hit the inherited snapshot
 	// only, so a profile Env entry naming a removed variable still lands.
+	//
+	// The Code Mode variable goes on last: without it claude refuses the
+	// resume, so neither an inherited value nor a profile entry may turn it off.
 	env := launch.MergeEnv(
 		launch.StripEnv(withoutClaudeInbox(os.Environ()), unset),
-		launch.MergeMaps(injected, profile.Env),
+		launch.MergeMaps(launch.MergeMaps(injected, profile.Env), codeMode),
 	)
+	if len(codeMode) > 0 {
+		_, _ = fmt.Fprintf(errOut, "forgectl: the session was started in Code Mode; setting %s=1\n", resume.CodeModeEnv)
+	}
 	_, _ = fmt.Fprintf(errOut, "forgectl: resuming %s in %s\n", safeName(s), termsafe.QuotePath(s.Cwd))
 	slog.Debug("Preparing to exec claude for a resume.", "session", s.ID, "cwd", s.Cwd, "fork", fork)
 
@@ -640,6 +658,16 @@ func carryPermissionMode(profile launch.Profile, s resume.Session) (launch.Profi
 		mode = resume.LastPermissionMode(paths, s.ID, s.Cwd)
 	}
 	return launch.CarryPermissionMode(profile, mode)
+}
+
+// codeModeEnv returns {CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1"} when s's
+// transcript last recorded Code Mode on, and nil otherwise.
+func codeModeEnv(s resume.Session) map[string]string {
+	paths, err := resumePaths()
+	if err != nil || !resume.InCodeMode(paths, s.ID, s.Cwd) {
+		return nil
+	}
+	return map[string]string{resume.CodeModeEnv: "1"}
 }
 
 // forkTaskNote annotates the dry-run task line so a fork's task behavior is

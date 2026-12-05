@@ -215,19 +215,22 @@ func (d *Desk) Claim(name, wantSHA string) (*Claimed, error) {
 	// refused), so the signal raised for it is done.
 	defer d.leftPending(meta)
 
-	data, _, err := d.readItem(DirRunning, file)
+	data, err := readClaimed(d, file)
 	var r *refusal
 	if errors.As(err, &r) {
 		meta.SkipReason = "refused: " + r.reason
 		return nil, errors.Join(err, d.writeMeta(DirRunning, name, meta), d.move(name, kind, DirRunning, DirSkipped))
 	}
 	if err != nil {
-		return nil, err
+		return nil, d.releaseFailedClaim(name, SkipLaunchFailed, fmt.Errorf("desk: claim %s: read: %w", describe(name), err))
 	}
 	sum := SHA256Hex(data)
 	if sum != meta.SHA256 {
-		if err := d.skipChanged(DirRunning, name, kind, meta, sum); err != nil {
-			return nil, err
+		if err := skipClaimedChanged(d, name, kind, meta, sum); err != nil {
+			// skipChanged may have written skip_reason=changed before its move
+			// failed: the release keeps that reason, so the record still says
+			// the bytes changed after approval.
+			return nil, d.releaseFailedClaim(name, SkipChanged, err)
 		}
 		return nil, fmt.Errorf("%w: %s", ErrChanged, describe(name))
 	}
@@ -236,13 +239,8 @@ func (d *Desk) Claim(name, wantSHA string) (*Claimed, error) {
 	// held the original open can no longer write the record through it. The
 	// run itself reads Content through a pipe, so even a later write to the
 	// record by name never reaches a running script.
-	tmp, err := d.writeTemp(DirRunning, name, data)
-	if err != nil {
-		return nil, err
-	}
-	if err := d.root.Rename(tmp, path.Join(DirRunning, file)); err != nil {
-		_ = d.root.Remove(tmp)
-		return nil, fmt.Errorf("desk: stage %s: %w", describe(name), err)
+	if err := stageClaimRecord(d, name, file, data); err != nil {
+		return nil, d.releaseFailedClaim(name, SkipLaunchFailed, err)
 	}
 	return &Claimed{
 		Name: name, Kind: kind, SHA256: sum, Content: data, Headers: HeadersFor(kind, data),
@@ -254,6 +252,48 @@ func (d *Desk) Claim(name, wantSHA string) (*Claimed, error) {
 // fail that step.
 var claimMeta = func(d *Desk, name string) error {
 	return d.renameNoReplace(DirPending, DirRunning, name+extMeta)
+}
+
+// readClaimed reads a claimed item's bytes from running/. Tests replace it
+// to fail that read.
+var readClaimed = func(d *Desk, file string) ([]byte, error) {
+	data, _, err := d.readItem(DirRunning, file)
+	return data, err
+}
+
+// skipClaimedChanged moves a claimed item whose bytes changed to skipped/.
+// Tests replace it to fail that step.
+var skipClaimedChanged = func(d *Desk, name string, kind Kind, meta Meta, found string) error {
+	return d.skipChanged(DirRunning, name, kind, meta, found)
+}
+
+// stageClaimRecord replaces running/<file> with a fresh file holding data.
+// Tests replace it to fail that step.
+var stageClaimRecord = func(d *Desk, name, file string, data []byte) error {
+	tmp, err := d.writeTemp(DirRunning, name, data)
+	if err != nil {
+		return fmt.Errorf("desk: stage %s: %w", describe(name), err)
+	}
+	if err := d.root.Rename(tmp, path.Join(DirRunning, file)); err != nil {
+		_ = d.root.Remove(tmp)
+		return fmt.Errorf("desk: stage %s: %w", describe(name), err)
+	}
+	return nil
+}
+
+// releaseFailedClaim is the end of a claim that failed after the item and
+// its meta reached running/: no run will own it, so it is released to
+// skipped/ at once with reason (launch-failed, or changed when the bytes
+// changed), where the operator sees it and nothing runs it, instead of
+// reading as a claim in progress until the grace passes.
+// An item already gone from running/ (a failed move to skipped/ that got
+// partway) is left alone. cause is returned, joined with any release error.
+func (d *Desk) releaseFailedClaim(name, reason string, cause error) error {
+	rerr := d.Release(name, reason)
+	if errors.Is(rerr, ErrNotFound) {
+		rerr = nil
+	}
+	return errors.Join(cause, rerr)
 }
 
 // afterClaimChecks runs between Claim's checks and its renames. Tests

@@ -77,7 +77,7 @@ func (c *Client) CopyValue(ctx context.Context, target Target, key string) error
 	if !ValidKey(key) {
 		return errInvalidKey()
 	}
-	if err := target.validate(); err != nil {
+	if err := target.validateWritable(); err != nil {
 		return err
 	}
 	if !target.Exists {
@@ -146,7 +146,7 @@ func (c *Client) SetFromClipboard(ctx context.Context, target Target, key string
 func (c *Client) commitSet(target Target, key, rawValue string) (tightened bool, err error) {
 	// The one check both SetValue and SetFromClipboard share, placed here so
 	// neither can be given an unresolved Target by a future caller.
-	if err := target.validate(); err != nil {
+	if err := target.validateWritable(); err != nil {
 		return false, err
 	}
 
@@ -278,6 +278,9 @@ func OpenTarget(target Target) (*os.File, error) {
 // read, never a re-open by name, or the final path component can be swapped
 // between the check and the use.
 func ReadTarget(target Target) ([]byte, error) {
+	if err := target.validateWritable(); err != nil {
+		return nil, err
+	}
 	f, err := OpenTarget(target)
 	if err != nil {
 		return nil, err
@@ -298,7 +301,7 @@ func ReadTarget(target Target) ([]byte, error) {
 // back bytes that were already present, so a permission note about it would
 // describe the state before the operation that failed.
 func WriteTarget(target Target, data []byte) error {
-	if err := target.validate(); err != nil {
+	if err := target.validateWritable(); err != nil {
 		return err
 	}
 	_, err := writeAtomic(target, data)
@@ -310,7 +313,7 @@ func WriteTarget(target Target, data []byte) error {
 // it under its signal guard's lock and records it there, so a signal during a
 // restore removes it rather than stranding it (cameronsjo/forgectl#751).
 func WriteTargetTracked(target Target, data []byte, track ScratchTracker) error {
-	if err := target.validate(); err != nil {
+	if err := target.validateWritable(); err != nil {
 		return err
 	}
 	_, err := writeAtomicTracked(target, data, track)
@@ -325,7 +328,7 @@ func WriteTargetTracked(target Target, data []byte, track ScratchTracker) error 
 // child re-resolves the path by name, so the lock is what bounds the window a
 // pinned descriptor cannot reach across a process boundary.
 func WithFileLock(target Target, fn func() error) error {
-	if err := target.validate(); err != nil {
+	if err := target.validateWritable(); err != nil {
 		return err
 	}
 	return withFileLock(target, fn)

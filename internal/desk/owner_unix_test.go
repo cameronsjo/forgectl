@@ -343,6 +343,76 @@ func TestClaimMetaFailureReleasesTheItem(t *testing.T) {
 	}
 }
 
+// An I/O failure after the item and its meta reached running/ (here, the
+// record stage) releases the item to skipped/ (launch-failed) at once,
+// instead of leaving it claimed with no owner until the grace makes it lost.
+func TestClaimStageFailureReleasesTheItem(t *testing.T) {
+	d := openDesk(t)
+	dropPending(t, d, "01-hi.sh", script)
+	scan(t, d)
+	saved := stageClaimRecord
+	t.Cleanup(func() { stageClaimRecord = saved })
+	stageClaimRecord = func(*Desk, string, string, []byte) error { return errors.New("record stage failed") }
+	_, err := d.Claim("01-hi", queuedSHA(t, d, "01-hi"))
+	if err == nil || !strings.Contains(err.Error(), "record stage failed") {
+		t.Fatalf("Claim = %v, want the stage failure", err)
+	}
+	snap := scan(t, d)
+	if len(snap.Running) != 0 || len(snap.Pending) != 0 {
+		t.Fatalf("running %d, pending %d; want the item in skipped/ only", len(snap.Running), len(snap.Pending))
+	}
+	if len(snap.Skipped) != 1 || snap.Skipped[0].Meta.SkipReason != SkipLaunchFailed || snap.Skipped[0].Meta.SHA256 == "" {
+		t.Fatalf("skipped = %+v, want one launch-failed item with its hash", snap.Skipped)
+	}
+}
+
+// A read of the claimed bytes that fails after the move into running/
+// releases the item to skipped/ (launch-failed) at once.
+func TestClaimReadFailureReleasesTheItem(t *testing.T) {
+	d := openDesk(t)
+	dropPending(t, d, "01-hi.sh", script)
+	scan(t, d)
+	saved := readClaimed
+	t.Cleanup(func() { readClaimed = saved })
+	readClaimed = func(*Desk, string) ([]byte, error) { return nil, errors.New("claimed read failed") }
+	_, err := d.Claim("01-hi", queuedSHA(t, d, "01-hi"))
+	if err == nil || !strings.Contains(err.Error(), "claimed read failed") {
+		t.Fatalf("Claim = %v, want the read failure", err)
+	}
+	wantOnlySkipped(t, d, SkipLaunchFailed)
+}
+
+// Bytes that changed after the move into running/, whose own move to
+// skipped/ then fails, are released with reason changed, never launch-failed:
+// the record must still say the bytes changed after approval.
+func TestClaimChangedSkipFailureReleasesAsChanged(t *testing.T) {
+	d := openDesk(t)
+	dropPending(t, d, "01-hi.sh", script)
+	scan(t, d)
+	savedRead, savedSkip := readClaimed, skipClaimedChanged
+	t.Cleanup(func() { readClaimed, skipClaimedChanged = savedRead, savedSkip })
+	readClaimed = func(*Desk, string) ([]byte, error) { return []byte("echo swapped\n"), nil }
+	skipClaimedChanged = func(*Desk, string, Kind, Meta, string) error { return errors.New("changed skip failed") }
+	_, err := d.Claim("01-hi", queuedSHA(t, d, "01-hi"))
+	if err == nil || !strings.Contains(err.Error(), "changed skip failed") {
+		t.Fatalf("Claim = %v, want the skip failure", err)
+	}
+	wantOnlySkipped(t, d, SkipChanged)
+}
+
+// wantOnlySkipped asserts the desk holds one item, in skipped/ with reason
+// and its hash, and nothing in pending/ or running/.
+func wantOnlySkipped(t *testing.T, d *Desk, reason string) {
+	t.Helper()
+	snap := scan(t, d)
+	if len(snap.Running) != 0 || len(snap.Pending) != 0 {
+		t.Fatalf("running %d, pending %d; want the item in skipped/ only", len(snap.Running), len(snap.Pending))
+	}
+	if len(snap.Skipped) != 1 || snap.Skipped[0].Meta.SkipReason != reason || snap.Skipped[0].Meta.SHA256 == "" {
+		t.Fatalf("skipped = %+v, want one %s item with its hash", snap.Skipped, reason)
+	}
+}
+
 // P1 from the re-review: a holder unlinks the lock file while BeginRun waits
 // on it. BeginRun must not end up holding a lock on a nameless inode; it
 // retakes the lock on the file the path names, so the run stays visible as a

@@ -24,15 +24,19 @@ No `env` verb SHALL accept a secret value as a command-line argument or print a 
 - **THEN** the command refuses before reading any input and says values never come from argv
 
 ### Requirement: Repository containment
-Every `env` verb MUST run inside a git repository and exit 1 outside one. `--file` MUST resolve inside the current repository, with symlink escapes refused, and the resolved directory SHALL be pinned so later reads and writes cannot be redirected by a path swap.
+`env set`, `env get` and `env redact` MUST run inside a git repository, exiting 1 outside one, and MUST refuse a `--file` that resolves outside it, symlink escapes included. `env keys` and `env check` print names only, so they SHALL read a file at any path. Every verb SHALL pin the resolved directory so a path swap cannot redirect a later read or write.
 
 #### Scenario: Outside a repository
-- **WHEN** `forgectl env keys` runs outside any git work tree
+- **WHEN** `forgectl env set KEY` runs outside any git work tree
 - **THEN** it exits 1 and tells the operator to `cd` into the repository
 
 #### Scenario: Symlink escaping the repo
-- **WHEN** `--file` names a symlink that resolves outside the repository
+- **WHEN** `env set`, `env get` or `env redact` gets a `--file` naming a symlink that resolves outside the repository
 - **THEN** the command refuses
+
+#### Scenario: Key names of a file outside a checkout
+- **WHEN** `forgectl env keys --file /tmp/x/.env` runs, from inside or outside a git work tree
+- **THEN** it prints the file's key names and no value
 
 ### Requirement: Env-file name allowlist
 `--file` MUST name `.env`, `.env.*`, or `*.env`. `--any-file` SHALL override this only after an interactive confirmation that names the resolved path, and MUST refuse outright when no terminal is available.

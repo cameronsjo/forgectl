@@ -117,6 +117,12 @@ var errScratchNotMade = errors.New("the scratch directory was never created")
 // writeAtomicTracked is writeAtomic, creating the scratch directory through
 // track when it is non-nil. See ScratchTracker.
 func writeAtomicTracked(target Target, data []byte, track ScratchTracker) (tightened bool, err error) {
+	// Every exported writer checks this already; repeating it at the one
+	// place every write funnels through keeps the next exported writer from
+	// forgetting it.
+	if err := target.validateWritable(); err != nil {
+		return false, err
+	}
 	priorMode, _, hadPrior, statErr := target.dir.lstat(target.base)
 	if statErr != nil {
 		return false, fmt.Errorf("stat %s: %w", termsafe.QuotePath(target.Rel()), termsafe.Error(statErr))

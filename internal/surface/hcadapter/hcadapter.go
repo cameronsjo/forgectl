@@ -359,7 +359,7 @@ func (a *Adapter) command(kind exec.CommandKind, args ...exec.Arg) exec.Sensitiv
 		// so a worker never dies with the launcher's terminal or sends it
 		// notes, whichever hc decides.
 		Args:      args,
-		Env:       []exec.EnvMutation{exec.UnsetLauncherSessionHandles()},
+		Env:       []exec.EnvMutation{exec.UnsetLauncherSessionHandles(), exec.UnsetRexHandles()},
 		StdoutCap: stdoutCap,
 		StderrCap: stderrCap,
 	}
@@ -373,7 +373,7 @@ func (a *Adapter) command(kind exec.CommandKind, args ...exec.Arg) exec.Sensitiv
 // safe: exec.UnsetLauncherSessionHandlesKeepHcSender.
 func (a *Adapter) textCommand(args ...exec.Arg) exec.SensitiveCommand {
 	c := a.command(exec.KindHcSend, args...)
-	c.Env = []exec.EnvMutation{exec.UnsetLauncherSessionHandlesKeepHcSender()}
+	c.Env = []exec.EnvMutation{exec.UnsetLauncherSessionHandlesKeepHcSender(), exec.UnsetRexHandles()}
 	return c
 }
 
