@@ -54,6 +54,8 @@ add_dir         = ["~/Projects/minute/shared"]
 
 Resolution expands `~`, picks the `[[launch.project]]` whose `match` is the **longest path-prefix** of the real working directory, and merges it over `[launch.defaults]` — scalars: project wins when set; `env`: merged, project wins on collisions; `add_dir`: concatenated and de-duplicated. No match falls back to defaults alone. Inspect the result with `forgectl launch which`.
 
+A `match` written through a symlink resolves to its target when the symlink sits outside every git worktree, so a block for `~/src/foo` still applies after `~/src` becomes a link to `/Volumes/x/src`. A symlink inside a git worktree (a `.git` directory or file at or above the directory holding it) is never followed: content a repository can commit must not choose what a block covers. A block whose `match` goes through one does not apply, and a warning names the symlink. A `match` that cannot be resolved (it does not exist yet) is compared as written, with a warning. The working directory is always compared physically.
+
 **Effort is the exception to "scalars merge like the others."** It resolves *last*, against the **final** model:
 
 | Layer | Wins when |

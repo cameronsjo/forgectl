@@ -3,6 +3,7 @@ package launch
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -131,7 +132,14 @@ var ErrHomeUnresolved = errors.New("launch: the home directory cannot be resolve
 // Resolve picks the profile for cwd: it resolves symlinks best-effort in the
 // cwd and in each project match path, makes the cwd absolute, then applies the
 // pure resolution against the launch config. A match path that cannot be
-// resolved is matched lexically and warned about, never dropped silently.
+// resolved is matched lexically and warned about, never dropped silently. A
+// match path that goes through a symlink inside a git worktree is not followed:
+// that block does not apply, and a warning names the symlink (physicalMatch).
+//
+// The cwd's symlinks are resolved without that check, on purpose: the session
+// runs in the physical directory, so the posture is chosen for where it really
+// runs. A repo symlink can only move the cwd to its target, where the target's
+// own block (or [launch.defaults]) applies; it cannot make a block cover more.
 //
 // The home directory is looked up only when the config needs it (a project
 // match or an add_dir that starts with "~"). Where it is needed and cannot be
@@ -163,10 +171,10 @@ func resolveMatched(lc config.LaunchConfig, cwd string, userHome func() (string,
 
 // matchProject is the longest project match for an already normalized cwd.
 // With physical set, each match path's symlinks are resolved best-effort first
-// so a block written through a symlink still matches the physical cwd. A nil
-// physical keeps the comparison lexical — the pure resolve core the profile
-// tests exercise directly.
-func matchProject(lc config.LaunchConfig, cwd, home string, physical func(string) string) *config.LaunchProject {
+// so a block written through a symlink still matches the physical cwd; a block
+// physical refuses (ok false) is skipped. A nil physical keeps the comparison
+// lexical — the pure resolve core the profile tests exercise directly.
+func matchProject(lc config.LaunchConfig, cwd, home string, physical func(string) (string, bool)) *config.LaunchProject {
 	best := -1
 	var win *config.LaunchProject
 	for i := range lc.Projects {
@@ -175,7 +183,10 @@ func matchProject(lc config.LaunchConfig, cwd, home string, physical func(string
 		}
 		m := filepath.Clean(expandTilde(lc.Projects[i].Match, home))
 		if physical != nil {
-			m = physical(m)
+			var ok bool
+			if m, ok = physical(m); !ok {
+				continue
+			}
 		}
 		if cwd == m || strings.HasPrefix(cwd, m+string(filepath.Separator)) {
 			if len(m) > best {
@@ -187,20 +198,153 @@ func matchProject(lc config.LaunchConfig, cwd, home string, physical func(string
 	return win
 }
 
-// physicalMatch resolves a project match path's symlinks best-effort. A path
-// that cannot be resolved is returned unchanged and warned about: the block
-// still gets its lexical chance to match rather than silently falling through
-// to [launch.defaults]. The warning keeps launch working when a configured
-// directory is temporarily absent while still telling the operator why a
-// symlinked match did not take.
-func physicalMatch(path string) string {
-	resolved, err := filepath.EvalSymlinks(path)
+// physicalMatch resolves a project match path's symlinks best-effort.
+//
+// A path that cannot be resolved is returned unchanged and warned about: the
+// block still gets its lexical chance to match rather than silently falling
+// through to [launch.defaults]. The warning keeps launch working when a
+// configured directory is temporarily absent while still telling the operator
+// why a symlinked match did not take.
+//
+// A path that goes through a symlink inside a git worktree is refused (ok
+// false) and warned about, naming the symlink: the block does not apply.
+// Content a repository can commit must not choose what a block covers — a
+// committed `scratch -> ..` would otherwise widen a block written for
+// `<repo>/scratch` (say with allow_danger) to the whole repo (forgectl#1042).
+// A symlink outside every worktree, such as a moved `~/src`, is followed.
+func physicalMatch(path string) (string, bool) {
+	resolved, err := resolveMatchPath(path)
 	if err != nil {
+		var inRepo *repoSymlinkError
+		if errors.As(err, &inRepo) {
+			if inRepo.cause != nil {
+				slog.Warn("launch: project match path goes through a symlink that may be inside a git worktree; not following it, so the block does not apply",
+					"path", termsafe.QuotePath(path),
+					"symlink", termsafe.QuotePath(inRepo.link),
+					"error", inRepo.cause)
+				return "", false
+			}
+			slog.Warn("launch: project match path goes through a symlink inside a git worktree; not following it, so the block does not apply",
+				"path", termsafe.QuotePath(path),
+				"symlink", termsafe.QuotePath(inRepo.link),
+				"worktree", termsafe.QuotePath(inRepo.worktree))
+			return "", false
+		}
 		slog.Warn("launch: project match path cannot be resolved; matching it lexically",
 			"path", termsafe.QuotePath(path), "error", err)
-		return path
+		return path, true
 	}
-	return resolved
+	return resolved, true
+}
+
+// maxMatchSymlinks bounds the symlinks one match path may follow, so a link
+// loop ends in an error rather than a hang. It mirrors Linux's MAXSYMLINKS.
+const maxMatchSymlinks = 40
+
+// repoSymlinkError reports a symlink inside a git worktree on a match path.
+// A non-nil cause means the check itself failed, and the link is refused
+// because a worktree around it could not be ruled out.
+type repoSymlinkError struct {
+	link     string // the symlink, spelled from its physical parent
+	worktree string // the directory holding the .git that encloses it
+	cause    error
+}
+
+func (e *repoSymlinkError) Error() string {
+	if e.cause != nil {
+		return fmt.Sprintf("cannot tell whether symlink %s is inside a git worktree: %v", e.link, e.cause)
+	}
+	return fmt.Sprintf("symlink %s is inside the git worktree at %s", e.link, e.worktree)
+}
+
+// resolveMatchPath is filepath.EvalSymlinks for a match path, walked one
+// component at a time so each symlink's location can be checked before it is
+// followed. A symlink whose parent directory lies inside a git worktree stops
+// the walk with a *repoSymlinkError. A relative path is returned unchanged: it
+// can never prefix the absolute cwd, and resolving it against forgectl's own
+// working directory would only make it match somewhere unintended.
+func resolveMatchPath(path string) (string, error) {
+	if !filepath.IsAbs(path) {
+		return path, nil
+	}
+	sep := string(filepath.Separator)
+	vol := filepath.VolumeName(path)
+	root := vol + sep
+	cur := root
+	pending := splitPath(path[len(vol):])
+	followed := 0
+	for len(pending) > 0 {
+		name := pending[0]
+		pending = pending[1:]
+		switch name {
+		case "", ".":
+			continue
+		case "..":
+			// cur is physical (every symlink before it was resolved), so its
+			// lexical parent is its real parent.
+			cur = filepath.Dir(cur)
+			continue
+		}
+		next := filepath.Join(cur, name)
+		fi, err := os.Lstat(next)
+		if err != nil {
+			return "", err
+		}
+		if fi.Mode()&os.ModeSymlink == 0 {
+			cur = next
+			continue
+		}
+		wt, inRepo, err := enclosingWorktree(cur)
+		if err != nil {
+			// Cannot tell whether a repo holds this link: refuse it.
+			return "", &repoSymlinkError{link: next, cause: err}
+		}
+		if inRepo {
+			return "", &repoSymlinkError{link: next, worktree: wt}
+		}
+		followed++
+		if followed > maxMatchSymlinks {
+			return "", fmt.Errorf("too many symlinks resolving %s", path)
+		}
+		target, err := os.Readlink(next)
+		if err != nil {
+			return "", err
+		}
+		if tvol := filepath.VolumeName(target); filepath.IsAbs(target) {
+			cur = tvol + sep
+			target = target[len(tvol):]
+		}
+		pending = append(splitPath(target), pending...)
+	}
+	return cur, nil
+}
+
+// splitPath splits p on the separator, keeping "." and ".." components so the
+// walk can apply ".." after the symlinks before it are resolved, as the
+// kernel does.
+func splitPath(p string) []string {
+	return strings.Split(p, string(filepath.Separator))
+}
+
+// enclosingWorktree reports the nearest directory at or above dir that holds
+// a .git entry (a directory in a clone, a file in a linked worktree or
+// submodule). dir must be physical. An Lstat error other than not-exist is
+// returned, so the caller can refuse rather than guess.
+func enclosingWorktree(dir string) (string, bool, error) {
+	for d := dir; ; {
+		_, err := os.Lstat(filepath.Join(d, ".git"))
+		if err == nil {
+			return d, true, nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", false, err
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return "", false, nil
+		}
+		d = parent
+	}
 }
 
 // normalizeCWD resolves cwd's symlinks best-effort and makes it absolute and

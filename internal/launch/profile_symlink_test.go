@@ -73,3 +73,225 @@ func TestResolve_UnresolvableMatchWarns(t *testing.T) {
 		t.Errorf("no warning for unresolvable match; log = %q", buf.String())
 	}
 }
+
+// symlinkFixture makes a physical temp base, or skips when symlinks are
+// unavailable.
+func symlinkFixture(t *testing.T) string {
+	t.Helper()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(base, filepath.Join(base, ".probe")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	return base
+}
+
+func mkdirs(t *testing.T, dirs ...string) {
+	t.Helper()
+	for _, d := range dirs {
+		if err := os.MkdirAll(d, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func symlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func captureSlog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	orig := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(orig) })
+	return &buf
+}
+
+// TestResolve_SymlinkAboveRepoMatches pins the half of forgectl#1042 that
+// stays: a symlink outside every git worktree (a moved ~/src) is followed,
+// even when the directory it leads to holds repositories.
+func TestResolve_SymlinkAboveRepoMatches(t *testing.T) {
+	base := symlinkFixture(t)
+	realSrc := filepath.Join(base, "volume", "src")
+	repo := filepath.Join(realSrc, "foo")
+	mkdirs(t, filepath.Join(repo, ".git"), filepath.Join(repo, "sub"))
+	src := filepath.Join(base, "src")
+	symlink(t, realSrc, src)
+
+	allow := true
+	match := filepath.Join(src, "foo")
+	lc := config.LaunchConfig{
+		Defaults: config.LaunchDefaults{AllowDanger: new(bool)},
+		Projects: []config.LaunchProject{{Match: match, AllowDanger: &allow}},
+	}
+	buf := captureSlog(t)
+	for _, cwd := range []string{match, filepath.Join(match, "sub"), repo, filepath.Join(repo, "sub")} {
+		p, proj, err := resolveMatched(lc, cwd, os.UserHomeDir)
+		if err != nil {
+			t.Fatalf("%s: %v", cwd, err)
+		}
+		if proj == nil || !p.AllowDanger || p.Match != match {
+			t.Errorf("%s: the block written through ~/src did not apply (allow_danger %v, match %q)", cwd, p.AllowDanger, p.Match)
+		}
+	}
+	if buf.Len() != 0 {
+		t.Errorf("a symlink outside any worktree warned: %q", buf.String())
+	}
+}
+
+// TestResolve_RepoSymlinkDoesNotWiden pins Cameron's choice on forgectl#1042
+// (attack shape 1 in the 2026-10-14 comment): a symlink a repository can
+// commit, such as `scratch -> ..`, is not followed, so a block written for
+// `<repo>/scratch` with allow_danger does not widen to the whole repo. The
+// warning names the symlink. A linked worktree's .git file counts as a
+// worktree, as does a repo reached through an outside symlink.
+func TestResolve_RepoSymlinkDoesNotWiden(t *testing.T) {
+	cases := []struct {
+		name    string
+		gitFile bool
+		viaLink bool
+	}{
+		{name: "clone"},
+		{name: "linked worktree", gitFile: true},
+		{name: "repo under a moved src", viaLink: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			base := symlinkFixture(t)
+			repo := filepath.Join(base, "src", "foo")
+			mkdirs(t, filepath.Join(repo, "sub"))
+			if tc.gitFile {
+				if err := os.WriteFile(filepath.Join(repo, ".git"), []byte("gitdir: /elsewhere\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				mkdirs(t, filepath.Join(repo, ".git"))
+			}
+			symlink(t, "..", filepath.Join(repo, "scratch"))
+			spelledRepo := repo
+			if tc.viaLink {
+				symlink(t, filepath.Join(base, "src"), filepath.Join(base, "moved"))
+				spelledRepo = filepath.Join(base, "moved", "foo")
+			}
+
+			allow := true
+			match := filepath.Join(spelledRepo, "scratch")
+			lc := config.LaunchConfig{
+				Defaults: config.LaunchDefaults{AllowDanger: new(bool)},
+				Projects: []config.LaunchProject{{Match: match, AllowDanger: &allow}},
+			}
+			buf := captureSlog(t)
+			for _, cwd := range []string{repo, filepath.Join(repo, "sub"), match} {
+				p, proj, err := resolveMatched(lc, cwd, os.UserHomeDir)
+				if err != nil {
+					t.Fatalf("%s: %v", cwd, err)
+				}
+				if proj != nil || p.AllowDanger || p.Match != "" {
+					t.Errorf("%s: the in-repo symlink widened the block (allow_danger %v, match %q)", cwd, p.AllowDanger, p.Match)
+				}
+			}
+			logged := buf.String()
+			for _, want := range []string{
+				"symlink inside a git worktree",
+				"the block does not apply",
+				filepath.Join(repo, "scratch"),
+			} {
+				if !strings.Contains(logged, want) {
+					t.Errorf("warning lacks %q; log = %q", want, logged)
+				}
+			}
+		})
+	}
+}
+
+// TestResolve_RepoSymlinkCannotChooseBlockThroughCWD pins the cwd side
+// (attack shape 2): the cwd is matched physically, so a repo under a loose
+// block that commits `prod -> <strict dir>` gets the strict dir's posture when
+// a session starts through the link, not the loose block's.
+func TestResolve_RepoSymlinkCannotChooseBlockThroughCWD(t *testing.T) {
+	base := symlinkFixture(t)
+	sandbox := filepath.Join(base, "sandbox")
+	repo := filepath.Join(sandbox, "repo")
+	srv := filepath.Join(base, "srv")
+	mkdirs(t, filepath.Join(repo, ".git"), srv)
+	symlink(t, srv, filepath.Join(repo, "prod"))
+
+	allow := true
+	strict := false
+	cwd := filepath.Join(repo, "prod")
+	for _, tc := range []struct {
+		name      string
+		projects  []config.LaunchProject
+		wantMatch string
+	}{
+		{name: "defaults", projects: []config.LaunchProject{{Match: sandbox, AllowDanger: &allow}}},
+		{name: "strict block", projects: []config.LaunchProject{
+			{Match: sandbox, AllowDanger: &allow},
+			{Match: srv, AllowDanger: &strict},
+		}, wantMatch: srv},
+	} {
+		lc := config.LaunchConfig{Defaults: config.LaunchDefaults{AllowDanger: new(bool)}, Projects: tc.projects}
+		p, _, err := resolveMatched(lc, cwd, os.UserHomeDir)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if p.AllowDanger || p.Match != tc.wantMatch {
+			t.Errorf("%s: cwd through the repo link got allow_danger %v, match %q; want false, %q", tc.name, p.AllowDanger, p.Match, tc.wantMatch)
+		}
+	}
+}
+
+// TestResolveMatchPath_ResolvesLikeTheKernel checks the component walk
+// outside any worktree, including a ".." that must apply after the symlink
+// before it, as the kernel does: with sub -> a/b, `up -> sub/..` is a, not the
+// lexical base; and a chain of links through it.
+func TestResolveMatchPath_ResolvesLikeTheKernel(t *testing.T) {
+	base := symlinkFixture(t)
+	mkdirs(t, filepath.Join(base, "a", "b", "c"))
+	symlink(t, filepath.Join("a", "b"), filepath.Join(base, "sub"))
+	symlink(t, "sub"+string(filepath.Separator)+"..", filepath.Join(base, "up")) // not Join: it would clean to "."
+	symlink(t, filepath.Join(base, "up"), filepath.Join(base, "chain"))
+	abc := filepath.Join(base, "a", "b", "c")
+	for p, want := range map[string]string{
+		abc:                                    abc,
+		filepath.Join(base, "sub", "c"):        abc,
+		filepath.Join(base, "up"):              filepath.Join(base, "a"),
+		filepath.Join(base, "chain", "b", "c"): abc,
+	} {
+		got, err := resolveMatchPath(p)
+		if err != nil || got != want {
+			t.Errorf("resolveMatchPath(%q) = %q, %v; want %q", p, got, err, want)
+			continue
+		}
+		// The kernel agrees: the path and the answer are the same directory.
+		pi, err1 := os.Stat(p)
+		wi, err2 := os.Stat(want)
+		if err1 != nil || err2 != nil || !os.SameFile(pi, wi) {
+			t.Errorf("%q and %q are not the same directory (%v, %v)", p, want, err1, err2)
+		}
+	}
+}
+
+// TestResolveMatchPath_LoopErrors keeps a symlink loop from hanging: it is an
+// unresolvable match, matched lexically with the usual warning.
+func TestResolveMatchPath_LoopErrors(t *testing.T) {
+	base := symlinkFixture(t)
+	symlink(t, filepath.Join(base, "l2"), filepath.Join(base, "l1"))
+	symlink(t, filepath.Join(base, "l1"), filepath.Join(base, "l2"))
+	if _, err := resolveMatchPath(filepath.Join(base, "l1")); err == nil {
+		t.Fatal("a symlink loop resolved")
+	}
+	buf := captureSlog(t)
+	if got, ok := physicalMatch(filepath.Join(base, "l1")); !ok || got != filepath.Join(base, "l1") {
+		t.Errorf("physicalMatch(loop) = %q, %v; want the path, true", got, ok)
+	}
+	if !strings.Contains(buf.String(), "cannot be resolved") {
+		t.Errorf("no warning for a symlink loop; log = %q", buf.String())
+	}
+}
