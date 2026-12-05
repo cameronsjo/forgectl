@@ -222,12 +222,15 @@ func (d *Desk) Claim(name, wantSHA string) (*Claimed, error) {
 		return nil, errors.Join(err, d.writeMeta(DirRunning, name, meta), d.move(name, kind, DirRunning, DirSkipped))
 	}
 	if err != nil {
-		return nil, d.releaseFailedClaim(name, err)
+		return nil, d.releaseFailedClaim(name, SkipLaunchFailed, fmt.Errorf("desk: claim %s: read: %w", describe(name), err))
 	}
 	sum := SHA256Hex(data)
 	if sum != meta.SHA256 {
 		if err := d.skipChanged(DirRunning, name, kind, meta, sum); err != nil {
-			return nil, d.releaseFailedClaim(name, err)
+			// skipChanged may have written skip_reason=changed before its move
+			// failed: the release keeps that reason, so the record still says
+			// the bytes changed after approval.
+			return nil, d.releaseFailedClaim(name, SkipChanged, err)
 		}
 		return nil, fmt.Errorf("%w: %s", ErrChanged, describe(name))
 	}
@@ -237,7 +240,7 @@ func (d *Desk) Claim(name, wantSHA string) (*Claimed, error) {
 	// run itself reads Content through a pipe, so even a later write to the
 	// record by name never reaches a running script.
 	if err := stageClaimRecord(d, name, file, data); err != nil {
-		return nil, d.releaseFailedClaim(name, err)
+		return nil, d.releaseFailedClaim(name, SkipLaunchFailed, err)
 	}
 	return &Claimed{
 		Name: name, Kind: kind, SHA256: sum, Content: data, Headers: HeadersFor(kind, data),
@@ -256,7 +259,7 @@ var claimMeta = func(d *Desk, name string) error {
 var stageClaimRecord = func(d *Desk, name, file string, data []byte) error {
 	tmp, err := d.writeTemp(DirRunning, name, data)
 	if err != nil {
-		return err
+		return fmt.Errorf("desk: stage %s: %w", describe(name), err)
 	}
 	if err := d.root.Rename(tmp, path.Join(DirRunning, file)); err != nil {
 		_ = d.root.Remove(tmp)
@@ -267,16 +270,17 @@ var stageClaimRecord = func(d *Desk, name, file string, data []byte) error {
 
 // releaseFailedClaim is the end of a claim that failed after the item and
 // its meta reached running/: no run will own it, so it is released to
-// skipped/ (launch-failed) at once, where the operator sees it and nothing
-// runs it, instead of reading as a claim in progress until the grace passes.
+// skipped/ at once with reason (launch-failed, or changed when the bytes
+// changed), where the operator sees it and nothing runs it, instead of
+// reading as a claim in progress until the grace passes.
 // An item already gone from running/ (a failed move to skipped/ that got
 // partway) is left alone. cause is returned, joined with any release error.
-func (d *Desk) releaseFailedClaim(name string, cause error) error {
-	rerr := d.Release(name, SkipLaunchFailed)
+func (d *Desk) releaseFailedClaim(name, reason string, cause error) error {
+	rerr := d.Release(name, reason)
 	if errors.Is(rerr, ErrNotFound) {
 		rerr = nil
 	}
-	return errors.Join(fmt.Errorf("desk: claim %s: %w", describe(name), cause), rerr)
+	return errors.Join(cause, rerr)
 }
 
 // afterClaimChecks runs between Claim's checks and its renames. Tests

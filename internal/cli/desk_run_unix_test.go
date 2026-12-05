@@ -670,9 +670,6 @@ func TestDeskRun_StillClaimedIsNotReportedSkipped(t *testing.T) {
 	}
 }
 
-// Text mode prints the log only for a run this call started: pressing Run on
-// an item that already finished must not show the earlier run's output as if
-// it were this press's result.
 // Text mode marks output that was cut to the last 64 KiB: an output_cut=
 // header line every time, true only when cut, and a stderr note naming the
 // log that keeps every byte.
@@ -697,6 +694,9 @@ func TestDeskRun_TextMarksCutOutput(t *testing.T) {
 	}
 }
 
+// Text mode prints the log only for a run this call started: pressing Run on
+// an item that already finished must not show the earlier run's output as if
+// it were this press's result.
 func TestDeskRun_NotWaitingPrintsNoEarlierOutput(t *testing.T) {
 	h := newDeskRunHarness(t)
 	name, sha := h.add("earlier.sh", "echo EARLIER-RUN-OUTPUT\n")
