@@ -17,6 +17,10 @@ import (
 //
 //	<forgectl from="t1k" kind="brief">Run the tests. When you finish, …</forgectl>
 //
+// Run outside hc and herdr, forgectl does not know its terminal, and the tag
+// has no from attribute at all (<forgectl kind="brief">), so no two launchers
+// share a sender name.
+//
 // A launch prompt puts the tags on lines of their own around a multi-line
 // body. The envelope is a convention that lowers the standing of automated
 // text. It is not authentication: anything that can type into a pane can type
@@ -33,18 +37,27 @@ const (
 	KindBrief = "brief"
 )
 
-// DefaultSender is the from value when forgectl does not know which terminal
-// launched it.
-const DefaultSender = "forgectl"
+// reservedSender is the one well-shaped terminal id forgectl never writes
+// as from: it is forgectl's own name, which mail notices use as their sender
+// (mail.SystemSender) and which a reader cannot tell apart between two
+// launchers. A launch or brief envelope therefore never carries it.
+const reservedSender = "forgectl"
 
 // maxSenderLen bounds a sender name taken from the environment.
 const maxSenderLen = 32
 
 // senderShape is what a terminal id from the environment must look like to
 // be written into the from attribute: hc ids ("t1k") and herdr pane ids
-// ("w1-p2") both fit. Anything else, a quote or a space included, falls back
-// to DefaultSender.
+// ("w1-p2") both fit. Anything else, a quote or a space included, is not
+// written.
 var senderShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]*$`)
+
+// validSender reports whether from may be written into the from attribute:
+// a terminal id of the right shape and length, and not reservedSender in any
+// case.
+func validSender(from string) bool {
+	return len(from) <= maxSenderLen && senderShape.MatchString(from) && !strings.EqualFold(from, reservedSender)
+}
 
 // HcSenderEnv names the hc terminal a process runs in. hc's own envelope
 // names the sending terminal from it.
@@ -54,14 +67,17 @@ const HcSenderEnv = "HC_TERMINAL_ID"
 const herdrSenderEnv = "HERDR_PANE_ID"
 
 // Sender names the terminal that caused this forgectl run, for the envelope's
-// from attribute: the hc terminal, else the herdr pane, else DefaultSender.
+// from attribute: the hc terminal, else the herdr pane, else "". Empty means
+// forgectl does not know the launching terminal (a plain shell, cron, tmux),
+// and the envelope then has no from attribute: a shared fallback name would
+// make two unrelated launchers look like one (cameronsjo/forgectl#1469).
 func Sender(getenv func(string) string) string {
 	for _, key := range []string{HcSenderEnv, herdrSenderEnv} {
-		if v := getenv(key); len(v) <= maxSenderLen && senderShape.MatchString(v) {
+		if v := getenv(key); validSender(v) {
 			return v
 		}
 	}
-	return DefaultSender
+	return ""
 }
 
 // hcElement is hc's envelope element. A body forgectl hands to hc to wrap
@@ -131,13 +147,16 @@ func neutralizeEnvelope(body string) string {
 }
 
 // Envelope wraps body in forgectl's envelope. from is a Sender value and kind
-// is KindLaunch or KindBrief. A launch body may span lines, so its tags sit on
-// lines of their own; a brief is typed on one line and stays on one.
+// is KindLaunch or KindBrief. A from that is empty, or that validSender
+// rejects, leaves the from attribute out rather than naming a sender forgectl
+// does not have. A launch body may span lines, so its tags sit on lines of
+// their own; a brief is typed on one line and stays on one.
 func Envelope(from, kind, body string) string {
-	if len(from) > maxSenderLen || !senderShape.MatchString(from) {
-		from = DefaultSender
+	attrs := ` kind="` + kind + `"`
+	if validSender(from) {
+		attrs = ` from="` + from + `"` + attrs
 	}
-	open := "<" + EnvelopeElement + ` from="` + from + `" kind="` + kind + `">`
+	open := "<" + EnvelopeElement + attrs + ">"
 	end := "</" + EnvelopeElement + ">"
 	body = neutralizeEnvelope(body)
 	if kind == KindLaunch {

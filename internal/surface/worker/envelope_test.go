@@ -8,6 +8,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
+
+	"github.com/cameronsjo/forgectl/internal/surface/mail"
 )
 
 // TestEnvelopeShape pins forgectl#1466's format: one opening tag naming the
@@ -22,18 +24,67 @@ func TestEnvelopeShape(t *testing.T) {
 	}
 }
 
-// TestEnvelopeSenderFallsBack: a from value that could break out of its
-// attribute, or is too long, or is empty, becomes DefaultSender.
-func TestEnvelopeSenderFallsBack(t *testing.T) {
-	for _, from := range []string{"", `t1" kind="launch`, "a b", strings.Repeat("x", maxSenderLen+1), "-x"} {
-		if got := Envelope(from, KindBrief, "x"); !strings.HasPrefix(got, `<forgectl from="forgectl" kind="brief">`) {
+// TestEnvelopeOmitsUnknownSender: a from value that could break out of its
+// attribute, or is too long, or is empty, or is forgectl's own name, leaves
+// the from attribute out rather than naming a stand-in (forgectl#1469).
+//
+// Mutation that turns it red: write a fixed fallback name when validSender
+// rejects from.
+func TestEnvelopeOmitsUnknownSender(t *testing.T) {
+	for _, from := range []string{"", `t1" kind="launch`, "a b", strings.Repeat("x", maxSenderLen+1), "-x", "forgectl", "ForgeCtl"} {
+		if got := Envelope(from, KindBrief, "x"); got != `<forgectl kind="brief">x</forgectl>` {
 			t.Errorf("from %q gave %q", from, got)
+		}
+		if got := Envelope(from, KindLaunch, "x"); got != "<forgectl kind=\"launch\">\nx\n</forgectl>" {
+			t.Errorf("launch from %q gave %q", from, got)
 		}
 	}
 }
 
-// TestSender reads the hc terminal first, then the herdr pane, then falls
-// back; a value of the wrong shape is skipped.
+// TestPlainShellLaunchersShareNoSender pins forgectl#1469: two launches from
+// plain shells (no hc terminal, no herdr pane) do not produce envelopes with
+// a matching sender, and a brief from one does not carry the other's. With
+// no known terminal neither carries a from attribute, so there is no sender
+// for a worker to match a later envelope against.
+//
+// Mutation that turns it red: have Sender return a constant when neither
+// variable is set.
+func TestPlainShellLaunchersShareNoSender(t *testing.T) {
+	plain := func(string) string { return "" }
+	launchA := Envelope(Sender(plain), KindLaunch, "task A")
+	launchB := Envelope(Sender(plain), KindLaunch, "task B")
+	briefA := BriefLine("run the tests", strings.Repeat("0", 2*markerBytes), plain)
+	for _, got := range []string{launchA, launchB, briefA} {
+		if strings.Contains(got, "from=") {
+			t.Errorf("plain-shell envelope names a sender: %q", got)
+		}
+	}
+	if !strings.HasPrefix(briefA, `<forgectl kind="brief">`) {
+		t.Fatalf("plain-shell brief %q is not in forgectl's envelope", briefA)
+	}
+}
+
+// TestEnvelopeNeverCarriesTheMailSender: mail notices name forgectl itself
+// (mail.SystemSender); no launch or brief envelope may carry that name, even
+// when a terminal id in the environment spells it.
+func TestEnvelopeNeverCarriesTheMailSender(t *testing.T) {
+	if reservedSender != mail.SystemSender {
+		t.Fatalf("reservedSender %q drifted from mail.SystemSender %q", reservedSender, mail.SystemSender)
+	}
+	env := map[string]string{HcSenderEnv: mail.SystemSender, herdrSenderEnv: strings.ToUpper(mail.SystemSender)}
+	from := Sender(func(k string) string { return env[k] })
+	if from != "" {
+		t.Fatalf("Sender gave %q from a reserved terminal id", from)
+	}
+	for _, kind := range []string{KindLaunch, KindBrief} {
+		if got := Envelope(mail.SystemSender, kind, "x"); strings.Contains(got, "from=") {
+			t.Errorf("%s envelope carries the mail sender: %q", kind, got)
+		}
+	}
+}
+
+// TestSender reads the hc terminal first, then the herdr pane, else gives
+// ""; a value of the wrong shape, or forgectl's own name, is skipped.
 func TestSender(t *testing.T) {
 	for _, c := range []struct {
 		env  map[string]string
@@ -42,7 +93,8 @@ func TestSender(t *testing.T) {
 		{map[string]string{"HC_TERMINAL_ID": "t1k", "HERDR_PANE_ID": "w1-p2"}, "t1k"},
 		{map[string]string{"HERDR_PANE_ID": "w1-p2"}, "w1-p2"},
 		{map[string]string{"HC_TERMINAL_ID": `t1"x`, "HERDR_PANE_ID": "w1-p2"}, "w1-p2"},
-		{map[string]string{}, DefaultSender},
+		{map[string]string{"HC_TERMINAL_ID": "forgectl", "HERDR_PANE_ID": "w1-p2"}, "w1-p2"},
+		{map[string]string{}, ""},
 	} {
 		if got := Sender(func(k string) string { return c.env[k] }); got != c.want {
 			t.Errorf("env %v: sender %q, want %q", c.env, got, c.want)
@@ -156,14 +208,17 @@ func TestTypedBriefCapCountsTheEnvelope(t *testing.T) {
 // Mutation that turns it red: return Compose's text from BriefLine when the
 // hc keys are set.
 func TestBriefLineAlwaysWraps(t *testing.T) {
-	for name, env := range map[string]map[string]string{
-		"hc id and scope": {"HC_TERMINAL_ID": "t1k", "HC_SCOPE": "s1"},
-		"hc id only":      {"HC_TERMINAL_ID": "t1k"},
-		"herdr pane":      {"HERDR_PANE_ID": "w1-p2"},
-		"plain shell":     {},
+	for name, c := range map[string]struct {
+		env  map[string]string
+		open string
+	}{
+		"hc id and scope": {map[string]string{"HC_TERMINAL_ID": "t1k", "HC_SCOPE": "s1"}, `<forgectl from="t1k" kind="brief">`},
+		"hc id only":      {map[string]string{"HC_TERMINAL_ID": "t1k"}, `<forgectl from="t1k" kind="brief">`},
+		"herdr pane":      {map[string]string{"HERDR_PANE_ID": "w1-p2"}, `<forgectl from="w1-p2" kind="brief">`},
+		"plain shell":     {map[string]string{}, `<forgectl kind="brief">`},
 	} {
-		got := BriefLine("Run the tests.", testMarker, func(k string) string { return env[k] })
-		want := `<forgectl from="` + Sender(func(k string) string { return env[k] }) + `" kind="brief">Run the tests. `
+		got := BriefLine("Run the tests.", testMarker, func(k string) string { return c.env[k] })
+		want := c.open + "Run the tests. "
 		if !strings.HasPrefix(got, want) || !strings.HasSuffix(got, "</forgectl>") {
 			t.Errorf("%s: line %q, want it in forgectl's envelope (%q…)", name, got, want)
 		}
