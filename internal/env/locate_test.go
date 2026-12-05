@@ -24,6 +24,7 @@ package env
 //       path (which is by definition outside the repo)
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,7 +78,7 @@ func mustTarget(t *testing.T, fileFlag, cwd string) Target {
 // required. Mirrors internal/clean/clean_test.go's identical helper.
 func initGitRepo(t *testing.T, dir string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o750); err != nil {
 		t.Fatalf("MkdirAll .git: %v", err)
 	}
 }
@@ -164,12 +165,12 @@ func TestLocate_NotARepo_Refused(t *testing.T) {
 func TestLocate_OutsideRepo_Refused(t *testing.T) {
 	base := t.TempDir()
 	repo := filepath.Join(base, "repo")
-	if err := os.MkdirAll(repo, 0o755); err != nil {
+	if err := os.MkdirAll(repo, 0o750); err != nil {
 		t.Fatalf("MkdirAll repo: %v", err)
 	}
 	initGitRepo(t, repo)
 	outside := filepath.Join(base, "outside")
-	if err := os.MkdirAll(outside, 0o755); err != nil {
+	if err := os.MkdirAll(outside, 0o750); err != nil {
 		t.Fatalf("MkdirAll outside: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(outside, "secret.env"), []byte("KEY=1\n"), 0o644); err != nil {
@@ -219,7 +220,7 @@ func TestLocate_ExistingDirectory_Refused(t *testing.T) {
 	// A directory named ".env" — EvalSymlinks resolves it fine (it's not a
 	// symlink issue), but it is not a regular file: os.Open/parseFile on a
 	// directory errors oddly rather than reading it as .env content.
-	if err := os.Mkdir(filepath.Join(root, ".env"), 0o755); err != nil {
+	if err := os.Mkdir(filepath.Join(root, ".env"), 0o750); err != nil {
 		t.Fatalf("Mkdir: %v", err)
 	}
 
@@ -238,7 +239,7 @@ func TestTargetRel_IsRepoRelative(t *testing.T) {
 	sub := filepath.Join(root, "svc", "api")
 	// Ordinary source-tree modes, deliberately: a loose-permission .env is
 	// exactly the input this rail has to accept and then tighten.
-	if err := os.MkdirAll(sub, 0o755); err != nil { //nolint:gosec // G301: an ordinary source subdirectory
+	if err := os.MkdirAll(sub, 0o750); err != nil { //nolint:gosec // G301: an ordinary source subdirectory
 		t.Fatalf("MkdirAll: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(sub, ".env"), []byte("KEY=1\n"), 0o644); err != nil { //nolint:gosec // G306: see above
@@ -404,4 +405,185 @@ func TestLocate_SymlinkedDirEscape_Refused(t *testing.T) {
 	if err == nil {
 		t.Fatal("locate through a symlinked directory escaping the repo returned nil error, want a refusal")
 	}
+}
+
+// TestResolveReadTarget_NoRepo_Resolves pins forgectl#1545: the read-only
+// resolution needs no repository, and renders the argument as typed rather
+// than the resolved absolute path (forgectl#481). Mutation that turns it red:
+// have resolveTarget return findRepoRoot's error whatever contained says.
+func TestResolveReadTarget_NoRepo_Resolves(t *testing.T) {
+	dir := t.TempDir() // no .git anywhere up from here
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("KEY=1\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+
+	target, err := ResolveReadTarget(".env", dir)
+	if err != nil {
+		t.Fatalf("ResolveReadTarget outside any repo = %v, want it to resolve", err)
+	}
+	defer target.Close()
+	if err := target.Clear(); err != nil {
+		t.Fatalf("Clear = %v, want a .env to pass the allowlist", err)
+	}
+	if !target.Exists {
+		t.Error("Exists = false, want true")
+	}
+	if got := target.Rel(); got != ".env" {
+		t.Errorf("Rel() = %q, want the argument as typed", got)
+	}
+	if got, want := target.Abs(), resolvedPath(t, filepath.Join(dir, ".env")); got != want {
+		t.Errorf("Abs() = %q, want %q", got, want)
+	}
+}
+
+// TestResolveReadTarget_OutsideRepo_Resolves pins the other half of
+// forgectl#1545: from inside a repository, a file outside it resolves for a
+// read and renders as typed, while the write resolution still refuses it.
+func TestResolveReadTarget_OutsideRepo_Resolves(t *testing.T) {
+	base := t.TempDir()
+	repo := filepath.Join(base, "repo")
+	initGitRepo(t, repo)
+	outside := filepath.Join(base, "outside")
+	if err := os.MkdirAll(outside, 0o750); err != nil {
+		t.Fatalf("MkdirAll outside: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "secret.env"), []byte("KEY=1\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+
+	target, err := ResolveReadTarget("../outside/secret.env", repo)
+	if err != nil {
+		t.Fatalf("ResolveReadTarget = %v, want it to resolve", err)
+	}
+	defer target.Close()
+	if got := target.Rel(); got != "../outside/secret.env" {
+		t.Errorf("Rel() = %q, want the argument as typed", got)
+	}
+
+	if _, err := locate("../outside/secret.env", repo); err == nil {
+		t.Error("ResolveTarget accepted a file outside the repository, want the write rail to hold")
+	}
+}
+
+// TestResolveReadTarget_InsideRepo_RepoRelative pins that a file inside the
+// repository still renders repo-relative under the read resolution, not as
+// the argument typed from a subdirectory.
+func TestResolveReadTarget_InsideRepo_RepoRelative(t *testing.T) {
+	repo := t.TempDir()
+	initGitRepo(t, repo)
+	sub := filepath.Join(repo, "sub")
+	if err := os.MkdirAll(sub, 0o750); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".env"), []byte("KEY=1\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+
+	target, err := ResolveReadTarget("../.env", sub)
+	if err != nil {
+		t.Fatalf("ResolveReadTarget = %v", err)
+	}
+	defer target.Close()
+	if got := target.Rel(); got != ".env" {
+		t.Errorf("Rel() = %q, want the repo-relative %q", got, ".env")
+	}
+}
+
+// TestResolveReadTarget_Directory_Refused pins that the read resolution keeps
+// the regular-file check: a directory named like an env file is refused.
+func TestResolveReadTarget_Directory_Refused(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "x.env"), 0o750); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	if target, err := ResolveReadTarget("x.env", dir); err == nil {
+		target.Close()
+		t.Fatal("ResolveReadTarget accepted a directory, want a refusal")
+	}
+}
+
+// TestResolveReadTarget_SymlinkOutsideRepo_RefusalNamesResolved pins that a
+// read-only target outside the repository names the file it resolves to, not
+// only the typed name: a ".env" symlinked to notes.txt must be refused as
+// notes.txt, or a human reading the refusal (or an --any-file prompt built
+// from the same rendering) would never see the real file.
+func TestResolveReadTarget_SymlinkOutsideRepo_RefusalNamesResolved(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("KEY=1\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	if err := os.Symlink("notes.txt", filepath.Join(dir, ".env")); err != nil {
+		t.Fatalf("Symlink: %v", err)
+	}
+
+	target, err := ResolveReadTarget(".env", dir)
+	if err != nil {
+		t.Fatalf("ResolveReadTarget = %v", err)
+	}
+	defer target.Close()
+	err = target.Clear()
+	if err == nil {
+		t.Fatal("Clear accepted a .env symlinked to notes.txt, want the allowlist refusal")
+	}
+	if !strings.Contains(err.Error(), "notes.txt") || !strings.Contains(err.Error(), "resolves to") {
+		t.Errorf("refusal = %q, want it to name the resolved notes.txt", err.Error())
+	}
+	if got, want := target.Quoted(), `".env" (resolves to "notes.txt")`; got != want {
+		t.Errorf("Quoted() = %q, want %q (relative, never absolute: forgectl#481)", got, want)
+	}
+}
+
+// TestReadOnlyTarget_WriteAndValueReadRefused pins that a ResolveReadTarget
+// target, which never passed the containment rail, cannot reach a write or a
+// value read: every exported entry point refuses it, even for a file inside
+// the repository.
+func TestReadOnlyTarget_WriteAndValueReadRefused(t *testing.T) {
+	repo := t.TempDir()
+	initGitRepo(t, repo)
+	if err := os.WriteFile(filepath.Join(repo, ".env"), []byte("KEY=1\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	target, err := ResolveReadTarget(".env", repo)
+	if err != nil {
+		t.Fatalf("ResolveReadTarget = %v", err)
+	}
+	defer target.Close()
+
+	if err := WriteTarget(target, []byte("KEY=2\n")); err == nil {
+		t.Error("WriteTarget accepted a read-only target")
+	}
+	if err := WriteTargetTracked(target, []byte("KEY=2\n"), nil); err == nil {
+		t.Error("WriteTargetTracked accepted a read-only target")
+	}
+	if _, err := ReadTarget(target); err == nil {
+		t.Error("ReadTarget accepted a read-only target")
+	}
+	if err := WithFileLock(target, func() error { return nil }); err == nil {
+		t.Error("WithFileLock accepted a read-only target")
+	}
+	client := NewClient(nil)
+	if _, err := client.SetValue(target, "KEY", "2"); err == nil {
+		t.Error("SetValue accepted a read-only target")
+	}
+	if err := client.CopyValue(context.Background(), target, "KEY"); err == nil {
+		t.Error("CopyValue accepted a read-only target")
+	}
+	if _, err := writeAtomic(target, []byte("KEY=2\n")); err == nil {
+		t.Error("writeAtomic accepted a read-only target")
+	}
+
+	got, err := os.ReadFile(filepath.Join(repo, ".env")) //nolint:gosec // G304: a path this test built inside its own t.TempDir()
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	if string(got) != "KEY=1\n" {
+		t.Errorf(".env = %q, want it untouched", got)
+	}
+
+	// The name-only read still works.
+	f, err := OpenTarget(target)
+	if err != nil {
+		t.Fatalf("OpenTarget = %v, want the name-only read to work", err)
+	}
+	_ = f.Close()
 }
