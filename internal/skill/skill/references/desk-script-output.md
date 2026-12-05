@@ -24,7 +24,7 @@ kv()      { [ $# -ge 1 ] || { _u 'kv KEY [VALUE]'; return; }; printf '  %-22s %s
 quote()   { [ $# -ge 1 ] || { _u 'quote CMD [ARG...]'; return; }; local out rc; out="$("$@" 2>&1)" && rc=0 || rc=$?
   [ -n "$out" ] && printf '%s\n' "$out" | LC_ALL=C tr -d '\000-\010\013-\037\177' | sed "s/^/      $VB /"; return $rc; }
 verdict() { # verdict PASS|FAIL "one line" (any case): prints the last line, then exits 0 or 1
-  case "${1:-}" in [Pp][Aa][Ss][Ss]) printf '\n%sPASS%s  %s\n' "$B$G" "$X" "${2:-}"; exit 0;; [Ff][Aa][Ii][Ll]) ;; *) _u 'verdict PASS|FAIL "one line"';; esac
+  case "${1:-}" in [Pp][Aa][Ss][Ss]) printf '\n%sPASS%s  %s\n' "$B$G" "$X" "${2:-}"; exit 0;; [Ff][Aa][Ii][Ll]) ;; *) _u 'verdict PASS|FAIL "one line"' || :;; esac
   printf '\n%sFAIL%s  %s\n' "$B$R" "$X" "${2:-}"; exit 1; }
 die()     { fail "${1:-failed}"; verdict FAIL "${2:-${1:-failed}}"; }
 # --- end prelude ---

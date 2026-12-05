@@ -107,7 +107,8 @@ func TestPrelude_VerdictIgnoresCaseAndExitsOnce(t *testing.T) {
 		{`verdict`, "FAIL  ", 1, true},
 		{`die "no route"`, "FAIL  no route", 1, false},
 	} {
-		r := runPrelude(t, "C", tc.script+"; echo after")
+		// set -e as well: a usage line must not end the run before the verdict.
+		r := runPrelude(t, "C", "set -e; "+tc.script+"; echo after")
 		if r.code != tc.code {
 			t.Errorf("%s: exit %d, want %d", tc.script, r.code, tc.code)
 		}
