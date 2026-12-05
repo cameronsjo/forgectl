@@ -96,10 +96,11 @@ var signalScopeCallSites = []string{
 // TestSignalScopeCallSites_DoNotUseSops parses internal/cli's non-test files
 // (every build tag) and checks two things. The set of reportOnSignal and
 // reportBlocked call sites matches signalScopeCallSites, so a new one has to
-// be reviewed in. And the function literal (or function) that directly
-// encloses each call does not refer to the sops package. It sees one level
-// only: a helper in internal/cli that calls sops from inside the scope is not
-// caught.
+// be reviewed in. And the code each call puts under the handler (reportBlocked's
+// closure, or the function around a reportOnSignal call) makes no direct call
+// into the sops package. It sees one
+// level only: a helper in internal/cli that calls sops from inside the scope
+// is not caught. TestScanSignalScopes is its positive control.
 func TestSignalScopeCallSites_DoNotUseSops(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {
@@ -116,39 +117,15 @@ func TestSignalScopeCallSites_DoNotUseSops(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sopsName := importName(f, sopsPackage)
-		for _, decl := range f.Decls {
-			fd, ok := decl.(*ast.FuncDecl)
-			if !ok || fd.Body == nil {
-				continue
-			}
-			var stack []ast.Node
-			ast.Inspect(fd, func(n ast.Node) bool {
-				if n == nil {
-					stack = stack[:len(stack)-1]
-					return true
-				}
-				stack = append(stack, n)
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				id, ok := call.Fun.(*ast.Ident)
-				if !ok || (id.Name != "reportOnSignal" && id.Name != "reportBlocked") {
-					return true
-				}
-				got = append(got, fd.Name.Name+" "+id.Name)
-				if sopsName == "" {
-					return true
-				}
-				scope := enclosingFunc(stack)
-				if ref := findSelector(scope, sopsName); ref.IsValid() {
-					t.Errorf("%s: code enclosed by the %s call in %s uses %s (internal/sops) at %s; "+
-						"see the reportOnSignal doc comment in internal/cli/progstatus_unix.go",
-						fset.Position(call.Pos()), id.Name, fd.Name.Name, sopsName, fset.Position(ref))
-				}
-				return true
-			})
+		sites, refs, dot := scanSignalScopes(f)
+		if dot {
+			t.Errorf("%s dot-imports %s, which hides its calls from this check; import it by name", name, sopsPackage)
+		}
+		got = append(got, sites...)
+		for _, r := range refs {
+			t.Errorf("%s: code enclosed by the %s call in %s uses internal/sops at %s; "+
+				"see the reportOnSignal doc comment in internal/cli/progstatus_unix.go",
+				fset.Position(r.call), r.callee, r.fn, fset.Position(r.ref))
 		}
 	}
 	slices.Sort(got)
@@ -156,6 +133,94 @@ func TestSignalScopeCallSites_DoNotUseSops(t *testing.T) {
 		t.Errorf("reportOnSignal/reportBlocked call sites changed:\n got  %q\n want %q\n"+
 			"check the new scope cannot reach internal/sops, then update signalScopeCallSites", got, signalScopeCallSites)
 	}
+}
+
+// TestScanSignalScopes is the positive control for the source check above: no
+// internal/cli file with a call site imports sops today, so without it the
+// sops half of that check would never run.
+func TestScanSignalScopes(t *testing.T) {
+	const withSops = `package cli
+
+import sopspkg "github.com/cameronsjo/forgectl/internal/sops"
+
+func prompt(r any) error {
+	sopspkg.Outside()
+	return reportBlocked(r, "m", func() error { sopspkg.Foo(); return nil })
+}
+`
+	cases := []struct {
+		name     string
+		src      string
+		wantRefs int
+		wantDot  bool
+	}{
+		{"sops call in scope", withSops, 1, false},
+		{"no sops call in scope", strings.Replace(withSops, "sopspkg.Foo(); ", "", 1), 0, false},
+		{"dot import", strings.Replace(withSops, "import sopspkg", "import .", 1), 0, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, err := parser.ParseFile(token.NewFileSet(), "x.go", tc.src, parser.SkipObjectResolution)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sites, refs, dot := scanSignalScopes(f)
+			if want := []string{"prompt reportBlocked"}; !slices.Equal(sites, want) {
+				t.Errorf("sites = %q, want %q", sites, want)
+			}
+			if len(refs) != tc.wantRefs {
+				t.Errorf("got %d sops refs, want %d", len(refs), tc.wantRefs)
+			}
+			if dot != tc.wantDot {
+				t.Errorf("dot import = %v, want %v", dot, tc.wantDot)
+			}
+		})
+	}
+}
+
+// signalScopeRef is a sops selector inside a reportOnSignal/reportBlocked scope.
+type signalScopeRef struct {
+	fn, callee string
+	call, ref  token.Pos
+}
+
+// scanSignalScopes returns f's reportOnSignal/reportBlocked call sites as
+// "<top-level func> <callee>", the first sops selector in each call's
+// signalScope, and whether f dot-imports sops.
+func scanSignalScopes(f *ast.File) (sites []string, refs []signalScopeRef, dotImport bool) {
+	sopsName := importName(f, sopsPackage)
+	dotImport = sopsName == "."
+	for _, decl := range f.Decls {
+		fd, ok := decl.(*ast.FuncDecl)
+		if !ok || fd.Body == nil {
+			continue
+		}
+		var stack []ast.Node
+		ast.Inspect(fd, func(n ast.Node) bool {
+			if n == nil {
+				stack = stack[:len(stack)-1]
+				return true
+			}
+			stack = append(stack, n)
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			id, ok := call.Fun.(*ast.Ident)
+			if !ok || (id.Name != "reportOnSignal" && id.Name != "reportBlocked") {
+				return true
+			}
+			sites = append(sites, fd.Name.Name+" "+id.Name)
+			if sopsName == "" || dotImport {
+				return true
+			}
+			if ref := findSelector(signalScope(id.Name, call, stack), sopsName); ref.IsValid() {
+				refs = append(refs, signalScopeRef{fn: fd.Name.Name, callee: id.Name, call: call.Pos(), ref: ref})
+			}
+			return true
+		})
+	}
+	return sites, refs, dotImport
 }
 
 // importName returns the name f uses for path, or "" when f does not import it.
@@ -170,6 +235,18 @@ func importName(f *ast.File, path string) string {
 		return path[strings.LastIndex(path, "/")+1:]
 	}
 	return ""
+}
+
+// signalScope returns the code that runs under the handler a call installs:
+// for reportBlocked, its function-literal argument; otherwise (reportOnSignal,
+// or a reportBlocked handed a named func) the function that encloses the call.
+func signalScope(callee string, call *ast.CallExpr, stack []ast.Node) ast.Node {
+	if callee == "reportBlocked" && len(call.Args) == 3 {
+		if lit, ok := call.Args[2].(*ast.FuncLit); ok {
+			return lit
+		}
+	}
+	return enclosingFunc(stack)
 }
 
 // enclosingFunc returns the innermost function literal or declaration on stack,
@@ -236,8 +313,8 @@ func checkSopsUnreachable(t *testing.T, goos string) {
 	if importPath(graph, cliPackage, sopsPackage) == nil {
 		t.Fatalf("no import path from %s to %s; the go list query is not seeing real edges", cliPackage, sopsPackage)
 	}
-	// Multi-hop control: workflow reaches sigrelay only through gitenv, so the
-	// walk must follow transitive edges, not just direct imports.
+	// Multi-hop control: workflow reaches sigrelay only indirectly (today via
+	// sandbox and gitenv), so the walk must follow transitive edges.
 	if chain := importPath(graph, workflowPkg, sigrelayPkg); len(chain) < 3 {
 		t.Fatalf("import path %v from %s to %s is not multi-hop; the graph walk is not seeing transitive edges", chain, workflowPkg, sigrelayPkg)
 	}

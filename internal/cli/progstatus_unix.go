@@ -49,9 +49,9 @@ func catchableSignals(ignored func(os.Signal) bool) []os.Signal {
 // an in-process guard that also subscribed (sops's plaintext cleanup) still
 // receives it and owns the death. Do not enclose such a guard casually: it
 // would then decide when forgectl exits. signal_reach_test.go keeps sops out
-// of the step packages by import graph, and out of each call site's own
-// function in internal/cli by source; a cli helper such a scope calls is not
-// checked, so review it by hand.
+// of the step packages by import graph, and keeps direct sops calls out of each
+// call site's scope in internal/cli by source; a cli helper such a scope calls
+// is not checked, so review it by hand.
 func reportOnSignal(r *progstatus.Reporter, name string) (stop func()) {
 	if !r.Enabled() {
 		return func() {}
