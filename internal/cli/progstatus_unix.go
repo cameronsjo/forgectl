@@ -48,7 +48,8 @@ func catchableSignals(ignored func(os.Signal) bool) []os.Signal {
 // The re-raise stops this handler's channel instead of resetting the signal, so
 // an in-process guard that also subscribed (sops's plaintext cleanup) still
 // receives it and owns the death. Do not enclose such a guard casually: it
-// would then decide when forgectl exits.
+// would then decide when forgectl exits. TestReportOnSignalScopes_CannotReachSops
+// fails if a step registry or prompt it encloses starts reaching internal/sops.
 func reportOnSignal(r *progstatus.Reporter, name string) (stop func()) {
 	if !r.Enabled() {
 		return func() {}
