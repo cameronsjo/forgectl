@@ -363,7 +363,9 @@ func (m deskModel) scanCmd() tea.Cmd {
 }
 
 func (m deskModel) scanOnce() func() tea.Msg {
-	d, now := m.d, m.now
+	// The clock is read here, on the update loop, not in the goroutine that
+	// runs the scan: a test clock is not safe to read from both.
+	d, now := m.d, m.now()
 	return func() tea.Msg {
 		snap, err := d.Scan()
 		if err != nil {
@@ -381,7 +383,7 @@ func (m deskModel) scanOnce() func() tea.Msg {
 				}
 			}
 		}
-		tails, failSteps := LoadDeskFailures(d, snap, now())
+		tails, failSteps := LoadDeskFailures(d, snap, now)
 		maps.Copy(steps, failSteps)
 		return deskScanMsg{snap: snap, steps: steps, records: records, tails: tails}
 	}
@@ -796,6 +798,13 @@ func (m deskModel) run() (tea.Model, tea.Cmd) {
 		m.message = st.Warn.Render(safeMessage("not run: " + itemLabel(r.item.Name) + " has no valid sha256 recorded · ask Claude to queue it again"))
 		return m, nil
 	}
+	if m.advance == r.item.Name {
+		// y started this item a moment ago and no scan has shown it running
+		// yet, so the cursor has not moved on. Another y would only fail to
+		// claim it and drop that move.
+		m.message = st.Muted.Render(safeMessage(itemLabel(r.item.Name) + " is starting · the cursor moves on once the desk shows it running"))
+		return m, nil
+	}
 	if m.moved != (watched{}) {
 		// A scan, not a key, put this item under the cursor in place of the
 		// one the operator was reading: they have not matched its hash.
@@ -815,7 +824,7 @@ func (m deskModel) run() (tea.Model, tea.Cmd) {
 			// restarts the window, so a held or repeated y never gets
 			// through; a pause of deskLandGuard, or j/k, does.
 			m.landedAt = now
-			m.message = st.Warn.Render(safeMessage("not run: the cursor just moved to " + itemLabel(r.item.Name) + " · check its sha256, then y"))
+			m.message = st.Warn.Render(safeMessage("not run: the cursor just moved to " + itemLabel(r.item.Name) + " · check its sha256, pause, then y"))
 			return m, nil
 		}
 		m.landed = ""

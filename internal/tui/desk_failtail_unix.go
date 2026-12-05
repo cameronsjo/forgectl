@@ -42,12 +42,7 @@ func LoadDeskFailures(d deskFailReader, snap *desk.Snapshot, now time.Time) (tai
 			continue
 		}
 		if data, cut, err := d.LogTail(it.Name, deskFailTailBytes); err == nil {
-			text := string(data)
-			if cut {
-				// The tail starts mid-line; that partial line is not shown.
-				_, text, _ = strings.Cut(text, "\n")
-			}
-			tails[it.Name] = failTail(text, deskFocusBodyMax)
+			tails[it.Name] = cutTail(string(data), cut)
 		}
 		if it.Kind == desk.KindBatch {
 			if s, err := d.BatchStatus(it.Name); err == nil {
@@ -56,6 +51,30 @@ func LoadDeskFailures(d deskFailReader, snap *desk.Snapshot, now time.Time) (tai
 		}
 	}
 	return tails, steps
+}
+
+// failCutMark leads a line whose start was cut off: the panel shows such a
+// line's end, where its error is, rather than its start.
+const failCutMark = "…"
+
+// cutTail is failTail of a log tail that LogTail may have cut. A cut tail
+// starts mid-line, and that partial line is not shown, unless it is all the
+// tail holds (one line longer than the read, perhaps with the EXIT= line
+// after it): then its end is shown, marked with failCutMark, rather than
+// nothing.
+func cutTail(text string, cut bool) []string {
+	if !cut {
+		return failTail(text, deskFocusBodyMax)
+	}
+	partial, rest, _ := strings.Cut(text, "\n")
+	if tail := failTail(rest, deskFocusBodyMax); len(tail) > 0 {
+		return tail
+	}
+	tail := failTail(partial, 1)
+	if len(tail) == 0 {
+		return nil
+	}
+	return []string{failCutMark + tail[0]}
 }
 
 // failTail is the last n non-blank lines of a log, through pagerLines so

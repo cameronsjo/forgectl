@@ -1340,12 +1340,23 @@ func (f deskFrame) failLines(st theme.Styles, width int, it desk.Item, body int)
 	}
 	w := max(deskTextW(width)-ansi.StringWidth("┆ "), 8)
 	for _, l := range tail[len(tail)-n:] {
-		out = append(out, bar+st.Fg.Render(cut(l, w)))
+		out = append(out, bar+st.Fg.Render(failCut(l, w)))
 	}
 	if len(out) < room {
 		out = append(out, hint)
 	}
 	return out
+}
+
+// failCut cuts a log line to w cells. A line marked with failCutMark lost
+// its start already, so it keeps its end, where the error is, instead.
+func failCut(l string, w int) string {
+	rest, marked := strings.CutPrefix(l, failCutMark)
+	if !marked || ansi.StringWidth(l) <= w {
+		return cut(l, w)
+	}
+	keep := max(w-ansi.StringWidth(failCutMark), 0)
+	return failCutMark + ansi.TruncateLeft(rest, ansi.StringWidth(rest)-keep, "")
 }
 
 // failedStep is the batch's first failed step, else its first cancelled
@@ -1578,15 +1589,8 @@ func (f deskFrame) hints(st theme.Styles, width int, canRun bool) string {
 // rowHasLog reports whether l can open r's own log: a row that has not run
 // has none, and l says so rather than open another item's (#1106), so the
 // footer does not offer l on it (#1488).
-func rowHasLog(r queueRow) bool {
-	switch r.kind {
-	case rowWaiting, rowHeld, rowRefused, rowChanged:
-		return false
-	case rowSkipped:
-		return r.item.Meta.SkipReason == desk.SkipLost
-	}
-	return true
-}
+// It is the timeline's hasRun, so the two cannot disagree on a row kind.
+func rowHasLog(r queueRow) bool { return tlEntry{row: r}.hasRun() }
 
 // keyState is what the keys can act on now.
 type keyState struct {
