@@ -225,7 +225,7 @@ forgectl workflow run <name> --param k=v  # override a workflow param (repeatabl
 forgectl workflow run <name> --dry-run    # print the resolved plan, run nothing
 forgectl workflow run <name> --resume     # resume the last run from its first incomplete step
 forgectl workflow status <name>           # show the last run's per-step checkpoint state
-forgectl workflow list                    # show resolvable workflow names
+forgectl workflow list                    # list the built-in workflow names
 forgectl workflow bless <name>            # approve a user workflow's exact bytes (Touch ID; macOS only)
 forgectl workflow verify <name>           # check a workflow's blessing without running it
 forgectl workflow trust init              # install the trust anchor (one-time)
@@ -516,11 +516,7 @@ forgectl pr prs / dash / pick
 
 `projects` builds a unified inventory across local clones, GitHub, and whichever Gitea instance `tea` is logged into. A project that isn't checked out locally shows as `[uncloned]`; picking it clones from the right host before opening the tmux session. `list --json` emits structured records to stdout — degradation notes (e.g. a host that's unreachable) go to stderr so the pipe stays clean.
 
-`workflow` is the composition layer — a declarative TOML step list forgectl parses, plans, and executes through the same seams the hand-run verbs use. `--dry-run` prints the fully resolved plan without running a step. A `run` step's stdout is drained and discarded, never captured, so a step may print any amount; a command that never stops printing is drained until it exits or the step's context ends. `--resume` picks a failed run back up from its first incomplete step, skipping the checkpointed steps whose inputs haven't changed, and `workflow status <name>` shows that checkpoint state; a resume re-verifies the blessing and refuses to replay across an edited definition. It also refuses when a step still to run needs an export that only a skipped step produced — a step's outputs aren't reconstructed from the sidecar, so those workflows must be run fresh. User workflows live in `workflows/` under the config dir (paths below), overriding shipped built-ins of the same name. While it runs, `workflow run` (and `desk watch`, and the bless and trust ceremonies) report progress to the terminal over OSC 7501 so cmux and herdr show it; [workflow](docs/commands/workflow.md#program-status-osc-7501) has the off switch and the rules.
-
-A user workflow must be **blessed** before `workflow run` will execute it. `forgectl workflow bless <name>` signs the file's exact bytes behind a Touch ID (or account-password) presence ceremony, writing a `*.blessing` sidecar next to it; one changed byte invalidates the signature, so re-bless after every edit — that is the point. Built-in workflows are compiled into the binary and never need blessing.
-
-The ceremony holds its key in the Secure Enclave, so **blessing is macOS-only**. The `forgectl-bless-helper` binary that performs it ships alongside `forgectl` in the Homebrew cask, and forgectl finds it as a sibling of its own executable. Linux builds still *verify* blessings — that path is pure Go — but cannot create them.
+`workflow` is the composition layer: a declarative TOML step list forgectl parses, plans, and executes through the same seams the hand-run verbs use. User workflows must be blessed (a Touch ID signature, macOS only) before they run. Running, dry runs, params, resume, blessing, and the trust store: [docs/commands/workflow.md](docs/commands/workflow.md).
 
 `quarantine` and the clean-room workflow share one default carrier list. The
 standalone command reversibly renames matches; clean-room `strip` permanently
