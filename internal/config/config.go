@@ -179,8 +179,9 @@ func (c Config) DecodeDegraded() bool {
 // ExecChoiceFileError says why the config file this Config was read from
 // cannot be trusted to choose an executable to run: it is owned by someone
 // other than you or root, or writable by group or other. Nil when the file is
-// acceptable, was not read, or the platform cannot judge. It was decided from
-// the descriptor LoadPath read, not from a later look at the path.
+// acceptable, was not read, or the platform cannot judge. It was decided from the descriptor LoadPath read, not from a later look at
+// the path, so a writer who opened the file while its mode was looser keeps
+// that descriptor, and can still write through it, after a chmod tightens it.
 func (c Config) ExecChoiceFileError() error {
 	return c.execChoiceErr
 }

@@ -44,6 +44,12 @@
 //     Tailscale sharing reported disabled, at launch time only), and the instance_id
 //     and host_id the reference was fingerprinted with
 //     (backend.FingerprintRexServer). A restarted server is a new instance.
+//     The local-endpoint check reads the socket's scheme, not the host behind
+//     it, and host_id is compared only with the reference, never with this
+//     machine. A local unix socket that forwards to a remote Rex (`ssh -L`,
+//     `socat`) therefore passes. Reaching that needs control of the
+//     environment and a running forwarder; it is accepted, not checked
+//     (forgectl#1426).
 //  2. The block: `rex block ls` in the reference's session must list the
 //     reference's full block id.
 //  3. The owner marker: the block's label must be
