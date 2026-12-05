@@ -118,7 +118,7 @@ func (r *OSSensitiveRunner) buildEnv(muts []validated.Env) ([]string, []sealed.E
 		return out, nil
 	}
 	drop := make(map[string]struct{}, len(muts))
-	dropHandles, keepHcSender := false, false
+	dropHandles, keepHcSender, dropRex := false, false, false
 	for _, m := range muts {
 		switch m.Op {
 		case validated.EnvOpUnsetSessionHandles:
@@ -126,6 +126,9 @@ func (r *OSSensitiveRunner) buildEnv(muts []validated.Env) ([]string, []sealed.E
 			continue
 		case validated.EnvOpUnsetSessionHandlesKeepHcSender:
 			dropHandles, keepHcSender = true, true
+			continue
+		case validated.EnvOpUnsetRexHandles:
+			dropRex = true
 			continue
 		case validated.EnvOpUnspecified, validated.EnvOpReplace, validated.EnvOpUnset:
 		}
@@ -138,6 +141,9 @@ func (r *OSSensitiveRunner) buildEnv(muts []validated.Env) ([]string, []sealed.E
 			continue
 		}
 		if dropHandles && IsLauncherSessionHandle(key) && (!keepHcSender || !IsHcSenderKey(key)) {
+			continue
+		}
+		if dropRex && IsRexBlockKey(key) {
 			continue
 		}
 		out = append(out, entry)

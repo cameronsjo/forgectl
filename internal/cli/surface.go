@@ -586,6 +586,18 @@ func paneIdentityEnv(env []string, getenv func(string) string) []string {
 		}
 		out = append(out, key+"="+value)
 	}
+	// A Rex block's own session and block ids, which Rex set when it opened
+	// the block, cross into a Rex launch; the launch stripped the launcher's.
+	if backend == "rex" {
+		for _, key := range rexBlockEnv {
+			if value := getenv(key); validRexHandle(value) && !slices.ContainsFunc(out, func(e string) bool {
+				k, _, _ := strings.Cut(e, "=")
+				return k == key
+			}) {
+				out = append(out, key+"="+value)
+			}
+		}
+	}
 	// hc run does not forward the launcher's environment, and the worker
 	// allowlist does not carry HC_SESSION, so an hc worker would otherwise
 	// lose the session its terminal runs in and its own `hc send` would reach
@@ -619,6 +631,37 @@ func validHcSocketPath(v string) bool {
 	}
 	for i := 0; i < len(v); i++ {
 		if v[i] < 0x20 || v[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+// rexServerEnv are the REX_ variables a surface launch keeps: they name the
+// Rex server and its bin directory, which the launcher and the new surface
+// share. rexBlockEnv name the block a process runs in; a Rex launch puts the
+// new block's own back from the trampoline's environment (paneIdentityEnv).
+var (
+	rexServerEnv = []string{"REX_SERVER", "REX_BIN_DIR"}
+	rexBlockEnv  = []string{"REX_SESSION", "REX_BLOCK"}
+)
+
+// maxRexHandleLen bounds a Rex session or block id carried into a harness.
+// Rex's ids are a short prefix and a UUID ("block:01a1db33-...").
+const maxRexHandleLen = 128
+
+// validRexHandle accepts a non-empty Rex id of at most maxRexHandleLen bytes
+// from letters, digits and ":_.-". The ids' shape in a block's environment
+// is not measured, so this is a character check, not a format check.
+func validRexHandle(v string) bool {
+	if v == "" || len(v) > maxRexHandleLen {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == ':', c == '_', c == '.', c == '-':
+		default:
 			return false
 		}
 	}
@@ -670,18 +713,20 @@ func validPaneIdentity(v string) bool {
 // a launch bound to a herdr key would otherwise hand the new surface the
 // pane that had focus at the keypress as its default target.
 //
-// Rex's REX_ variables go too (exec.IsRexBlockKey, forgectl#1459): they name
-// the launcher's Rex session, block and server, and nothing puts back a new
-// pane's own, so a worker never acts on the launcher's block. PATH stays
-// as it is, Rex's bin directory included.
+// Rex's REX_ variables go too (exec.IsRexBlockKey, forgectl#1459), except
+// the two that name the server and its binaries (rexServerEnv), which the
+// launcher and the new surface share, as HERDR_SOCKET_PATH stays. REX_SESSION
+// and REX_BLOCK name the launcher's block, so a worker would act on it; a
+// Rex launch gets its new block's own back (paneIdentityEnv). An unknown REX_
+// variable goes by default.
 //
 // exec.IsLaunchStripKey is the one list shared with hc calls; the REX_
-// prefix is launch-only.
+// strip here is launch-only.
 func surfaceLaunchEnvironment(base []string) []string {
 	out := make([]string, 0, len(base))
 	for _, entry := range base {
 		key, _, _ := strings.Cut(entry, "=")
-		if exec.IsLaunchStripKey(key) || exec.IsRexBlockKey(key) {
+		if exec.IsLaunchStripKey(key) || (exec.IsRexBlockKey(key) && !slices.Contains(rexServerEnv, key)) {
 			continue
 		}
 		out = append(out, entry)

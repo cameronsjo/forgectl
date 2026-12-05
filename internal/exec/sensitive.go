@@ -263,6 +263,9 @@ var kindNames = [kindCount]string{
 	KindSopsExtract: "sops.extract",
 }
 
+// isRex reports whether k drives Rex's `rex`.
+func (k CommandKind) isRex() bool { return k >= KindRexReadiness && k <= KindRexCleanup }
+
 // Valid reports whether k names a real operation. The zero value does not.
 func (k CommandKind) Valid() bool { return k > KindUnspecified && k < kindCount }
 
@@ -491,6 +494,7 @@ const (
 	envOpUnset               = validated.EnvOpUnset
 	envOpUnsetSessionHandles = validated.EnvOpUnsetSessionHandles
 	envOpKeepHcSender        = validated.EnvOpUnsetSessionHandlesKeepHcSender
+	envOpUnsetRex            = validated.EnvOpUnsetRexHandles
 )
 
 // EnvMutation is one permitted change to the inherited environment. The
@@ -548,6 +552,16 @@ func UnsetTmux() EnvMutation {
 // against its captured environment.
 func UnsetLauncherSessionHandles() EnvMutation {
 	return EnvMutation{op: envOpUnsetSessionHandles}
+}
+
+// UnsetRexHandles drops every inherited REX_ variable (IsRexBlockKey), for
+// an hc call: an hc core that hc starts implicitly passes its own
+// environment to every terminal it later starts, so it must not carry the
+// launcher's Rex session, block or server (forgectl#1459).
+// SensitiveCommand.validated refuses it on a rex call, which keeps an
+// inherited REX_SERVER (docs/hosts.md).
+func UnsetRexHandles() EnvMutation {
+	return EnvMutation{op: envOpUnsetRex}
 }
 
 // hcSenderKeys are the two handles hc names a sender by: the terminal's
@@ -681,8 +695,9 @@ func IsLaunchStripKey(key string) bool {
 // strips them (forgectl#1459): the trampoline replaces the new pane's
 // environment with the launch's, so a worker on hc, or in a Rex block of its
 // own, would otherwise act on the launcher's block. The prefix is not in
-// IsLaunchStripKey, so neither hc calls nor forgectl's own rex calls drop
-// these: the rex adapter keeps an inherited REX_SERVER (docs/hosts.md).
+// IsLaunchStripKey, because forgectl's own rex calls share that scrub and
+// keep an inherited REX_SERVER (docs/hosts.md); hc calls drop the prefix
+// separately (UnsetRexHandles, RunStreamingScrubbed).
 const rexEnvPrefix = "REX_"
 
 // IsRexBlockKey reports whether key is one of Rex's REX_ variables.
@@ -897,6 +912,9 @@ func (c SensitiveCommand) validated() (validated.Command, error) {
 		// start something (run, server) must drop them with the rest.
 		if m.op == envOpKeepHcSender && c.Kind != KindHcSend {
 			return validated.Command{}, errors.New("keeping hc's sender keys is permitted only on an hc send")
+		}
+		if m.op == envOpUnsetRex && c.Kind.isRex() {
+			return validated.Command{}, errors.New("dropping REX_ variables is refused on a rex call, which keeps an inherited REX_SERVER")
 		}
 		env[i] = m.toValidated()
 	}

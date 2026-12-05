@@ -71,9 +71,10 @@ func TestSurfaceLaunchEnvironment_StripsTheLaunchersHerdrPane(t *testing.T) {
 
 // TestSurfaceLaunchEnvironment_StripsTheLaunchersRexBlock pins
 // forgectl#1459: a surface launched from inside a Rex block must not carry
-// that block's REX_ variables, on any surface, or the worker's own `rex`
-// calls act on the launcher's block. Look-alike keys and PATH, Rex's bin
-// directory included, stay.
+// that block's session and block ids, on any surface, or the worker's own
+// `rex` calls act on the launcher's block. An unknown REX_ variable goes by
+// default. REX_SERVER and REX_BIN_DIR name the server both share and stay,
+// as do look-alike keys and PATH.
 func TestSurfaceLaunchEnvironment_StripsTheLaunchersRexBlock(t *testing.T) {
 	base := []string{
 		"PATH=/opt/rex/bin:/usr/bin:/bin",
@@ -88,6 +89,8 @@ func TestSurfaceLaunchEnvironment_StripsTheLaunchersRexBlock(t *testing.T) {
 	}
 	want := []string{
 		"PATH=/opt/rex/bin:/usr/bin:/bin",
+		"REX_SERVER=/tmp/rex/server.sock",
+		"REX_BIN_DIR=/opt/rex/bin",
 		"XREX_SESSION=keep-me",
 		"REXSESSION=keep-me",
 		"rex_session=keep-me",
@@ -103,27 +106,36 @@ func TestSurfaceLaunchEnvironment_StripsTheLaunchersRexBlock(t *testing.T) {
 func TestSurfaceInvocationRequest_DropsRexBlockEnv(t *testing.T) {
 	t.Setenv("REX_SESSION", "s1")
 	t.Setenv("REX_BLOCK", "b1")
-	t.Setenv("REX_SERVER", "/tmp/rex/server.sock")
-	t.Setenv("REX_BIN_DIR", "/opt/rex/bin")
 	req := surfaceInvocationRequest(config.LaunchConfig{}, t.TempDir(), nil, nil, "claude")
 	for _, e := range req.BaseEnv {
-		if strings.HasPrefix(e, "REX_") {
+		if strings.HasPrefix(e, "REX_SESSION=") || strings.HasPrefix(e, "REX_BLOCK=") {
 			t.Errorf("surface launch base environment carries %q", e)
 		}
 	}
 }
 
-// TestRexBlockKeysStayOnBackendCalls pins the other half of forgectl#1459's
-// scope: the REX_ prefix is a launch strip only. forgectl's own rex calls
-// keep an inherited REX_SERVER (docs/hosts.md), and hc calls share that
-// scrub, so the prefix must not join IsLauncherSessionHandle.
-func TestRexBlockKeysStayOnBackendCalls(t *testing.T) {
-	for _, k := range []string{"REX_SESSION", "REX_BLOCK", "REX_SERVER", "REX_BIN_DIR"} {
-		if !exec.IsRexBlockKey(k) {
-			t.Errorf("IsRexBlockKey(%q) = false", k)
-		}
-		if exec.IsLauncherSessionHandle(k) {
-			t.Errorf("%s is dropped from every backend call; the rex adapter keeps an inherited REX_SERVER", k)
+// TestPaneIdentityEnv_Rex: a Rex launch gets its new block's own session and
+// block ids back from the trampoline's environment, shape-checked; no other
+// backend does, and a value the invocation already names is not replaced.
+func TestPaneIdentityEnv_Rex(t *testing.T) {
+	own := map[string]string{
+		"REX_SESSION": "session:01a1db33-0000-4000-8000-000000000001",
+		"REX_BLOCK":   "block:01a1db33-0000-4000-8000-000000000002",
+		"REX_SERVER":  "/tmp/own.sock",
+	}
+	getenv := func(k string) string { return own[k] }
+	got := paneIdentityEnv(markPane([]string{"PATH=/bin", "REX_SERVER=/tmp/shared.sock"}, "rex"), getenv)
+	want := []string{"PATH=/bin", "REX_SERVER=/tmp/shared.sock", "REX_SESSION=" + own["REX_SESSION"], "REX_BLOCK=" + own["REX_BLOCK"]}
+	if !slices.Equal(got, want) {
+		t.Fatalf("env = %q, want %q", got, want)
+	}
+	if got := paneIdentityEnv(markPane([]string{"PATH=/bin"}, "hc"), getenv); !slices.Equal(got, []string{"PATH=/bin"}) {
+		t.Errorf("an hc launch took Rex ids: %q", got)
+	}
+	for _, bad := range []string{"", "a b", "s\x1b", "s/1", "s=1", strings.Repeat("a", maxRexHandleLen+1)} {
+		own["REX_BLOCK"] = bad
+		if got := paneIdentityEnv(markPane(nil, "rex"), getenv); slices.ContainsFunc(got, func(e string) bool { return strings.HasPrefix(e, "REX_BLOCK=") }) {
+			t.Errorf("block id %q crossed into the harness", bad)
 		}
 	}
 }
