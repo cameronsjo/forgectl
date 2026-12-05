@@ -528,8 +528,8 @@ func TestResolveReadTarget_SymlinkOutsideRepo_RefusalNamesResolved(t *testing.T)
 	if !strings.Contains(err.Error(), "notes.txt") || !strings.Contains(err.Error(), "resolves to") {
 		t.Errorf("refusal = %q, want it to name the resolved notes.txt", err.Error())
 	}
-	if !strings.Contains(target.Quoted(), "notes.txt") {
-		t.Errorf("Quoted() = %q, want it to name the resolved notes.txt", target.Quoted())
+	if got, want := target.Quoted(), `".env" (resolves to "notes.txt")`; got != want {
+		t.Errorf("Quoted() = %q, want %q (relative, never absolute: forgectl#481)", got, want)
 	}
 }
 

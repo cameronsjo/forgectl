@@ -85,8 +85,10 @@ type Target struct {
 	// optimisation.
 	dir *dirPin
 
-	// resolvedNote, when set, is the resolved path a read-only target outside
-	// the repository renders after the typed argument, because the two differ
+	// resolvedNote, when set, is where a read-only target outside the
+	// repository actually resolves, rendered relative to the typed path's
+	// directory (never absolute, forgectl#481) and shown after the typed
+	// argument, because the two differ
 	// (a symlink, a "..", a symlinked directory). A human approving
 	// --any-file, or reading a refusal, must see the file actually opened,
 	// not only the name that led to it.
@@ -94,7 +96,8 @@ type Target struct {
 
 	// readOnly marks a target from ResolveReadTarget. Such a target never
 	// passed the containment rail, so every write and value-reading entry
-	// point refuses it (validateWritable); only the name-only reads accept it.
+	// point refuses it (validateWritable). OpenTarget is the deliberate
+	// exception: it is the names-only read that keys and check go through.
 	readOnly bool
 }
 
@@ -313,9 +316,7 @@ func resolveTarget(fileFlag, cwd string, contained bool) (Target, error) {
 		// validate's invariant holds.
 		realRoot = filepath.Dir(resolved)
 		display = filepath.Clean(fileFlag)
-		if filepath.Clean(abs) != resolved {
-			resolvedNote = resolved
-		}
+		resolvedNote = resolvedRelNote(abs, resolved)
 	}
 
 	if !sandbox.WithinWorkspace(realRoot, resolved) {
@@ -371,6 +372,27 @@ func resolveTarget(fileFlag, cwd string, contained bool) (Target, error) {
 	}
 
 	return t, nil
+}
+
+// resolvedNote renders where a read-only target outside the repository
+// resolves, for Quoted: "" when it resolves to the very name typed, otherwise
+// the resolved path relative to the typed path's (symlink-resolved) directory,
+// so a symlink to notes.txt reads "notes.txt" and one leaving the directory
+// reads "../…". Never absolute: messages and --json failure objects carry it
+// into transcripts (forgectl#481), so a failed Rel falls back to the basename.
+func resolvedRelNote(abs, resolved string) string {
+	typedDir := filepath.Dir(filepath.Clean(abs))
+	if real, err := filepath.EvalSymlinks(typedDir); err == nil {
+		typedDir = real
+	}
+	if filepath.Join(typedDir, filepath.Base(abs)) == resolved {
+		return ""
+	}
+	rel, err := filepath.Rel(typedDir, resolved)
+	if err != nil || filepath.IsAbs(rel) {
+		return filepath.Base(resolved)
+	}
+	return rel
 }
 
 // RepoRoot returns the resolved (symlink-following) repository root for cwd.

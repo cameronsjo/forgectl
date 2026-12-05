@@ -2034,3 +2034,59 @@ func TestEnvKeysAnyFile_OutsideRepoSymlink_PromptNamesResolved(t *testing.T) {
 		t.Errorf("prompts = %q, want one naming the resolved notes.txt", prompts)
 	}
 }
+
+// TestEnvCheckJSON_OutsideRepoSymlink_NoAbsolutePath pins forgectl#481 for
+// the read-only resolution: a refusal whose "(resolves to …)" note names the
+// resolved file must render it relative, so the --json failure object carries
+// no machine-specific absolute prefix into a transcript.
+func TestEnvCheckJSON_OutsideRepoSymlink_NoAbsolutePath(t *testing.T) {
+	base := t.TempDir() // no .git anywhere up from here
+	work := filepath.Join(base, "work")
+	other := filepath.Join(base, "other")
+	for _, d := range []string{work, other} {
+		if err := os.MkdirAll(d, 0o750); err != nil {
+			t.Fatalf("MkdirAll: %v", err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(other, "notes.txt"), []byte("KEY=1\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(other, "notes.txt"), filepath.Join(work, ".env")); err != nil {
+		t.Fatalf("Symlink: %v", err)
+	}
+	t.Chdir(work)
+
+	client, _ := envFixture()
+	cmd := newEnvTestCmd(client, theme.Theme{})
+	stdout, stderr := new(bytes.Buffer), new(bytes.Buffer)
+	cmd.SetOut(stdout)
+	cmd.SetErr(stderr)
+	cmd.SetArgs([]string{"check", "--json"})
+	err := cmd.ExecuteContext(context.Background())
+	if code := ExitCode(err); code != 1 {
+		t.Fatalf("ExitCode = %d (err %v), want 1 for the refused name", code, err)
+	}
+	got := stderr.String()
+	if !strings.Contains(got, `"check_failed"`) || !strings.Contains(got, "../other/notes.txt") {
+		t.Errorf("stderr = %q, want a check_failed object naming ../other/notes.txt", got)
+	}
+	for _, abs := range []string{base, resolvedTestPath(t, base)} {
+		if strings.Contains(got, abs) {
+			t.Errorf("stderr = %q, carries the absolute prefix %q (forgectl#481)", got, abs)
+		}
+	}
+	if stdout.String() != "" {
+		t.Errorf("stdout = %q, want empty for a refusal", stdout.String())
+	}
+}
+
+// resolvedTestPath resolves symlinks in path (macOS's /var -> /private/var),
+// so an absence check covers both spellings of a temp directory.
+func resolvedTestPath(t *testing.T, path string) string {
+	t.Helper()
+	r, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatalf("EvalSymlinks: %v", err)
+	}
+	return r
+}

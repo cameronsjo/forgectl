@@ -128,11 +128,14 @@ func clearEnvTarget(resolve func(file, cwd string) (envpkg.Target, error), anyFi
 		// that does not exist and that someone will reasonably try to type.
 		return refuse(errors.New("an interactive terminal is required for --any-file"))
 	}
-	// Prompts with the repo-relative resolved path: resolved so a human
-	// cannot approve a file they never saw (a `.env` symlinked to
+	// Prompts with the resolved path, never an absolute one: resolved so a
+	// human cannot approve a file they never saw (a `.env` symlinked to
 	// `.git/config` must read ".git/config"), and relative because the
 	// absolute form carries a machine-specific prefix into a transcript
-	// (forgectl#481).
+	// (forgectl#481). Inside the repository that is the repo-relative path;
+	// for a read-only target outside it, Quoted shows the typed path plus
+	// "(resolves to …)" relative to the typed path's directory when they
+	// differ.
 	ok, err := confirmAnyFile(th, fmt.Sprintf("%s is not a recognized env file (.env, .env.*, or *.env) — operate on it anyway?", target.Quoted()))
 	if err != nil {
 		return refuse(err)
