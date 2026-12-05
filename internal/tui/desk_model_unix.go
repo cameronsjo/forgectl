@@ -955,9 +955,11 @@ func (m deskModel) confirmKey(key string) (tea.Model, tea.Cmd) {
 // runAll starts exactly ts, each at the hash it had on screen. An item that
 // changed since is not run (Claim moves it to skipped/), and one another
 // desk took, or that a rescan already moved to skipped/, counts as no
-// longer waiting.
+// longer waiting. One whose hash on screen is not its queued hash is not
+// run either, but stays waiting, so it is counted apart from changed
+// (ErrWrongSHA also matches ErrChanged, so it is checked first).
 func runAll(d deskBackend, ts []target) deskResultMsg {
-	var started, changed, gone int
+	var started, changed, stale, gone int
 	var errs []error
 	var resolved []watched
 	for _, t := range ts {
@@ -966,6 +968,8 @@ func runAll(d deskBackend, ts []target) deskResultMsg {
 		case err == nil:
 			started++
 			resolved = append(resolved, watched{t.name, t.sha})
+		case errors.Is(err, desk.ErrWrongSHA):
+			stale++
 		case errors.Is(err, desk.ErrChanged):
 			changed++
 		case errors.Is(err, desk.ErrClaimed):
@@ -977,6 +981,9 @@ func runAll(d deskBackend, ts []target) deskResultMsg {
 	text := fmt.Sprintf("started %d", started)
 	if changed > 0 {
 		text += fmt.Sprintf(" · %d changed, not run", changed)
+	}
+	if stale > 0 {
+		text += fmt.Sprintf(" · %d stale on screen, still waiting", stale)
 	}
 	if gone > 0 {
 		text += fmt.Sprintf(" · %d no longer waiting", gone)

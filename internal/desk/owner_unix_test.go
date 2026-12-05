@@ -343,6 +343,29 @@ func TestClaimMetaFailureReleasesTheItem(t *testing.T) {
 	}
 }
 
+// An I/O failure after the item and its meta reached running/ (here, the
+// record stage) releases the item to skipped/ (launch-failed) at once,
+// instead of leaving it claimed with no owner until the grace makes it lost.
+func TestClaimStageFailureReleasesTheItem(t *testing.T) {
+	d := openDesk(t)
+	dropPending(t, d, "01-hi.sh", script)
+	scan(t, d)
+	saved := stageClaimRecord
+	t.Cleanup(func() { stageClaimRecord = saved })
+	stageClaimRecord = func(*Desk, string, string, []byte) error { return errors.New("record stage failed") }
+	_, err := d.Claim("01-hi", queuedSHA(t, d, "01-hi"))
+	if err == nil || !strings.Contains(err.Error(), "record stage failed") {
+		t.Fatalf("Claim = %v, want the stage failure", err)
+	}
+	snap := scan(t, d)
+	if len(snap.Running) != 0 || len(snap.Pending) != 0 {
+		t.Fatalf("running %d, pending %d; want the item in skipped/ only", len(snap.Running), len(snap.Pending))
+	}
+	if len(snap.Skipped) != 1 || snap.Skipped[0].Meta.SkipReason != SkipLaunchFailed || snap.Skipped[0].Meta.SHA256 == "" {
+		t.Fatalf("skipped = %+v, want one launch-failed item with its hash", snap.Skipped)
+	}
+}
+
 // P1 from the re-review: a holder unlinks the lock file while BeginRun waits
 // on it. BeginRun must not end up holding a lock on a nameless inode; it
 // retakes the lock on the file the path names, so the run stays visible as a

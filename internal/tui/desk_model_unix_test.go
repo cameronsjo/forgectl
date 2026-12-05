@@ -342,6 +342,27 @@ func TestDesk_AReportsAnItemThatChangedBeforeTheConfirm(t *testing.T) {
 	}
 }
 
+// A target whose hash is not the queued hash is refused by Claim and stays
+// waiting: runAll counts it as stale, never as changed, which would say it
+// moved to skipped/.
+func TestRunAll_WrongHashIsStaleNotChanged(t *testing.T) {
+	h := newDeskHarness(t)
+	h.drop("01-alpha.sh", plainScript("alpha"))
+	h.drop("02-beta.sh", plainScript("beta"))
+	h.scan()
+	alpha := desk.SHA256Hex([]byte(plainScript("alpha")))
+	if got := h.m.snap.Pending[0].Meta.SHA256; got != alpha {
+		t.Fatalf("fixture: 01-alpha's queued hash %s, want %s", got, alpha)
+	}
+	msg := runAll(h.backend, []target{{name: "01-alpha", sha: alpha}, {name: "02-beta", sha: alpha}})
+	if msg.text != "started 1 · 1 stale on screen, still waiting" {
+		t.Errorf("text = %q", msg.text)
+	}
+	if got := h.where("02-beta"); got != desk.DirPending {
+		t.Errorf("02-beta is in %s, want pending", got)
+	}
+}
+
 func TestDesk_ADeclinedRunsNothing(t *testing.T) {
 	h := newDeskHarness(t)
 	h.drop("01-alpha.sh", plainScript("alpha"))

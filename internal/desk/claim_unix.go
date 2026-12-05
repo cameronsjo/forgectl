@@ -222,12 +222,12 @@ func (d *Desk) Claim(name, wantSHA string) (*Claimed, error) {
 		return nil, errors.Join(err, d.writeMeta(DirRunning, name, meta), d.move(name, kind, DirRunning, DirSkipped))
 	}
 	if err != nil {
-		return nil, err
+		return nil, d.releaseFailedClaim(name, err)
 	}
 	sum := SHA256Hex(data)
 	if sum != meta.SHA256 {
 		if err := d.skipChanged(DirRunning, name, kind, meta, sum); err != nil {
-			return nil, err
+			return nil, d.releaseFailedClaim(name, err)
 		}
 		return nil, fmt.Errorf("%w: %s", ErrChanged, describe(name))
 	}
@@ -236,13 +236,8 @@ func (d *Desk) Claim(name, wantSHA string) (*Claimed, error) {
 	// held the original open can no longer write the record through it. The
 	// run itself reads Content through a pipe, so even a later write to the
 	// record by name never reaches a running script.
-	tmp, err := d.writeTemp(DirRunning, name, data)
-	if err != nil {
-		return nil, err
-	}
-	if err := d.root.Rename(tmp, path.Join(DirRunning, file)); err != nil {
-		_ = d.root.Remove(tmp)
-		return nil, fmt.Errorf("desk: stage %s: %w", describe(name), err)
+	if err := stageClaimRecord(d, name, file, data); err != nil {
+		return nil, d.releaseFailedClaim(name, err)
 	}
 	return &Claimed{
 		Name: name, Kind: kind, SHA256: sum, Content: data, Headers: HeadersFor(kind, data),
@@ -254,6 +249,34 @@ func (d *Desk) Claim(name, wantSHA string) (*Claimed, error) {
 // fail that step.
 var claimMeta = func(d *Desk, name string) error {
 	return d.renameNoReplace(DirPending, DirRunning, name+extMeta)
+}
+
+// stageClaimRecord replaces running/<file> with a fresh file holding data.
+// Tests replace it to fail that step.
+var stageClaimRecord = func(d *Desk, name, file string, data []byte) error {
+	tmp, err := d.writeTemp(DirRunning, name, data)
+	if err != nil {
+		return err
+	}
+	if err := d.root.Rename(tmp, path.Join(DirRunning, file)); err != nil {
+		_ = d.root.Remove(tmp)
+		return fmt.Errorf("desk: stage %s: %w", describe(name), err)
+	}
+	return nil
+}
+
+// releaseFailedClaim is the end of a claim that failed after the item and
+// its meta reached running/: no run will own it, so it is released to
+// skipped/ (launch-failed) at once, where the operator sees it and nothing
+// runs it, instead of reading as a claim in progress until the grace passes.
+// An item already gone from running/ (a failed move to skipped/ that got
+// partway) is left alone. cause is returned, joined with any release error.
+func (d *Desk) releaseFailedClaim(name string, cause error) error {
+	rerr := d.Release(name, SkipLaunchFailed)
+	if errors.Is(rerr, ErrNotFound) {
+		rerr = nil
+	}
+	return errors.Join(fmt.Errorf("desk: claim %s: %w", describe(name), cause), rerr)
 }
 
 // afterClaimChecks runs between Claim's checks and its renames. Tests
