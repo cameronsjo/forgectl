@@ -4,17 +4,27 @@ package cli
 
 import (
 	"bytes"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
+	"reflect"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/cameronsjo/forgectl/internal/module"
 )
 
 const (
 	forgectlModule = "github.com/cameronsjo/forgectl"
 	sopsPackage    = forgectlModule + "/internal/sops"
+	sigrelayPkg    = forgectlModule + "/internal/sigrelay"
 	cliPackage     = forgectlModule + "/internal/cli"
+	workflowPkg    = forgectlModule + "/internal/workflow"
 )
 
 // reportOnSignalScopes are the packages whose code runs while reportOnSignal
@@ -28,32 +38,167 @@ var reportOnSignalScopes = []string{
 	forgectlModule + "/internal/bless",
 }
 
-// stepModules names every module in allModules that contributes a step
-// registry, with the package that registry comes from. It must list each one,
-// so a new contribution cannot run under reportOnSignal without being added
-// to reportOnSignalScopes.
-var stepModules = map[string]string{
-	"launch":   forgectlModule + "/internal/launch",
-	"workflow": forgectlModule + "/internal/quarantine",
-}
-
-// TestStepModules_AreInReportOnSignalScopes keeps reportOnSignalScopes honest:
-// a module that starts contributing steps fails here until its package is
-// named, rather than passing the sops check below by being left out of it.
+// TestStepModules_AreInReportOnSignalScopes keeps reportOnSignalScopes honest.
+// It builds every module's step registry and resolves each runner to the
+// package its code lives in, so a module that starts contributing steps from
+// a package outside reportOnSignalScopes fails here rather than passing the
+// sops check below by being left out of it.
 func TestStepModules_AreInReportOnSignalScopes(t *testing.T) {
+	var runners int
 	for _, m := range allModules() {
 		if m.Steps == nil {
 			continue
 		}
-		pkg, ok := stepModules[m.Name]
-		if !ok {
-			t.Errorf("module %q contributes workflow steps but is not in stepModules; name its package there and in reportOnSignalScopes", m.Name)
-			continue
-		}
-		if !slices.Contains(reportOnSignalScopes, pkg) {
-			t.Errorf("module %q's step package %s is not in reportOnSignalScopes", m.Name, pkg)
+		for verb, def := range m.Steps(module.Deps{}) {
+			if def.Runner == nil {
+				t.Errorf("module %q step %q has a nil Runner", m.Name, verb)
+				continue
+			}
+			runners++
+			fn := runtime.FuncForPC(reflect.ValueOf(def.Runner).Pointer())
+			if fn == nil {
+				t.Errorf("module %q step %q: cannot resolve its Runner's function", m.Name, verb)
+				continue
+			}
+			if pkg := funcPackage(fn.Name()); !slices.Contains(reportOnSignalScopes, pkg) {
+				t.Errorf("module %q step %q runs %s from package %s, which is not in reportOnSignalScopes", m.Name, verb, fn.Name(), pkg)
+			}
 		}
 	}
+	if runners == 0 {
+		t.Fatal("no module contributed a step runner; the check above passed vacuously")
+	}
+}
+
+// funcPackage returns the import path of a runtime function name such as
+// "github.com/x/y/internal/quarantine.newStripStep.func1".
+func funcPackage(name string) string {
+	slash := strings.LastIndex(name, "/")
+	if dot := strings.Index(name[slash+1:], "."); dot >= 0 {
+		return name[:slash+1+dot]
+	}
+	return name
+}
+
+// signalScopeCallSites pins every call to reportOnSignal or reportBlocked in
+// internal/cli's own code, keyed by the top-level function that makes it. The
+// import-graph check cannot see these: internal/cli imports internal/sops, so
+// only a source check can keep sops out of the code they enclose.
+var signalScopeCallSites = []string{
+	"newWorkflowRunCmd reportOnSignal",
+	"reportBlocked reportOnSignal",
+	"runTrustInit reportBlocked",
+	"runTrustInit reportBlocked",
+	"runTrustRebuild reportBlocked",
+	"runWorkflowBless reportBlocked",
+}
+
+// TestSignalScopeCallSites_DoNotUseSops parses internal/cli's non-test files
+// (every build tag) and checks two things. The set of reportOnSignal and
+// reportBlocked call sites matches signalScopeCallSites, so a new one has to
+// be reviewed in. And the function literal (or function) that directly
+// encloses each call does not refer to the sops package. It sees one level
+// only: a helper in internal/cli that calls sops from inside the scope is not
+// caught.
+func TestSignalScopeCallSites_DoNotUseSops(t *testing.T) {
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	var got []string
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sopsName := importName(f, sopsPackage)
+		for _, decl := range f.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Body == nil {
+				continue
+			}
+			var stack []ast.Node
+			ast.Inspect(fd, func(n ast.Node) bool {
+				if n == nil {
+					stack = stack[:len(stack)-1]
+					return true
+				}
+				stack = append(stack, n)
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				id, ok := call.Fun.(*ast.Ident)
+				if !ok || (id.Name != "reportOnSignal" && id.Name != "reportBlocked") {
+					return true
+				}
+				got = append(got, fd.Name.Name+" "+id.Name)
+				if sopsName == "" {
+					return true
+				}
+				scope := enclosingFunc(stack)
+				if ref := findSelector(scope, sopsName); ref.IsValid() {
+					t.Errorf("%s: code enclosed by the %s call in %s uses %s (internal/sops) at %s; "+
+						"see the reportOnSignal doc comment in internal/cli/progstatus_unix.go",
+						fset.Position(call.Pos()), id.Name, fd.Name.Name, sopsName, fset.Position(ref))
+				}
+				return true
+			})
+		}
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, signalScopeCallSites) {
+		t.Errorf("reportOnSignal/reportBlocked call sites changed:\n got  %q\n want %q\n"+
+			"check the new scope cannot reach internal/sops, then update signalScopeCallSites", got, signalScopeCallSites)
+	}
+}
+
+// importName returns the name f uses for path, or "" when f does not import it.
+func importName(f *ast.File, path string) string {
+	for _, imp := range f.Imports {
+		if p, err := strconv.Unquote(imp.Path.Value); err != nil || p != path {
+			continue
+		}
+		if imp.Name != nil {
+			return imp.Name.Name
+		}
+		return path[strings.LastIndex(path, "/")+1:]
+	}
+	return ""
+}
+
+// enclosingFunc returns the innermost function literal or declaration on stack,
+// below its top (the call itself).
+func enclosingFunc(stack []ast.Node) ast.Node {
+	for i := len(stack) - 2; i >= 0; i-- {
+		switch stack[i].(type) {
+		case *ast.FuncLit, *ast.FuncDecl:
+			return stack[i]
+		}
+	}
+	return nil
+}
+
+// findSelector returns the position of the first pkg.X selector in n.
+func findSelector(n ast.Node, pkg string) token.Pos {
+	pos := token.NoPos
+	if n == nil {
+		return pos
+	}
+	ast.Inspect(n, func(n ast.Node) bool {
+		if sel, ok := n.(*ast.SelectorExpr); ok && pos == token.NoPos {
+			if x, ok := sel.X.(*ast.Ident); ok && x.Name == pkg {
+				pos = sel.Pos()
+			}
+		}
+		return pos == token.NoPos
+	})
+	return pos
 }
 
 // TestReportOnSignalScopes_CannotReachSops pins that no code reportOnSignal
@@ -91,6 +236,11 @@ func checkSopsUnreachable(t *testing.T, goos string) {
 	if importPath(graph, cliPackage, sopsPackage) == nil {
 		t.Fatalf("no import path from %s to %s; the go list query is not seeing real edges", cliPackage, sopsPackage)
 	}
+	// Multi-hop control: workflow reaches sigrelay only through gitenv, so the
+	// walk must follow transitive edges, not just direct imports.
+	if chain := importPath(graph, workflowPkg, sigrelayPkg); len(chain) < 3 {
+		t.Fatalf("import path %v from %s to %s is not multi-hop; the graph walk is not seeing transitive edges", chain, workflowPkg, sigrelayPkg)
+	}
 
 	for _, pkg := range reportOnSignalScopes {
 		if _, ok := graph[pkg]; !ok {
@@ -114,7 +264,10 @@ func importGraph(t *testing.T, goos string, pkgs ...string) map[string][]string 
 	args := append([]string{"list", "-deps", "-f", "{{.ImportPath}}{{range .Imports}} {{.}}{{end}}"}, pkgs...)
 	//nolint:gosec // G204: package paths from constants in this file.
 	cmd := exec.CommandContext(t.Context(), "go", args...)
-	cmd.Env = append(os.Environ(), "GOOS="+goos)
+	// The pinned variables mirror pinnedGoEnv in internal/exec's
+	// module_files_test.go: nothing ambient may change what go list reports.
+	cmd.Env = append(os.Environ(), "GOFLAGS=", "GOWORK=off", "GO111MODULE=on", "GOTOOLCHAIN=local", "GOENV=off",
+		"CGO_ENABLED=0", "GOOS="+goos)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
