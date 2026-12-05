@@ -171,13 +171,17 @@ jobs:
     # debt: this leg exists only while GitHub offers an ubuntu-24.04 runner
     # (tmux 3.4). When that image is retired the job can no longer be scheduled,
     # which most likely shows as a check that stays pending or errors on an
-    # unsupported label (not verified), and the coverage is gone with it; replace
-    # the job then with one that builds tmux 3.4 from source. A current tmux
-    # offers no other route (cameronsjo/forgectl#1461): every window and session
-    # name, set by hand or by automatic-rename, is stored with 0x1F escaped to
-    # the text `\037` (measured on 3.4: an `exec -a` argv[0] of "a<0x1F>b" gives
-    # a 3-byte #{pane_current_command} but a 6-byte #{window_name}), so only the
-    # pane test can build its unreadable row on a raw-rendering tmux.
+    # unsupported label (not verified), and the coverage is gone with it.
+    # cameronsjo/forgectl#1591 tracks replacing it with a pinned tmux 3.4: build
+    # tmux 3.4 from source in the job, or run it in a pinned
+    # `container: ubuntu:24.04`. A current tmux offers no other route
+    # (cameronsjo/forgectl#1461): a hand-set window or session name carrying
+    # 0x1F is stored as the text `\037` on 3.4 to 3.6a and refused on 3.7 and
+    # later. A window named by automatic-rename after `exec -a` was measured
+    # escaped on 3.4 only (an argv[0] of "a<0x1F>b" gives a 3-byte
+    # #{pane_current_command} but a 6-byte #{window_name}); on 3.6a that is
+    # inferred from the shared window_set_name path, not measured. So only the
+    # pane test is known to build its unreadable row on a raw-rendering tmux.
     #
     # It reruns every *Isolated test, not only the three, on purpose: the other
     # tmux grammar tests then also run on a second tmux version. The cost is
