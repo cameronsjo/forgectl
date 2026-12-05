@@ -133,12 +133,12 @@ func clearEnvTarget(resolve func(file, cwd string) (envpkg.Target, error), anyFi
 	// `.git/config` must read ".git/config"), and relative because the
 	// absolute form carries a machine-specific prefix into a transcript
 	// (forgectl#481).
-	ok, err := confirmAnyFile(th, fmt.Sprintf("%q is not a recognized env file (.env, .env.*, or *.env) — operate on it anyway?", target.Rel()))
+	ok, err := confirmAnyFile(th, fmt.Sprintf("%s is not a recognized env file (.env, .env.*, or *.env) — operate on it anyway?", target.Quoted()))
 	if err != nil {
 		return refuse(err)
 	}
 	if !ok {
-		return refuse(fmt.Errorf("refusing %s: --any-file confirmation declined", termsafe.QuotePath(target.Rel())))
+		return refuse(fmt.Errorf("refusing %s: --any-file confirmation declined", target.Quoted()))
 	}
 	return target, nil
 }

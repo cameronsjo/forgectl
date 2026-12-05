@@ -84,6 +84,18 @@ type Target struct {
 	// than by re-walking path — see dirPin for why that is the fix and not an
 	// optimisation.
 	dir *dirPin
+
+	// resolvedNote, when set, is the resolved path a read-only target outside
+	// the repository renders after the typed argument, because the two differ
+	// (a symlink, a "..", a symlinked directory). A human approving
+	// --any-file, or reading a refusal, must see the file actually opened,
+	// not only the name that led to it.
+	resolvedNote string
+
+	// readOnly marks a target from ResolveReadTarget. Such a target never
+	// passed the containment rail, so every write and value-reading entry
+	// point refuses it (validateWritable); only the name-only reads accept it.
+	readOnly bool
 }
 
 // Close releases the pinned directory descriptor. Every caller that resolves a
@@ -116,6 +128,31 @@ func (t Target) validate() error {
 	return nil
 }
 
+// validateWritable is validate for every entry point that writes the file or
+// reads a VALUE out of it: those require a target that passed the repository
+// containment rail, which a ResolveReadTarget target never did.
+func (t Target) validateWritable() error {
+	if err := t.validate(); err != nil {
+		return err
+	}
+	if t.readOnly {
+		return errors.New("env: target was resolved for reading key names only")
+	}
+	return nil
+}
+
+// Quoted renders the target for a message: the quoted Rel form, followed by
+// the resolved path when a read-only target outside the repository resolves
+// somewhere other than what the caller typed, so a refusal or an --any-file
+// prompt names the file that would actually be opened.
+func (t Target) Quoted() string {
+	q := termsafe.QuotePath(t.Rel())
+	if t.resolvedNote != "" {
+		q += " (resolves to " + termsafe.QuotePath(t.resolvedNote) + ")"
+	}
+	return q
+}
+
 // isEnvFile reports whether the RESOLVED basename passes the allowlist. It is
 // checked post-resolution so a symlink named ".env" cannot launder a non-env
 // target past it. Unexported because Clear is the only caller and
@@ -137,7 +174,7 @@ func (t Target) Clear() error {
 	if t.isEnvFile() {
 		return nil
 	}
-	return fmt.Errorf("refusing %s: not an env file (want .env, .env.*, or *.env)", termsafe.QuotePath(t.Rel()))
+	return fmt.Errorf("refusing %s: not an env file (want .env, .env.*, or *.env)", t.Quoted())
 }
 
 // Rel renders the target relative to the repository root — the form every
@@ -269,13 +306,16 @@ func resolveTarget(fileFlag, cwd string, contained bool) (Target, error) {
 		resolved = filepath.Join(realParent, filepath.Base(abs))
 	}
 
-	display := ""
+	display, resolvedNote := "", ""
 	if !contained && (realRoot == "" || !sandbox.WithinWorkspace(realRoot, resolved)) {
 		// Read-only and outside the repository (or with none): render the
 		// argument as typed, and give Rel a root that contains the path so
 		// validate's invariant holds.
 		realRoot = filepath.Dir(resolved)
 		display = filepath.Clean(fileFlag)
+		if filepath.Clean(abs) != resolved {
+			resolvedNote = resolved
+		}
 	}
 
 	if !sandbox.WithinWorkspace(realRoot, resolved) {
@@ -288,11 +328,13 @@ func resolveTarget(fileFlag, cwd string, contained bool) (Target, error) {
 	}
 
 	t := Target{
-		path:    resolved,
-		base:    filepath.Base(resolved),
-		Exists:  exists,
-		root:    realRoot,
-		display: display,
+		path:         resolved,
+		base:         filepath.Base(resolved),
+		Exists:       exists,
+		root:         realRoot,
+		display:      display,
+		resolvedNote: resolvedNote,
+		readOnly:     !contained,
 	}
 
 	// Pin the containing directory now, while the resolution just performed is
