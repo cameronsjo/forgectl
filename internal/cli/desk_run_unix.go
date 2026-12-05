@@ -412,9 +412,9 @@ func deskRunDetail(dirFlag, name string) (deskDetailJSON, bool) {
 }
 
 // reportDeskRun prints v and returns its exit. Under --json stdout carries
-// one deskRunVerdictJSON; in text, outcome=, rc=, resume= and output_cut= lines
-// and then the run's output. A stdout that went away after the launch is 141, with the
-// resume command on stderr.
+// one deskRunVerdictJSON; in text, outcome=, rc=, resume= and output_cut=
+// lines and then the run's output. A stdout that went away after the launch
+// is 141, with the resume command on stderr.
 func reportDeskRun(cmd *cobra.Command, dirFlag, name string, v deskRunResult, asJSON bool) error {
 	out := deskRunVerdictJSON{Outcome: v.outcome, RC: v.rc, Resume: v.resume}
 	if v.outcome != deskRunNotFound {

@@ -236,6 +236,35 @@ func TestDeskDetail_OutputIsTheCappedLogTail(t *testing.T) {
 	}
 }
 
+// The cut boundary is exact: a log of exactly 64 KiB is whole (output_cut
+// false), and one byte more is cut to the last 64 KiB.
+func TestDeskDetail_OutputCutBoundary(t *testing.T) {
+	dir := newDeskDir(t)
+	for _, tc := range []struct {
+		file    string
+		size    int
+		wantCut bool
+	}{
+		{"exact.sh", deskOutputMax, false},
+		{"over.sh", deskOutputMax + 1, true},
+	} {
+		name, sha := queueItem(t, tc.file, "true\n")
+		finishRun(t, openTestDesk(t, dir), name, sha, 0)
+		log := "H" + strings.Repeat("x", tc.size-1)
+		if err := os.WriteFile(filepath.Join(dir, desk.DirDone, name+".log"), []byte(log), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		res, _ := deskDetailOf(t, name)
+		if res.Output == nil || res.OutputCut != tc.wantCut || len(*res.Output) != deskOutputMax {
+			t.Errorf("%d-byte log: output %d bytes, cut %v; want %d bytes, cut %v",
+				tc.size, len(derefString(res.Output)), res.OutputCut, deskOutputMax, tc.wantCut)
+		}
+		if got := strings.HasPrefix(derefString(res.Output), "H"); got == tc.wantCut {
+			t.Errorf("%d-byte log: first byte kept = %v, want %v", tc.size, got, !tc.wantCut)
+		}
+	}
+}
+
 // output reads done/NAME.log only: a batch step's private log under
 // done/NAME.d/steps/ never reaches it.
 func TestDeskDetail_OutputSkipsPrivateStepLogs(t *testing.T) {

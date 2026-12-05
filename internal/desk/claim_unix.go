@@ -215,7 +215,7 @@ func (d *Desk) Claim(name, wantSHA string) (*Claimed, error) {
 	// refused), so the signal raised for it is done.
 	defer d.leftPending(meta)
 
-	data, _, err := d.readItem(DirRunning, file)
+	data, err := readClaimed(d, file)
 	var r *refusal
 	if errors.As(err, &r) {
 		meta.SkipReason = "refused: " + r.reason
@@ -226,7 +226,7 @@ func (d *Desk) Claim(name, wantSHA string) (*Claimed, error) {
 	}
 	sum := SHA256Hex(data)
 	if sum != meta.SHA256 {
-		if err := d.skipChanged(DirRunning, name, kind, meta, sum); err != nil {
+		if err := skipClaimedChanged(d, name, kind, meta, sum); err != nil {
 			// skipChanged may have written skip_reason=changed before its move
 			// failed: the release keeps that reason, so the record still says
 			// the bytes changed after approval.
@@ -252,6 +252,19 @@ func (d *Desk) Claim(name, wantSHA string) (*Claimed, error) {
 // fail that step.
 var claimMeta = func(d *Desk, name string) error {
 	return d.renameNoReplace(DirPending, DirRunning, name+extMeta)
+}
+
+// readClaimed reads a claimed item's bytes from running/. Tests replace it
+// to fail that read.
+var readClaimed = func(d *Desk, file string) ([]byte, error) {
+	data, _, err := d.readItem(DirRunning, file)
+	return data, err
+}
+
+// skipClaimedChanged moves a claimed item whose bytes changed to skipped/.
+// Tests replace it to fail that step.
+var skipClaimedChanged = func(d *Desk, name string, kind Kind, meta Meta, found string) error {
+	return d.skipChanged(DirRunning, name, kind, meta, found)
 }
 
 // stageClaimRecord replaces running/<file> with a fresh file holding data.
