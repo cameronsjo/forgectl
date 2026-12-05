@@ -646,3 +646,47 @@ func TestWorkerEnvCarriesTheDrainWorkerMarker(t *testing.T) {
 		}
 	}
 }
+
+// TestWorkerEnvTurnsOffQuestionAutoOpen: a claude worker's pane is typed into
+// by another agent, so every claude worker launch sets
+// FAMILIAR_QUESTION_AUTO_OPEN=0, over an inherited value and a profile's env
+// (cameronsjo/cadence#2535). A person-facing launch does not add it, and a
+// non-claude worker, which runs no familiar mod, does not either.
+func TestWorkerEnvTurnsOffQuestionAutoOpen(t *testing.T) {
+	target := projectDir(t)
+	bin := fixedResolver(ResolvedBinary{Path: "/stub/harness", Source: BinaryPATH})
+	build := func(worker bool, harness string, base []string, injected map[string]string) []string {
+		built, err := BuildInvocation(InvocationRequest{
+			StdoutTerminal: true,
+			Config:         config.LaunchConfig{Defaults: config.LaunchDefaults{PermissionMode: "plan"}},
+			CWD:            target, Worker: worker, Harness: harness, Resolve: bin, BaseEnv: base, InjectedEnv: injected,
+		})
+		if err != nil {
+			t.Fatalf("BuildInvocation: %v", err)
+		}
+		return built.Invocation.Env
+	}
+	if QuestionAutoOpenEnv != "FAMILIAR_QUESTION_AUTO_OPEN" {
+		t.Fatalf("QuestionAutoOpenEnv is %q; the familiar mod reads FAMILIAR_QUESTION_AUTO_OPEN", QuestionAutoOpenEnv)
+	}
+	entries := func(env []string) []string {
+		var seen []string
+		for _, e := range env {
+			if strings.HasPrefix(e, QuestionAutoOpenEnv+"=") {
+				seen = append(seen, e)
+			}
+		}
+		return seen
+	}
+	want := []string{QuestionAutoOpenEnv + "=0"}
+	worker := build(true, "", []string{"PATH=/usr/bin", QuestionAutoOpenEnv + "=1"}, map[string]string{QuestionAutoOpenEnv: "1"})
+	if got := entries(worker); !slices.Equal(got, want) {
+		t.Fatalf("claude worker env carries %q, want exactly %q: %q", got, want, worker)
+	}
+	if got := entries(build(false, "", []string{"PATH=/usr/bin"}, nil)); len(got) > 0 {
+		t.Fatalf("a person-facing launch carries %q", got)
+	}
+	if got := entries(build(true, "codex", []string{"PATH=/usr/bin"}, nil)); len(got) > 0 {
+		t.Fatalf("a codex worker carries %q", got)
+	}
+}
