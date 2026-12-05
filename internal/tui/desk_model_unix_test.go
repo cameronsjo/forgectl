@@ -241,23 +241,18 @@ func TestDesk_YRefusesAnItemThatChangedSinceItWasShown(t *testing.T) {
 	}
 }
 
-func TestDesk_SkipAsksFirstAndUUndoes(t *testing.T) {
+func TestDesk_SkipActsAtOnceAndUUndoes(t *testing.T) {
 	h := newDeskHarness(t)
 	h.drop("01-alpha.sh", plainScript("alpha"))
 	h.scan()
 
+	// u undoes a skip, so s does not ask first (#1483).
 	h.press("s")
-	if h.m.confirm != confirmSkip || !strings.Contains(ansi.Strip(h.m.footer()), "skip 01 alpha?") {
-		t.Fatalf("s should ask first; footer = %q", ansi.Strip(h.m.footer()))
+	if h.m.confirm != confirmNone {
+		t.Fatalf("s asked first; footer = %q", ansi.Strip(h.m.footer()))
 	}
-	h.press("n")
-	if got := h.where("01-alpha"); got != desk.DirPending {
-		t.Fatalf("a declined skip moved the item to %s", got)
-	}
-
-	h.press("s", "y")
 	if got := h.where("01-alpha"); got != desk.DirSkipped {
-		t.Fatalf("after s y the item is in %s, want skipped", got)
+		t.Fatalf("after s the item is in %s, want skipped", got)
 	}
 	if !strings.Contains(ansi.Strip(h.m.footer()), "u to undo") {
 		t.Errorf("footer = %q", ansi.Strip(h.m.footer()))
@@ -496,7 +491,7 @@ func TestDesk_BellAndNotificationOnArrivalAndEveryFiveMinutes(t *testing.T) {
 	if h.bells != 2 || h.notes[1].body != "still waiting for you" {
 		t.Fatalf("after 5m: %d bells, notes %+v", h.bells, h.notes)
 	}
-	h.press("s", "y")
+	h.press("s")
 	h.clock.advance(10 * time.Minute)
 	h.scan()
 	if h.bells != 2 {
@@ -1244,7 +1239,7 @@ func TestDesk_OwnSkipDoesNotCostAnExtraY(t *testing.T) {
 	h.drop("01-s1.sh", plainScript("s1"))
 	h.drop("02-s2.sh", plainScript("s2"))
 	h.scan()
-	h.press("s", "y") // skip 01-s1
+	h.press("s") // skip 01-s1
 	h.press("y")
 	if !slices.Equal(h.backend.launched, []string{"02-s2"}) {
 		t.Fatalf("launched %v, want [02-s2]", h.backend.launched)
@@ -1303,7 +1298,7 @@ func TestDesk_ReusedSkipNameStillCountsAsAMove(t *testing.T) {
 	h.drop("01-s1.sh", plainScript("s1"))
 	h.drop("03-s3.sh", plainScript("s3"))
 	h.scan()
-	h.press("s", "y")                           // the operator skips 01-s1; the exemption is used here
+	h.press("s")                                // the operator skips 01-s1; the exemption is used here
 	h.drop("01-s1.sh", plainScript("s1 again")) // same name, hand-dropped
 	h.scan()
 	h.selectItem("01-s1")
@@ -1350,7 +1345,7 @@ func TestDesk_OwnSkipOfTheOnlyItemThenAnArrivalRunsAtOnce(t *testing.T) {
 	h := newDeskHarness(t)
 	h.drop("01-a.sh", plainScript("a"))
 	h.scan()
-	h.press("s", "y")
+	h.press("s")
 	h.scan() // empty
 	h.drop("02-b.sh", plainScript("b"))
 	h.scan()
@@ -1719,7 +1714,7 @@ func TestDesk_OnWaitingReportsTheCountWhenItChanges(t *testing.T) {
 	h.drop("02-beta.sh", plainScript("beta"))
 	h.scan()
 	h.scan()
-	h.press("s", "y") // skip the selected one
+	h.press("s") // skip the selected one
 	h.scan()
 	want := []int{0, 2, 1}
 	if len(got) != len(want) {
@@ -1729,5 +1724,68 @@ func TestDesk_OnWaitingReportsTheCountWhenItChanges(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("OnWaiting calls = %v, want %v", got, want)
 		}
+	}
+}
+
+// After y the cursor moves to the next waiting item, as it does after s,
+// and the next y runs it at once: the operator caused the move (#1480).
+func TestDesk_YMovesTheCursorToTheNextWaitingItem(t *testing.T) {
+	h := newDeskHarness(t)
+	h.drop("01-a.sh", plainScript("a"))
+	h.drop("02-b.sh", plainScript("b"))
+	h.drop("03-c.sh", plainScript("c"))
+	h.scan()
+	h.press("y")
+	if r, _ := h.m.selected(); r.item.Name != "02-b" || r.kind != rowWaiting {
+		t.Fatalf("after y the cursor is on %s (kind %d), want the waiting 02-b", r.item.Name, r.kind)
+	}
+	h.press("y")
+	if !slices.Equal(h.backend.launched, []string{"01-a", "02-b"}) {
+		t.Fatalf("launched %v, want [01-a 02-b]; footer %q", h.backend.launched, ansi.Strip(h.m.footer()))
+	}
+	if r, _ := h.m.selected(); r.item.Name != "03-c" {
+		t.Fatalf("after the second y the cursor is on %s, want 03-c", r.item.Name)
+	}
+	// From the last waiting row the cursor goes up to the nearest one.
+	h.drop("04-d.sh", plainScript("d"))
+	h.scan()
+	h.selectItem("04-d")
+	h.press("y")
+	if r, _ := h.m.selected(); r.item.Name != "03-c" {
+		t.Fatalf("after y on the last waiting row the cursor is on %s, want 03-c", r.item.Name)
+	}
+}
+
+// With nothing else waiting, the cursor stays on the item that started.
+func TestDesk_YOnTheOnlyItemKeepsTheCursorOnIt(t *testing.T) {
+	h := newDeskHarness(t)
+	h.drop("01-a.sh", plainScript("a"))
+	h.scan()
+	h.press("y")
+	if r, _ := h.m.selected(); r.item.Name != "01-a" || r.kind != rowRunning {
+		t.Fatalf("cursor on %s (kind %d), want the running 01-a", r.item.Name, r.kind)
+	}
+}
+
+// A y that did not start the item leaves the cursor on it.
+func TestDesk_AFailedYDoesNotMoveTheCursor(t *testing.T) {
+	h := newDeskHarness(t)
+	h.drop("01-a.sh", plainScript("a"))
+	h.drop("02-b.sh", plainScript("b"))
+	h.scan()
+	h.selectItem("02-b")
+	h.press("k")                                                               // chosen with a key
+	if _, err := h.d.Claim("01-a", h.m.rows[0].item.Meta.SHA256); err != nil { // another desk wins the race
+		t.Fatal(err)
+	}
+	h.press("y")
+	if len(h.backend.launched) != 0 {
+		t.Fatalf("launched %v", h.backend.launched)
+	}
+	if r, _ := h.m.selected(); r.item.Name != "01-a" {
+		t.Fatalf("after a failed y the cursor is on %s, want 01-a", r.item.Name)
+	}
+	if h.m.advance != "" {
+		t.Fatalf("a failed y left an advance pending for %s", h.m.advance)
 	}
 }

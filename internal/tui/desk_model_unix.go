@@ -135,7 +135,7 @@ type confirmKind int
 
 const (
 	confirmNone confirmKind = iota
-	confirmSkip
+	confirmSkip             // clear a lost run; a plain skip does not ask
 	confirmAll
 )
 
@@ -187,7 +187,12 @@ type deskModel struct {
 	watch    watched
 	moved    watched
 	lastSkip string // what u returns to pending/
-	busy     bool   // an action is in flight
+	// advance is the item the operator just started with y, and advanceAt
+	// the row it sat on. Once a scan shows it no longer waiting, the cursor
+	// moves to the next waiting item, as it does after a skip (#1480).
+	advance   string
+	advanceAt int
+	busy      bool // an action is in flight
 
 	pager *deskPager
 	// tl is the open timeline (t). tlSeen is when the operator last closed
@@ -394,6 +399,9 @@ func (m deskModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case deskResultMsg:
 		m.busy = false
 		m.resolve(t.resolved...)
+		if t.err != nil {
+			m.advance = "" // nothing started: the cursor stays where it is
+		}
 		if t.skipped != "" {
 			m.lastSkip = t.skipped
 		}
@@ -413,6 +421,7 @@ func (m deskModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case deskTTYReadyMsg:
 		if t.err != nil {
 			m.busy = false
+			m.advance = ""
 			m.message = m.resultLine("", t.err)
 			return m, m.rescan()
 		}
@@ -477,9 +486,47 @@ func (m *deskModel) watchSelection() {
 	m.watch = watchOf(r)
 }
 
-// chooseSelection records a selection the operator made with a key.
+// advanceCursor moves the cursor off the item the operator just started
+// once a scan shows it no longer waiting: to the first waiting item at or
+// below the row it was started from, else the first waiting item above.
+// The operator caused this move with y, so it is recorded as their choice
+// and the next y is not refused as a selection that moved under them.
+func (m *deskModel) advanceCursor() {
+	if m.advance == "" {
+		return
+	}
+	r, ok := m.selected()
+	if ok && r.item.Name == m.advance && r.kind == rowWaiting {
+		return // not claimed yet as far as this scan knows; wait for the next
+	}
+	from := m.advanceAt
+	m.advance = ""
+	next := -1
+	for i := min(from, len(m.rows)); i < len(m.rows); i++ {
+		if m.rows[i].kind == rowWaiting {
+			next = i
+			break
+		}
+	}
+	if next < 0 {
+		for i := min(from, len(m.rows)) - 1; i >= 0; i-- {
+			if m.rows[i].kind == rowWaiting {
+				next = i
+				break
+			}
+		}
+	}
+	if next < 0 {
+		return
+	}
+	m.cursor = next
+	m.chooseSelection()
+}
+
+// chooseSelection records a selection the operator made with a key. A
+// pending advance after y is dropped: the operator has chosen a row.
 func (m *deskModel) chooseSelection() {
-	m.moved, m.watch = watched{}, watched{}
+	m.moved, m.watch, m.advance = watched{}, watched{}, ""
 	if r, ok := m.selected(); ok && r.kind == rowWaiting {
 		m.watch = watchOf(r)
 	}
@@ -513,6 +560,7 @@ func (m deskModel) applyScan(t deskScanMsg) (tea.Model, tea.Cmd) {
 			break
 		}
 	}
+	m.advanceCursor()
 	m.watchSelection()
 	m.reportEnded()
 	m.syncTimeline()
@@ -707,6 +755,7 @@ func (m deskModel) run() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.busy = true
+	m.advance, m.advanceAt = r.item.Name, m.cursor
 	return m.start(target{name: r.item.Name, sha: r.item.Meta.SHA256, tty: r.item.TTY})
 }
 
@@ -771,8 +820,35 @@ func (m deskModel) askSkip() (tea.Model, tea.Cmd) {
 		m.message = m.styles().Warn.Render(safeMessage(itemLabel(r.item.Name) + " is " + rowLabel(r.kind) + "; there is nothing to skip"))
 		return m, nil
 	}
-	m.confirm, m.targets = confirmSkip, []target{{name: r.item.Name, sha: r.item.Meta.SHA256, lost: r.kind == rowLost}}
+	t := target{name: r.item.Name, sha: r.item.Meta.SHA256, lost: r.kind == rowLost}
+	if !t.lost {
+		// A skip is undone with u, so it acts at once. Clearing a lost run
+		// has no undo and still asks first (#1483).
+		m.busy = true
+		return m, skipCmd(m.d, t)
+	}
+	m.confirm, m.targets = confirmSkip, []target{t}
 	return m, nil
+}
+
+// skipCmd skips t: a waiting, held or refused item as the operator's skip,
+// which u returns to the queue, and a lost run as lost, which it never does.
+func skipCmd(d deskBackend, t target) tea.Cmd {
+	name, sha, lost := t.name, t.sha, t.lost
+	return func() tea.Msg {
+		if lost {
+			// A run that began is skipped as lost (Skip records SkipLost
+			// for anything leaving running/) and is never offered to u.
+			if err := d.Skip(name, desk.SkipLost); err != nil {
+				return deskResultMsg{err: err}
+			}
+			return deskResultMsg{text: "cleared lost run " + itemLabel(name) + " · ask Claude to queue it again to rerun it"}
+		}
+		if err := d.Skip(name, desk.SkipOperator); err != nil {
+			return deskResultMsg{err: err}
+		}
+		return deskResultMsg{text: "skipped " + itemLabel(name) + " · u to undo", skipped: name, resolved: []watched{{name, sha}}}
+	}
 }
 
 // askAll captures every runnable item on screen now, at the hash shown. TTY
@@ -932,21 +1008,7 @@ func (m deskModel) confirmKey(key string) (tea.Model, tea.Cmd) {
 	d := m.d
 	switch kind {
 	case confirmSkip:
-		name, sha, lost := ts[0].name, ts[0].sha, ts[0].lost
-		return m, func() tea.Msg {
-			if lost {
-				// A run that began is skipped as lost (Skip records SkipLost
-				// for anything leaving running/) and is never offered to u.
-				if err := d.Skip(name, desk.SkipLost); err != nil {
-					return deskResultMsg{err: err}
-				}
-				return deskResultMsg{text: "cleared lost run " + itemLabel(name) + " · ask Claude to queue it again to rerun it"}
-			}
-			if err := d.Skip(name, desk.SkipOperator); err != nil {
-				return deskResultMsg{err: err}
-			}
-			return deskResultMsg{text: "skipped " + itemLabel(name) + " · u to undo", skipped: name, resolved: []watched{{name, sha}}}
-		}
+		return m, skipCmd(d, ts[0])
 	default:
 		return m, func() tea.Msg { return runAll(d, ts) }
 	}
@@ -1226,11 +1288,9 @@ func (m deskModel) footer() string {
 	st := m.styles()
 	switch m.confirm {
 	case confirmSkip:
-		if m.targets[0].lost {
-			// It already ran, or part of it did: "skip" is the wrong word.
-			return " " + st.Warn.Render("clear lost run "+itemLabel(m.targets[0].name)+"?") + st.Muted.Render("  y clear · any other key cancels")
-		}
-		return " " + st.Warn.Render("skip "+itemLabel(m.targets[0].name)+"?") + st.Muted.Render("  y skip · any other key cancels")
+		// Only a lost run asks (a plain skip acts at once): it already ran,
+		// or part of it did, so "skip" is the wrong word.
+		return " " + st.Warn.Render("clear lost run "+itemLabel(m.targets[0].name)+"?") + st.Muted.Render("  y clear · any other key cancels")
 	case confirmAll:
 		width := m.screenWidth()
 		pages := allPages(st, m.targets, width, m.screenHeight())

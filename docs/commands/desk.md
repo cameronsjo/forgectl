@@ -74,8 +74,8 @@ The dashboard: three stat tiles (waiting, started today, outcomes), the queue wi
 
 | Key | Action |
 |---|---|
-| `y` | run the selected item at once (a TTY item runs in this pane; anything else runs detached); check its short sha256 in the focus panel first. `y` runs nothing while the window is too small to show that hash, WHAT and WHY, and refuses once when a rescan, not a key, put a different waiting item under the cursor (the one being read left the queue) |
-| `s` | skip the selected item; asks first |
+| `y` | run the selected item at once (a TTY item runs in this pane; anything else runs detached); check its short sha256 in the focus panel first. `y` runs nothing while the window is too small to show that hash, WHAT and WHY, and refuses once when a rescan, not a key, put a different waiting item under the cursor (the one being read left the queue). Once the item starts, the cursor moves to the next waiting item |
+| `s` | skip the selected item at once (`u` undoes it); clearing a lost run asks first |
 | `u` | undo the last skip |
 | `v` | view the selected item's script |
 | `l` | view the latest log |
@@ -562,7 +562,7 @@ A value of another shape is refused with exit 2; nothing falls back to the local
 
 ### `forgectl desk ui`
 
-A live TUI over the asks log and the queue. Asks are grouped Now, When you have 10 minutes, Optional, Coming, then Snoozed and recently answered; queued scripts are listed read-only with their sha256 (run them from the dashboard). Keys: `j`/`k` move, `enter` details, `d` done, `r` reply, `l` link, `s` snooze, `?` help, `q` quit. Only the responses the ask allows are offered. `--frame` prints one frame sized by `$COLUMNS` and `$LINES`.
+A live TUI over the asks log and the queue. Asks are grouped Now, When you have 10 minutes, Optional, Coming, then Snoozed and recently answered; queued scripts are listed read-only with their sha256 (run them from the dashboard). The cursor starts on the first open ask. Keys: `j`/`k` move, `enter` details, `d` done, `r` reply, `l` link, `s` snooze, `?` help, `q` quit. Only the responses the ask allows are offered. `--frame` prints one frame sized by `$COLUMNS` and `$LINES`.
 
 ### `forgectl desk serve`
 
