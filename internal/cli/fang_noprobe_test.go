@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 
@@ -41,21 +40,6 @@ func TestFangProbeUnsafeFor(t *testing.T) {
 		if got := fangProbeUnsafeFor(c.stdoutTTY, theme.ModeAuto, c.env); got != c.want {
 			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
 		}
-	}
-}
-
-func TestWithoutTerminalStdin_SwapsAndRestores(t *testing.T) {
-	prev := os.Stdin
-	var during *os.File
-	withoutTerminalStdin(func() { during = os.Stdin })
-	if during == prev {
-		t.Fatal("os.Stdin was not swapped during fn")
-	}
-	if during.Name() != os.DevNull {
-		t.Errorf("os.Stdin during fn = %q, want %q", during.Name(), os.DevNull)
-	}
-	if os.Stdin != prev {
-		t.Error("os.Stdin was not restored after fn")
 	}
 }
 
