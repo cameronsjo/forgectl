@@ -298,7 +298,18 @@ type hcBriefSteps struct {
 	// lastTyped is when the worker's last typed brief was recorded, or the
 	// zero time; its Escape went out just before then.
 	lastTyped time.Time
+	// name is the worker's name, for the refusals that name it.
+	name string
+	// clear bounds the wait, after the Escape, for the worker's screen to
+	// show its input prompt empty. At least one read is made.
+	clear time.Duration
 }
+
+// briefClearWait is how long a brief waits after its Escape for the worker's
+// input box to read empty (forgectl#1447). The Escape's redraw lands well
+// inside it; a person's draft does not clear itself, so a longer wait would
+// only delay the refusal.
+const briefClearWait = 2 * time.Second
 
 // briefEscapeSpacing is the least time between the Escapes of two hc briefs
 // to one worker. A second Escape inside a harness's double-press window opens
@@ -324,6 +335,47 @@ func escapeWait(now, last time.Time) time.Duration {
 	return wait
 }
 
+// awaitEmptyInput reads the worker's screen after the brief's Escape until it
+// shows the harness's input prompt with an empty input box, and reports
+// false with a refusal otherwise: a dialog at once, anything else once
+// s.clear has passed. The refusal names the worker and never quotes the
+// box's text, which is untrusted and may be a person's draft.
+func awaitEmptyInput(ctx context.Context, s hcBriefSteps) (briefResult, bool) {
+	who := "the worker"
+	if s.name != "" {
+		who = "worker " + termsafe.SafeLineMax(s.name, maxLedgerFailureLen)
+	}
+	refuse := func(reason string, v ready.Verdict) (briefResult, bool) {
+		return briefResult{Outcome: briefRefused, Step: "input", Blocking: v.Blocking,
+			Reason: reason + "; the Escape was sent, and the brief was not typed or recorded"}, false
+	}
+	start := s.now()
+	for {
+		var last string
+		shown, err := s.screen(ctx)
+		if err != nil {
+			last = "its screen could not be read: " + termsafe.SafeLineMax(err.Error(), maxLedgerFailureLen)
+		} else {
+			switch v := s.promptShown(shown); {
+			case v.State == ready.StateBlocked:
+				return refuse(who+"'s screen shows a dialog after the Escape: "+v.Reason, v)
+			case !v.Ready():
+				last = "its screen does not show the input prompt: " + v.Reason
+			case v.Input != "":
+				last = "its input box holds text, such as a draft someone is typing; clear it in " + who + "'s terminal and brief again"
+			default:
+				return briefResult{}, true
+			}
+		}
+		if s.now().Sub(start)+s.interval > s.clear {
+			return refuse(fmt.Sprintf("%s's input box did not read empty within %s after the Escape: %s", who, s.clear, last), ready.Verdict{})
+		}
+		if err := s.sleep(ctx, s.interval); err != nil {
+			return refuse("canceled while waiting for "+who+"'s input box to read empty: "+err.Error(), ready.Verdict{})
+		}
+	}
+}
+
 // sendBriefHC sends a typed brief to an hc worker.
 //
 // hc's send pastes and submits in one call, so there is no read-back step,
@@ -346,8 +398,18 @@ func escapeWait(now, last time.Time) time.Duration {
 // ones. The limits: a dialog drawn after that Escape and before hc pastes is
 // not covered, nor a turn that starts in the one round trip between that
 // re-read and the key. hc also refuses a blocked terminal itself, and --force
-// is never passed. The marker is recorded after the Escape and before the
-// send, so a turn that started always has its marker in the ledger and a
+// is never passed.
+//
+// After the Escape the screen is read again, until it shows the input prompt
+// empty or s.clear passes (forgectl#1447): text typed into the input box
+// since the first check, a person's draft, would otherwise have the paste
+// land on it or merged into it, and hc can hold a paste for seconds while a
+// draft sits there. A box that does not read empty refuses, naming the
+// worker, with nothing typed or recorded. The window left is the ledger write
+// and the one hc round trip between that read and the paste.
+//
+// The marker is recorded after the Escape and the empty-input read and before
+// the send, so a turn that started always has its marker in the ledger and a
 // refused Escape leaves none.
 func sendBriefHC(ctx context.Context, s hcBriefSteps, text, marker string) briefResult {
 	refuse := func(step, reason string, v ready.Verdict) briefResult {
@@ -395,6 +457,12 @@ func sendBriefHC(ctx context.Context, s hcBriefSteps, text, marker string) brief
 		}
 		return refuse("escape", "the Escape that closes any open dialog before the paste was refused or failed, and may or may not have reached the worker; the brief was not typed or recorded: "+
 			termsafe.SafeLineMax(err.Error(), maxLedgerFailureLen), ready.Verdict{})
+	}
+	if res, ok := awaitEmptyInput(ctx, s); !ok {
+		// The Escape went out and nothing records it: hold the spacing so a
+		// retry at once does not double-press.
+		_ = s.sleep(ctx, briefEscapeSpacing) // a canceled hold still refuses
+		return res
 	}
 	count, err := s.record(worker.Brief{Marker: marker, SentAt: s.now().UTC(), Via: worker.ViaTyped})
 	if err != nil {

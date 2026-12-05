@@ -67,6 +67,11 @@ type hcBriefFake struct {
 	// screen is the worker's screen text; "" reads as the ready claude
 	// fixture.
 	screen string
+	// screens, when set, scripts the screen reads in order (the check, then
+	// each read after the Escape); the last one repeats. It overrides screen.
+	screens []string
+	// clear is the steps' wait for the input box to read empty.
+	clear time.Duration
 	// escErr fails the Escape; events records escape and send in order.
 	escErr  error
 	checked []hcadapter.Worker
@@ -99,6 +104,13 @@ func (f *hcBriefFake) steps() hcBriefSteps {
 			return w, nil
 		},
 		screen: func(context.Context) (string, error) {
+			if len(f.screens) > 0 {
+				shown := f.screens[0]
+				if len(f.screens) > 1 {
+					f.screens = f.screens[1:]
+				}
+				return shown, nil
+			}
 			if f.screen == "" {
 				return hcFixture("claude-ready-acceptedits"), nil
 			}
@@ -128,6 +140,8 @@ func (f *hcBriefFake) steps() hcBriefSteps {
 		start:     5 * time.Second,
 		interval:  time.Second,
 		lastTyped: f.lastTyped,
+		name:      "fix-login",
+		clear:     f.clear,
 		compose:   func(text, marker string) string { return worker.TypedBrief(text, marker, "t1k") },
 	}
 }
@@ -423,6 +437,66 @@ func TestSendBriefHCNamesTheDialog(t *testing.T) {
 	if res.Outcome != briefRefused || res.Blocking != "permission prompt" || len(f.events) != 0 {
 		t.Fatalf("outcome %q blocking %q keys %v, want refused naming the permission prompt with no key sent", res.Outcome, res.Blocking, f.events)
 	}
+}
+
+// TestSendBriefHCWaitsForAnEmptyInputAfterTheEscape pins forgectl#1447: the
+// screen is read again after the Escape, and the paste goes only once the
+// input box reads empty. A draft that is still there when the bounded wait
+// ends refuses, naming the worker, with nothing typed or recorded; a dialog
+// drawn after the Escape refuses at once.
+//
+// Mutation that turns it red: drop the awaitEmptyInput call in sendBriefHC
+// (the draft case sends).
+func TestSendBriefHCWaitsForAnEmptyInputAfterTheEscape(t *testing.T) {
+	idle := hcadapter.Worker{Live: true, Status: "idle", Turn: 3}
+	clean := hcFixture("claude-ready-acceptedits")
+	draft := hcFixture("claude-typed-unsent")
+	if v := hcTable.EvaluateText("claude", draft); !v.Ready() || v.Input == "" {
+		t.Fatalf("the draft fixture no longer reads as a ready prompt holding text (%+v); pick another", v)
+	}
+	sent := hcadapter.SendResult{Status: "working", Turn: 4}
+
+	t.Run("a draft that stays refuses naming the worker", func(t *testing.T) {
+		f := hcBriefFake{statuses: []hcadapter.Worker{idle}, screens: []string{clean, draft}, clear: 3 * time.Second, sendRes: sent}
+		res := sendBriefHC(context.Background(), f.steps(), "run the tests", "m1")
+		if res.Outcome != briefRefused || res.Step != "input" {
+			t.Fatalf("outcome %q step %q (%s), want refused at input", res.Outcome, res.Step, res.Reason)
+		}
+		if !strings.Contains(res.Reason, "worker fix-login") || !strings.Contains(res.Reason, "did not read empty") {
+			t.Errorf("reason %q does not name the worker and the non-empty input box", res.Reason)
+		}
+		if strings.Contains(res.Reason, "date -u") || len(f.sent) != 0 || len(f.recorded) != 0 {
+			t.Errorf("reason %q, sent %v, recorded %v: want no draft text quoted and nothing sent or recorded", res.Reason, f.sent, f.recorded)
+		}
+		if !slices.Equal(f.events, []string{"escape"}) {
+			t.Errorf("keys sent = %v, want the Escape only", f.events)
+		}
+		// It polled within the bound, then held the Escape spacing.
+		if n := len(f.slept); n < 2 || f.slept[n-1] != briefEscapeSpacing {
+			t.Errorf("slept %v, want polls then one Escape spacing", f.slept)
+		}
+	})
+
+	t.Run("a draft that clears within the wait sends", func(t *testing.T) {
+		f := hcBriefFake{statuses: []hcadapter.Worker{idle}, screens: []string{clean, draft, clean}, clear: 3 * time.Second, sendRes: sent}
+		if res := sendBriefHC(context.Background(), f.steps(), "run the tests", "m1"); res.Outcome != briefSent {
+			t.Fatalf("outcome %q (%s), want sent", res.Outcome, res.Reason)
+		}
+		if !slices.Equal(f.events, []string{"escape", "send"}) || len(f.recorded) != 1 {
+			t.Errorf("keys %v recorded %v, want the Escape, one record, then the paste", f.events, f.recorded)
+		}
+	})
+
+	t.Run("a dialog after the Escape refuses at once", func(t *testing.T) {
+		f := hcBriefFake{statuses: []hcadapter.Worker{idle}, screens: []string{clean, hcFixture("claude-permission-prompt")}, clear: 3 * time.Second}
+		res := sendBriefHC(context.Background(), f.steps(), "run the tests", "m1")
+		if res.Outcome != briefRefused || res.Step != "input" || res.Blocking != "permission prompt" || len(f.sent) != 0 {
+			t.Fatalf("outcome %q step %q blocking %q sent %v, want refused at input naming the dialog", res.Outcome, res.Step, res.Blocking, f.sent)
+		}
+		if !slices.Equal(f.slept, []time.Duration{briefEscapeSpacing}) {
+			t.Errorf("slept %v, want only the Escape spacing", f.slept)
+		}
+	})
 }
 
 // TestEscapeWait pins the spacing between two hc briefs' Escapes
