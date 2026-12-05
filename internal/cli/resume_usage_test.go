@@ -239,3 +239,73 @@ func TestResumeSession_KeepPermissionMode(t *testing.T) {
 		})
 	}
 }
+
+// TestResumeSession_CodeMode drives Code Mode from a transcript on disk to the
+// env handed to exec and to the --dry-run report (forgectl#1534). Claude Code
+// refuses to resume a session started in Code Mode without
+// CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1; a session that never used it must not
+// get the variable.
+func TestResumeSession_CodeMode(t *testing.T) {
+	cases := []struct {
+		name       string
+		transcript string // "" writes no transcript; SID stands for the session id
+		want       bool
+	}{
+		{"code mode session", `{"type":"repl-mode","replMode":true,"sessionId":"SID"}`, true},
+		{"left code mode", `{"type":"repl-mode","replMode":true,"sessionId":"SID"}` + "\n" + `{"type":"repl-mode","replMode":false,"sessionId":"SID"}`, false},
+		{"ordinary session", `{"type":"permission-mode","permissionMode":"plan","sessionId":"SID"}`, false},
+		{"no transcript", "", false},
+	}
+	const wantVar = resume.CodeModeEnv + "=1"
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fakeClaudeBin(t)
+			paths := pinResumePaths(t)
+			pinCwd(t)
+			pinLaunchStdoutTerminal(t, true)
+			// An inherited off value must not survive into a Code Mode resume.
+			t.Setenv(resume.CodeModeEnv, "0")
+			var gotEnv []string
+			prevExec := execHarness
+			execHarness = func(_, _ string, _ []string, env []string) error {
+				gotEnv = append([]string(nil), env...)
+				return nil
+			}
+			t.Cleanup(func() { execHarness = prevExec })
+
+			s := deadSession(t)
+			if tc.transcript != "" {
+				dir := filepath.Join(paths.ClaudeHome, "projects", claudeproject.Slug(s.Cwd))
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				body := strings.ReplaceAll(tc.transcript, "SID", s.ID)
+				if err := os.WriteFile(filepath.Join(dir, s.ID+".jsonl"), []byte(body+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			dry, out, _ := newTestCmd()
+			if err := resumeSessionWith(dry, usageResumeConfig(false), nil, s, resumeFlags{dryRun: true}); err != nil {
+				t.Fatalf("dry run: %v", err)
+			}
+			if got := strings.Contains(out.String(), "env     "+wantVar); got != tc.want {
+				t.Errorf("dry-run shows %s = %t, want %t:\n%s", wantVar, got, tc.want, out.String())
+			}
+
+			cmd, _, errOut := newTestCmd()
+			if err := resumeSessionWith(cmd, usageResumeConfig(false), nil, s, resumeFlags{}); err != nil {
+				t.Fatalf("resumeSessionWith: %v", err)
+			}
+			if got := slices.Contains(gotEnv, wantVar); got != tc.want {
+				t.Errorf("exec env carries %s = %t, want %t", wantVar, got, tc.want)
+			}
+			if tc.want && slices.Contains(gotEnv, resume.CodeModeEnv+"=0") {
+				t.Error("exec env kept the inherited off value beside the on one")
+			}
+			if got := strings.Contains(errOut.String(), "Code Mode"); got != tc.want {
+				t.Errorf("stderr mentions Code Mode = %t, want %t: %q", got, tc.want, errOut.String())
+			}
+		})
+	}
+}
