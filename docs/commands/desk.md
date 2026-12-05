@@ -266,7 +266,7 @@ forgectl desk run 17-fix --sha "$ITEM_SHA256" --json --dir /path/to/desk
 | `--deadline S` | stop following after `S` seconds with exit 75; the run goes on. Not given: no limit when stdin is a terminal, 540 when it is not |
 | `--dir DIR` | the desk directory. A directory that is not a desk exits 2; `desk run` never creates one |
 
-**An agent session is refused.** When its environment holds a variable that marks an agent session, a terminal pane or a desk item, `desk run` exits 4 before it reads its arguments or opens the desk, and runs nothing. That covers Claude Code, any herdr, hc, tmux or cmux pane, forgectl workers and their children, codex and pi sessions that set their markers, and every desk item, which starts with `FORGECTL_DESK_ITEM` set. A variable that is set but empty counts. The message names each matched variable and never its value. An agent that gets exit 4 does not retry: it reports the item name and full sha256 to the operator, who presses `y`.
+**An agent session is refused.** When its environment holds a variable that marks an agent session, a terminal pane or a desk item, `desk run` exits 4 before it reads its arguments or opens the desk, and runs nothing. That covers Claude Code, any herdr, hc, tmux or cmux pane, forgectl workers and their children, codex sessions (every variable codex's shell tool sets, such as `CODEX_SESSION_ID` and `CODEX_THREAD_ID`; `CODEX_HOME` is configuration and is not refused), pi sessions that set their markers, and every desk item, which starts with `FORGECTL_DESK_ITEM` set. A variable that is set but empty counts. The message names each matched variable and never its value. An agent that gets exit 4 does not retry: it reports the item name and full sha256 to the operator, who presses `y`.
 
 `CLAUDE_DESK_DIR` is one of the refused variables. Name the desk with `--dir` (or `DESK_DIR`) instead.
 
@@ -288,6 +288,8 @@ forgectl desk run 17-fix --sha "$ITEM_SHA256" --json --dir /path/to/desk
 | 141 | none | stdout closed after the run started; the same |
 
 With `--json` the verdict is `{"outcome", "rc", "resume", "detail"}` on stdout. `rc` is the script's exit code for `finished` (equal to `detail.item.exit_code`) and `null` for every other outcome. `resume` is `""` unless `outcome` is `running`. `detail` is the `desk status NAME --json` object without the script text (`script` is `null`), so `detail.output` holds the run's output. Exits 2, 4, 130 and 141 write one failure object to stderr instead ([json-contract.md](../json-contract.md)); the exit-4 object has code `refused` and a `refused_keys` array naming each matched variable.
+
+Without `--json`, stdout starts with `outcome=`, `rc=`, `resume=` and `output_cut=` lines, then the output of a run this call started (an item that was already done prints none). The output is the last 64 KiB of the log at most. `output_cut=true` says it was cut, and a `note:` on stderr names the log, which keeps every byte. `output_cut=false` otherwise, including when no output is printed: it describes the output below it, not the size of the log.
 
 Interrupts are held from the claim until the supervisor has started, so an interrupt cannot leave a claimed item with no owner. After that, stopping `desk run` stops only the follower, never the run.
 

@@ -66,6 +66,17 @@ func TestDeskRunRefusedKeys(t *testing.T) {
 		{"pi agent", []string{"PI_CODING_AGENT=true"}, []string{"PI_CODING_AGENT"}},
 		{"pi session", []string{"PI_SESSION_ID=s"}, []string{"PI_SESSION_ID"}},
 		{"codex thread", []string{"CODEX_THREAD_ID=t"}, []string{"CODEX_THREAD_ID"}},
+		{"codex session", []string{"CODEX_SESSION_ID=s"}, []string{"CODEX_SESSION_ID"}},
+		{"codex tool call", []string{"CODEX_TOOL_CALL_ID=c"}, []string{"CODEX_TOOL_CALL_ID"}},
+		{"codex version", []string{"CODEX_VERSION=0.169.0"}, []string{"CODEX_VERSION"}},
+		{"codex ci", []string{"CODEX_CI=1"}, []string{"CODEX_CI"}},
+		{"codex permission profile", []string{"CODEX_PERMISSION_PROFILE=p"}, []string{"CODEX_PERMISSION_PROFILE"}},
+		{"codex apply patch", []string{"CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS=1"}, []string{"CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS"}},
+		{"codex npm launcher", []string{"CODEX_MANAGED_BY_NPM=1"}, []string{"CODEX_MANAGED_BY_NPM"}},
+		{"codex bun launcher", []string{"CODEX_MANAGED_BY_BUN=1"}, []string{"CODEX_MANAGED_BY_BUN"}},
+		{"codex pnpm launcher", []string{"CODEX_MANAGED_BY_PNPM=1"}, []string{"CODEX_MANAGED_BY_PNPM"}},
+		{"codex vite-plus launcher", []string{"CODEX_MANAGED_BY_VITE_PLUS=1"}, []string{"CODEX_MANAGED_BY_VITE_PLUS"}},
+		{"codex package root", []string{"CODEX_MANAGED_PACKAGE_ROOT=/p"}, []string{"CODEX_MANAGED_PACKAGE_ROOT"}},
 		{"codex sandbox", []string{"CODEX_SANDBOX=seatbelt"}, []string{"CODEX_SANDBOX"}},
 		{"codex sandbox net", []string{"CODEX_SANDBOX_NETWORK_DISABLED=1"}, []string{"CODEX_SANDBOX_NETWORK_DISABLED"}},
 		{"empty value counts", []string{"CLAUDECODE="}, []string{"CLAUDECODE"}},
@@ -87,7 +98,11 @@ func TestDeskRunRefusedKeys_WholeSet(t *testing.T) {
 	env := []string{
 		"AI_AGENT=", "CLAUDECODE=", "CLAUDE_CODE_ENTRYPOINT=", "CLAUDE_CODE_SESSION_ID=", "CLAUDE_DESK_DIR=",
 		"CMUX_PANEL_ID=", "CMUX_SURFACE_ID=", "CMUX_TAB_ID=", "CMUX_TERMINAL_LIFECYCLE_ID=", "CMUX_WORKSPACE_ID=",
-		"CODEX_SANDBOX=", "CODEX_SANDBOX_NETWORK_DISABLED=", "CODEX_THREAD_ID=",
+		"CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS=", "CODEX_CI=",
+		"CODEX_MANAGED_BY_BUN=", "CODEX_MANAGED_BY_NPM=", "CODEX_MANAGED_BY_PNPM=", "CODEX_MANAGED_BY_VITE_PLUS=",
+		"CODEX_MANAGED_PACKAGE_ROOT=", "CODEX_PERMISSION_PROFILE=",
+		"CODEX_SANDBOX=", "CODEX_SANDBOX_NETWORK_DISABLED=", "CODEX_SESSION_ID=", "CODEX_THREAD_ID=",
+		"CODEX_TOOL_CALL_ID=", "CODEX_VERSION=",
 		"FORGECTL_DESK_ITEM=", "FORGECTL_DRAIN_WORKER=", "FORGECTL_INBOX=", "FORGECTL_LEDGER=", "FORGECTL_WORKER=",
 		"HC_SCOPE=", "HC_TERMINAL_ID=", "HC_TERMINAL_SOCKET=",
 		"HERDR_ACTIVE_PANE_CWD=", "HERDR_ACTIVE_PANE_ID=", "HERDR_ACTIVE_TAB_ID=", "HERDR_ACTIVE_WORKSPACE_ID=",
@@ -103,7 +118,11 @@ func TestDeskRunRefusedKeys_WholeSet(t *testing.T) {
 	want := []string{
 		"AI_AGENT", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_DESK_DIR",
 		"CMUX_PANEL_ID", "CMUX_SURFACE_ID", "CMUX_TAB_ID", "CMUX_TERMINAL_LIFECYCLE_ID", "CMUX_WORKSPACE_ID",
-		"CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_THREAD_ID",
+		"CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS", "CODEX_CI",
+		"CODEX_MANAGED_BY_BUN", "CODEX_MANAGED_BY_NPM", "CODEX_MANAGED_BY_PNPM", "CODEX_MANAGED_BY_VITE_PLUS",
+		"CODEX_MANAGED_PACKAGE_ROOT", "CODEX_PERMISSION_PROFILE",
+		"CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED", "CODEX_SESSION_ID", "CODEX_THREAD_ID",
+		"CODEX_TOOL_CALL_ID", "CODEX_VERSION",
 		"FORGECTL_DESK_ITEM", "FORGECTL_DRAIN_WORKER", "FORGECTL_INBOX", "FORGECTL_LEDGER", "FORGECTL_WORKER",
 		"HC_SCOPE", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET",
 		"HERDR_ACTIVE_PANE_CWD", "HERDR_ACTIVE_PANE_ID", "HERDR_ACTIVE_TAB_ID", "HERDR_ACTIVE_WORKSPACE_ID",
@@ -126,6 +145,7 @@ func TestDeskRun_RefusesAgentEnvironments(t *testing.T) {
 		"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_DESK_DIR", "HC_TERMINAL_ID", "HC_SCOPE", "TMUX_PANE",
 		"HERDR_PANE_ID", "FORGECTL_WORKER", "FORGECTL_DESK_ITEM", "AI_AGENT", "PI_CODING_AGENT", "PI_SESSION_ID",
 		"CODEX_THREAD_ID", "CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED",
+		"CODEX_SESSION_ID", "CODEX_TOOL_CALL_ID", "CODEX_VERSION", "CODEX_CI", "CODEX_MANAGED_BY_NPM",
 	} {
 		for _, args := range [][]string{
 			{"run", name, "--sha", sha},
@@ -647,6 +667,30 @@ func TestDeskRun_StillClaimedIsNotReportedSkipped(t *testing.T) {
 	}
 	if v.Outcome != deskRunNotWaiting {
 		t.Errorf("outcome %q for an item still claimed in running/, want %q", v.Outcome, deskRunNotWaiting)
+	}
+}
+
+// Text mode marks output that was cut to the last 64 KiB: an output_cut=
+// header line every time, true only when cut, and a stderr note naming the
+// log that keeps every byte.
+func TestDeskRun_TextMarksCutOutput(t *testing.T) {
+	h := newDeskRunHarness(t)
+	long, longSHA := h.add("long.sh", "head -c 70000 /dev/zero | tr '\\0' x\necho\necho LAST-LINE\n")
+	out, errOut, code := h.exec(nil, "desk", "run", long, "--sha", longSHA, "--deadline", "60")
+	if code != 0 {
+		t.Fatalf("exit %d; stderr %q", code, errOut)
+	}
+	if !strings.Contains(out, "\nresume=\noutput_cut=true\n") || !strings.Contains(out, "LAST-LINE") {
+		t.Errorf("stdout head %q, want an output_cut=true line and the tail", out[:min(len(out), 80)])
+	}
+	if !strings.Contains(errOut, "last 64 KiB") || !strings.Contains(errOut, long+".log") {
+		t.Errorf("stderr %q, want a note naming the cut and the log", errOut)
+	}
+
+	short, shortSHA := h.add("short.sh", "echo SHORT\n")
+	out, errOut, code = h.exec(nil, "desk", "run", short, "--sha", shortSHA, "--deadline", "60")
+	if code != 0 || !strings.Contains(out, "\noutput_cut=false\n") || strings.Contains(errOut, "last 64 KiB") {
+		t.Errorf("short run: exit %d stdout %q stderr %q; want output_cut=false and no note", code, out, errOut)
 	}
 }
 
