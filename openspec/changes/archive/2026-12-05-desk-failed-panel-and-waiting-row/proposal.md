@@ -14,7 +14,7 @@ Tracking: forgectl#1589, forgectl#1576.
 
 ### Modified Capabilities
 
-- `desk`: two requirements added.
+- `desk`: four requirements added.
 
 ## Impact
 

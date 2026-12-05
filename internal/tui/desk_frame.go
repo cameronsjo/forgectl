@@ -1348,6 +1348,10 @@ func (f deskFrame) failLines(st theme.Styles, width int, it desk.Item, body int)
 	return out
 }
 
+// failCutMark leads a line whose start was cut off: the panel shows such a
+// line's end, where its error is, rather than its start.
+const failCutMark = "…"
+
 // failCut cuts a log line to w cells. A line marked with failCutMark lost
 // its start already, so it keeps its end, where the error is, instead.
 func failCut(l string, w int) string {

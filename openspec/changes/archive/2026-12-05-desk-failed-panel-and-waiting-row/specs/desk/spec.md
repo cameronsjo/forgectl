@@ -19,11 +19,15 @@ When the log tail the focus panel reads starts mid-line, that partial line MUST 
 - **THEN** the focus panel shows that line's end after a leading `…`, not only the hint
 
 ### Requirement: Dashboard waiting row
-While items wait for approval, the dashboard SHALL report `blocked` with `kind=permission` and `<N> waiting` over OSC 7501 under the record id `forgectl-desk`, a sibling of the `forgectl` id other commands use. It MUST clear the row when none wait and when it exits, and SHALL send its count again after each TTY item ends.
+While items wait for approval, the dashboard SHALL report `blocked` with `kind=permission` and `<N> waiting` over OSC 7501. On a host that takes id'd records the row goes out under the record id `forgectl-desk`, a sibling of the `forgectl` id other commands use; on a host that takes only the terminal's root record (herdr-core, herdr-app) it is that root record. It MUST clear the row when none wait and when it exits, and SHALL send its count again after each TTY item ends.
 
 #### Scenario: Items wait
 - **WHEN** the dashboard runs outside herdr and two items wait
 - **THEN** it reports `blocked` with `2 waiting` under `id=forgectl-desk`
+
+#### Scenario: Root-record host
+- **WHEN** the dashboard runs on a host that takes only the root record and two items wait
+- **THEN** it reports `blocked` with `2 waiting` as the root record, with no id
 
 #### Scenario: A TTY item's own report
 - **WHEN** a TTY item that ran forgectl ends while items still wait

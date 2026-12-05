@@ -53,10 +53,6 @@ func LoadDeskFailures(d deskFailReader, snap *desk.Snapshot, now time.Time) (tai
 	return tails, steps
 }
 
-// failCutMark leads a line whose start was cut off: the panel shows such a
-// line's end, where its error is, rather than its start.
-const failCutMark = "…"
-
 // cutTail is failTail of a log tail that LogTail may have cut. A cut tail
 // starts mid-line, and that partial line is not shown, unless it is all the
 // tail holds (one line longer than the read, perhaps with the EXIT= line
