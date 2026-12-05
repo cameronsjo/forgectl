@@ -15,9 +15,11 @@ import (
 
 	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/fangsafe"
 	"github.com/cameronsjo/forgectl/internal/meta"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
+	"github.com/cameronsjo/forgectl/internal/theme"
 )
 
 const (
@@ -62,12 +64,14 @@ func Execute(ctx context.Context) error {
 		return WithExitCode(decErr, exitUsage)
 	}
 
-	return fang.Execute(
-		ctx,
-		root,
-		fang.WithVersion(meta.Version),
-		fang.WithErrorHandler(herdrErrorHandler),
-	)
+	// The forgectl palette, and no background query where the policy refuses
+	// one (#1152, #546).
+	th := theme.Default()
+	if opts, terr := theme.FromConfig(cfg.Theme); terr == nil {
+		th = theme.New(opts, true)
+	}
+	return fangsafe.Execute(ctx, root, fangsafe.Unsafe(th.Mode()), herdrErrorHandler,
+		fangsafe.PluginOptions(meta.Version, th, herdrErrorHandler)...)
 }
 
 func asksForHelpOrVersion(args []string) bool {

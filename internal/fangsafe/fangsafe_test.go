@@ -24,10 +24,17 @@ func TestProbeUnsafeFor(t *testing.T) {
 	}{
 		{"probe allowed", true, tty("xterm-256color"), false},
 		{"tmux", true, tty("tmux-256color"), true},
+		{"screen", true, tty("screen"), true},
 		{"TERM=dumb", true, tty("dumb"), true},
 		{"NO_COLOR", true, theme.Env{StdinTTY: true, StdoutTTY: true, Term: "xterm", NoColor: true}, true},
 		{"stdout not a tty", false, tty("dumb"), false},
 		{"stdin not a tty", true, theme.Env{StdoutTTY: true, Term: "dumb"}, false},
+	}
+	// An explicit mode is an answer, so the query is not wanted there either.
+	for _, m := range []theme.Mode{theme.ModeLight, theme.ModeDark} {
+		if !ProbeUnsafeFor(true, m, tty("xterm-256color")) {
+			t.Errorf("mode %v on a clean tty: got false, want true", m)
+		}
 	}
 	for _, c := range cases {
 		if got := ProbeUnsafeFor(c.stdoutTTY, theme.ModeAuto, c.env); got != c.want {
@@ -51,9 +58,10 @@ func TestWithoutTerminalStdin_SwapsAndRestores(t *testing.T) {
 	}
 }
 
-// TestExecuteWithoutProbe_UsesGivenHandler pins that a root error is drawn by
-// the caller's handler, not a hard-coded one: forgectl-tmux passes its own.
-func TestExecuteWithoutProbe_UsesGivenHandler(t *testing.T) {
+// TestExecute_NoProbeUsesGivenHandler pins that on the probe-free path a root
+// error is drawn by the handler Execute is given, even when opts carry a
+// different one: each plugin binary names its own.
+func TestExecute_NoProbeUsesGivenHandler(t *testing.T) {
 	want := errors.New("boom")
 	root := &cobra.Command{Use: "x", RunE: func(*cobra.Command, []string) error { return want }}
 	root.SetArgs([]string{})
@@ -64,7 +72,8 @@ func TestExecuteWithoutProbe_UsesGivenHandler(t *testing.T) {
 		got = err
 		_, _ = io.WriteString(w, "handled\n")
 	}
-	err := ExecuteWithoutProbe(context.Background(), root, handler, fang.WithVersion("1.2.3"), fang.WithErrorHandler(handler))
+	wrong := func(io.Writer, fang.Styles, error) { t.Error("the opts handler ran; want the one passed to Execute") }
+	err := Execute(context.Background(), root, true, handler, fang.WithVersion("1.2.3"), fang.WithErrorHandler(wrong))
 	if !errors.Is(err, want) || !errors.Is(got, want) {
 		t.Fatalf("err = %v, handler saw %v; want %v for both", err, got, want)
 	}
@@ -73,5 +82,18 @@ func TestExecuteWithoutProbe_UsesGivenHandler(t *testing.T) {
 	}
 	if root.Version != "1.2.3" {
 		t.Errorf("root.Version = %q, want fang's version carried over", root.Version)
+	}
+}
+
+func TestTrustsProbeFor(t *testing.T) {
+	tty := theme.Env{StdinTTY: true, StdoutTTY: true, Term: "xterm-256color"}
+	if !TrustsProbeFor(true, tty) {
+		t.Error("clean tty, fang probed: got false, want true")
+	}
+	if TrustsProbeFor(false, tty) {
+		t.Error("fang did not probe: got true, want false")
+	}
+	if TrustsProbeFor(true, theme.Env{StdinTTY: true, StdoutTTY: true, Term: "dumb"}) {
+		t.Error("TERM=dumb: got true, want false")
 	}
 }

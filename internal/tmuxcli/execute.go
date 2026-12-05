@@ -13,7 +13,6 @@ import (
 
 	"charm.land/huh/v2"
 	"github.com/charmbracelet/fang"
-	cterm "github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
 	"github.com/cameronsjo/forgectl/internal/config"
@@ -81,12 +80,16 @@ func isInteractiveTTY() bool {
 }
 
 // tmuxProbeUnsafe reports whether fang's terminal-background query would go
-// to a terminal that cannot answer it: TERM=dumb, a multiplexer, or NO_COLOR
-// (#1152, #546). This binary has no color-scheme override, so fang's own
-// answer still picks the colors everywhere else, explicit [theme] modes
-// included. A seam, so tests can force either answer.
-var tmuxProbeUnsafe = func() bool {
-	return fangsafe.ProbeUnsafeFor(cterm.IsTerminal(os.Stdout.Fd()), theme.ModeAuto, fangsafe.CurrentEnv())
+// where forgectl's policy refuses it: TERM=dumb, a multiplexer, NO_COLOR, or
+// an explicit [theme] mode (#1152, #546). A seam, so tests can force either
+// answer.
+var tmuxProbeUnsafe = fangsafe.Unsafe
+
+// runRoot hands root to fang with the plugin options, minus the background
+// query where tmuxProbeUnsafe says so.
+func runRoot(ctx context.Context, root *cobra.Command, th theme.Theme) error {
+	return fangsafe.Execute(ctx, root, tmuxProbeUnsafe(th.Mode()), tmuxErrorHandler,
+		fangsafe.PluginOptions(meta.Version, th, tmuxErrorHandler)...)
 }
 
 func termIsDumb() bool {
@@ -135,16 +138,7 @@ func Execute(ctx context.Context) error {
 	args := normalizeTmuxArgs(os.Args[1:])
 	root.SetArgs(args)
 
-	opts := []fang.Option{
-		fang.WithVersion(meta.Version),
-		fang.WithErrorHandler(tmuxErrorHandler),
-	}
-	var execErr error
-	if tmuxProbeUnsafe() {
-		execErr = fangsafe.ExecuteWithoutProbe(ctx, root, tmuxErrorHandler, opts...)
-	} else {
-		execErr = fang.Execute(ctx, root, opts...)
-	}
+	execErr := runRoot(ctx, root, th)
 	if execErr == nil && userCancelled.Load() {
 		return &silentCodedError{code: exitCancelled}
 	}

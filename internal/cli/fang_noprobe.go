@@ -42,8 +42,5 @@ func currentProbeEnv() theme.Env { return fangsafe.CurrentEnv() }
 // policy refuses one. Every fang dispatch goes through it, with the same theme
 // its options were built from.
 func fangExecute(ctx context.Context, root *cobra.Command, th theme.Theme, opts ...fang.Option) error {
-	if !fangProbeUnsafe(th.Mode()) {
-		return fang.Execute(ctx, root, opts...)
-	}
-	return fangsafe.ExecuteWithoutProbe(ctx, root, termsafeErrorHandler, opts...)
+	return fangsafe.Execute(ctx, root, fangProbeUnsafe(th.Mode()), termsafeErrorHandler, opts...)
 }
