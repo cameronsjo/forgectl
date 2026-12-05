@@ -167,6 +167,8 @@ notify_herdr = false   # herdr notification and pane state (default true)
 notify_macos = false   # macOS notification (default true)
 ```
 
+`notify_herdr = false` does not silence the dashboard's OSC 7501 waiting row: inside a herdr session it turns that row on, since the herdr signal no longer covers it. `FORGECTL_NO_PROGRAM_STATUS=1` turns the row off ([workflow](workflow.md#program-status-osc-7501)).
+
 Exit codes: 0 queued, or already waiting (`duplicate`); 1 refused (an unreadable or non-regular file, a manifest that cannot run, no free number); 2 a usage error (a missing or empty `--what` or `--why`, a control or bidi character in either, `--name` misused).
 
 ### `forgectl desk plan <name|file>`
@@ -671,4 +673,4 @@ The batch ends with rc 0 (every step ok), 1 (a step failed), 2 (the batch could 
 
 ## Program status (OSC 7501)
 
-The dashboard reports `blocked` (`kind=permission`, `<N> waiting`) while items wait, outside a herdr session only, and clears it when none wait or it exits. `desk watch` reports its state over the Program Status Protocol, so cmux's sidebar and herdr's status line show it: `blocked` while the item waits to start, `working` with the step name once it runs, `done` on `RUN-END rc=0`, `error` on any other end, a lost or skipped item, or an interrupt. A `--deadline` expiry clears the row, because the run outlives the watch. `--responses` reports nothing. The off switch, the worker-pane and tmux rules, and the other commands that report are in [workflow](workflow.md#program-status-osc-7501).
+The dashboard reports `blocked` (`kind=permission`, `<N> waiting`) while items wait, under the record id `forgectl-desk`, and clears it when none wait or it exits. It does not report when the herdr signal goes out (a herdr session with the herdr CLI found and `notify_herdr` on); in a herdr session with `notify_herdr = false` or no herdr CLI it reports, and it re-sends the count after each TTY item ends. `desk watch` reports its state over the Program Status Protocol, so cmux's sidebar and herdr's status line show it: `blocked` while the item waits to start, `working` with the step name once it runs, `done` on `RUN-END rc=0`, `error` on any other end, a lost or skipped item, or an interrupt. A `--deadline` expiry clears the row, because the run outlives the watch. `--responses` reports nothing. The off switch, the worker-pane and tmux rules, and the other commands that report are in [workflow](workflow.md#program-status-osc-7501).

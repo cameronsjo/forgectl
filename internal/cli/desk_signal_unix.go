@@ -99,7 +99,9 @@ func (s deskSignal) enabled() bool {
 
 // herdrLive reports whether the herdr signal goes out from this process: it is
 // on, herdr is found, and this process is in a herdr session. The OSC 7501
-// waiting row defers to exactly this condition (waitingRow).
+// waiting row defers to exactly this condition (waitingRow). For the row it is
+// a proxy: the herdr signal itself is raised by the desk add process, and this
+// checks the dashboard's own environment, which is expected to match.
 func (s deskSignal) herdrLive() bool {
 	_, ok := s.herdrPath()
 	return ok && herdr.CheckSession(deskLookupEnv) == nil
@@ -297,7 +299,9 @@ func (s deskSignal) clearBanner(m desk.Meta) {
 // item runs in the dashboard's terminal, and a forgectl command it calls ends
 // with a clear of its own record, which would remove the dashboard's row if
 // the two shared an id (a clear on a parent id removes every record beneath
-// it, so a child such as "forgectl/desk" would not help either).
+// it, so a child such as "forgectl/desk" would not help either). That a clear
+// on id=forgectl leaves id=forgectl-desk alone is expected from the protocol's
+// record ids, not measured on a host.
 const deskStatusID = "forgectl-desk"
 
 // waitingRow reports the waiting count over OSC 7501 for a host that has no

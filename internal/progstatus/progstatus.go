@@ -114,7 +114,8 @@ func ForWriterRoot(w io.Writer, tmux bool) *Reporter { return &Reporter{w: w, tm
 
 // WithID returns a copy of r whose id'd reports carry id instead of
 // programID, so they form a separate record that another forgectl process's
-// clear (which carries programID) leaves alone. Pass a sibling id such as
+// clear (which carries programID) is expected to leave alone (from the
+// protocol's record ids; not measured on a host). Pass a sibling id such as
 // "forgectl-desk", never a child such as "forgectl/desk": a clear on a parent
 // id also removes every record beneath it. A root Reporter sends no id, so
 // WithID changes nothing for it. A nil or disabled r stays disabled.
