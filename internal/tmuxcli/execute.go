@@ -17,6 +17,7 @@ import (
 
 	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/fangsafe"
 	"github.com/cameronsjo/forgectl/internal/forgive"
 	"github.com/cameronsjo/forgectl/internal/keymap"
 	"github.com/cameronsjo/forgectl/internal/meta"
@@ -78,6 +79,19 @@ func isInteractiveTTY() bool {
 	return true
 }
 
+// tmuxProbeUnsafe reports whether fang's terminal-background query would go
+// where forgectl's policy refuses it: TERM=dumb, a multiplexer, NO_COLOR, or
+// an explicit [theme] mode (#1152, #546). A seam, so tests can force either
+// answer.
+var tmuxProbeUnsafe = fangsafe.Unsafe
+
+// runRoot hands root to fang with the plugin options, minus the background
+// query where tmuxProbeUnsafe says so.
+func runRoot(ctx context.Context, root *cobra.Command, th theme.Theme) error {
+	return fangsafe.Execute(ctx, root, tmuxProbeUnsafe(th.Mode()), tmuxErrorHandler,
+		fangsafe.PluginOptions(meta.Version, th)...)
+}
+
 func termIsDumb() bool {
 	return os.Getenv("TERM") == "dumb"
 }
@@ -104,10 +118,7 @@ func Execute(ctx context.Context) error {
 	closer := config.SetupLogger(cfg)
 	defer closer.Close() //nolint:errcheck
 
-	th := theme.Default()
-	if opts, terr := theme.FromConfig(cfg.Theme); terr == nil {
-		th = theme.New(opts, true)
-	}
+	th := fangsafe.ThemeFromConfig(cfg.Theme, os.Stderr, "forgectl-tmux")
 	deps := module.Deps{
 		Cfg:            cfg,
 		Runner:         exec.OSRunner{},
@@ -124,12 +135,7 @@ func Execute(ctx context.Context) error {
 	args := normalizeTmuxArgs(os.Args[1:])
 	root.SetArgs(args)
 
-	execErr := fang.Execute(
-		ctx,
-		root,
-		fang.WithVersion(meta.Version),
-		fang.WithErrorHandler(tmuxErrorHandler),
-	)
+	execErr := runRoot(ctx, root, th)
 	if execErr == nil && userCancelled.Load() {
 		return &silentCodedError{code: exitCancelled}
 	}

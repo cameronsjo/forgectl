@@ -313,6 +313,22 @@ func authoritativePeerWinner(raw []byte, locked config.Config, source config.Lau
 	return added == 0
 }
 
+// peerWinnerResult is the waiter's result when a peer migrated the source
+// first. The peer left the legacy binary paths out of config.toml, so this
+// launch takes them from the captured source, marked legacy and refused, the
+// same as the launch that migrated: without them it would quietly resolve
+// that binary from PATH. The notice names the keys, as the peer's did.
+func peerWinnerResult(boundary *config.LegacyMigrationBoundary, locked config.Config) MigrationResult {
+	effective, _ := config.MergeLegacyIntoLaunch(locked, boundary.Source.Launch)
+	result := MigrationResult{Effective: effective, Action: configUnchanged, Backup: backupNotAllocated, Retirement: retirementRemoved}
+	_, legacyBinaryKeys := boundary.Source.Launch.WithoutLegacyBinaryPaths()
+	if dropped := binaryKeysNotUsed(legacyBinaryKeys, locked.Launch.Defaults); len(dropped) > 0 {
+		result.DroppedBinaryKeys = dropped
+		result.Notice = "claunch.conf was migrated by another forgectl process; " + droppedBinaryNotice(dropped, "migrated")
+	}
+	return result
+}
+
 func unprovedMissingSourceResult(boundary *config.LegacyMigrationBoundary, locked config.Config, cause error) MigrationResult {
 	result := refusalResult(boundary, locked, cause)
 	result.Retirement = retirementSourceMissingUnproved
@@ -368,7 +384,7 @@ func migrateLocked(boundary *config.LegacyMigrationBoundary, ops migrationTxnOps
 			// paths, so the proof compares against the source the same way.
 			peerSource, _ := boundary.Source.Launch.WithoutLegacyBinaryPaths()
 			if authoritativePeerWinner(raw, locked, peerSource) {
-				return MigrationResult{Effective: locked.Launch, Action: configUnchanged, Backup: backupNotAllocated, Retirement: retirementRemoved}
+				return peerWinnerResult(boundary, locked)
 			}
 			return unprovedMissingSourceResult(boundary, locked, err)
 		}
@@ -598,7 +614,6 @@ func migrateLegacyExplicit(boundary *config.LegacyMigrationBoundary, ops migrati
 		if readErr != nil {
 			return readErr
 		}
-		result.Effective = locked.Launch
 		if hasLaunchSection(raw) {
 			return fmt.Errorf("config already has a [launch] section; refusing to overwrite an existing launch profile")
 		}
@@ -608,11 +623,18 @@ func migrateLegacyExplicit(boundary *config.LegacyMigrationBoundary, ops migrati
 		// Not the legacy binary paths: nothing judged who could write that
 		// file, and the config.toml written here is trusted at the next load.
 		importable, droppedBinaryKeys = boundary.Source.Launch.WithoutLegacyBinaryPaths()
+		// Not a live filter today: this route refuses a config.toml with a
+		// [launch] section above, so locked sets no binary path. It keeps the
+		// rule in one place should that refusal ever loosen.
 		droppedBinaryKeys = binaryKeysNotUsed(droppedBinaryKeys, locked.Launch.Defaults)
 		rendered, renderErr := renderImportedLaunch(raw, importable, boundary.LegacyPath)
 		if renderErr != nil {
 			return renderErr
 		}
+		// The legacy profile as captured: its binary paths carry the legacy
+		// verdict from the boundary's decode, so a consumer that resolves a
+		// binary from it is refused rather than sent to PATH. A refusal above
+		// hands back no profile at all rather than one decoded with no verdict.
 		result.Effective = boundary.Source.Launch
 		result.Action = configWritten
 		result.Commit, renderErr = ops.writeConfig(boundary.ConfigPath, rendered, ops.atomic)

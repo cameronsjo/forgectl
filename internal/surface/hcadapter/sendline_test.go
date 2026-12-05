@@ -72,7 +72,7 @@ func TestSendLineTypesOnlyIntoAnAgentAtItsPrompt(t *testing.T) {
 			}
 			// The desk answer keeps hc's sender keys, so hc wraps the line in
 			// its own envelope (forgectl#1466).
-			if len(last.Env) != 1 || !last.Env[0].Equal(exec.UnsetLauncherSessionHandlesKeepHcSender()) {
+			if len(last.Env) != 2 || !last.Env[0].Equal(exec.UnsetLauncherSessionHandlesKeepHcSender()) || !last.Env[1].Equal(exec.UnsetRexHandles()) {
 				t.Errorf("the desk answer's send does not keep hc's sender keys")
 			}
 		})

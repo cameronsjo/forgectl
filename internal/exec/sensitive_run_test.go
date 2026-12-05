@@ -947,6 +947,46 @@ func TestBuildEnv_RemovesEveryOccurrenceAndAppendsOnce(t *testing.T) {
 	}
 }
 
+// TestBuildEnv_UnsetRexHandles pins forgectl#1459's hc scrub: the op drops
+// every REX_ variable, and the plain handle scrub (which rex calls use)
+// keeps them, REX_SERVER included.
+func TestBuildEnv_UnsetRexHandles(t *testing.T) {
+	runner := &OSSensitiveRunner{env: []string{
+		"PATH=/usr/bin",
+		"REX_SESSION=s1",
+		"REX_BLOCK=b1",
+		"REX_SERVER=/tmp/rex.sock",
+		"REX_BIN_DIR=/opt/rex/bin",
+		"XREX_SESSION=keep",
+	}}
+	hc, _ := runner.buildEnv([]validated.Env{UnsetLauncherSessionHandles().toValidated(), UnsetRexHandles().toValidated()})
+	if want := []string{"PATH=/usr/bin", "XREX_SESSION=keep"}; !slices.Equal(hc, want) {
+		t.Errorf("hc call env = %q, want %q", hc, want)
+	}
+	rex, _ := runner.buildEnv([]validated.Env{UnsetLauncherSessionHandles().toValidated()})
+	if !slices.Equal(rex, runner.env) {
+		t.Errorf("rex call env = %q, want every REX_ variable kept", rex)
+	}
+}
+
+// TestUnsetRexHandles_RefusedOnRex: a rex call keeps an inherited
+// REX_SERVER (docs/hosts.md), so the REX_ scrub is refused on every rex
+// kind and accepted on hc's.
+func TestUnsetRexHandles_RefusedOnRex(t *testing.T) {
+	for k := KindRexReadiness; k <= KindRexCleanup; k++ {
+		c := SensitiveCommand{Kind: k, Path: Secret("/bin/rex"), Env: []EnvMutation{UnsetLauncherSessionHandles(), UnsetRexHandles()}, StdoutCap: 1, StderrCap: 1}
+		if err := c.validate(); err == nil {
+			t.Errorf("%s accepted UnsetRexHandles", k)
+		}
+	}
+	for _, k := range []CommandKind{KindHcReadiness, KindHcCreate, KindHcSend, KindHcCleanup} {
+		c := SensitiveCommand{Kind: k, Path: Secret("/bin/hc"), Env: []EnvMutation{UnsetLauncherSessionHandles(), UnsetRexHandles()}, StdoutCap: 1, StderrCap: 1}
+		if err := c.validate(); err != nil {
+			t.Errorf("%s refused UnsetRexHandles: %v", k, err)
+		}
+	}
+}
+
 // TestRunSensitive_KillDrainsPrefixStillInThePipe pins forgectl#794: a kill
 // must not drop bytes the child had already written but the parent's reader
 // had not yet taken. The child writes its prefix and a marker file, then

@@ -507,8 +507,9 @@ with the environment the app starts desk run with (ADR-0016).
 With --json, stdout is one object {"outcome","rc","resume","detail"}: rc is the
 script's exit code for finished, null otherwise; resume is a desk watch command
 when outcome is running, "" otherwise; detail is desk status NAME --json without
-the script text, null for not_found. In text, outcome=, rc= and resume= lines
-and then the run's output.
+the script text, null for not_found. In text, outcome=, rc=, resume= and
+output_cut= lines and then the run's output, the last 64 KiB at most;
+output_cut=true says it was cut, and a note on stderr names the whole log.
 
 Outcomes and exit codes:
    0  finished, rc 0

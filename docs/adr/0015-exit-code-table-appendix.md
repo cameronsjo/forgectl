@@ -53,6 +53,8 @@ resume snapshot --quiet --zzbogus   1   a Stop-hook command
 
 The JSON `code` strings split the same way. `docs/json-contract.md` documents `usage_error` and `failed` for most verbs. A `failed` object appears at exit 1, 2 or 4. `docs` writes an integer `code` (the exit status). `env check` writes `check_failed` for usage errors. Group verbs do not accept `--json` today, so `config zzbogus --json` fails with "Unknown flag" at exit 1.
 
+Since forgectl#1545, `env check` reads a file outside the repository, so the `env check --file nope.env` row above now exits 2 (not found) instead of being refused at exit 1.
+
 ## Who depends on today's codes
 
 Searched in this repo and the maintainer's other local checkouts.

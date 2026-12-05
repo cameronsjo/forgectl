@@ -82,7 +82,7 @@ toolset (git, claude, tmux) — orchestration as data, not one-off scripts.
   forgectl workflow run <name> --resume     resume the last run from its first
                                             incomplete step
   forgectl workflow status <name>           show the last run's checkpoint state
-  forgectl workflow list                    show resolvable workflow names
+  forgectl workflow list                    show the built-in workflow names
 
 Workflow files live in <config-dir>/workflows/<name>.workflow.toml — the same
 base as config.toml (macOS: ~/Library/Application Support/forgectl, Linux:
@@ -319,7 +319,7 @@ func newWorkflowListCmd() *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "List resolvable workflow names",
+		Short: "List the built-in workflow names",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			names, err := workflow.ListBuiltins()
 			if err != nil {

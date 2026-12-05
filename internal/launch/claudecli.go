@@ -13,6 +13,7 @@ import "strings"
 // first: it keeps its own posture-injecting and scripting-passthrough
 // branches.
 var claudeSubcommands = []string{
+	"accept-program",
 	"agents",
 	"attach",
 	"auth",

@@ -29,13 +29,19 @@ type fakeHC struct {
 	lsFail  bool
 	// serverFail makes `hc server status` fail, as when no core answers.
 	serverFail bool
-	verbs      []string
+	// onVerb, when set, runs as each command arrives, before its reply, so
+	// a test can change hc's state between two of the adapter's calls.
+	onVerb func(verb string)
+	verbs  []string
 }
 
 func (f *fakeHC) runner() *exec.FakeSensitiveRunner {
 	return &exec.FakeSensitiveRunner{RunFunc: func(cmd exec.SensitiveCommand) (exec.SensitiveResult, error) {
 		verb := verbOf(cmd)
 		f.verbs = append(f.verbs, verb)
+		if f.onVerb != nil {
+			f.onVerb(verb)
+		}
 		switch verb {
 		case "server":
 			if f.serverFail {
@@ -272,7 +278,7 @@ func TestCloseKillsThenRemoves(t *testing.T) {
 	if res := a.Close(context.Background(), ref); res.State() != backend.CloseClosed {
 		t.Fatalf("Close = %v, want closed", res)
 	}
-	want := []string{"server", "get", "kill", "rm"}
+	want := []string{"server", "get", "kill", "get", "rm"}
 	if len(f.verbs) != len(want) {
 		t.Fatalf("verbs = %v, want %v", f.verbs, want)
 	}
@@ -297,6 +303,103 @@ func TestCloseRefusesReusedAddress(t *testing.T) {
 		if v == "kill" || v == "rm" {
 			t.Fatalf("verbs = %v: a mismatched terminal was acted on", f.verbs)
 		}
+	}
+}
+
+// TestCloseLeavesAddressReusedDuringKill is cameronsjo/forgectl#1449: the
+// worker's terminal is removed and its address handed to another terminal
+// while kill runs. rm must not reach the newcomer.
+func TestCloseLeavesAddressReusedDuringKill(t *testing.T) {
+	for _, tc := range []struct {
+		name, label string
+	}{
+		{"owner label", ""},
+		{"foreign label", "fc-surface-someoneelse"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeHC{coreID: "core1", terminals: map[string]string{}}
+			a := newTestAdapter(t, f, "")
+			ref := startWorker(t, f, a)
+			label := tc.label
+			if label == "" {
+				label = ref.OwnershipName()
+			}
+			f.onVerb = func(verb string) {
+				if verb == "kill" {
+					f.terminals["t1"] = getReply("t1", label, 1793409999999, "live", `null`)
+				}
+			}
+			f.verbs = nil
+			if res := a.Close(context.Background(), ref); res.State() != backend.CloseClosed {
+				t.Fatalf("Close = %v, want closed (the worker's own terminal is gone)", res)
+			}
+			if want := []string{"server", "get", "kill", "get"}; !slices.Equal(f.verbs, want) {
+				t.Fatalf("verbs = %v, want %v: rm must not reach the terminal that took the worker's address", f.verbs, want)
+			}
+		})
+	}
+}
+
+// TestCloseKeepsRelabeledTerminalAfterKill: the worker's own terminal (same
+// address and creation time) carries another label after kill. It is still
+// the worker, so close neither removes it nor reports it closed, and the
+// ledger row stays.
+func TestCloseKeepsRelabeledTerminalAfterKill(t *testing.T) {
+	f := &fakeHC{coreID: "core1", terminals: map[string]string{}}
+	a := newTestAdapter(t, f, "")
+	ref := startWorker(t, f, a)
+	f.onVerb = func(verb string) {
+		if verb == "kill" {
+			f.terminals["t1"] = getReply("t1", "fc-surface-someoneelse", 1793409108596, "finished", `null`)
+		}
+	}
+	f.verbs = nil
+	res := a.Close(context.Background(), ref)
+	if res.State() == backend.CloseClosed || res.State() == backend.CloseAlreadyGone {
+		t.Fatalf("Close = %v, want a failure that keeps the ledger row", res)
+	}
+	if slices.Contains(f.verbs, "rm") {
+		t.Fatalf("verbs = %v: rm reached a terminal whose label changed", f.verbs)
+	}
+}
+
+// TestCloseRecheckUnreadable: hc cannot be read after kill, so close fails
+// and does not run rm.
+func TestCloseRecheckUnreadable(t *testing.T) {
+	f := &fakeHC{coreID: "core1", terminals: map[string]string{}}
+	a := newTestAdapter(t, f, "")
+	ref := startWorker(t, f, a)
+	f.onVerb = func(verb string) {
+		if verb == "kill" {
+			f.terminals["t1"] = `not json`
+		}
+	}
+	f.verbs = nil
+	if res := a.Close(context.Background(), ref); res.State() != backend.CloseFailed {
+		t.Fatalf("Close = %v, want failed", res)
+	}
+	if slices.Contains(f.verbs, "rm") {
+		t.Fatalf("verbs = %v, want no rm when hc cannot be read", f.verbs)
+	}
+}
+
+// TestCloseAfterKillRemovedElsewhere: the terminal is gone when Close looks
+// again after kill, so there is nothing left to remove.
+func TestCloseAfterKillRemovedElsewhere(t *testing.T) {
+	f := &fakeHC{coreID: "core1", terminals: map[string]string{}}
+	a := newTestAdapter(t, f, "")
+	ref := startWorker(t, f, a)
+	f.onVerb = func(verb string) {
+		if verb == "kill" {
+			delete(f.terminals, "t1")
+		}
+	}
+	f.verbs = nil
+	if res := a.Close(context.Background(), ref); res.State() != backend.CloseClosed {
+		t.Fatalf("Close = %v, want closed", res)
+	}
+	if slices.Contains(f.verbs, "rm") {
+		t.Fatalf("verbs = %v, want no rm of a terminal that is gone", f.verbs)
 	}
 }
 
@@ -684,6 +787,7 @@ func TestEveryHcCallDropsTheLauncherHandles(t *testing.T) {
 	// The one send that carries text keeps hc's sender keys, so hc wraps it
 	// in its own envelope (forgectl#1466); every other call drops them too.
 	plain, text := exec.UnsetLauncherSessionHandles(), exec.UnsetLauncherSessionHandlesKeepHcSender()
+	rex := exec.UnsetRexHandles()
 	sends := 0
 	for i, c := range calls {
 		want := plain
@@ -691,8 +795,8 @@ func TestEveryHcCallDropsTheLauncherHandles(t *testing.T) {
 			want = text
 			sends++
 		}
-		if len(c.Env) != 1 || !c.Env[0].Equal(want) {
-			t.Errorf("hc call %d (%s) does not drop the launcher's session handles as its kind should", i, f.verbs[i])
+		if len(c.Env) != 2 || !c.Env[0].Equal(want) || !c.Env[1].Equal(rex) {
+			t.Errorf("hc call %d (%s) does not drop the launcher's session handles and REX_ variables as its kind should", i, f.verbs[i])
 		}
 	}
 	if sends != 1 {

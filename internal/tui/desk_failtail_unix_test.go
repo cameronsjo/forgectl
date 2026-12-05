@@ -1,0 +1,261 @@
+//go:build unix
+
+package tui
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/cameronsjo/forgectl/internal/desk"
+	"github.com/cameronsjo/forgectl/internal/termsafe/termsafetest"
+	"github.com/cameronsjo/forgectl/internal/theme"
+)
+
+// writeDone puts a finished item's files in done/.
+func writeDone(t *testing.T, h *deskHarness, files map[string]string) {
+	t.Helper()
+	done := filepath.Join(h.d.Path(), desk.DirDone)
+	for name, body := range files {
+		p := filepath.Join(done, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A failed script's focus panel shows the last lines of its log, as inert as
+// the log view shows them, and keeps the log hint (#1484).
+func TestDesk_FailedScriptFocusShowsLogTail(t *testing.T) {
+	h := newDeskHarness(t)
+	log := "start\n" + termsafetest.Hostile("payload") + "\n\x1b[31merror: CHANGELOG.md has no 0.69.0 section\x1b[0m\nEXIT=1\n"
+	writeDone(t, h, map[string]string{
+		"03-fail-step.sh":  plainScript("Check the release notes"),
+		"03-fail-step.log": log,
+	})
+	h.scan()
+	h.selectItem("03-fail-step")
+	view := h.m.View().Content
+	termsafetest.AssertInert(t, "focus panel", view)
+	got := ansi.Strip(view)
+	for _, want := range []string{"log · its last lines", "payload", "error: CHANGELOG.md has no 0.69.0 section", "l to view the log"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("focus panel lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "EXIT=1") {
+		t.Errorf("the runner's EXIT= line is shown:\n%s", got)
+	}
+}
+
+// A failed batch's focus panel names the failed step above its log's tail.
+func TestDesk_FailedBatchFocusNamesFailedStep(t *testing.T) {
+	h := newDeskHarness(t)
+	status := "id\tstate\trc\tstart\tend\tdeps\n" +
+		"build\tok\t0\t1\t2\t-\n" +
+		"test\tfailed\t3\t2\t3\tbuild\n" +
+		"ship\tskipped\t-\t-\t-\ttest\n"
+	writeDone(t, h, map[string]string{
+		"09-broken.manifest":     "# WHAT: Checks with a failing test\n# WHY: a test\nbuild -- true\ntest build -- exit 3\nship test -- true\n",
+		"09-broken.log":          "[test] \x1b]0;title\x07FAIL: TestThing\nEXIT=1\n",
+		"09-broken.d/status.tsv": status,
+	})
+	h.scan()
+	h.selectItem("09-broken")
+	view := h.m.View().Content
+	termsafetest.AssertInert(t, "focus panel", view)
+	got := ansi.Strip(view)
+	for _, want := range []string{"failed step test", "FAIL: TestThing", "l to view the log"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("focus panel lacks %q:\n%s", want, got)
+		}
+	}
+}
+
+// failTail drops blank lines and the EXIT= trailer and keeps the last n.
+func TestFailTail(t *testing.T) {
+	// The EXIT= line need not be last: a leftover process may write after it.
+	got := failTail("a\n\nb\r\nc\nEXIT=2\n\x1b[1md\x1b[0m\n\n", 2)
+	if strings.Join(got, "|") != "c|d" {
+		t.Errorf("failTail = %q, want [c d]", got)
+	}
+	if got := failTail("", 3); len(got) != 0 {
+		t.Errorf("failTail of an empty log = %q", got)
+	}
+}
+
+// eightLineTail is a failed run's sanitized log tail, as FailTails holds it.
+func eightLineTail() []string {
+	var tail []string
+	for i := 1; i <= 8; i++ {
+		tail = append(tail, fmt.Sprintf("tail line %d", i))
+	}
+	return tail
+}
+
+// failLines fills each room size as the script preview would: one line
+// shows the error (or a batch's step), a full room adds a heading or the
+// step, the log's lines and the hint, and no tail falls back to the hint.
+func TestDeskFrame_FailLinesByRoom(t *testing.T) {
+	st := theme.Default().Styles()
+	script := item("12-canary-probe", desk.KindScript, desk.StateDone)
+	batch := item("16-nightly-batch", desk.KindBatch, desk.StateDone)
+	failedSteps := []desk.StepStatus{{ID: "build", State: desk.StepOK}, {ID: "test", State: desk.StepFailed}}
+	cases := []struct {
+		name  string
+		it    desk.Item
+		tails map[string][]string
+		steps map[string][]desk.StepStatus
+		body  int
+		want  []string
+	}{
+		{"script one line", script, map[string][]string{script.Name: eightLineTail()}, nil, 1,
+			[]string{"┆ tail line 8"}},
+		{"script full", script, map[string][]string{script.Name: eightLineTail()}, nil, deskFocusBody,
+			[]string{"┆ log · its last lines", "┆ tail line 6", "┆ tail line 7", "┆ tail line 8", "┆ l to view the log"}},
+		{"script no tail", script, nil, nil, deskFocusBody,
+			[]string{"┆ l to view the log"}},
+		{"batch one line", batch, map[string][]string{batch.Name: eightLineTail()}, map[string][]desk.StepStatus{batch.Name: failedSteps}, 1,
+			[]string{"┆ failed step test"}},
+		{"batch full", batch, map[string][]string{batch.Name: eightLineTail()}, map[string][]desk.StepStatus{batch.Name: failedSteps}, deskFocusBody,
+			[]string{"┆ failed step test", "┆ tail line 6", "┆ tail line 7", "┆ tail line 8", "┆ l to view the log"}},
+		{"batch no status", batch, map[string][]string{batch.Name: eightLineTail()}, nil, deskFocusBody,
+			[]string{"┆ log · its last lines", "┆ tail line 6", "┆ tail line 7", "┆ tail line 8", "┆ l to view the log"}},
+		{"batch step no tail", batch, nil, map[string][]desk.StepStatus{batch.Name: failedSteps}, deskFocusBody,
+			[]string{"┆ failed step test", "┆ l to view the log"}},
+	}
+	for _, c := range cases {
+		f := deskFrame{opts: DeskFrameOptions{FailTails: c.tails, Steps: c.steps}}
+		var got []string
+		for _, l := range f.failLines(st, 100, c.it, c.body) {
+			got = append(got, ansi.Strip(l))
+		}
+		if strings.Join(got, "\n") != strings.Join(c.want, "\n") {
+			t.Errorf("%s: got\n%s\nwant\n%s", c.name, strings.Join(got, "\n"), strings.Join(c.want, "\n"))
+		}
+		if room := c.body + 2; c.body >= deskScriptMin && len(got) > room {
+			t.Errorf("%s: %d lines in a room of %d", c.name, len(got), room)
+		}
+	}
+}
+
+// With the cursor on a failed run, a busy frame still fits every window,
+// and its focus panel shows the log's last line whenever it shows a
+// preview at all.
+func TestDeskFrame_FailedRunFitsTheWindow(t *testing.T) {
+	previews := 0
+	for _, kind := range []desk.Kind{desk.KindScript, desk.KindBatch} {
+		for _, w := range []int{66, 120} {
+			for _, h := range []int{12, 24, 40} {
+				snap, opts := busySnapshot()
+				name := "12-canary-probe"
+				opts.FailTails = map[string][]string{name: eightLineTail()}
+				if kind == desk.KindBatch {
+					for i := range snap.Done {
+						if snap.Done[i].Name == name {
+							snap.Done[i].Kind = desk.KindBatch
+						}
+					}
+					opts.Steps = map[string][]desk.StepStatus{name: {{ID: "test", State: desk.StepFailed}}}
+				}
+				rows := deskRows(snap, deskNow)
+				cursor := -1
+				for i, r := range rows {
+					if r.item.Name == name {
+						cursor = i
+					}
+				}
+				if cursor < 0 {
+					t.Fatalf("%s is not in the queue", name)
+				}
+				raw := deskFrame{snap: snap, width: w, height: h, now: deskNow, opts: opts, cursor: cursor}.render()
+				lines := strings.Split(raw, "\n")
+				if len(lines) != h {
+					t.Errorf("%s %dx%d: %d lines", kind, w, h, len(lines))
+				}
+				for i, l := range lines {
+					if got := ansi.StringWidth(l); got > w {
+						t.Errorf("%s %dx%d: line %d is %d cells: %q", kind, w, h, i, got, ansi.Strip(l))
+					}
+				}
+				focus := strings.Join(focusText(raw), "\n")
+				if !strings.Contains(focus, "┆") {
+					continue
+				}
+				previews++
+				want := "tail line 8"
+				if kind == desk.KindBatch {
+					want = "failed step test"
+				}
+				if !strings.Contains(focus, want) {
+					t.Errorf("%s %dx%d: focus panel lacks %q:\n%s", kind, w, h, want, focus)
+				}
+			}
+		}
+	}
+	if previews == 0 {
+		t.Error("no window showed the failure preview")
+	}
+}
+
+// failReader serves fixed logs and statuses and counts the reads.
+type failReader struct {
+	logs  map[string]string
+	cut   bool
+	reads []string
+}
+
+func (r *failReader) LogTail(name string, _ int64) ([]byte, bool, error) {
+	r.reads = append(r.reads, name)
+	l, ok := r.logs[name]
+	if !ok {
+		return nil, false, desk.ErrNotFound
+	}
+	return []byte(l), r.cut, nil
+}
+
+func (r *failReader) BatchStatus(string) ([]desk.StepStatus, error) {
+	return nil, desk.ErrNotFound
+}
+
+// LoadDeskFailures reads only the failed runs deskRows lists: none past
+// deskRecentMax, none older than deskRecentDone. A batch with no
+// status.tsv still gets its log tail, and a cut tail loses its partial
+// first line.
+func TestLoadDeskFailures_ReadsOnlyListedFailures(t *testing.T) {
+	var done []desk.Item
+	for i := range 5 {
+		it := item(fmt.Sprintf("%02d-fail", 10+i), desk.KindBatch, desk.StateDone)
+		it.Ended, it.ExitCode = ago(time.Duration(i+1)*time.Minute), rcPtr(1)
+		done = append(done, it)
+	}
+	snap := &desk.Snapshot{Dir: "/d", Taken: deskNow, Done: done}
+	r := &failReader{logs: map[string]string{}, cut: true}
+	for _, it := range done {
+		r.logs[it.Name] = "rtial line\nwhole line\nEXIT=1\n"
+	}
+	tails, steps := LoadDeskFailures(r, snap, deskNow)
+	if len(r.reads) != deskRecentMax {
+		t.Errorf("read %d logs (%v), want %d", len(r.reads), r.reads, deskRecentMax)
+	}
+	if len(steps) != 0 {
+		t.Errorf("steps = %v with no status.tsv", steps)
+	}
+	if got := tails[done[0].Name]; strings.Join(got, "|") != "whole line" {
+		t.Errorf("tail = %q, want the partial first line dropped", got)
+	}
+	old := done[0]
+	old.Ended = deskNow.Add(-deskRecentDone - time.Minute)
+	r = &failReader{logs: map[string]string{old.Name: "x\n"}}
+	if tails, _ := LoadDeskFailures(r, &desk.Snapshot{Done: []desk.Item{old}}, deskNow); len(tails) != 0 || len(r.reads) != 0 {
+		t.Errorf("an old failure was read: tails %v, reads %v", tails, r.reads)
+	}
+}

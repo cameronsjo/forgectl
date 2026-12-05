@@ -17,6 +17,7 @@ import (
 
 	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/fangsafe"
 	"github.com/cameronsjo/forgectl/internal/meta"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
@@ -69,7 +70,7 @@ var fangTrustsProbe = func() bool {
 
 // fangTrustsProbeFor is the pure decision behind fangTrustsProbe.
 func fangTrustsProbeFor(fangProbed bool, env theme.Env) bool {
-	return fangProbed && probeAllowed(theme.ModeAuto, env)
+	return fangsafe.TrustsProbeFor(fangProbed, env)
 }
 
 // The startup steps Execute runs, behind package-level seams so the entry

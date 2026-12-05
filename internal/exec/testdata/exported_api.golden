@@ -95,6 +95,7 @@ func IsLaunchStripKey(key string) bool
 func IsLauncherFocusKey(key string) bool
 func IsLauncherSessionHandle(key string) bool
 func IsPaneIdentityKey(key string) bool
+func IsRexBlockKey(key string) bool
 func LauncherFocusEnv() []string
 func LauncherSessionHandleNames() (keys []string, prefixes []string)
 func MapOpaque(a Arg, t Transform) Arg
@@ -117,6 +118,7 @@ func TmuxDirOperand() Transform
 func TmuxSubcommand(args []string) []string
 func UnsetLauncherSessionHandles() EnvMutation
 func UnsetLauncherSessionHandlesKeepHcSender() EnvMutation
+func UnsetRexHandles() EnvMutation
 func UnsetTmux() EnvMutation
 func WithMaskedAssignments(ctx context.Context, entries []string) context.Context
 func WithOpaqueArgs(ctx context.Context, from int, n int) context.Context
@@ -185,6 +187,7 @@ method (CaptureMode) String() string
 method (CaptureMode) valid() bool
 method (CommandKind) String() string
 method (CommandKind) Valid() bool
+method (CommandKind) isRex() bool
 method (EnvMutation) Equal(other EnvMutation) bool
 method (EnvMutation) Format(f fmt.State, verb rune)
 method (EnvMutation) GoString() string
@@ -344,6 +347,7 @@ validated: const ArgOpaque ArgKind
 validated: const ArgUnset ArgKind
 validated: const EnvOpReplace EnvOp
 validated: const EnvOpUnset EnvOp
+validated: const EnvOpUnsetRexHandles EnvOp
 validated: const EnvOpUnsetSessionHandles EnvOp
 validated: const EnvOpUnsetSessionHandlesKeepHcSender EnvOp
 validated: const EnvOpUnspecified EnvOp

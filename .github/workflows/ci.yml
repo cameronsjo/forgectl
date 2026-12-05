@@ -32,7 +32,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26'
           # go.mod requires go1.26.8 and setup-go exports GOTOOLCHAIN=local, so
@@ -171,9 +171,17 @@ jobs:
     # debt: this leg exists only while GitHub offers an ubuntu-24.04 runner
     # (tmux 3.4). When that image is retired the job can no longer be scheduled,
     # which most likely shows as a check that stays pending or errors on an
-    # unsupported label (not verified), and the coverage is gone with it; remove
-    # or replace the job then. cameronsjo/forgectl#1461 is the long-term fix (a
-    # raw-0x1F vector on a current tmux, or a pinned tmux build).
+    # unsupported label (not verified), and the coverage is gone with it.
+    # cameronsjo/forgectl#1591 tracks replacing it with a pinned tmux 3.4: build
+    # tmux 3.4 from source in the job, or run it in a pinned
+    # `container: ubuntu:24.04`. A current tmux offers no other route
+    # (cameronsjo/forgectl#1461): a hand-set window or session name carrying
+    # 0x1F is stored as the text `\037` on 3.4 to 3.6a and refused on 3.7 and
+    # later. A window named by automatic-rename after `exec -a` was measured
+    # escaped on 3.4 only (an argv[0] of "a<0x1F>b" gives a 3-byte
+    # #{pane_current_command} but a 6-byte #{window_name}); on 3.6a that is
+    # inferred from the shared window_set_name path, not measured. So only the
+    # pane test is known to build its unreadable row on a raw-rendering tmux.
     #
     # It reruns every *Isolated test, not only the three, on purpose: the other
     # tmux grammar tests then also run on a second tmux version. The cost is
@@ -189,7 +197,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26'
           # Same reason as build-test: go.mod requires go1.26.8 and setup-go
@@ -281,7 +289,7 @@ jobs:
         run: scripts/check-changelog-owner.sh
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26'
           check-latest: true
@@ -307,7 +315,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26'
           check-latest: true
