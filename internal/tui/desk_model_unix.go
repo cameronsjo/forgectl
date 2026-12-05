@@ -85,6 +85,11 @@ const (
 	// (herdr.NotificationMaxRunes), applied here too so the text is bounded
 	// before it leaves the desk.
 	deskNotifyMaxRunes = 200
+	// deskLandGuard is how soon after the cursor lands on the next item, on
+	// the operator's own s or y, a y on it refuses (each refusal restarts it).
+	deskLandGuard = time.Second
+	// deskUndoMax is how many skips u can return, last first.
+	deskUndoMax = 20
 )
 
 // deskBackend is the part of *desk.Desk the model uses; tests replace Launch
@@ -135,7 +140,7 @@ type confirmKind int
 
 const (
 	confirmNone confirmKind = iota
-	confirmSkip
+	confirmSkip             // clear a lost run; a plain skip does not ask
 	confirmAll
 )
 
@@ -184,10 +189,25 @@ type deskModel struct {
 	// watch is the waiting item last under the cursor, kept across an empty
 	// queue. moved names it once a rescan finds it gone and the cursor on
 	// another; the next y refuses once (#1098); see watchSelection.
-	watch    watched
-	moved    watched
-	lastSkip string // what u returns to pending/
-	busy     bool   // an action is in flight
+	watch watched
+	moved watched
+	// skips is what u returns to pending/, the last skip on top. It keeps
+	// the last deskUndoMax, so s s then u u restores both.
+	skips []string
+	// landed is the waiting item the cursor landed on after the operator's
+	// own skip or y, and landedAt when. A y on it within deskLandGuard
+	// refuses and restarts the window: a fast second key (y y, or s y from before s acted at
+	// once) would otherwise act on an item whose hash was never on screen.
+	// landFrom is the item the cursor is leaving; the next scan that no
+	// longer has the cursor on it records where it landed.
+	landed, landFrom string
+	landedAt         time.Time
+	// advance is the item the operator just started with y, and advanceAt
+	// the row it sat on. Once a scan shows it no longer waiting, the cursor
+	// moves to the next waiting item, as it does after a skip (#1480).
+	advance   string
+	advanceAt int
+	busy      bool // an action is in flight
 
 	pager *deskPager
 	// tl is the open timeline (t). tlSeen is when the operator last closed
@@ -273,7 +293,7 @@ type (
 		text      string
 		err       error
 		skipped   string // set when a skip succeeded, for u
-		unskipped bool
+		unskipped string // the item u returned to pending/
 		// resolved names the items this action ran or skipped, which ends
 		// the operator's reading of them (see resolve).
 		resolved []watched
@@ -394,15 +414,21 @@ func (m deskModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case deskResultMsg:
 		m.busy = false
 		m.resolve(t.resolved...)
-		if t.skipped != "" {
-			m.lastSkip = t.skipped
+		if t.err != nil {
+			m.advance = "" // nothing started: the cursor stays where it is
 		}
-		if t.unskipped {
-			// An undone skip is back in pending/ but is not an arrival.
-			if t.err == nil {
-				m.seen[m.lastSkip] = true
+		if t.skipped != "" {
+			m.skips = append(m.skips, t.skipped)
+			if n := len(m.skips); n > deskUndoMax {
+				m.skips = m.skips[n-deskUndoMax:]
 			}
-			m.lastSkip = ""
+			if t.err == nil {
+				m.landFrom = t.skipped
+			}
+		}
+		if t.unskipped != "" && t.err == nil {
+			// An undone skip is back in pending/ but is not an arrival.
+			m.seen[t.unskipped] = true
 		}
 		m.message = m.resultLine(t.text, t.err)
 		m.runStarted, m.startedLine = "", ""
@@ -413,6 +439,7 @@ func (m deskModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case deskTTYReadyMsg:
 		if t.err != nil {
 			m.busy = false
+			m.advance = ""
 			m.message = m.resultLine("", t.err)
 			return m, m.rescan()
 		}
@@ -427,6 +454,7 @@ func (m deskModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			text = itemLabel(t.run.claimed.Name) + " ended: ok"
 		}
 		m.message = m.resultLine(text, err)
+		m.refreshLanding() // the TTY run had the screen
 		return m, m.rescan()
 	case deskPagerMsg:
 		if t.err != nil {
@@ -477,9 +505,75 @@ func (m *deskModel) watchSelection() {
 	m.watch = watchOf(r)
 }
 
-// chooseSelection records a selection the operator made with a key.
+// advanceCursor moves the cursor off the item the operator just started
+// once a scan shows it no longer waiting: to the first waiting item at or
+// below the row it was started from, else the first waiting item above.
+// The operator caused this move with y, so it is recorded as their choice
+// and the next y is not refused as a selection that moved under them.
+func (m *deskModel) advanceCursor() {
+	if m.advance == "" {
+		return
+	}
+	r, ok := m.selected()
+	if ok && r.item.Name == m.advance && r.kind == rowWaiting {
+		return // not claimed yet as far as this scan knows; wait for the next
+	}
+	from, from0 := m.advanceAt, m.advance
+	m.advance = ""
+	next := -1
+	for i := min(from, len(m.rows)); i < len(m.rows); i++ {
+		if m.rows[i].kind == rowWaiting {
+			next = i
+			break
+		}
+	}
+	if next < 0 {
+		for i := min(from, len(m.rows)) - 1; i >= 0; i-- {
+			if m.rows[i].kind == rowWaiting {
+				next = i
+				break
+			}
+		}
+	}
+	if next < 0 {
+		return
+	}
+	m.cursor = next
+	m.chooseSelection()
+	m.landFrom = from0
+}
+
+// recordLanding notes where the cursor landed once a scan has it off the
+// item the operator just skipped or started (landFrom), so run can refuse
+// a y that follows too fast to have read the new item's hash.
+func (m *deskModel) recordLanding(now time.Time) {
+	if m.landFrom == "" {
+		return
+	}
+	r, ok := m.selected()
+	if ok && r.item.Name == m.landFrom {
+		return // this scan still has the cursor on it; wait for the next
+	}
+	m.landFrom = ""
+	if ok && r.kind == rowWaiting {
+		m.landed, m.landedAt = r.item.Name, now
+	}
+}
+
+// refreshLanding restarts the landing window when the dashboard comes back
+// from a pager, the timeline, the run view or a TTY run: the item the cursor
+// landed on was not on screen while they covered it.
+func (m *deskModel) refreshLanding() {
+	if m.landed != "" {
+		m.landedAt = m.now()
+	}
+}
+
+// chooseSelection records a selection the operator made with a key. A
+// pending advance after y is dropped: the operator has chosen a row.
 func (m *deskModel) chooseSelection() {
-	m.moved, m.watch = watched{}, watched{}
+	m.moved, m.watch, m.advance = watched{}, watched{}, ""
+	m.landed, m.landFrom = "", ""
 	if r, ok := m.selected(); ok && r.kind == rowWaiting {
 		m.watch = watchOf(r)
 	}
@@ -513,7 +607,9 @@ func (m deskModel) applyScan(t deskScanMsg) (tea.Model, tea.Cmd) {
 			break
 		}
 	}
+	m.advanceCursor()
 	m.watchSelection()
+	m.recordLanding(now)
 	m.reportEnded()
 	m.syncTimeline()
 
@@ -702,11 +798,25 @@ func (m deskModel) run() (tea.Model, tea.Cmd) {
 		m.moved = watched{}
 		return m, nil
 	}
+	if m.landed != "" {
+		now := m.now()
+		if m.landed == r.item.Name && now.Sub(m.landedAt) < deskLandGuard {
+			// The cursor moved here after the last s or y a moment ago: this
+			// y came too fast to have been meant for this item. Each refusal
+			// restarts the window, so a held or repeated y never gets
+			// through; a pause of deskLandGuard, or j/k, does.
+			m.landedAt = now
+			m.message = st.Warn.Render(safeMessage("not run: the cursor just moved to " + itemLabel(r.item.Name) + " · check its sha256, then y"))
+			return m, nil
+		}
+		m.landed = ""
+	}
 	if !m.dashboard().focusShownFor(r.item.Name) {
 		m.message = st.Warn.Render(safeMessage("not run: enlarge the window to see " + itemLabel(r.item.Name) + "'s sha256, what and why"))
 		return m, nil
 	}
 	m.busy = true
+	m.advance, m.advanceAt = r.item.Name, m.cursor
 	return m.start(target{name: r.item.Name, sha: r.item.Meta.SHA256, tty: r.item.TTY})
 }
 
@@ -771,8 +881,41 @@ func (m deskModel) askSkip() (tea.Model, tea.Cmd) {
 		m.message = m.styles().Warn.Render(safeMessage(itemLabel(r.item.Name) + " is " + rowLabel(r.kind) + "; there is nothing to skip"))
 		return m, nil
 	}
-	m.confirm, m.targets = confirmSkip, []target{{name: r.item.Name, sha: r.item.Meta.SHA256, lost: r.kind == rowLost}}
+	t := target{name: r.item.Name, sha: r.item.Meta.SHA256, lost: r.kind == rowLost}
+	if !t.lost {
+		if m.moved != (watched{}) {
+			// As y does (#1098): a scan, not a key, put this item here.
+			m.message = m.styles().Warn.Render(safeMessage("not skipped: the selection moved from " + itemLabel(m.moved.name) + " to " + itemLabel(r.item.Name) + " · check it, then s"))
+			m.moved = watched{}
+			return m, nil
+		}
+		// A skip is undone with u, so it acts at once. Clearing a lost run
+		// has no undo and still asks first (#1483).
+		m.busy = true
+		return m, skipCmd(m.d, t)
+	}
+	m.confirm, m.targets = confirmSkip, []target{t}
 	return m, nil
+}
+
+// skipCmd skips t: a waiting, held or refused item as the operator's skip,
+// which u returns to the queue, and a lost run as lost, which it never does.
+func skipCmd(d deskBackend, t target) tea.Cmd {
+	name, sha, lost := t.name, t.sha, t.lost
+	return func() tea.Msg {
+		if lost {
+			// A run that began is skipped as lost (Skip records SkipLost
+			// for anything leaving running/) and is never offered to u.
+			if err := d.Skip(name, desk.SkipLost); err != nil {
+				return deskResultMsg{err: err}
+			}
+			return deskResultMsg{text: "cleared lost run " + itemLabel(name) + " · ask Claude to queue it again to rerun it"}
+		}
+		if err := d.Skip(name, desk.SkipOperator); err != nil {
+			return deskResultMsg{err: err}
+		}
+		return deskResultMsg{text: "skipped " + itemLabel(name) + " · u to undo", skipped: name, resolved: []watched{{name, sha}}}
+	}
 }
 
 // askAll captures every runnable item on screen now, at the hash shown. TTY
@@ -932,21 +1075,7 @@ func (m deskModel) confirmKey(key string) (tea.Model, tea.Cmd) {
 	d := m.d
 	switch kind {
 	case confirmSkip:
-		name, sha, lost := ts[0].name, ts[0].sha, ts[0].lost
-		return m, func() tea.Msg {
-			if lost {
-				// A run that began is skipped as lost (Skip records SkipLost
-				// for anything leaving running/) and is never offered to u.
-				if err := d.Skip(name, desk.SkipLost); err != nil {
-					return deskResultMsg{err: err}
-				}
-				return deskResultMsg{text: "cleared lost run " + itemLabel(name) + " · ask Claude to queue it again to rerun it"}
-			}
-			if err := d.Skip(name, desk.SkipOperator); err != nil {
-				return deskResultMsg{err: err}
-			}
-			return deskResultMsg{text: "skipped " + itemLabel(name) + " · u to undo", skipped: name, resolved: []watched{{name, sha}}}
-		}
+		return m, skipCmd(d, ts[0])
 	default:
 		return m, func() tea.Msg { return runAll(d, ts) }
 	}
@@ -995,8 +1124,7 @@ func (m deskModel) undo() (tea.Model, tea.Cmd) {
 	if m.busy {
 		return m, nil
 	}
-	name := m.lastSkip
-	if name == "" {
+	if len(m.skips) == 0 {
 		text := "nothing to undo"
 		if r, ok := m.selected(); ok && r.kind == rowChanged {
 			// The desk skipped it, not the operator, and it cannot be re-armed.
@@ -1005,13 +1133,20 @@ func (m deskModel) undo() (tea.Model, tea.Cmd) {
 		m.message = m.styles().Muted.Render(safeMessage(text))
 		return m, nil
 	}
+	// Pop now, even if Unskip fails: an item that cannot come back (taken
+	// by another desk, or gone) must not block undoing the ones below it.
+	name := m.skips[len(m.skips)-1]
+	m.skips = m.skips[:len(m.skips)-1]
+	if m.landFrom == name {
+		m.landFrom = "" // it is coming back: the cursor is not leaving it
+	}
 	m.busy = true
 	d := m.d
 	return m, func() tea.Msg {
 		if err := d.Unskip(name); err != nil {
-			return deskResultMsg{err: err, unskipped: true}
+			return deskResultMsg{err: err, unskipped: name}
 		}
-		return deskResultMsg{text: "returned " + itemLabel(name) + " to the queue", unskipped: true}
+		return deskResultMsg{text: "returned " + itemLabel(name) + " to the queue", unskipped: name}
 	}
 }
 
@@ -1137,12 +1272,14 @@ func (m *deskModel) pagerKey(key string) {
 	switch key {
 	case "q", "esc", "?":
 		m.pager = nil
+		m.refreshLanding()
 		return
 	case "v", "l":
 		// v and l close the pagers they open. A key list (?) stays open:
 		// in the run view, under its keys list, l and h step the replay.
 		if !p.keys {
 			m.pager = nil
+			m.refreshLanding()
 			return
 		}
 	case "j", "down":
@@ -1194,7 +1331,7 @@ func (m deskModel) dashboard() deskFrame {
 	opts.Theme = &th
 	return deskFrame{
 		snap: m.snap, width: m.screenWidth(), height: m.screenHeight(), now: m.now(), opts: opts,
-		cursor: m.cursor, footer: m.footer(), confirming: m.confirm != confirmNone, canUndo: m.lastSkip != "",
+		cursor: m.cursor, footer: m.footer(), confirming: m.confirm != confirmNone, canUndo: len(m.skips) > 0,
 		tlNew: m.tlNewCount(), history: m.history,
 	}
 }
@@ -1233,11 +1370,9 @@ func (m deskModel) footer() string {
 	st := m.styles()
 	switch m.confirm {
 	case confirmSkip:
-		if m.targets[0].lost {
-			// It already ran, or part of it did: "skip" is the wrong word.
-			return " " + st.Warn.Render("clear lost run "+itemLabel(m.targets[0].name)+"?") + st.Muted.Render("  y clear · any other key cancels")
-		}
-		return " " + st.Warn.Render("skip "+itemLabel(m.targets[0].name)+"?") + st.Muted.Render("  y skip · any other key cancels")
+		// Only a lost run asks (a plain skip acts at once): it already ran,
+		// or part of it did, so "skip" is the wrong word.
+		return " " + st.Warn.Render("clear lost run "+itemLabel(m.targets[0].name)+"?") + st.Muted.Render("  y clear · any other key cancels")
 	case confirmAll:
 		width := m.screenWidth()
 		pages := allPages(st, m.targets, width, m.screenHeight())
@@ -1538,6 +1673,7 @@ func (m deskModel) openTimeline() deskModel {
 func (m *deskModel) closeTimeline() {
 	m.tl = nil
 	m.tlSeen = m.now()
+	m.refreshLanding()
 }
 
 // syncTimeline keeps the selection on the same item across a rescan (by

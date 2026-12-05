@@ -129,6 +129,14 @@ type deskAsksModel struct {
 
 	rows   []deskAsksRow
 	cursor int
+	// firstOpen is the row of the first open ask ("Now" first), or -1.
+	firstOpen int
+	// placed is set once the asks log has been read or the operator has
+	// moved the cursor. The first read puts the cursor on the first open ask,
+	// so a script list that loads before the asks does not leave it on a
+	// read-only script row (forgectl#1485). Later reads never move it to
+	// another ask: a response key must answer the row the operator chose.
+	placed bool
 
 	width, height int
 	detail        bool
@@ -196,6 +204,8 @@ func (m *deskAsksModel) refold() {
 		}
 	}
 	m.clampCursor()
+	m.placeInitial()
+	m.placed = true // only the first read of the log places the cursor
 }
 
 func (m *deskAsksModel) loadScripts() {
@@ -220,6 +230,7 @@ func (m *deskAsksModel) loadScripts() {
 		}
 	}
 	m.clampCursor()
+	m.placeInitial()
 }
 
 func rowKey(r deskAsksRow) string {
@@ -256,6 +267,10 @@ func (m *deskAsksModel) rebuildRows() {
 	for _, b := range ask.Buckets {
 		add(b.Label(), open[b])
 	}
+	m.firstOpen = -1
+	if len(rows) > 0 {
+		m.firstOpen = 1 // the first open bucket's heading, then its first ask
+	}
 	add("Snoozed", snoozed)
 	if len(m.scripts) > 0 {
 		rows = append(rows, deskAsksRow{heading: "Scripts (run from the desk dashboard)"})
@@ -268,6 +283,16 @@ func (m *deskAsksModel) rebuildRows() {
 	}
 	add("Recently answered", answered)
 	m.rows = rows
+}
+
+// placeInitial starts the cursor on the first open ask, until the asks log
+// has been read once or the operator has moved the cursor.
+func (m *deskAsksModel) placeInitial() {
+	if m.placed || m.firstOpen < 0 || m.firstOpen >= len(m.rows) {
+		return
+	}
+	m.cursor = m.firstOpen
+	m.placed = true
 }
 
 // clampCursor keeps the cursor on a selectable row.
@@ -396,14 +421,18 @@ func (m deskAsksModel) updateKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.status = ""
 	case "up", "k":
 		m.move(-1)
+		m.placed = true
 	case "down", "j":
 		m.move(1)
+		m.placed = true
 	case "home", "g":
 		m.cursor = 0
 		m.clampCursor()
+		m.placed = true
 	case "end", "G":
 		m.cursor = len(m.rows) - 1
 		m.clampCursor()
+		m.placed = true
 	case "enter":
 		m.detail = !m.detail
 	case "d", "r", "l", "s":
