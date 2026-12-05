@@ -405,3 +405,20 @@ func TestDeskAskStartPlacementDoesNotOverrideTheOperator(t *testing.T) {
 		t.Fatalf("a re-read moved the operator's cursor to %q", got)
 	}
 }
+
+// An ask that arrives after the first read does not pull the cursor off the
+// row it is on: a response key answers the row the operator was shown.
+func TestDeskAskLaterArrivalDoesNotMoveTheCursor(t *testing.T) {
+	s := deskAskFixture()
+	m := newDeskAskTestModel(t, s, []DeskAskScript{{Name: "01-merge", State: "waiting", What: "merge it", SHA256: strings.Repeat("a", 64)}})
+	if got := m.selectedKey(); got != "script:01-merge" {
+		t.Fatalf("fixture: with no asks the script is the only row, got %q", got)
+	}
+	s.records = append(s.records, ask.Record{Ask: &ask.Ask{ID: "ask-new", Title: "later", At: deskAskT0, Allow: ask.Kinds, Bucket: ask.BucketNow}})
+	if err := m.readLog(); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.selectedKey(); got != "script:01-merge" {
+		t.Fatalf("a later arrival moved the cursor to %q", got)
+	}
+}

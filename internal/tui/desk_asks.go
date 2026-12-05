@@ -131,10 +131,11 @@ type deskAsksModel struct {
 	cursor int
 	// firstOpen is the row of the first open ask ("Now" first), or -1.
 	firstOpen int
-	// placed is set once the cursor has started on an open ask or the
-	// operator has moved it. Until then each re-read puts the cursor on the
-	// first open ask, so a script list that loads before the asks does not
-	// leave the cursor on a read-only script row (forgectl#1485).
+	// placed is set once the asks log has been read or the operator has
+	// moved the cursor. The first read puts the cursor on the first open ask,
+	// so a script list that loads before the asks does not leave it on a
+	// read-only script row (forgectl#1485). Later reads never move it to
+	// another ask: a response key must answer the row the operator chose.
 	placed bool
 
 	width, height int
@@ -204,6 +205,7 @@ func (m *deskAsksModel) refold() {
 	}
 	m.clampCursor()
 	m.placeInitial()
+	m.placed = true // only the first read of the log places the cursor
 }
 
 func (m *deskAsksModel) loadScripts() {
@@ -283,8 +285,8 @@ func (m *deskAsksModel) rebuildRows() {
 	m.rows = rows
 }
 
-// placeInitial starts the cursor on the first open ask until it has been
-// placed once or the operator has moved it.
+// placeInitial starts the cursor on the first open ask, until the asks log
+// has been read once or the operator has moved the cursor.
 func (m *deskAsksModel) placeInitial() {
 	if m.placed || m.firstOpen < 0 || m.firstOpen >= len(m.rows) {
 		return
