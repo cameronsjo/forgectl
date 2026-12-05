@@ -312,10 +312,9 @@ func TestCloseRefusesReusedAddress(t *testing.T) {
 func TestCloseLeavesAddressReusedDuringKill(t *testing.T) {
 	for _, tc := range []struct {
 		name, label string
-		created     int64
 	}{
-		{"new creation time", "", 1793409999999},
-		{"foreign label", "fc-surface-someoneelse", 1793409108596},
+		{"owner label", ""},
+		{"foreign label", "fc-surface-someoneelse"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakeHC{coreID: "core1", terminals: map[string]string{}}
@@ -327,17 +326,60 @@ func TestCloseLeavesAddressReusedDuringKill(t *testing.T) {
 			}
 			f.onVerb = func(verb string) {
 				if verb == "kill" {
-					f.terminals["t1"] = getReply("t1", label, tc.created, "live", `null`)
+					f.terminals["t1"] = getReply("t1", label, 1793409999999, "live", `null`)
 				}
 			}
 			f.verbs = nil
 			if res := a.Close(context.Background(), ref); res.State() != backend.CloseClosed {
 				t.Fatalf("Close = %v, want closed (the worker's own terminal is gone)", res)
 			}
-			if slices.Contains(f.verbs, "rm") {
-				t.Fatalf("verbs = %v: rm reached the terminal that took the worker's address", f.verbs)
+			if want := []string{"server", "get", "kill", "get"}; !slices.Equal(f.verbs, want) {
+				t.Fatalf("verbs = %v, want %v: rm must not reach the terminal that took the worker's address", f.verbs, want)
 			}
 		})
+	}
+}
+
+// TestCloseKeepsRelabeledTerminalAfterKill: the worker's own terminal (same
+// address and creation time) carries another label after kill. It is still
+// the worker, so close neither removes it nor reports it closed, and the
+// ledger row stays.
+func TestCloseKeepsRelabeledTerminalAfterKill(t *testing.T) {
+	f := &fakeHC{coreID: "core1", terminals: map[string]string{}}
+	a := newTestAdapter(t, f, "")
+	ref := startWorker(t, f, a)
+	f.onVerb = func(verb string) {
+		if verb == "kill" {
+			f.terminals["t1"] = getReply("t1", "fc-surface-someoneelse", 1793409108596, "finished", `null`)
+		}
+	}
+	f.verbs = nil
+	res := a.Close(context.Background(), ref)
+	if res.State() == backend.CloseClosed || res.State() == backend.CloseAlreadyGone {
+		t.Fatalf("Close = %v, want a failure that keeps the ledger row", res)
+	}
+	if slices.Contains(f.verbs, "rm") {
+		t.Fatalf("verbs = %v: rm reached a terminal whose label changed", f.verbs)
+	}
+}
+
+// TestCloseRecheckUnreadable: hc cannot be read after kill, so close fails
+// and does not run rm.
+func TestCloseRecheckUnreadable(t *testing.T) {
+	f := &fakeHC{coreID: "core1", terminals: map[string]string{}}
+	a := newTestAdapter(t, f, "")
+	ref := startWorker(t, f, a)
+	f.onVerb = func(verb string) {
+		if verb == "kill" {
+			f.terminals["t1"] = `not json`
+		}
+	}
+	f.verbs = nil
+	if res := a.Close(context.Background(), ref); res.State() != backend.CloseFailed {
+		t.Fatalf("Close = %v, want failed", res)
+	}
+	if slices.Contains(f.verbs, "rm") {
+		t.Fatalf("verbs = %v, want no rm when hc cannot be read", f.verbs)
 	}
 }
 

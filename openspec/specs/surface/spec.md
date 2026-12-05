@@ -200,7 +200,7 @@ A reference to an hc terminal SHALL record its address, its creation time, and a
 - **THEN** `surface ready` reports ready, and the docs do not call that proof that no dialog is open, since both signals come from the worker's own terminal output
 
 ### Requirement: hc briefs and close
-Under hc, `surface brief` MUST refuse unless the worker's status is `idle` or `done` and its screen shows the harness's empty input prompt with no dialog, MUST NOT pass `--force` to `hc send`, and SHALL record the brief's marker after the Escape and before sending. `surface close` SHALL run `hc kill` and then `hc rm`.
+Under hc, `surface brief` MUST refuse unless the worker's status is `idle` or `done` and its screen shows the harness's empty input prompt with no dialog, MUST NOT pass `--force` to `hc send`, and SHALL record the brief's marker after the Escape and before sending. `surface close` SHALL run `hc kill` and then `hc rm`, subject to the identity re-check (hc close re-checks identity).
 
 #### Scenario: Forged idle over a dialog
 - **WHEN** an hc worker reports status `idle` while its screen shows a permission prompt

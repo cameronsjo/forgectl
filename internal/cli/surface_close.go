@@ -111,9 +111,9 @@ herdr restored) is closed.
 
 With --surface hc, close runs hc kill (while the program still runs) and then
 hc rm, only on a terminal whose forgectl.surface label, creation time and hc
-core all match the ledger's reference. Anything else is refused. The check
-runs again between kill and rm, so a terminal that took the worker's address
-meanwhile is left alone.
+core all match the ledger's reference. Anything else is refused. The terminal
+check (address, creation time, label) runs again between kill and rm, which narrows (but cannot close) the window in
+which a terminal that took the worker's address could be removed.
 
 When the workspace is closed and no worktree remains, the ledger row is
 removed. A kept worktree keeps the row at stage "closed"; run close again

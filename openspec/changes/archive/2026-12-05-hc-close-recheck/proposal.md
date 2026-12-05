@@ -6,9 +6,9 @@
 
 - The `hc get` identity check (address, creation time, `forgectl.surface` label) stays the last hc call before `hc kill`.
 - After `hc kill`, close reads the terminal again before `hc rm`. When the address is empty, or holds a terminal whose creation time or label is not the worker's, the worker's own terminal is already gone: close reports it closed and does not run `hc rm`.
-- The window between `hc get` and `hc kill` stays open until hc adds a guard; the code records it as debt.
+- The windows between the last `hc get` and `hc kill`, and between the last `hc get` and `hc rm`, stay open (one hc round trip each) until hc adds an expected-identity guard; the code records them as debt (#1579).
 
 ## Impact
 
-- `internal/surface/hcadapter/close.go` and its tests.
+- `internal/surface/hcadapter/close.go` and its tests, `surface close` help, `docs/herdr.md`.
 - Issue: #1449.
