@@ -1442,7 +1442,7 @@ const deskTimelineMin = 3
 // tlView is the timeline frame the panel draws its lines from: no selection,
 // and nothing marked new (that is the t hint's job).
 func (f deskFrame) tlView(width int) tlFrame {
-	return tlFrame{snap: f.snap, steps: f.opts.Steps, width: deskTextW(width), now: f.now, seen: f.now, cursor: -1, loose: f.roomy}
+	return tlFrame{snap: f.snap, steps: f.opts.Steps, width: deskTextW(width), now: f.now, seen: f.now, cursor: -1, loose: f.roomy, panel: true}
 }
 
 // timelinePanel is the timeline in a panel: what needs the operator first,
@@ -1568,11 +1568,24 @@ func (f deskFrame) hints(st theme.Styles, width int, canRun bool) string {
 		skip:    len(rows) > 0 && (sel.kind == rowWaiting || sel.kind == rowHeld || sel.kind == rowRefused || sel.kind == rowLost),
 		waiting: n > 0,
 		undo:    f.canUndo,
-		logs:    f.snap != nil && len(f.snap.Done)+len(f.snap.Running) > 0,
+		logs:    f.snap != nil && len(f.snap.Done)+len(f.snap.Running) > 0 && (len(rows) == 0 || rowHasLog(sel)),
 		runs:    f.snap != nil && len(f.snap.Done)+len(f.snap.Running)+len(f.snap.Skipped) > 0,
 		tlNew:   f.tlNew,
 		history: f.history || (f.snap != nil && len(f.snap.Done) > 0),
 	})
+}
+
+// rowHasLog reports whether l can open r's own log: a row that has not run
+// has none, and l says so rather than open another item's (#1106), so the
+// footer does not offer l on it (#1488).
+func rowHasLog(r queueRow) bool {
+	switch r.kind {
+	case rowWaiting, rowHeld, rowRefused, rowChanged:
+		return false
+	case rowSkipped:
+		return r.item.Meta.SkipReason == desk.SkipLost
+	}
+	return true
 }
 
 // keyState is what the keys can act on now.
@@ -1596,12 +1609,12 @@ type deskBinding struct {
 // deskBindings are the dashboard's keys in footer order.
 var deskBindings = []deskBinding{
 	{"y", "run", "run the selected item at once; check its short sha256 first", 2},
-	{"s", "skip", "skip the selected item (u undoes it), or clear a lost run (asks first)", 5},
+	{"s", "skip", "skip the selected item (u undoes it), or clear a lost run (asks first)", 3},
 	{"u", "undo", "undo the last skip (repeat for earlier ones)", 7},
-	{"v", "view", "view the selected item's script: the bytes y runs", 6},
-	{"a", "all", "run every waiting item on screen (asks first, listing each full sha256)", 3},
+	{"v", "view", "view the selected item's script: the bytes y runs", 5},
+	{"a", "all", "run every waiting item on screen (asks first, listing each full sha256)", 6},
 	{"l", "log", "view the selected run's log", 4},
-	{"r", "runs", "open the run view: flow, events, replay", 8},
+	{"r", "run view", "open the run view: flow, events, replay", 8},
 	{"t", "timeline", "open the timeline: what needs you, then everything on the desk by day, in plain words", 8},
 	{"h", "history", "show the finished runs in place of the timeline panel; h again brings it back", 8},
 	{"j/k", "move", "move the selection (also the arrow keys)", 9},

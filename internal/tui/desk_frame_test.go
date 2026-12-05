@@ -946,10 +946,11 @@ func TestDeskFrame_FooterKeepsQuitAndHelp(t *testing.T) {
 			t.Errorf("width %d: footer %q is cut", w, footer)
 		}
 	}
-	// j/k goes first, then r: the move hint is the least needed.
+	// The priority-8 and -9 hints go first: j/k, then h, t and r in
+	// reverse footer order (a stable sort keeps them in footer order).
 	out := ansi.Strip(RenderDeskFrame(snap, 75, 40, deskNow, opts))
 	footer := out[strings.LastIndex(out, "\n")+1:]
-	if strings.Contains(footer, "j/k") || !strings.Contains(footer, "r runs") {
+	if strings.Contains(footer, "j/k") || !strings.Contains(footer, "r run view") {
 		t.Errorf("75 columns: %q", footer)
 	}
 }
@@ -987,7 +988,7 @@ func TestDeskFrame_HintsHideKeysWithNothingToActOn(t *testing.T) {
 	empty, opts := emptySnapshot()
 	out := ansi.Strip(RenderDeskFrame(empty, 120, 30, deskNow, opts))
 	footer := out[strings.LastIndex(out, "\n")+1:]
-	for _, k := range []string{"u undo", "l log", "r runs"} {
+	for _, k := range []string{"u undo", "l log", "r run view"} {
 		if strings.Contains(footer, k) {
 			t.Errorf("empty desk offers %q: %q", k, footer)
 		}
@@ -1004,6 +1005,50 @@ func TestDeskFrame_HintsHideKeysWithNothingToActOn(t *testing.T) {
 		footer := out[strings.LastIndex(out, "\n")+1:]
 		if strings.Contains(footer, "v view") && !strings.Contains(footer, "l log") {
 			t.Errorf("width %d: v view kept over l log: %q", w, footer)
+		}
+	}
+	// The frame never draws under deskMinWidth, so go below it through
+	// deskKeys, where v drops before l does.
+	st := theme.Default().Styles()
+	ks := keyState{rows: true, waiting: true, logs: true, runs: true}
+	for w := 20; w <= 70; w++ {
+		f := ansi.Strip(deskKeys(st, w, ks))
+		if strings.Contains(f, "v view") && !strings.Contains(f, "l log") {
+			t.Errorf("width %d: v view kept over l log: %q", w, f)
+		}
+	}
+	if f := ansi.Strip(deskKeys(st, 28, ks)); !strings.Contains(f, "l log") || strings.Contains(f, "v view") {
+		t.Errorf("28 columns should keep l log and drop v view: %q", f)
+	}
+}
+
+// l shows only when the selected row has a log of its own (#1488): on a
+// busy desk where something has run, a waiting row offers v view, which
+// works, and not l log, which would refuse; a finished row keeps l over v.
+func TestDeskFrame_LogHintFollowsTheSelection(t *testing.T) {
+	snap, opts := busySnapshot()
+	rows := deskRows(snap, deskNow)
+	waiting := slices.IndexFunc(rows, func(r queueRow) bool { return r.kind == rowWaiting })
+	done := slices.IndexFunc(rows, func(r queueRow) bool { return r.kind == rowDone || r.kind == rowFailed })
+	if waiting < 0 || done < 0 {
+		t.Fatalf("busy snapshot lacks a waiting or finished row: %v %v", waiting, done)
+	}
+	footer := func(w, cursor int) string {
+		out := ansi.Strip(deskFrame{snap: snap, width: w, height: 40, now: deskNow, opts: opts, cursor: cursor}.render())
+		return out[strings.LastIndex(out, "\n")+1:]
+	}
+	for w := 44; w <= 49; w++ {
+		if f := footer(w, waiting); strings.Contains(f, "l log") || !strings.Contains(f, "v view") {
+			t.Errorf("width %d, waiting row: want v view and no l log: %q", w, f)
+		}
+	}
+	for w := 40; w <= 70; w += 5 {
+		f := footer(w, done)
+		if !strings.Contains(f, "l log") {
+			t.Errorf("width %d, finished row: l log is not offered: %q", w, f)
+		}
+		if strings.Contains(f, "v view") && !strings.Contains(f, "l log") {
+			t.Errorf("width %d, finished row: v view kept over l log: %q", w, f)
 		}
 	}
 }
@@ -1273,5 +1318,45 @@ func TestDeskKeysHelpListsEveryBinding(t *testing.T) {
 		if ansi.StringWidth(l) > 80 {
 			t.Errorf("line is %d wide: %q", ansi.StringWidth(l), l)
 		}
+	}
+}
+
+// A narrow footer drops a before s and v, which act on the selected row
+// (#1488), and r carries the name the key list uses. With y offered, 40
+// columns fit only one of s and v beside y, ? and q: skip survives and
+// run-all drops first; view returns from 44 columns.
+func TestDeskKeys_NarrowKeepsSkipAndViewOverAll(t *testing.T) {
+	st := theme.Default().Styles()
+	s := keyState{rows: true, run: true, skip: true, waiting: true, runs: true}
+	// At 40 columns the issue's frame kept "a all" and dropped both.
+	if f := ansi.Strip(deskKeys(st, 40, s)); !strings.Contains(f, "s skip") || strings.Contains(f, "a all") {
+		t.Errorf("40 columns kept a all over s skip: %q", f)
+	}
+	narrow := ansi.Strip(deskKeys(st, 44, s))
+	for _, k := range []string{"y run", "s skip", "v view", "q quit"} {
+		if !strings.Contains(narrow, k) {
+			t.Errorf("44 columns dropped %q: %q", k, narrow)
+		}
+	}
+	if strings.Contains(narrow, "a all") {
+		t.Errorf("44 columns kept a all over s and v: %q", narrow)
+	}
+	wide := ansi.Strip(deskKeys(st, 200, s))
+	if !strings.Contains(wide, "r run view") {
+		t.Errorf("r is not labelled as the key list names it: %q", wide)
+	}
+}
+
+// The dashboard's timeline panel does not offer Enter, which does nothing
+// there; the timeline itself still does (#1488).
+func TestTimelineHeading_PanelOffersNoEnter(t *testing.T) {
+	st := theme.Default().Styles()
+	panel := tlFrame{now: deskNow, panel: true}
+	if h := ansi.Strip(panel.dayHeading(st, 80, tlNeedsYou, deskNow, 1)); strings.Contains(h, "enter") {
+		t.Errorf("the panel's needs-you heading offers enter: %q", h)
+	}
+	full := tlFrame{now: deskNow}
+	if h := ansi.Strip(full.dayHeading(st, 80, tlNeedsYou, deskNow, 1)); !strings.Contains(h, "enter takes you to it") {
+		t.Errorf("the timeline's needs-you heading lost its enter hint: %q", h)
 	}
 }

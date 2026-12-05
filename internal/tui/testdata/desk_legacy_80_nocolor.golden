@@ -57,4 +57,4 @@ forgectl 0.0.0-test · host-a · up 4h37m · ~/.local/state/forgectl/desk
 ╰──────────────────────────────────────────────────────────────────────────────╯
 
 
- l log · r runs · t timeline · h history · ? help · q quit
+ l log · r run view · t timeline · h history · ? help · q quit

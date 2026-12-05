@@ -271,6 +271,9 @@ type tlFrame struct {
 	// loose spaces the timeline for a tall pane: a blank line under each day
 	// heading and between entries.
 	loose bool
+	// panel is the dashboard's timeline panel, where Enter does nothing, so
+	// the needs-you heading does not offer it (#1488).
+	panel bool
 }
 
 func (f tlFrame) styles() theme.Styles {
@@ -337,7 +340,9 @@ func (f tlFrame) dayHeading(st theme.Styles, width int, day string, t time.Time,
 	case tlToday, "Yesterday":
 		head += st.Muted.Render(" · " + t.In(f.now.Location()).Format("Mon 2 Jan"))
 	case tlNeedsYou:
-		head += st.Muted.Render(" · enter takes you to it")
+		if !f.panel {
+			head += st.Muted.Render(" · enter takes you to it")
+		}
 	}
 	count := st.Muted.Render(strconv.Itoa(n))
 	rule := width - ansi.StringWidth(head) - ansi.StringWidth(count) - 3

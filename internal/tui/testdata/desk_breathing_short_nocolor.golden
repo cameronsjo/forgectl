@@ -21,4 +21,4 @@ desk ● 3 waiting · forgectl 0.0.0-test · host-a · ~/.local/state/forgectl/d
 
 
 
- y run · s skip · v view · a all · l log · r runs · t timeline · h history · j/k move · ? help · q quit
+ y run · s skip · v view · a all · r run view · t timeline · h history · j/k move · ? help · q quit
