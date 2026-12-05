@@ -185,8 +185,11 @@ the head of the repository's GitHub default branch, read from the GitHub API,
 rather than at the checkout's HEAD; a repository whose origin is not on
 github.com starts it at HEAD. Workers take their posture from [launch.worker] (see
 docs/commands/launch.md), at most claude auto, or codex
-workspace-write with on-request approvals; pi and anything looser are
-refused, and workers never get --allow-dangerously-skip-permissions.
+workspace-write with on-request approvals; anything looser is refused, and
+workers never get --allow-dangerously-skip-permissions. A pi worker has no
+posture flag to cap, so it runs with pi's own config and extensions (ADR-0010,
+2026-10-08 amendment). A harness forgectl has no worker posture mapping for
+is refused.
 
 --brief gives a worker its first brief as the harness's prompt argument, so
 the harness starts its first turn with it and nothing is typed into the pane.
