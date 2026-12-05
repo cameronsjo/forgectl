@@ -946,7 +946,8 @@ func TestDeskFrame_FooterKeepsQuitAndHelp(t *testing.T) {
 			t.Errorf("width %d: footer %q is cut", w, footer)
 		}
 	}
-	// j/k goes first, then r: the move hint is the least needed.
+	// The priority-8 and -9 hints go first: j/k, then h, t and r in
+	// reverse footer order (a stable sort keeps them in footer order).
 	out := ansi.Strip(RenderDeskFrame(snap, 75, 40, deskNow, opts))
 	footer := out[strings.LastIndex(out, "\n")+1:]
 	if strings.Contains(footer, "j/k") || !strings.Contains(footer, "r run view") {
@@ -987,7 +988,7 @@ func TestDeskFrame_HintsHideKeysWithNothingToActOn(t *testing.T) {
 	empty, opts := emptySnapshot()
 	out := ansi.Strip(RenderDeskFrame(empty, 120, 30, deskNow, opts))
 	footer := out[strings.LastIndex(out, "\n")+1:]
-	for _, k := range []string{"u undo", "l log", "r runs"} {
+	for _, k := range []string{"u undo", "l log", "r run view"} {
 		if strings.Contains(footer, k) {
 			t.Errorf("empty desk offers %q: %q", k, footer)
 		}
@@ -1005,6 +1006,19 @@ func TestDeskFrame_HintsHideKeysWithNothingToActOn(t *testing.T) {
 		if strings.Contains(footer, "v view") && !strings.Contains(footer, "l log") {
 			t.Errorf("width %d: v view kept over l log: %q", w, footer)
 		}
+	}
+	// The frame never draws under deskMinWidth, so go below it through
+	// deskKeys, where v drops before l does.
+	st := theme.Default().Styles()
+	ks := keyState{rows: true, waiting: true, logs: true, runs: true}
+	for w := 20; w <= 70; w++ {
+		f := ansi.Strip(deskKeys(st, w, ks))
+		if strings.Contains(f, "v view") && !strings.Contains(f, "l log") {
+			t.Errorf("width %d: v view kept over l log: %q", w, f)
+		}
+	}
+	if f := ansi.Strip(deskKeys(st, 28, ks)); !strings.Contains(f, "l log") || strings.Contains(f, "v view") {
+		t.Errorf("28 columns should keep l log and drop v view: %q", f)
 	}
 }
 
@@ -1277,7 +1291,9 @@ func TestDeskKeysHelpListsEveryBinding(t *testing.T) {
 }
 
 // A narrow footer drops a before s and v, which act on the selected row
-// (#1488), and r carries the name the key list uses.
+// (#1488), and r carries the name the key list uses. With y offered, 40
+// columns fit only one of s and v beside y, ? and q: skip survives and
+// run-all drops first; view returns from 44 columns.
 func TestDeskKeys_NarrowKeepsSkipAndViewOverAll(t *testing.T) {
 	st := theme.Default().Styles()
 	s := keyState{rows: true, run: true, skip: true, waiting: true, runs: true}
