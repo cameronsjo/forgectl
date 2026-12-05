@@ -1234,7 +1234,8 @@ func TestDesk_YRefusesOnceWhenARescanMovesTheSelection(t *testing.T) {
 
 // The operator's own skip moves the selection too, but they did that: once
 // the next item has been on screen a moment, y runs it at once. A y that
-// follows the skip faster than that (the old s y habit) refuses once.
+// follows the skip faster than that (the old s y habit) refuses, and so
+// does every y until the operator pauses.
 func TestDesk_OwnSkipDoesNotCostAnExtraY(t *testing.T) {
 	h := newDeskHarness(t)
 	h.drop("01-s1.sh", plainScript("s1"))
@@ -1243,11 +1244,16 @@ func TestDesk_OwnSkipDoesNotCostAnExtraY(t *testing.T) {
 	h.press("s") // skip 01-s1
 	h.press("y")
 	if len(h.backend.launched) != 0 {
-		t.Fatalf("s y launched %v; a y right after the skip must refuse once", h.backend.launched)
+		t.Fatalf("s y launched %v; a y right after the skip must refuse", h.backend.launched)
 	}
 	if footer := ansi.Strip(h.m.footer()); !strings.Contains(footer, "the cursor just moved to 02 s2") {
 		t.Errorf("footer = %q", footer)
 	}
+	h.press("y")
+	if len(h.backend.launched) != 0 {
+		t.Fatalf("s y y launched %v; a repeated y must refuse too", h.backend.launched)
+	}
+	h.clock.advance(deskLandGuard + time.Millisecond)
 	h.press("y")
 	if !slices.Equal(h.backend.launched, []string{"02-s2"}) {
 		t.Fatalf("the second y launched %v, want [02-s2]", h.backend.launched)
@@ -1750,8 +1756,8 @@ func TestDesk_OnWaitingReportsTheCountWhenItChanges(t *testing.T) {
 }
 
 // After y the cursor moves to the next waiting item, as it does after s
-// (#1480). A y right after refuses once (y y must not run an item whose
-// hash was never read); once it has been on screen a moment, y runs it.
+// (#1480). A y right after refuses (y y must not run an item whose hash
+// was never read); once it has been on screen a moment, y runs it.
 func TestDesk_YMovesTheCursorToTheNextWaitingItem(t *testing.T) {
 	h := newDeskHarness(t)
 	h.drop("01-a.sh", plainScript("a"))
@@ -1959,5 +1965,71 @@ func TestDesk_TTYRunEndedAdvances(t *testing.T) {
 	h.scan()
 	if r, _ := h.m.selected(); r.item.Name != "02-b" {
 		t.Fatalf("after the TTY run the cursor is on %s, want 02-b", r.item.Name)
+	}
+}
+
+// A held or repeated y never gets past the landing guard: each refusal
+// restarts the window. Only a pause, or j/k, lets the next y run.
+func TestDesk_HeldYRunsOnlyTheFirstItem(t *testing.T) {
+	h := newDeskHarness(t)
+	h.drop("01-a.sh", plainScript("a"))
+	h.drop("02-b.sh", plainScript("b"))
+	h.drop("03-c.sh", plainScript("c"))
+	h.scan()
+	h.press("y")
+	for range 5 {
+		h.clock.advance(deskLandGuard / 2)
+		h.press("y")
+	}
+	if !slices.Equal(h.backend.launched, []string{"01-a"}) {
+		t.Fatalf("a held y launched %v, want only [01-a]", h.backend.launched)
+	}
+	h.clock.advance(deskLandGuard + time.Millisecond)
+	h.press("y")
+	if !slices.Equal(h.backend.launched, []string{"01-a", "02-b"}) {
+		t.Fatalf("after a pause y launched %v, want [01-a 02-b]", h.backend.launched)
+	}
+}
+
+// The landing window restarts when the dashboard comes back from the
+// timeline or a pager: the item was not on screen while they covered it.
+func TestDesk_LandingRestartsWhenTheDashboardComesBack(t *testing.T) {
+	for _, open := range [][]string{{"t"}, {"v"}} {
+		h := newDeskHarness(t)
+		h.drop("01-a.sh", plainScript("a"))
+		h.drop("02-b.sh", plainScript("b"))
+		h.scan()
+		h.press("y")
+		h.press(open...)
+		h.clock.advance(2 * deskLandGuard)
+		h.press("q")
+		h.press("y")
+		if !slices.Equal(h.backend.launched, []string{"01-a"}) {
+			t.Fatalf("after %v then q, y launched %v, want only [01-a]", open, h.backend.launched)
+		}
+		if footer := ansi.Strip(h.m.footer()); !strings.Contains(footer, "the cursor just moved to 02 b") {
+			t.Errorf("after %v then q: footer = %q", open, footer)
+		}
+	}
+}
+
+// u pops a skip even when its unskip fails, so the skips below it can
+// still come back.
+func TestDesk_UMovesPastASkipThatCannotComeBack(t *testing.T) {
+	h := newDeskHarness(t)
+	h.drop("01-a.sh", plainScript("a"))
+	h.drop("02-b.sh", plainScript("b"))
+	h.scan()
+	h.press("s", "s")
+	for _, ext := range []string{".sh", ".meta.json"} { // 02-b is gone from skipped/
+		_ = os.Remove(filepath.Join(h.d.Path(), desk.DirSkipped, "02-b"+ext))
+	}
+	h.press("u")
+	if got := h.where("02-b"); got != "nowhere" {
+		t.Fatalf("02-b is in %s, want gone", got)
+	}
+	h.press("u")
+	if got := h.where("01-a"); got != desk.DirPending {
+		t.Fatalf("after the failed u, the next u left 01-a in %s", got)
 	}
 }

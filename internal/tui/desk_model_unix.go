@@ -86,7 +86,7 @@ const (
 	// before it leaves the desk.
 	deskNotifyMaxRunes = 200
 	// deskLandGuard is how soon after the cursor lands on the next item, on
-	// the operator's own s or y, a y on it refuses once.
+	// the operator's own s or y, a y on it refuses (each refusal restarts it).
 	deskLandGuard = time.Second
 	// deskUndoMax is how many skips u can return, last first.
 	deskUndoMax = 20
@@ -196,7 +196,7 @@ type deskModel struct {
 	skips []string
 	// landed is the waiting item the cursor landed on after the operator's
 	// own skip or y, and landedAt when. A y on it within deskLandGuard
-	// refuses once: a fast second key (y y, or s y from before s acted at
+	// refuses and restarts the window: a fast second key (y y, or s y from before s acted at
 	// once) would otherwise act on an item whose hash was never on screen.
 	// landFrom is the item the cursor is leaving; the next scan that no
 	// longer has the cursor on it records where it landed.
@@ -454,6 +454,7 @@ func (m deskModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			text = itemLabel(t.run.claimed.Name) + " ended: ok"
 		}
 		m.message = m.resultLine(text, err)
+		m.refreshLanding() // the TTY run had the screen
 		return m, m.rescan()
 	case deskPagerMsg:
 		if t.err != nil {
@@ -556,6 +557,15 @@ func (m *deskModel) recordLanding(now time.Time) {
 	m.landFrom = ""
 	if ok && r.kind == rowWaiting {
 		m.landed, m.landedAt = r.item.Name, now
+	}
+}
+
+// refreshLanding restarts the landing window when the dashboard comes back
+// from a pager, the timeline, the run view or a TTY run: the item the cursor
+// landed on was not on screen while they covered it.
+func (m *deskModel) refreshLanding() {
+	if m.landed != "" {
+		m.landedAt = m.now()
 	}
 }
 
@@ -789,14 +799,17 @@ func (m deskModel) run() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.landed != "" {
-		landed, at := m.landed, m.landedAt
-		m.landed = ""
-		if landed == r.item.Name && m.now().Sub(at) < deskLandGuard {
+		now := m.now()
+		if m.landed == r.item.Name && now.Sub(m.landedAt) < deskLandGuard {
 			// The cursor moved here after the last s or y a moment ago: this
-			// y came too fast to have been meant for this item.
+			// y came too fast to have been meant for this item. Each refusal
+			// restarts the window, so a held or repeated y never gets
+			// through; a pause of deskLandGuard, or j/k, does.
+			m.landedAt = now
 			m.message = st.Warn.Render(safeMessage("not run: the cursor just moved to " + itemLabel(r.item.Name) + " · check its sha256, then y"))
 			return m, nil
 		}
+		m.landed = ""
 	}
 	if !m.dashboard().focusShownFor(r.item.Name) {
 		m.message = st.Warn.Render(safeMessage("not run: enlarge the window to see " + itemLabel(r.item.Name) + "'s sha256, what and why"))
@@ -1117,6 +1130,9 @@ func (m deskModel) undo() (tea.Model, tea.Cmd) {
 	// by another desk, or gone) must not block undoing the ones below it.
 	name := m.skips[len(m.skips)-1]
 	m.skips = m.skips[:len(m.skips)-1]
+	if m.landFrom == name {
+		m.landFrom = "" // it is coming back: the cursor is not leaving it
+	}
 	m.busy = true
 	d := m.d
 	return m, func() tea.Msg {
@@ -1249,12 +1265,14 @@ func (m *deskModel) pagerKey(key string) {
 	switch key {
 	case "q", "esc", "?":
 		m.pager = nil
+		m.refreshLanding()
 		return
 	case "v", "l":
 		// v and l close the pagers they open. A key list (?) stays open:
 		// in the run view, under its keys list, l and h step the replay.
 		if !p.keys {
 			m.pager = nil
+			m.refreshLanding()
 			return
 		}
 	case "j", "down":
@@ -1648,6 +1666,7 @@ func (m deskModel) openTimeline() deskModel {
 func (m *deskModel) closeTimeline() {
 	m.tl = nil
 	m.tlSeen = m.now()
+	m.refreshLanding()
 }
 
 // syncTimeline keeps the selection on the same item across a rescan (by

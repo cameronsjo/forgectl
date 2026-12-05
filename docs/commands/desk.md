@@ -74,7 +74,7 @@ The dashboard: three stat tiles (waiting, started today, outcomes), the queue wi
 
 | Key | Action |
 |---|---|
-| `y` | run the selected item at once (a TTY item runs in this pane; anything else runs detached); check its short sha256 in the focus panel first. `y` runs nothing while the window is too small to show that hash, WHAT and WHY, and refuses once when a rescan, not a key, put a different waiting item under the cursor (the one being read left the queue). Once the item starts, the cursor moves to the next waiting item; a `y` within a second of that move, or of a skip's, refuses once, so a quick second key never runs an item whose hash was not on screen |
+| `y` | run the selected item at once (a TTY item runs in this pane; anything else runs detached); check its short sha256 in the focus panel first. `y` runs nothing while the window is too small to show that hash, WHAT and WHY, and refuses once when a rescan, not a key, put a different waiting item under the cursor (the one being read left the queue). Once the item starts, the cursor moves to the next waiting item; a `y` within a second of that move, or of a skip's, refuses, and each refusal restarts that second, so a quick or held key never runs an item whose hash was not on screen; a pause or `j`/`k` ends it. Closing a pager, the timeline or the run view, or returning from a TTY run, restarts it too |
 | `s` | skip the selected item at once (`u` undoes it); clearing a lost run asks first. Like `y`, it refuses once when a rescan put a different item under the cursor |
 | `u` | undo the last skip; repeat it to undo earlier skips, last first (up to 20) |
 | `v` | view the selected item's script |
