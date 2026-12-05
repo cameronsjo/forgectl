@@ -44,6 +44,10 @@ type DeskFrameOptions struct {
 	// item's record), by name, for the focus panel. Pending items carry their
 	// own bytes in the snapshot.
 	Records map[string][]byte
+	// FailTails holds the last lines of a failed run's log, by item name,
+	// already sanitized as the log view sanitizes them (LoadDeskFailures).
+	// The focus panel shows them above the log hint (#1484).
+	FailTails map[string][]string
 	// Newer is the version of a forgectl installed on PATH that is newer
 	// than the one drawing the frame. When set, a line under the header says
 	// so and how to restart (#1180); "" draws no such line.
@@ -1110,7 +1114,9 @@ func (f deskFrame) focusPanel(st theme.Styles, width int, rows []queueRow, curso
 	switch {
 	case body == 0:
 		// The smallest panel: the head, what and why, which y needs on screen.
-	case r.kind == rowDone || r.kind == rowFailed:
+	case r.kind == rowFailed:
+		lines = append(lines, f.failLines(st, width, it, body)...)
+	case r.kind == rowDone:
 		lines = append(lines, bar+st.Muted.Render("l to view the log"))
 	case content == nil:
 	case it.Kind == desk.KindBatch:
@@ -1296,6 +1302,66 @@ func scriptLines(data []byte, n int) (shown []string, hidden int) {
 		hidden++
 	}
 	return shown, hidden
+}
+
+// failLines says why a run failed, in the room a waiting item's script
+// preview takes (body+2 lines): a batch's failed step, then the last lines
+// of the log, then the log hint when room is left (#1484). The log lines
+// are already inert (FailTails); they are only cut to the panel.
+func (f deskFrame) failLines(st theme.Styles, width int, it desk.Item, body int) []string {
+	bar := st.Dim.Render("┆ ")
+	hint := bar + st.Muted.Render("l to view the log")
+	room := body + 2
+	if body < deskScriptMin {
+		room = 1
+	}
+	var out []string
+	if step := failedStep(f.opts.Steps[it.Name]); step != "" {
+		out = append(out, bar+st.Muted.Render("failed step ")+st.Danger.Render(deskText(step)))
+	}
+	tail := f.opts.FailTails[it.Name]
+	avail := room - len(out)
+	if len(tail) == 0 || avail <= 0 {
+		if avail > 0 || len(out) == 0 {
+			out = append(out, hint)
+		}
+		return out
+	}
+	// With room for a heading, the log's lines, and the hint, a script's
+	// lines are headed as the log's; the hint keeps a line when there is
+	// more than one, and the log's last line, its error, wins at one.
+	if len(out) == 0 && avail >= 3 {
+		out = append(out, bar+st.Muted.Render("log · its last lines"))
+		avail--
+	}
+	n := min(len(tail), avail)
+	if n == avail && avail > 1 {
+		n--
+	}
+	w := max(deskTextW(width)-ansi.StringWidth("┆ "), 8)
+	for _, l := range tail[len(tail)-n:] {
+		out = append(out, bar+st.Fg.Render(cut(l, w)))
+	}
+	if len(out) < room {
+		out = append(out, hint)
+	}
+	return out
+}
+
+// failedStep is the batch's first failed step, else its first cancelled
+// step, or "" when it has neither.
+func failedStep(steps []desk.StepStatus) string {
+	for _, s := range steps {
+		if s.State == desk.StepFailed {
+			return s.ID
+		}
+	}
+	for _, s := range steps {
+		if s.State == desk.StepCancelled {
+			return s.ID
+		}
+	}
+	return ""
 }
 
 // batchLines lists a manifest's steps in wave order, each with its state's

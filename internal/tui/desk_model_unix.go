@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	osexec "os/exec"
 	"slices"
@@ -290,6 +291,7 @@ type (
 		snap    *desk.Snapshot
 		steps   map[string][]desk.StepStatus
 		records map[string][]byte
+		tails   map[string][]string
 		err     error
 	}
 	// deskResultMsg is an action's outcome; it always triggers a rescan.
@@ -361,7 +363,7 @@ func (m deskModel) scanCmd() tea.Cmd {
 }
 
 func (m deskModel) scanOnce() func() tea.Msg {
-	d := m.d
+	d, now := m.d, m.now
 	return func() tea.Msg {
 		snap, err := d.Scan()
 		if err != nil {
@@ -379,7 +381,9 @@ func (m deskModel) scanOnce() func() tea.Msg {
 				}
 			}
 		}
-		return deskScanMsg{snap: snap, steps: steps, records: records}
+		tails, failSteps := LoadDeskFailures(d, snap, now())
+		maps.Copy(steps, failSteps)
+		return deskScanMsg{snap: snap, steps: steps, records: records, tails: tails}
 	}
 }
 
@@ -603,7 +607,7 @@ func (m deskModel) applyScan(t deskScanMsg) (tea.Model, tea.Cmd) {
 		selected = m.rows[m.cursor].item.Name
 	}
 	now := m.now()
-	m.snap, m.frame.Steps, m.frame.Records = t.snap, t.steps, t.records
+	m.snap, m.frame.Steps, m.frame.Records, m.frame.FailTails = t.snap, t.steps, t.records, t.tails
 	m.rows = deskRows(t.snap, now)
 	m.cursor = min(m.cursor, max(len(m.rows)-1, 0))
 	for i, r := range m.rows {
