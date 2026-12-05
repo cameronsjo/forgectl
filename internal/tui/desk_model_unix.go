@@ -48,9 +48,12 @@ type DeskOptions struct {
 	// title and body are already inert, capped lines.
 	Notify func(ctx context.Context, title, body string) error
 	// OnWaiting is called with the number of waiting items (held and refused
-	// ones are not counted) after the first scan and after each scan that
-	// changes it, from the dashboard's event loop. It must return quickly. nil
-	// reports nothing.
+	// ones are not counted) after the first scan, after each scan that
+	// changes it, and after the first scan once a TTY item ends (the item ran
+	// in this terminal and may have cleared what the hook last reported), from
+	// the dashboard's event loop. It must return quickly. nil reports nothing.
+	// A failed scan does not call it, so while scans keep failing the last
+	// report stands, its count possibly stale.
 	OnWaiting func(waiting int)
 	// Poll is how often the desk re-reads the queue; 0 means deskPollEvery.
 	Poll time.Duration
@@ -227,7 +230,8 @@ type deskModel struct {
 	seen    map[string]bool
 	scanned bool
 	// reported is the waiting count last handed to OnWaiting; haveReported is
-	// false until the first call.
+	// false until the first call, and again after a TTY item ends, so the next
+	// scan re-sends the count.
 	reported     int
 	haveReported bool
 	lastRing     time.Time
@@ -448,6 +452,7 @@ func (m deskModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Exec(run, func(err error) tea.Msg { return deskTTYDoneMsg{run: run, err: err} })
 	case deskTTYDoneMsg:
 		m.busy = false
+		m.haveReported = false // the item shared this terminal: re-send the count
 		rc, err := t.run.finish(t.err)
 		text := fmt.Sprintf("%s ended: exit %d", itemLabel(t.run.claimed.Name), rc)
 		if rc == 0 {

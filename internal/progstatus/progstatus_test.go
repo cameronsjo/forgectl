@@ -203,3 +203,32 @@ func TestProgramIDIsTheSharedAppName(t *testing.T) {
 		t.Errorf("programID = %q, want meta.AppName %q", programID, meta.AppName)
 	}
 }
+
+// TestWithIDKeepsTheAppAndLeavesTheParentAlone: a sibling id is a separate
+// record that a plain forgectl clear does not touch, and the app key stays
+// the shared name hcadapter's own-status check reads.
+func TestWithIDKeepsTheAppAndLeavesTheParentAlone(t *testing.T) {
+	var sb strings.Builder
+	base := ForWriter(&sb, false)
+	r := base.WithID("forgectl-desk")
+	r.Blocked(KindPermission, "2 waiting")
+	r.Clear()
+	base.Clear()
+	want := "\x1b]7501;state=blocked:id=forgectl-desk:app=forgectl:kind=permission:msg=" + b64("2 waiting") + "\x1b\\" +
+		"\x1b]7501;state=clear:id=forgectl-desk:app=forgectl\x1b\\" +
+		"\x1b]7501;state=clear:id=forgectl:app=forgectl\x1b\\"
+	if sb.String() != want {
+		t.Errorf("got %q, want %q", sb.String(), want)
+	}
+
+	sb.Reset()
+	ForWriterRoot(&sb, false).WithID("forgectl-desk").Clear()
+	if want := "\x1b]7501;state=clear:app=forgectl\x1b\\"; sb.String() != want {
+		t.Errorf("root WithID got %q, want %q (a root report has no id)", sb.String(), want)
+	}
+
+	var nilR *Reporter
+	if nilR.WithID("x").Enabled() || (&Reporter{}).WithID("x").Enabled() {
+		t.Error("WithID enabled a disabled reporter")
+	}
+}
