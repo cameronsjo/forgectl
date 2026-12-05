@@ -67,6 +67,13 @@ type hcBriefFake struct {
 	// screen is the worker's screen text; "" reads as the ready claude
 	// fixture.
 	screen string
+	// screens, when set, scripts the screen reads in order (the check, then
+	// each read after the Escape); the last one repeats. It overrides screen.
+	screens []string
+	// clear is the steps' wait for the input box to read empty.
+	clear time.Duration
+	// sleepErr fails every sleep, as a canceled context does.
+	sleepErr error
 	// escErr fails the Escape; events records escape and send in order.
 	escErr  error
 	checked []hcadapter.Worker
@@ -85,6 +92,9 @@ type hcBriefFake struct {
 	lastTyped time.Time
 }
 
+// screenReadFails, as a scripted screen, makes that read fail.
+const screenReadFails = "\x00read fails"
+
 func (f *hcBriefFake) steps() hcBriefSteps {
 	now := time.Unix(0, 0)
 	return hcBriefSteps{
@@ -99,6 +109,16 @@ func (f *hcBriefFake) steps() hcBriefSteps {
 			return w, nil
 		},
 		screen: func(context.Context) (string, error) {
+			if len(f.screens) > 0 {
+				shown := f.screens[0]
+				if len(f.screens) > 1 {
+					f.screens = f.screens[1:]
+				}
+				if shown == screenReadFails {
+					return "", errors.New("hc read: timeout")
+				}
+				return shown, nil
+			}
 			if f.screen == "" {
 				return hcFixture("claude-ready-acceptedits"), nil
 			}
@@ -124,10 +144,11 @@ func (f *hcBriefFake) steps() hcBriefSteps {
 			return len(f.recorded), nil
 		},
 		now:       func() time.Time { now = now.Add(time.Second); return now },
-		sleep:     func(_ context.Context, d time.Duration) error { f.slept = append(f.slept, d); return nil },
+		sleep:     func(_ context.Context, d time.Duration) error { f.slept = append(f.slept, d); return f.sleepErr },
 		start:     5 * time.Second,
 		interval:  time.Second,
 		lastTyped: f.lastTyped,
+		clear:     f.clear,
 		compose:   func(text, marker string) string { return worker.TypedBrief(text, marker, "t1k") },
 	}
 }
@@ -425,6 +446,98 @@ func TestSendBriefHCNamesTheDialog(t *testing.T) {
 	}
 }
 
+// TestSendBriefHCWaitsForAnEmptyInputAfterTheEscape pins forgectl#1447: the
+// screen is read again after the Escape, and the paste goes only once the
+// input box reads empty. A draft that is still there when the bounded wait
+// ends refuses, naming the worker, with nothing typed or recorded; a dialog
+// drawn after the Escape refuses at once.
+//
+// Mutation that turns it red: drop the awaitEmptyInput call in sendBriefHC
+// (the draft case sends).
+func TestSendBriefHCWaitsForAnEmptyInputAfterTheEscape(t *testing.T) {
+	idle := hcadapter.Worker{Live: true, Status: "idle", Turn: 3}
+	clean := hcFixture("claude-ready-acceptedits")
+	draft := hcFixture("claude-typed-unsent")
+	if v := hcTable.EvaluateText("claude", draft); !v.Ready() || v.Input == "" {
+		t.Fatalf("the draft fixture no longer reads as a ready prompt holding text (%+v); pick another", v)
+	}
+	sent := hcadapter.SendResult{Status: "working", Turn: 4}
+
+	t.Run("a draft that stays refuses naming the worker", func(t *testing.T) {
+		f := hcBriefFake{statuses: []hcadapter.Worker{idle}, screens: []string{clean, draft}, clear: 3 * time.Second, sendRes: sent}
+		res := sendBriefHC(context.Background(), f.steps(), "run the tests", "m1")
+		if res.Outcome != briefRefused || res.Step != "input" {
+			t.Fatalf("outcome %q step %q (%s), want refused at input", res.Outcome, res.Step, res.Reason)
+		}
+		if !strings.Contains(res.Reason, "did not read empty") || !strings.Contains(res.Reason, "holds text") {
+			t.Errorf("reason %q does not say the input box held text", res.Reason)
+		}
+		if strings.Contains(res.Reason, "date -u") || len(f.sent) != 0 || len(f.recorded) != 0 {
+			t.Errorf("reason %q, sent %v, recorded %v: want no draft text quoted and nothing sent or recorded", res.Reason, f.sent, f.recorded)
+		}
+		if !slices.Equal(f.events, []string{"escape"}) {
+			t.Errorf("keys sent = %v, want the Escape only", f.events)
+		}
+		// It polled within the bound, waiting before its first read, then
+		// held the Escape spacing.
+		if n := len(f.slept); n < 3 || f.slept[0] != time.Second || f.slept[n-1] != briefEscapeSpacing {
+			t.Errorf("slept %v, want an interval before the first read, polls, then one Escape spacing", f.slept)
+		}
+	})
+
+	t.Run("a failed read then an empty box sends", func(t *testing.T) {
+		f := hcBriefFake{statuses: []hcadapter.Worker{idle}, screens: []string{clean, screenReadFails, clean}, clear: 3 * time.Second, sendRes: sent}
+		if res := sendBriefHC(context.Background(), f.steps(), "run the tests", "m1"); res.Outcome != briefSent {
+			t.Fatalf("outcome %q (%s), want sent after the read recovered", res.Outcome, res.Reason)
+		}
+	})
+
+	t.Run("reads that keep failing refuse", func(t *testing.T) {
+		f := hcBriefFake{statuses: []hcadapter.Worker{idle}, screens: []string{clean, screenReadFails}, clear: 3 * time.Second}
+		res := sendBriefHC(context.Background(), f.steps(), "run the tests", "m1")
+		if res.Outcome != briefRefused || res.Step != "input" || !strings.Contains(res.Reason, "could not be read") || len(f.sent) != 0 {
+			t.Fatalf("outcome %q step %q reason %q sent %v, want refused at input on the unreadable screen", res.Outcome, res.Step, res.Reason, f.sent)
+		}
+	})
+
+	t.Run("no prompt after the Escape refuses", func(t *testing.T) {
+		f := hcBriefFake{statuses: []hcadapter.Worker{idle}, screens: []string{clean, "some output\nand no prompt\n"}, clear: 3 * time.Second}
+		res := sendBriefHC(context.Background(), f.steps(), "run the tests", "m1")
+		if res.Outcome != briefRefused || res.Step != "input" || !strings.Contains(res.Reason, "does not show the input prompt") || len(f.sent) != 0 || len(f.recorded) != 0 {
+			t.Fatalf("outcome %q step %q reason %q sent %v recorded %v, want refused at input with no prompt shown", res.Outcome, res.Step, res.Reason, f.sent, f.recorded)
+		}
+	})
+
+	t.Run("a canceled wait refuses", func(t *testing.T) {
+		f := hcBriefFake{statuses: []hcadapter.Worker{idle}, screens: []string{clean, draft}, clear: 3 * time.Second, sleepErr: context.Canceled}
+		res := sendBriefHC(context.Background(), f.steps(), "run the tests", "m1")
+		if res.Outcome != briefRefused || res.Step != "input" || !strings.Contains(res.Reason, "canceled") || len(f.sent) != 0 || len(f.recorded) != 0 {
+			t.Fatalf("outcome %q step %q reason %q sent %v recorded %v, want refused at input on cancel", res.Outcome, res.Step, res.Reason, f.sent, f.recorded)
+		}
+	})
+
+	t.Run("a draft that clears within the wait sends", func(t *testing.T) {
+		f := hcBriefFake{statuses: []hcadapter.Worker{idle}, screens: []string{clean, draft, clean}, clear: 3 * time.Second, sendRes: sent}
+		if res := sendBriefHC(context.Background(), f.steps(), "run the tests", "m1"); res.Outcome != briefSent {
+			t.Fatalf("outcome %q (%s), want sent", res.Outcome, res.Reason)
+		}
+		if !slices.Equal(f.events, []string{"escape", "send"}) || len(f.recorded) != 1 {
+			t.Errorf("keys %v recorded %v, want the Escape, one record, then the paste", f.events, f.recorded)
+		}
+	})
+
+	t.Run("a dialog after the Escape refuses at once", func(t *testing.T) {
+		f := hcBriefFake{statuses: []hcadapter.Worker{idle}, screens: []string{clean, hcFixture("claude-permission-prompt")}, clear: 3 * time.Second}
+		res := sendBriefHC(context.Background(), f.steps(), "run the tests", "m1")
+		if res.Outcome != briefRefused || res.Step != "input" || res.Blocking != "permission prompt" || len(f.sent) != 0 {
+			t.Fatalf("outcome %q step %q blocking %q sent %v, want refused at input naming the dialog", res.Outcome, res.Step, res.Blocking, f.sent)
+		}
+		if !slices.Equal(f.slept, []time.Duration{time.Second, briefEscapeSpacing}) {
+			t.Errorf("slept %v, want one interval before the read, then the Escape spacing", f.slept)
+		}
+	})
+}
+
 // TestEscapeWait pins the spacing between two hc briefs' Escapes
 // (forgectl#1386): nothing to wait for with no typed brief or an old one, the
 // rest of the spacing for a recent one, and never more than the spacing.
@@ -476,8 +589,9 @@ func TestSendBriefHCSpacesItsEscape(t *testing.T) {
 	if res := sendBriefHC(context.Background(), f.steps(), "run the tests", "m1"); res.Outcome != briefRefused || res.Step != "record" || len(f.sent) != 0 {
 		t.Fatalf("outcome %q step %q sent %v, want refused at record with nothing sent", res.Outcome, res.Step, f.sent)
 	}
-	if !slices.Equal(f.slept, []time.Duration{briefEscapeSpacing}) {
-		t.Fatalf("slept %v after a sent Escape the ledger did not record, want one spacing", f.slept)
+	// The first sleep is the post-Escape read's poll interval (the fake's is 1s).
+	if !slices.Equal(f.slept, []time.Duration{time.Second, briefEscapeSpacing}) {
+		t.Fatalf("slept %v after a sent Escape the ledger did not record, want the poll interval, then one spacing", f.slept)
 	}
 	f = hcBriefFake{statuses: []hcadapter.Worker{idle}, escErr: fmt.Errorf("%w: changed", hcadapter.ErrSendRefused)}
 	sendBriefHC(context.Background(), f.steps(), "run the tests", "m1")
