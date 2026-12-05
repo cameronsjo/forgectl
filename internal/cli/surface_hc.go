@@ -301,7 +301,8 @@ type hcBriefSteps struct {
 	// name is the worker's name, for the refusals that name it.
 	name string
 	// clear bounds the wait, after the Escape, for the worker's screen to
-	// show its input prompt empty. At least one read is made.
+	// show its input prompt empty. At least one read is made, one interval
+	// after the Escape.
 	clear time.Duration
 }
 
@@ -351,6 +352,12 @@ func awaitEmptyInput(ctx context.Context, s hcBriefSteps) (briefResult, bool) {
 	}
 	start := s.now()
 	for {
+		// Wait before every read, the first included: a read right after
+		// the key can still return the screen from before the Escape, which
+		// already passed the checks.
+		if err := s.sleep(ctx, s.interval); err != nil {
+			return refuse("canceled while waiting for "+who+"'s input box to read empty: "+err.Error(), ready.Verdict{})
+		}
 		var last string
 		shown, err := s.screen(ctx)
 		if err != nil {
@@ -362,16 +369,13 @@ func awaitEmptyInput(ctx context.Context, s hcBriefSteps) (briefResult, bool) {
 			case !v.Ready():
 				last = "its screen does not show the input prompt: " + v.Reason
 			case v.Input != "":
-				last = "its input box holds text, such as a draft someone is typing; clear it in " + who + "'s terminal and brief again"
+				last = "it holds text, such as a draft someone is typing; clear it in the worker's terminal and brief again"
 			default:
 				return briefResult{}, true
 			}
 		}
 		if s.now().Sub(start)+s.interval > s.clear {
 			return refuse(fmt.Sprintf("%s's input box did not read empty within %s after the Escape: %s", who, s.clear, last), ready.Verdict{})
-		}
-		if err := s.sleep(ctx, s.interval); err != nil {
-			return refuse("canceled while waiting for "+who+"'s input box to read empty: "+err.Error(), ready.Verdict{})
 		}
 	}
 }
@@ -395,8 +399,8 @@ func awaitEmptyInput(ctx context.Context, s hcBriefSteps) (briefResult, bool) {
 // screen that shows a vim mode line is refused as a backstop. Escape also
 // interrupts a running turn and hc keys has no idle guard, so the Escape
 // re-reads the worker and refuses unless its status and turn are the checked
-// ones. The limits: a dialog drawn after that Escape and before hc pastes is
-// not covered, nor a turn that starts in the one round trip between that
+// ones. The limits: a dialog drawn after the post-Escape read (below) and
+// before hc pastes is not covered, nor a turn that starts in the one round trip between that
 // re-read and the key. hc also refuses a blocked terminal itself, and --force
 // is never passed.
 //

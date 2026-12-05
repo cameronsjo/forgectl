@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -185,5 +186,22 @@ func TestCanceledBriefWaitKeepsTheHoldersLock(t *testing.T) {
 	defer mu.Unlock()
 	if len(sends) != 1 || sends[0] != "first" {
 		t.Fatalf("sends = %v, want only the first brief's", sends)
+	}
+}
+
+// TestHcBriefLockedNamesTheWorkerOnADraft: the refusal for a draft left in
+// the input box after the Escape names the worker from its ledger row
+// (forgectl#1447), wired through hcBriefLocked rather than set by the fake.
+func TestHcBriefLockedNamesTheWorkerOnADraft(t *testing.T) {
+	led := testWorkerLedger(t)
+	opened := launchedLedgerRow(t, led, time.Unix(1e9, 0).UTC())
+	f := hcBriefFake{statuses: []hcadapter.Worker{{Live: true, Status: "idle", Turn: 3}},
+		screens: []string{hcFixture("claude-ready-acceptedits"), hcFixture("claude-typed-unsent")}, clear: 3 * time.Second}
+	res := hcBriefLocked(context.Background(), led.LockBrief, opened, f.steps(), "go", "m1")
+	if res.Outcome != briefRefused || res.Step != "input" || len(f.sent) != 0 {
+		t.Fatalf("outcome %q step %q sent %v, want refused at input", res.Outcome, res.Step, f.sent)
+	}
+	if want := "worker " + opened.Name + "'s input box"; !strings.Contains(res.Reason, want) {
+		t.Fatalf("reason %q does not name the worker (%q)", res.Reason, want)
 	}
 }

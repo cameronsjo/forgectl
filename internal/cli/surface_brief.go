@@ -98,10 +98,10 @@ that moment (Claude Code, Codex and pi all treat Escape as cancel), and a
 worker's prompt is never in vim mode (a vim mode line under the input box is
 refused). Escape also interrupts a running turn, so brief re-reads the
 worker first and sends no key if its status or turn moved. The limit: a
-dialog drawn after that Escape and before the paste is not covered. After
-the Escape, brief reads the screen again and pastes only once the input box
-reads empty; text still there after 2 s (a draft someone is typing) refuses,
-naming the worker, with nothing typed or recorded. It records the brief,
+dialog drawn after the post-Escape read and before the paste is not covered.
+After the Escape, brief reads the screen again and pastes only once the input
+box reads empty; text still there after 2 s (a draft someone is typing), or a
+dialog, refuses, naming the worker, with nothing typed or recorded. It records the brief,
 then sends
 (with --if idle when it was idle, so a turn that started in between refuses
 the send). It never passes --force, so hc itself refuses a blocked worker. hc's
@@ -170,7 +170,7 @@ func runSurfaceBrief(cmd *cobra.Command, deps module.Deps, opts briefOptions) er
 		return err
 	}
 
-	ctx, cancel := context.WithTimeout(cmd.Context(), opts.Readback+opts.Start+5*time.Second)
+	ctx, cancel := context.WithTimeout(cmd.Context(), opts.Readback+opts.Start+briefClearWait+5*time.Second)
 	defer cancel()
 	res := hcBriefLocked(ctx, w.led.LockBrief, w.row, hcBriefSteps{
 		status: func(ctx context.Context) (hcadapter.Worker, error) { return w.hc.WorkerStatus(ctx, w.ref) },
