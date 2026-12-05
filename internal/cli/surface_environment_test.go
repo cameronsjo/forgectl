@@ -69,6 +69,65 @@ func TestSurfaceLaunchEnvironment_StripsTheLaunchersHerdrPane(t *testing.T) {
 	}
 }
 
+// TestSurfaceLaunchEnvironment_StripsTheLaunchersRexBlock pins
+// forgectl#1459: a surface launched from inside a Rex block must not carry
+// that block's REX_ variables, on any surface, or the worker's own `rex`
+// calls act on the launcher's block. Look-alike keys and PATH, Rex's bin
+// directory included, stay.
+func TestSurfaceLaunchEnvironment_StripsTheLaunchersRexBlock(t *testing.T) {
+	base := []string{
+		"PATH=/opt/rex/bin:/usr/bin:/bin",
+		"REX_SESSION=s1",
+		"REX_BLOCK=b1",
+		"REX_SERVER=/tmp/rex/server.sock",
+		"REX_BIN_DIR=/opt/rex/bin",
+		"REX_FUTURE_HANDLE=x",
+		"XREX_SESSION=keep-me",
+		"REXSESSION=keep-me",
+		"rex_session=keep-me",
+	}
+	want := []string{
+		"PATH=/opt/rex/bin:/usr/bin:/bin",
+		"XREX_SESSION=keep-me",
+		"REXSESSION=keep-me",
+		"rex_session=keep-me",
+	}
+	if got := surfaceLaunchEnvironment(base); !slices.Equal(got, want) {
+		t.Fatalf("surface environment = %q, want %q", got, want)
+	}
+}
+
+// TestSurfaceInvocationRequest_DropsRexBlockEnv: the strip reaches the base
+// environment every surface launch, worker or not, builds its invocation
+// from.
+func TestSurfaceInvocationRequest_DropsRexBlockEnv(t *testing.T) {
+	t.Setenv("REX_SESSION", "s1")
+	t.Setenv("REX_BLOCK", "b1")
+	t.Setenv("REX_SERVER", "/tmp/rex/server.sock")
+	t.Setenv("REX_BIN_DIR", "/opt/rex/bin")
+	req := surfaceInvocationRequest(config.LaunchConfig{}, t.TempDir(), nil, nil, "claude")
+	for _, e := range req.BaseEnv {
+		if strings.HasPrefix(e, "REX_") {
+			t.Errorf("surface launch base environment carries %q", e)
+		}
+	}
+}
+
+// TestRexBlockKeysStayOnBackendCalls pins the other half of forgectl#1459's
+// scope: the REX_ prefix is a launch strip only. forgectl's own rex calls
+// keep an inherited REX_SERVER (docs/hosts.md), and hc calls share that
+// scrub, so the prefix must not join IsLauncherSessionHandle.
+func TestRexBlockKeysStayOnBackendCalls(t *testing.T) {
+	for _, k := range []string{"REX_SESSION", "REX_BLOCK", "REX_SERVER", "REX_BIN_DIR"} {
+		if !exec.IsRexBlockKey(k) {
+			t.Errorf("IsRexBlockKey(%q) = false", k)
+		}
+		if exec.IsLauncherSessionHandle(k) {
+			t.Errorf("%s is dropped from every backend call; the rex adapter keeps an inherited REX_SERVER", k)
+		}
+	}
+}
+
 // The launcher's Claude inbox must not reach the new surface, or a Codex or
 // pi agent there resolves the launcher's mail ledger and sends as the
 // coordinator (security review on #674).

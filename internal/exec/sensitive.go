@@ -675,6 +675,19 @@ func IsLaunchStripKey(key string) bool {
 		strings.HasPrefix(key, hcTerminalEnvPrefix) || IsClaudeSessionKey(key)
 }
 
+// rexEnvPrefix covers what Rex sets in every block it runs: REX_SESSION,
+// REX_BLOCK, REX_SERVER and REX_BIN_DIR (0.1.0-preview.19, docs/hosts.md).
+// They name the launcher's Rex session, block and server, so a surface launch
+// strips them (forgectl#1459): the trampoline replaces the new pane's
+// environment with the launch's, so a worker on hc, or in a Rex block of its
+// own, would otherwise act on the launcher's block. The prefix is not in
+// IsLaunchStripKey, so neither hc calls nor forgectl's own rex calls drop
+// these: the rex adapter keeps an inherited REX_SERVER (docs/hosts.md).
+const rexEnvPrefix = "REX_"
+
+// IsRexBlockKey reports whether key is one of Rex's REX_ variables.
+func IsRexBlockKey(key string) bool { return strings.HasPrefix(key, rexEnvPrefix) }
+
 // hcOnlyHandleKeys are dropped from every hc call and kept by a surface
 // launch, each for the reason a cli drift test records:
 //

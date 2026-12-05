@@ -670,12 +670,18 @@ func validPaneIdentity(v string) bool {
 // a launch bound to a herdr key would otherwise hand the new surface the
 // pane that had focus at the keypress as its default target.
 //
-// exec.IsLaunchStripKey is the one list.
+// Rex's REX_ variables go too (exec.IsRexBlockKey, forgectl#1459): they name
+// the launcher's Rex session, block and server, and nothing puts back a new
+// pane's own, so a worker never acts on the launcher's block. PATH stays
+// as it is, Rex's bin directory included.
+//
+// exec.IsLaunchStripKey is the one list shared with hc calls; the REX_
+// prefix is launch-only.
 func surfaceLaunchEnvironment(base []string) []string {
 	out := make([]string, 0, len(base))
 	for _, entry := range base {
 		key, _, _ := strings.Cut(entry, "=")
-		if exec.IsLaunchStripKey(key) {
+		if exec.IsLaunchStripKey(key) || exec.IsRexBlockKey(key) {
 			continue
 		}
 		out = append(out, entry)
