@@ -34,14 +34,14 @@ func TestQueries_ShareTheAdaptersRunner(t *testing.T) {
 	if _, complete, err := a.ReadText(ctx, "t1"); err != nil || !complete {
 		t.Errorf("ReadText complete = %v, err %v", complete, err)
 	}
-	want := exec.UnsetLauncherSessionHandles()
+	want, rex := exec.UnsetLauncherSessionHandles(), exec.UnsetRexHandles()
 	calls := run.Calls()
 	if len(calls) != 4 {
 		t.Fatalf("%d hc calls, want 4", len(calls))
 	}
 	for i, c := range calls {
-		if len(c.Env) != 1 || !c.Env[0].Equal(want) {
-			t.Errorf("hc call %d (%s) does not drop the launcher's session handles", i, f.verbs[i])
+		if len(c.Env) != 2 || !c.Env[0].Equal(want) || !c.Env[1].Equal(rex) {
+			t.Errorf("hc call %d (%s) does not drop the launcher's session handles and REX_ variables", i, f.verbs[i])
 		}
 		if !c.Path.Equal(exec.Secret("/usr/local/bin/hc")) {
 			t.Errorf("hc call %d (%s) does not run the adapter's hc path", i, f.verbs[i])

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -43,5 +44,14 @@ func TestRunStreamingScrubbed_DropsTheLauncherHandles(t *testing.T) {
 func TestWithoutLauncherSessionHandles_NeverNil(t *testing.T) {
 	if got := withoutLauncherSessionHandles([]string{"HC_SCOPE=x"}); got == nil || len(got) != 0 {
 		t.Fatalf("got %#v, want an empty non-nil slice", got)
+	}
+}
+
+// TestWithoutLauncherSessionHandles_DropsRex: the streamed child is an hc
+// subscription, so every REX_ variable goes with the handles (forgectl#1459).
+func TestWithoutLauncherSessionHandles_DropsRex(t *testing.T) {
+	got := withoutLauncherSessionHandles([]string{"REX_SERVER=/s", "REX_BLOCK=b", "PATH=/bin"})
+	if want := []string{"PATH=/bin"}; !slices.Equal(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
 	}
 }

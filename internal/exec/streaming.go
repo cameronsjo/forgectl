@@ -74,7 +74,8 @@ func (OSRunner) RunStreamingWithEnv(ctx context.Context, env map[string]string, 
 // session's handles (IsLauncherSessionHandle) removed from the inherited
 // environment: the streaming twin of UnsetLauncherSessionHandles, for a
 // long-lived hc subscription that the sensitive runner's per-call bound
-// would cut off.
+// would cut off. It serves hc only, so it drops every REX_ variable too, as
+// the hc adapter's sensitive calls do (UnsetRexHandles).
 func (OSRunner) RunStreamingScrubbed(ctx context.Context, stdout, stderr io.Writer, name string, args ...string) error {
 	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // structural argv is the purpose of this execution seam
 	cmd.Env = withoutLauncherSessionHandles(os.Environ())
@@ -87,7 +88,7 @@ func (OSRunner) RunStreamingScrubbed(ctx context.Context, stdout, stderr io.Writ
 func withoutLauncherSessionHandles(environ []string) []string {
 	out := make([]string, 0, len(environ))
 	for _, entry := range environ {
-		if IsLauncherSessionHandle(envKeyOf(entry)) {
+		if key := envKeyOf(entry); IsLauncherSessionHandle(key) || IsRexBlockKey(key) {
 			continue
 		}
 		out = append(out, entry)

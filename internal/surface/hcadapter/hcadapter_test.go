@@ -684,6 +684,7 @@ func TestEveryHcCallDropsTheLauncherHandles(t *testing.T) {
 	// The one send that carries text keeps hc's sender keys, so hc wraps it
 	// in its own envelope (forgectl#1466); every other call drops them too.
 	plain, text := exec.UnsetLauncherSessionHandles(), exec.UnsetLauncherSessionHandlesKeepHcSender()
+	rex := exec.UnsetRexHandles()
 	sends := 0
 	for i, c := range calls {
 		want := plain
@@ -691,8 +692,8 @@ func TestEveryHcCallDropsTheLauncherHandles(t *testing.T) {
 			want = text
 			sends++
 		}
-		if len(c.Env) != 1 || !c.Env[0].Equal(want) {
-			t.Errorf("hc call %d (%s) does not drop the launcher's session handles as its kind should", i, f.verbs[i])
+		if len(c.Env) != 2 || !c.Env[0].Equal(want) || !c.Env[1].Equal(rex) {
+			t.Errorf("hc call %d (%s) does not drop the launcher's session handles and REX_ variables as its kind should", i, f.verbs[i])
 		}
 	}
 	if sends != 1 {
