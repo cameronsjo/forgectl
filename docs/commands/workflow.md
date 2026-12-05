@@ -28,7 +28,7 @@ Built-in workflows are compiled into the binary and never need blessing. `clean-
 
 ## `run`
 
-`workflow run <name>` loads the file, checks its blessing (user workflows only), parses it, resolves params, builds the plan, and runs each step in order. It prints `workflow "<name>" completed` on success and exits non-zero on any failure.
+`workflow run <name>` loads the file, checks its blessing (user workflows only), parses it, resolves params, builds the plan, and runs each step in order. It prints `workflow "<name>" completed` on success (the `name` the file declares) and exits non-zero on any failure.
 
 - **`--param k=v`** sets a param the workflow declares in its `[params]` table. Repeat it for more than one. A value without `=` or with an empty key is refused, as is a param the workflow does not declare, and a required param left unset. A param may not share a name with a step export (such as `${workspace}` or `${review}`).
 - **`--dry-run`** prints the fully resolved plan and runs nothing. It skips the blessing check, because it is the review you do before deciding to bless a file, so it prints every step's fields in full, a `run` step's args included. A real run's logs and errors show a `run` step's args as flag names only. Keep credentials out of a workflow's args, and out of a dry run's captured output.
@@ -42,7 +42,7 @@ While it runs, `workflow run` reports progress to the terminal over OSC 7501, so
 
 ## Checkpoints and resume
 
-Every real run checkpoints each step as it completes, in a sidecar under `<config-dir>/workflows/.state/<name>.state.toml`. A fresh run (no `--resume`) clears the previous sidecar first, and a run that completes clears it too, so the sidecar exists only after a failed or interrupted run.
+Every real run checkpoints each step as it completes, in a sidecar under `<config-dir>/workflows/.state/<name>.state.toml`. A fresh run (no `--resume`) clears the previous sidecar first, and a run that completes clears it too, so once a run ends the sidecar is left only by a failed or interrupted one.
 
 `--resume` skips each leading step whose checkpoint is present and whose resolved inputs still match, and runs from the first one that does not. Once a step re-runs, every step after it re-runs too. A resume:
 
