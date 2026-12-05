@@ -61,11 +61,17 @@ func (a *Adapter) locate(ctx context.Context, ref backend.Ref) (terminal, locate
 		return terminal{}, locateUnreadable, c
 	case getFound:
 	}
-	if t.Address != id.Terminal() || t.CreatedMS != id.CreatedMS() || t.Labels[ownerLabel] != ref.OwnershipName() {
+	if !isWorker(t, ref, id) {
 		return terminal{}, locateMismatch, backend.NewStartCause(backend.FailureIdentityMismatch,
 			errors.New("the terminal at this address is not the one forgectl started"))
 	}
 	return t, locateFound, backend.StartCause{}
+}
+
+// isWorker reports whether t is the terminal ref names: the same address,
+// creation time and ownership marker.
+func isWorker(t terminal, ref backend.Ref, id backend.HcIdentity) bool {
+	return t.Address == id.Terminal() && t.CreatedMS == id.CreatedMS() && t.Labels[ownerLabel] == ref.OwnershipName()
 }
 
 // Close kills the worker's program, when it still runs, and removes its
@@ -85,11 +91,12 @@ func (a *Adapter) Close(ctx context.Context, ref backend.Ref) backend.CloseResul
 		return backend.NewCloseUnreadable(backend.NewStartCause(backend.FailureInternal,
 			errors.New("the terminal lookup produced no usable state")))
 	}
-	// debt: locate checks identity in one hc call and kill/rm act on the
-	// address in the next, so an `hc rm` plus address reuse in between would
-	// hit another terminal; hc 0.1.15 has no expected-identity guard on kill,
-	// rm or send, and the 0.1.21 help offers none either (not exercised).
-	// Close the window when hc adds one.
+	// debt: locate's `hc get` is the last call before kill, but kill acts on
+	// the address in the next call, so an `hc rm` plus address reuse in
+	// between would still hit another terminal; hc 0.1.15 has no
+	// expected-identity guard on kill, rm or send, and the 0.1.21 help offers
+	// none either (not exercised). Close the window when hc adds one
+	// (cameronsjo/forgectl#1449).
 	if t.State == stateLive {
 		res, err := a.run.RunSensitive(ctx, a.command(exec.KindHcCleanup,
 			exec.MustFixed("kill"),
@@ -102,6 +109,12 @@ func (a *Adapter) Close(ctx context.Context, ref backend.Ref) backend.CloseResul
 				return backend.NewCloseAlreadyGone()
 			}
 			return backend.NewCloseFailed(classifyRunError(err))
+		}
+		// kill can take a while, and the killed terminal is a finished one
+		// that anything may remove. Check again right before rm, so an
+		// address hc handed out meanwhile is left alone.
+		if done, res := a.recheckBeforeRemove(ctx, ref); done {
+			return res
 		}
 	}
 	res, err := a.run.RunSensitive(ctx, a.command(exec.KindHcCleanup,
@@ -123,6 +136,33 @@ func (a *Adapter) Close(ctx context.Context, ref backend.Ref) backend.CloseResul
 		return backend.NewCloseFailed(classifyRunError(err))
 	}
 	return backend.NewCloseClosed()
+}
+
+// recheckBeforeRemove reads the terminal again after kill. done is true when
+// Close must stop with res: the terminal is gone, or the address now holds a
+// terminal that is not the worker's (the worker's own was removed, so the
+// worker is closed and the newcomer is not touched), or hc could not be read.
+func (a *Adapter) recheckBeforeRemove(ctx context.Context, ref backend.Ref) (bool, backend.CloseResult) {
+	id, err := ref.HcIdentity()
+	if err != nil {
+		return true, backend.NewCloseFailed(backend.NewStartCause(backend.FailureInternal, err))
+	}
+	t, state, cause := a.get(ctx, id.Terminal())
+	switch state {
+	case getAbsent:
+		return true, backend.NewCloseClosed()
+	case getUnreadable:
+		c := backend.NewStartCause(backend.FailureUnavailable, errors.New("hc get failed after kill"))
+		if cause != nil {
+			c = *cause
+		}
+		return true, backend.NewCloseFailed(c)
+	case getFound:
+	}
+	if !isWorker(t, ref, id) {
+		return true, backend.NewCloseClosed()
+	}
+	return false, backend.CloseResult{}
 }
 
 // Probe reports whether the worker still runs. A finished terminal is gone:

@@ -218,6 +218,13 @@ Under hc, `surface brief` MUST refuse unless the worker's status is `idle` or `d
 - **WHEN** `surface close x --surface hc` runs on a live hc worker
 - **THEN** its terminal is killed and removed, and `hc get` no longer finds it
 
+### Requirement: hc close re-checks identity
+Under hc, `surface close` MUST check the terminal's address, creation time and `forgectl.surface` label with `hc get` immediately before `hc kill` and again immediately before `hc rm`. When the check after `hc kill` finds the address empty or holding another terminal, close MUST NOT run `hc rm` and SHALL report the worker closed.
+
+#### Scenario: Address reused while kill runs
+- **WHEN** the worker's terminal is removed during `hc kill` and another terminal takes its address
+- **THEN** `surface close` reports the worker closed and does not run `hc rm` on the newcomer
+
 ### Requirement: hc brief Escape
 Under hc, `surface brief` MUST send one Escape to the worker immediately before `hc send`, so a dialog open at that moment is declined. It MUST NOT send that Escape when the worker's status or turn changed since the brief's checks, or when its prompt area shows a vim mode line. A claude worker's prompt MUST NOT be in vim editor mode.
 
