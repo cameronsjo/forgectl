@@ -290,8 +290,9 @@ func newWorkflowTrustInitCmd(deps module.Deps) *cobra.Command {
 }
 
 // runTrustInit performs the five-stage bootstrap (ADR-0006 §trust init). The
-// anchor write is LAST so a cancelled sudo leaves the reusable key + store on
-// disk and a re-run completes only the anchor leg.
+// anchor write is LAST so a cancelled sudo leaves the key + store on disk and
+// never wedges: a re-run reuses the key, but rebuilds, re-signs (another
+// presence prompt) and rewrites the store before it installs the anchor.
 func runTrustInit(cmd *cobra.Command, deps module.Deps) error {
 	out := cmd.OutOrStdout()
 	ctx := cmd.Context()

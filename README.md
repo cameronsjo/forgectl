@@ -219,17 +219,18 @@ forgectl recipe afk --rename parked       # /rename the session before compactin
 forgectl recipe afk --skip-receipt        # do not read the pane back to confirm /compact ran
 forgectl recipe afk --prompt /cadence:journaling  # submit a different slash command instead of /go:afk
 
-# workflow — run declarative workflows composing forgectl's other verbs (alias: flow)
-forgectl workflow run <name>              # run a workflow by name
-forgectl workflow run <name> --param k=v  # override a workflow param (repeatable)
+# workflow — run declarative workflows composing forgectl's other verbs (alias: flow; see docs/commands/workflow.md)
+forgectl workflow run <name>              # run a workflow by name (alias: workflow r)
+forgectl workflow run <name> --param k=v  # set a workflow param (repeatable)
 forgectl workflow run <name> --dry-run    # print the resolved plan, run nothing
 forgectl workflow run <name> --resume     # resume the last run from its first incomplete step
-forgectl workflow status <name>           # show the last run's per-step checkpoint state
-forgectl workflow list                    # list the built-in workflow names
+forgectl workflow status <name>           # show the last run's per-step checkpoint state (--json)
+forgectl workflow list                    # list the built-in workflow names (--json)
 forgectl workflow bless <name>            # approve a user workflow's exact bytes (Touch ID; macOS only)
-forgectl workflow verify <name>           # check a workflow's blessing without running it
-forgectl workflow trust init              # install the trust anchor (one-time)
-forgectl workflow trust list              # show the enrolled keys
+forgectl workflow verify <name>           # check a workflow's blessing without running it (--json)
+forgectl workflow trust init              # make this machine the trust anchor and first blesser (one-time)
+forgectl workflow trust rebuild           # rebuild a lost or corrupt trust store from the installed anchor
+forgectl workflow trust list              # show the anchor and the enrolled keys (--json)
 
 # bench — discover, health-check, and wire the local dev bench:
 #   hearth (telemetry stack), chronicle (transcript-retention layer)

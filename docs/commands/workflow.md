@@ -22,7 +22,7 @@ forgectl workflow trust list              # show the anchor and the enrolled key
 
 ## Where workflows come from
 
-A name resolves to `<config-dir>/workflows/<name>.workflow.toml` (macOS: `~/Library/Application Support/forgectl/workflows/`, Linux: `~/.config/forgectl/workflows/`), the same base as `config.toml`. When no user file of that name exists, a shipped built-in of the same name is used; a user file overrides a built-in. A name is a single plain name: one containing `/` or `\`, or `.` and `..`, is refused.
+A name resolves to `<config-dir>/workflows/<name>.workflow.toml` (macOS: `~/Library/Application Support/forgectl/workflows/`, Linux: `$XDG_CONFIG_HOME/forgectl/workflows/`, which defaults to `~/.config/forgectl/workflows/`), the same base as `config.toml`. When no user file of that name exists, a shipped built-in of the same name is used; a user file overrides a built-in. A name is a single plain name: one containing `/` or `\`, or `.` and `..`, is refused.
 
 Built-in workflows are compiled into the binary and never need blessing. `clean-room-review` is the one built-in today.
 
@@ -54,7 +54,7 @@ Every real run checkpoints each step as it completes, in a sidecar under `<confi
 
 ## `status`
 
-`workflow status <name>` reads the sidecar and shows the run id, start and update times, and each checkpointed step: what `--resume` would skip. With no saved state it says so (never run, or the last run completed cleanly). When the file has changed since that run, it adds a note that `--resume` will refuse. It prompts for nothing and touches no trust state. `--json` prints `{"name","has_state","run_id","started_at","updated_at","steps":[{"index","uses","completed_at"}],"note"}`.
+`workflow status <name>` reads the sidecar and shows the run id, start and update times, and each checkpointed step: what `--resume` would skip, as long as you resume with the same params (a step whose resolved inputs differ re-runs). With no saved state it says so (never run, or the last run completed cleanly). When the file has changed since that run, or its current definition cannot be loaded, it adds a note that `--resume` will refuse or is unavailable. It prompts for nothing and touches no trust state. `--json` prints `{"name","has_state","run_id","started_at","updated_at","steps":[{"index","uses","completed_at"}],"note"}`.
 
 ## `list`
 
@@ -64,9 +64,9 @@ Every real run checkpoints each step as it completes, in a sidecar under `<confi
 
 `workflow run` refuses a user workflow that is not blessed. Blessing signs the file's exact bytes, so one changed byte invalidates the signature. Re-bless after every edit; that is the point.
 
-- **`workflow bless <name>`** signs the file behind a Touch ID (or account-password) presence prompt and writes a `<name>.workflow.toml.blessing` sidecar next to it. Before signing it refuses a built-in, a file that does not parse, a step whose verb this binary cannot run, and any `${param}` reference in a step's guarded fields (the fields that drive execution or enforce a control), because a param is set at run time and would change what you approved. This machine's key must already be enrolled in the trust store.
+- **`workflow bless <name>`** signs the file behind a Touch ID (or account-password) presence prompt and writes a `<name>.workflow.toml.blessing` sidecar next to it. Before signing it refuses a built-in, a file that does not parse, a step whose verb this binary cannot run, and any `${...}` reference in a step's guarded fields (the fields that drive execution or enforce a control) other than an export from an earlier step. A param is set at run time, so it would change what you approved. It also refuses a param that shares a name with a step export. This machine's key must already be enrolled in the trust store.
 - **`workflow verify <name>`** checks the blessing without running anything and exits non-zero when it is missing or invalid; use it as a preflight or in CI. A built-in reports as exempt. `--json` prints `{"name","builtin","valid"}` on success and nothing on stdout on failure.
-- **`workflow trust init`** sets this machine up as the trust anchor and first blesser: it creates or reuses the machine's blessing key, signs a trust store enrolling it (one presence prompt) at `<config-dir>/trust.toml`, then installs the root-owned anchor at `/etc/forgectl/trust-anchor.pub` with `sudo`. The anchor is written last, so a cancelled `sudo` leaves the key and store in place and a re-run finishes only the anchor. It refuses when an anchor already exists; rotation is a manual re-establishment.
+- **`workflow trust init`** sets this machine up as the trust anchor and first blesser: it creates or reuses the machine's blessing key, signs a trust store enrolling it (one presence prompt) at `<config-dir>/trust.toml`, then installs the root-owned anchor at `/etc/forgectl/trust-anchor.pub` with `sudo`. The anchor is written last, so a cancelled `sudo` leaves the key and store in place. A re-run reuses the key, but it rebuilds, re-signs (another presence prompt) and rewrites the store before it installs the anchor. It refuses when an anchor already exists; rotation is a manual re-establishment.
 - **`workflow trust rebuild`** rebuilds a deleted or corrupt trust store from the installed anchor, with no `sudo` and one presence prompt. Only the machine that holds the anchor key can run it, and the rebuilt store enrolls only that machine. It overwrites the store and refuses when the current valid store enrolls another machine.
 - **`workflow trust list`** prints the anchor key id and each enrolled key (id, machine, date added). `--json` prints `{"anchor_key_id","keys":[{"key_id","machine","added_at"}]}`.
 
