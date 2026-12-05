@@ -1022,6 +1022,37 @@ func TestDeskFrame_HintsHideKeysWithNothingToActOn(t *testing.T) {
 	}
 }
 
+// l shows only when the selected row has a log of its own (#1488): on a
+// busy desk where something has run, a waiting row offers v view, which
+// works, and not l log, which would refuse; a finished row keeps l over v.
+func TestDeskFrame_LogHintFollowsTheSelection(t *testing.T) {
+	snap, opts := busySnapshot()
+	rows := deskRows(snap, deskNow)
+	waiting := slices.IndexFunc(rows, func(r queueRow) bool { return r.kind == rowWaiting })
+	done := slices.IndexFunc(rows, func(r queueRow) bool { return r.kind == rowDone || r.kind == rowFailed })
+	if waiting < 0 || done < 0 {
+		t.Fatalf("busy snapshot lacks a waiting or finished row: %v %v", waiting, done)
+	}
+	footer := func(w, cursor int) string {
+		out := ansi.Strip(deskFrame{snap: snap, width: w, height: 40, now: deskNow, opts: opts, cursor: cursor}.render())
+		return out[strings.LastIndex(out, "\n")+1:]
+	}
+	for w := 44; w <= 49; w++ {
+		if f := footer(w, waiting); strings.Contains(f, "l log") || !strings.Contains(f, "v view") {
+			t.Errorf("width %d, waiting row: want v view and no l log: %q", w, f)
+		}
+	}
+	for w := 40; w <= 70; w += 5 {
+		f := footer(w, done)
+		if !strings.Contains(f, "l log") {
+			t.Errorf("width %d, finished row: l log is not offered: %q", w, f)
+		}
+		if strings.Contains(f, "v view") && !strings.Contains(f, "l log") {
+			t.Errorf("width %d, finished row: v view kept over l log: %q", w, f)
+		}
+	}
+}
+
 // The dashboard's bottom panel is the timeline: what needs the operator
 // first, then the desk by day, newest first. The history is behind h.
 func TestDeskFrame_TimelineIsTheDefaultPanel(t *testing.T) {

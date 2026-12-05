@@ -1045,8 +1045,7 @@ func (m deskModel) log() tea.Cmd {
 func (m deskModel) logOf(r queueRow, ok bool) tea.Cmd {
 	name := ""
 	if ok {
-		if r.kind == rowWaiting || r.kind == rowHeld || r.kind == rowRefused || r.kind == rowChanged ||
-			(r.kind == rowSkipped && r.item.Meta.SkipReason != desk.SkipLost) {
+		if !rowHasLog(r) {
 			// No run, so no log: say so rather than open another item's log as
 			// this one's (#1106).
 			msg := itemLabel(r.item.Name) + " has not run, so it has no log"

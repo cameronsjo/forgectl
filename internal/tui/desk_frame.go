@@ -1502,11 +1502,24 @@ func (f deskFrame) hints(st theme.Styles, width int, canRun bool) string {
 		skip:    len(rows) > 0 && (sel.kind == rowWaiting || sel.kind == rowHeld || sel.kind == rowRefused || sel.kind == rowLost),
 		waiting: n > 0,
 		undo:    f.canUndo,
-		logs:    f.snap != nil && len(f.snap.Done)+len(f.snap.Running) > 0,
+		logs:    f.snap != nil && len(f.snap.Done)+len(f.snap.Running) > 0 && (len(rows) == 0 || rowHasLog(sel)),
 		runs:    f.snap != nil && len(f.snap.Done)+len(f.snap.Running)+len(f.snap.Skipped) > 0,
 		tlNew:   f.tlNew,
 		history: f.history || (f.snap != nil && len(f.snap.Done) > 0),
 	})
+}
+
+// rowHasLog reports whether l can open r's own log: a row that has not run
+// has none, and l says so rather than open another item's (#1106), so the
+// footer does not offer l on it (#1488).
+func rowHasLog(r queueRow) bool {
+	switch r.kind {
+	case rowWaiting, rowHeld, rowRefused, rowChanged:
+		return false
+	case rowSkipped:
+		return r.item.Meta.SkipReason == desk.SkipLost
+	}
+	return true
 }
 
 // keyState is what the keys can act on now.
