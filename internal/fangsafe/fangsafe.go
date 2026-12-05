@@ -1,5 +1,5 @@
 // Package fangsafe runs fang without its terminal-background query where
-// forgectl's policy refuses one. Both binaries that render through fang use
+// forgectl's policy refuses one. Every binary that renders through fang uses
 // it: forgectl (internal/cli) and the forgectl-tmux, forgectl-herdr and
 // forgectl-docs plugins (internal/tmuxcli, internal/herdrcli, internal/docscli).
 //
@@ -12,19 +12,21 @@
 // 4.5 s.
 //
 // The probe sits in lipgloss.HasDarkBackground, which on Unix asks only when
-// both stdin and stdout are terminals. So ExecuteWithoutProbe runs fang's own
+// both stdin and stdout are terminals. So the probe-free path runs fang's own
 // help renderer and error styles with os.Stdin pointed at /dev/null for the
 // length of the render, and nothing else changes: the same styled frames, the
-// same handler, no query.
+// same handler, no query. Execute picks that path when the policy refuses a
+// probe.
 //
 // A binary with no color-scheme override would get fang's dark fallback on
 // that path, so the plugins pass PluginOptions, which carries the forgectl
-// palette resolved from [theme].
+// palette resolved from [theme] by ThemeFromConfig.
 package fangsafe
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"slices"
@@ -35,6 +37,8 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/termsafe"
 	"github.com/cameronsjo/forgectl/internal/theme"
 	"github.com/cameronsjo/forgectl/internal/tui"
 )
@@ -80,16 +84,28 @@ func TrustsProbeFor(fangProbed bool, env theme.Env) bool {
 	return fangProbed && ProbeAllowed(theme.ModeAuto, env)
 }
 
-// PluginOptions is the fang setup the plugin binaries share: version, the
+// PluginOptions is the fang setup the plugin binaries share: version and the
 // forgectl palette (th, with fang's detected background believed only where
 // TrustsProbe says so, so the no-probe path keeps the configured or default
-// colors rather than fang's dark fallback), and the binary's error handler.
-func PluginOptions(version string, th theme.Theme, handler fang.ErrorHandler) []fang.Option {
+// colors rather than fang's dark fallback). Execute adds the error handler.
+func PluginOptions(version string, th theme.Theme) []fang.Option {
 	return []fang.Option{
 		fang.WithVersion(version),
 		fang.WithColorSchemeFunc(th.Fang(TrustsProbe())),
-		fang.WithErrorHandler(handler),
 	}
+}
+
+// ThemeFromConfig resolves [theme] the way forgectl's own resolveTheme does:
+// an explicit mode picks light or dark, auto resolves dark without a probe.
+// A bad [theme] is named once on warn, prefixed with the binary's name, and
+// the default theme is used.
+func ThemeFromConfig(c config.ThemeConfig, warn io.Writer, binary string) theme.Theme {
+	opts, err := theme.FromConfig(c)
+	if err != nil {
+		_, _ = fmt.Fprintln(warn, binary+": "+termsafe.SafeLineMax("[theme] ignored: "+err.Error(), 1280))
+		return theme.Default()
+	}
+	return theme.New(opts, theme.Detect(opts.Mode, theme.Env{}, nil))
 }
 
 // Execute is fang.Execute when unsafe is false, and the probe-free run when

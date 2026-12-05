@@ -89,7 +89,7 @@ var tmuxProbeUnsafe = fangsafe.Unsafe
 // query where tmuxProbeUnsafe says so.
 func runRoot(ctx context.Context, root *cobra.Command, th theme.Theme) error {
 	return fangsafe.Execute(ctx, root, tmuxProbeUnsafe(th.Mode()), tmuxErrorHandler,
-		fangsafe.PluginOptions(meta.Version, th, tmuxErrorHandler)...)
+		fangsafe.PluginOptions(meta.Version, th)...)
 }
 
 func termIsDumb() bool {
@@ -118,10 +118,7 @@ func Execute(ctx context.Context) error {
 	closer := config.SetupLogger(cfg)
 	defer closer.Close() //nolint:errcheck
 
-	th := theme.Default()
-	if opts, terr := theme.FromConfig(cfg.Theme); terr == nil {
-		th = theme.New(opts, true)
-	}
+	th := fangsafe.ThemeFromConfig(cfg.Theme, os.Stderr, "forgectl-tmux")
 	deps := module.Deps{
 		Cfg:            cfg,
 		Runner:         exec.OSRunner{},

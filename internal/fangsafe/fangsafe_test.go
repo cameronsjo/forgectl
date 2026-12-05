@@ -4,13 +4,17 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"image/color"
 	"io"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/charmbracelet/fang"
 	"github.com/spf13/cobra"
 
+	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/theme"
 )
 
@@ -96,4 +100,45 @@ func TestTrustsProbeFor(t *testing.T) {
 	if TrustsProbeFor(true, theme.Env{StdinTTY: true, StdoutTTY: true, Term: "dumb"}) {
 		t.Error("TERM=dumb: got true, want false")
 	}
+}
+
+// TestThemeFromConfig_ExplicitMode pins that [theme] mode reaches the plugin
+// binaries' fang frames: light renders the light palette, dark the dark one,
+// whether or not fang's probe is trusted.
+func TestThemeFromConfig_ExplicitMode(t *testing.T) {
+	for _, c := range []struct {
+		mode     string
+		wantDark bool
+		wantFg   string
+	}{{"light", false, "#20203e"}, {"dark", true, "#e8e6e1"}} {
+		var warn bytes.Buffer
+		th := ThemeFromConfig(config.ThemeConfig{Mode: c.mode}, &warn, "forgectl-test")
+		if warn.Len() != 0 {
+			t.Errorf("%s: unexpected warning %q", c.mode, warn.String())
+		}
+		if th.IsDark() != c.wantDark {
+			t.Errorf("%s: IsDark() = %v, want %v", c.mode, th.IsDark(), c.wantDark)
+		}
+		for _, trust := range []bool{false, true} {
+			if got := hexOf(th.Fang(trust)(nil).Base); got != c.wantFg {
+				t.Errorf("%s (trust %v): fang Base = %s, want %s", c.mode, trust, got, c.wantFg)
+			}
+		}
+	}
+}
+
+func TestThemeFromConfig_BadThemeWarnsOnce(t *testing.T) {
+	var warn bytes.Buffer
+	th := ThemeFromConfig(config.ThemeConfig{Mode: "sepia"}, &warn, "forgectl-test")
+	if got := strings.Count(warn.String(), "\n"); got != 1 || !strings.HasPrefix(warn.String(), "forgectl-test: [theme] ignored: ") {
+		t.Errorf("warning = %q, want one line naming the binary", warn.String())
+	}
+	if th.IsDark() != theme.Default().IsDark() {
+		t.Error("bad [theme]: want the default theme")
+	}
+}
+
+func hexOf(c color.Color) string {
+	r, g, b, _ := c.RGBA()
+	return fmt.Sprintf("#%02x%02x%02x", r>>8, g>>8, b>>8)
 }
