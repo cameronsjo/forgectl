@@ -74,9 +74,9 @@ The dashboard: three stat tiles (waiting, started today, outcomes), the queue wi
 
 | Key | Action |
 |---|---|
-| `y` | run the selected item at once (a TTY item runs in this pane; anything else runs detached); check its short sha256 in the focus panel first. `y` runs nothing while the window is too small to show that hash, WHAT and WHY, and refuses once when a rescan, not a key, put a different waiting item under the cursor (the one being read left the queue). Once the item starts, the cursor moves to the next waiting item |
-| `s` | skip the selected item at once (`u` undoes it); clearing a lost run asks first |
-| `u` | undo the last skip |
+| `y` | run the selected item at once (a TTY item runs in this pane; anything else runs detached); check its short sha256 in the focus panel first. `y` runs nothing while the window is too small to show that hash, WHAT and WHY, and refuses once when a rescan, not a key, put a different waiting item under the cursor (the one being read left the queue). Once the item starts, the cursor moves to the next waiting item; a `y` within a second of that move, or of a skip's, refuses once, so a quick second key never runs an item whose hash was not on screen |
+| `s` | skip the selected item at once (`u` undoes it); clearing a lost run asks first. Like `y`, it refuses once when a rescan put a different item under the cursor |
+| `u` | undo the last skip; repeat it to undo earlier skips, last first (up to 20) |
 | `v` | view the selected item's script |
 | `l` | view the latest log |
 | `r` | open the run view on the selected item's run (an item that has not run yet says so instead; with nothing selected, the newest run): its steps as a flow, the event timeline, and replay. `←`/`→` step through events, `[`/`]` move 10, `g`/`G` jump to the start or to the end (back to live for a running item); a finished run's replay keeps its outcome in the header, `space` plays, `n`/`p` switch runs, `?` lists the run view's keys (from the same table as its hints), `q` closes |
@@ -562,7 +562,7 @@ A value of another shape is refused with exit 2; nothing falls back to the local
 
 ### `forgectl desk ui`
 
-A live TUI over the asks log and the queue. Asks are grouped Now, When you have 10 minutes, Optional, Coming, then Snoozed and recently answered; queued scripts are listed read-only with their sha256 (run them from the dashboard). The cursor starts on the first open ask. Keys: `j`/`k` move, `enter` details, `d` done, `r` reply, `l` link, `s` snooze, `?` help, `q` quit. Only the responses the ask allows are offered. `--frame` prints one frame sized by `$COLUMNS` and `$LINES`.
+A live TUI over the asks log and the queue. Asks are grouped Now, When you have 10 minutes, Optional, Coming, then Snoozed and recently answered; queued scripts are listed read-only with their sha256 (run them from the dashboard). When `desk ui` opens with open asks, the cursor starts on the first one; asks that arrive later do not move it. Keys: `j`/`k` move, `enter` details, `d` done, `r` reply, `l` link, `s` snooze, `?` help, `q` quit. Only the responses the ask allows are offered. `--frame` prints one frame sized by `$COLUMNS` and `$LINES`.
 
 ### `forgectl desk serve`
 

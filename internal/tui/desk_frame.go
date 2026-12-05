@@ -1531,7 +1531,7 @@ type deskBinding struct {
 var deskBindings = []deskBinding{
 	{"y", "run", "run the selected item at once; check its short sha256 first", 2},
 	{"s", "skip", "skip the selected item (u undoes it), or clear a lost run (asks first)", 5},
-	{"u", "undo", "undo the last skip", 7},
+	{"u", "undo", "undo the last skip (repeat for earlier ones)", 7},
 	{"v", "view", "view the selected item's script: the bytes y runs", 6},
 	{"a", "all", "run every waiting item on screen (asks first, listing each full sha256)", 3},
 	{"l", "log", "view the selected run's log", 4},

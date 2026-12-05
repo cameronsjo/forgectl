@@ -1232,8 +1232,9 @@ func TestDesk_YRefusesOnceWhenARescanMovesTheSelection(t *testing.T) {
 	}
 }
 
-// The operator's own skip moves the selection too, but they did that: y on
-// the next item runs at once.
+// The operator's own skip moves the selection too, but they did that: once
+// the next item has been on screen a moment, y runs it at once. A y that
+// follows the skip faster than that (the old s y habit) refuses once.
 func TestDesk_OwnSkipDoesNotCostAnExtraY(t *testing.T) {
 	h := newDeskHarness(t)
 	h.drop("01-s1.sh", plainScript("s1"))
@@ -1241,8 +1242,29 @@ func TestDesk_OwnSkipDoesNotCostAnExtraY(t *testing.T) {
 	h.scan()
 	h.press("s") // skip 01-s1
 	h.press("y")
+	if len(h.backend.launched) != 0 {
+		t.Fatalf("s y launched %v; a y right after the skip must refuse once", h.backend.launched)
+	}
+	if footer := ansi.Strip(h.m.footer()); !strings.Contains(footer, "the cursor just moved to 02 s2") {
+		t.Errorf("footer = %q", footer)
+	}
+	h.press("y")
 	if !slices.Equal(h.backend.launched, []string{"02-s2"}) {
-		t.Fatalf("launched %v, want [02-s2]", h.backend.launched)
+		t.Fatalf("the second y launched %v, want [02-s2]", h.backend.launched)
+	}
+}
+
+// After the guard window, y on the item the skip landed on runs at once.
+func TestDesk_OwnSkipThenAReadYRunsAtOnce(t *testing.T) {
+	h := newDeskHarness(t)
+	h.drop("01-s1.sh", plainScript("s1"))
+	h.drop("02-s2.sh", plainScript("s2"))
+	h.scan()
+	h.press("s")
+	h.clock.advance(2 * deskLandGuard)
+	h.press("y")
+	if !slices.Equal(h.backend.launched, []string{"02-s2"}) {
+		t.Fatalf("launched %v, want [02-s2]; footer %q", h.backend.launched, ansi.Strip(h.m.footer()))
 	}
 }
 
@@ -1727,8 +1749,9 @@ func TestDesk_OnWaitingReportsTheCountWhenItChanges(t *testing.T) {
 	}
 }
 
-// After y the cursor moves to the next waiting item, as it does after s,
-// and the next y runs it at once: the operator caused the move (#1480).
+// After y the cursor moves to the next waiting item, as it does after s
+// (#1480). A y right after refuses once (y y must not run an item whose
+// hash was never read); once it has been on screen a moment, y runs it.
 func TestDesk_YMovesTheCursorToTheNextWaitingItem(t *testing.T) {
 	h := newDeskHarness(t)
 	h.drop("01-a.sh", plainScript("a"))
@@ -1740,6 +1763,14 @@ func TestDesk_YMovesTheCursorToTheNextWaitingItem(t *testing.T) {
 		t.Fatalf("after y the cursor is on %s (kind %d), want the waiting 02-b", r.item.Name, r.kind)
 	}
 	h.press("y")
+	if !slices.Equal(h.backend.launched, []string{"01-a"}) {
+		t.Fatalf("y y launched %v, want only [01-a]", h.backend.launched)
+	}
+	if footer := ansi.Strip(h.m.footer()); !strings.Contains(footer, "the cursor just moved to 02 b") {
+		t.Errorf("footer = %q", footer)
+	}
+	h.clock.advance(2 * deskLandGuard)
+	h.press("y")
 	if !slices.Equal(h.backend.launched, []string{"01-a", "02-b"}) {
 		t.Fatalf("launched %v, want [01-a 02-b]; footer %q", h.backend.launched, ansi.Strip(h.m.footer()))
 	}
@@ -1749,7 +1780,10 @@ func TestDesk_YMovesTheCursorToTheNextWaitingItem(t *testing.T) {
 	// From the last waiting row the cursor goes up to the nearest one.
 	h.drop("04-d.sh", plainScript("d"))
 	h.scan()
-	h.selectItem("04-d")
+	h.press("j") // 03-c, 04-d, then the running rows
+	if r, _ := h.m.selected(); r.item.Name != "04-d" {
+		t.Fatalf("fixture: j put the cursor on %s, want 04-d", r.item.Name)
+	}
 	h.press("y")
 	if r, _ := h.m.selected(); r.item.Name != "03-c" {
 		t.Fatalf("after y on the last waiting row the cursor is on %s, want 03-c", r.item.Name)
@@ -1787,5 +1821,143 @@ func TestDesk_AFailedYDoesNotMoveTheCursor(t *testing.T) {
 	}
 	if h.m.advance != "" {
 		t.Fatalf("a failed y left an advance pending for %s", h.m.advance)
+	}
+}
+
+// s s then u u returns both skips, last first (u keeps more than one).
+func TestDesk_UUndoesEverySkipLastFirst(t *testing.T) {
+	h := newDeskHarness(t)
+	h.drop("01-a.sh", plainScript("a"))
+	h.drop("02-b.sh", plainScript("b"))
+	h.scan()
+	h.press("s", "s")
+	if h.where("01-a") != desk.DirSkipped || h.where("02-b") != desk.DirSkipped {
+		t.Fatalf("s s: 01-a in %s, 02-b in %s, want both skipped", h.where("01-a"), h.where("02-b"))
+	}
+	h.press("u")
+	if h.where("02-b") != desk.DirPending || h.where("01-a") != desk.DirSkipped {
+		t.Fatalf("first u: 01-a in %s, 02-b in %s, want 02-b back first", h.where("01-a"), h.where("02-b"))
+	}
+	h.press("u")
+	if h.where("01-a") != desk.DirPending {
+		t.Fatalf("second u: 01-a in %s, want pending", h.where("01-a"))
+	}
+	h.press("u")
+	if !strings.Contains(ansi.Strip(h.m.footer()), "nothing to undo") {
+		t.Errorf("a third u: %q", ansi.Strip(h.m.footer()))
+	}
+}
+
+// s refuses once when a rescan, not a key, put the item under the cursor,
+// as y does (#1098).
+func TestDesk_SRefusesOnceWhenARescanMovesTheSelection(t *testing.T) {
+	h := newDeskHarness(t)
+	h.drop("01-s1.sh", plainScript("s1"))
+	h.drop("02-s2.sh", plainScript("s2"))
+	h.scan()
+	if err := h.d.Skip("01-s1", desk.SkipOperator); err != nil { // another desk skipped it
+		t.Fatal(err)
+	}
+	h.scan()
+	h.press("s")
+	if got := h.where("02-s2"); got != desk.DirPending {
+		t.Fatalf("s skipped 02-s2 right after the selection moved: it is in %s", got)
+	}
+	if footer := ansi.Strip(h.m.footer()); !strings.Contains(footer, "not skipped: the selection moved from 01 s1 to 02 s2") {
+		t.Errorf("footer = %q", footer)
+	}
+	h.press("s")
+	if got := h.where("02-s2"); got != desk.DirSkipped {
+		t.Fatalf("the second s left 02-s2 in %s", got)
+	}
+}
+
+// startY presses y without running what it leads to, and returns the
+// command, so a test can deliver other messages first.
+func (h *deskHarness) startY() tea.Cmd {
+	h.t.Helper()
+	out, cmd := h.m.Update(key("y"))
+	h.m = out.(deskModel)
+	return cmd
+}
+
+// A scan read before the claim still lists the item as waiting: the advance
+// waits for a scan that shows it started.
+func TestDesk_AdvanceWaitsOutAStaleScan(t *testing.T) {
+	h := newDeskHarness(t)
+	h.drop("01-a.sh", plainScript("a"))
+	h.drop("02-b.sh", plainScript("b"))
+	h.scan()
+	stale := h.m.scanCmd()() // read while 01-a still waits
+	cmd := h.startY()
+	out, _ := h.m.Update(stale)
+	h.m = out.(deskModel)
+	if r, _ := h.m.selected(); r.item.Name != "01-a" || h.m.advance != "01-a" {
+		t.Fatalf("a stale scan moved the cursor to %s (advance %q)", r.item.Name, h.m.advance)
+	}
+	h.drive(cmd)
+	if r, _ := h.m.selected(); r.item.Name != "02-b" {
+		t.Fatalf("after the start the cursor is on %s, want 02-b", r.item.Name)
+	}
+}
+
+// j or k before the scan lands cancels the advance: the operator chose.
+func TestDesk_JKCancelsAPendingAdvance(t *testing.T) {
+	h := newDeskHarness(t)
+	h.drop("01-a.sh", plainScript("a"))
+	h.drop("02-b.sh", plainScript("b"))
+	h.drop("03-c.sh", plainScript("c"))
+	h.scan()
+	cmd := h.startY()
+	h.press("j", "j") // 03-c
+	h.drive(cmd)
+	if r, _ := h.m.selected(); r.item.Name != "03-c" {
+		t.Fatalf("the cursor is on %s, want 03-c where j put it", r.item.Name)
+	}
+	h.clock.advance(2 * deskLandGuard)
+	h.press("y")
+	if !slices.Equal(h.backend.launched, []string{"01-a", "03-c"}) {
+		t.Fatalf("launched %v, want [01-a 03-c]", h.backend.launched)
+	}
+}
+
+// A TTY start that fails leaves the cursor where it was.
+func TestDesk_TTYStartErrorClearsTheAdvance(t *testing.T) {
+	h := newDeskHarness(t)
+	h.drop("01-a.sh", ttyScript("a"))
+	h.drop("02-b.sh", plainScript("b"))
+	h.scan()
+	h.selectItem("01-a")
+	_ = h.startY() // the TTY start command is not run here
+	if h.m.advance != "01-a" {
+		t.Fatalf("fixture: y on 01-a set advance %q", h.m.advance)
+	}
+	out, cmd := h.m.Update(deskTTYReadyMsg{err: errors.New("begin run refused"), name: "01-a"})
+	h.m = out.(deskModel)
+	h.drive(cmd)
+	if h.m.advance != "" {
+		t.Fatalf("a failed TTY start left advance %q", h.m.advance)
+	}
+	if r, _ := h.m.selected(); r.item.Name != "01-a" {
+		t.Fatalf("after a failed TTY start the cursor is on %s, want 01-a", r.item.Name)
+	}
+}
+
+// A TTY item that ran and ended moves the cursor on, like a detached one.
+func TestDesk_TTYRunEndedAdvances(t *testing.T) {
+	h := newDeskHarness(t)
+	h.drop("01-a.sh", ttyScript("a"))
+	h.drop("02-b.sh", plainScript("b"))
+	h.scan()
+	h.selectItem("01-a")
+	_ = h.startY()
+	// The run claimed the item and ended: it is no longer waiting.
+	if _, err := h.d.Claim("01-a", h.m.rows[h.m.cursor].item.Meta.SHA256); err != nil {
+		t.Fatal(err)
+	}
+	h.m.busy = false
+	h.scan()
+	if r, _ := h.m.selected(); r.item.Name != "02-b" {
+		t.Fatalf("after the TTY run the cursor is on %s, want 02-b", r.item.Name)
 	}
 }
