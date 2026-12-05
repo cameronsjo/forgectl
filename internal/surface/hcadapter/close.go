@@ -61,11 +61,17 @@ func (a *Adapter) locate(ctx context.Context, ref backend.Ref) (terminal, locate
 		return terminal{}, locateUnreadable, c
 	case getFound:
 	}
-	if t.Address != id.Terminal() || t.CreatedMS != id.CreatedMS() || t.Labels[ownerLabel] != ref.OwnershipName() {
+	if !isWorker(t, ref, id) {
 		return terminal{}, locateMismatch, backend.NewStartCause(backend.FailureIdentityMismatch,
 			errors.New("the terminal at this address is not the one forgectl started"))
 	}
 	return t, locateFound, backend.StartCause{}
+}
+
+// isWorker reports whether t is the terminal ref names: the same address,
+// creation time and ownership marker.
+func isWorker(t terminal, ref backend.Ref, id backend.HcIdentity) bool {
+	return t.Address == id.Terminal() && t.CreatedMS == id.CreatedMS() && t.Labels[ownerLabel] == ref.OwnershipName()
 }
 
 // Close kills the worker's program, when it still runs, and removes its
@@ -85,11 +91,14 @@ func (a *Adapter) Close(ctx context.Context, ref backend.Ref) backend.CloseResul
 		return backend.NewCloseUnreadable(backend.NewStartCause(backend.FailureInternal,
 			errors.New("the terminal lookup produced no usable state")))
 	}
-	// debt: locate checks identity in one hc call and kill/rm act on the
-	// address in the next, so an `hc rm` plus address reuse in between would
-	// hit another terminal; hc 0.1.15 has no expected-identity guard on kill,
-	// rm or send, and the 0.1.21 help offers none either (not exercised).
-	// Close the window when hc adds one.
+	// debt: two windows stay open. locate's `hc get` is the last call before
+	// kill, and recheckBeforeRemove's is the last before rm, but kill and rm
+	// each act on the address in the next hc call, so an `hc rm` plus address
+	// reuse in either gap would still hit another terminal. The re-checks
+	// narrow the windows to one hc round trip each (the finished-terminal path
+	// has the get-to-rm one only); hc 0.1.15 has no expected-identity guard
+	// on kill, rm or send, and the 0.1.21 help offers none either (not
+	// exercised). Close them when hc adds one (cameronsjo/forgectl#1579).
 	if t.State == stateLive {
 		res, err := a.run.RunSensitive(ctx, a.command(exec.KindHcCleanup,
 			exec.MustFixed("kill"),
@@ -102,6 +111,12 @@ func (a *Adapter) Close(ctx context.Context, ref backend.Ref) backend.CloseResul
 				return backend.NewCloseAlreadyGone()
 			}
 			return backend.NewCloseFailed(classifyRunError(err))
+		}
+		// kill can take a while, and the killed terminal is a finished one
+		// that anything may remove. Check again right before rm, so an
+		// address hc handed out meanwhile is left alone.
+		if done, res := a.recheckBeforeRemove(ctx, ref, t); done {
+			return res
 		}
 	}
 	res, err := a.run.RunSensitive(ctx, a.command(exec.KindHcCleanup,
@@ -123,6 +138,44 @@ func (a *Adapter) Close(ctx context.Context, ref backend.Ref) backend.CloseResul
 		return backend.NewCloseFailed(classifyRunError(err))
 	}
 	return backend.NewCloseClosed()
+}
+
+// recheckBeforeRemove reads the terminal again after kill. was is the
+// terminal locate proved to be the worker's. done is true when Close must
+// stop with res:
+//   - the address is empty, or holds a terminal with another creation time:
+//     hc handed the address out again after `hc rm`, so the worker's own
+//     terminal is gone and close reports it closed without touching the
+//     newcomer;
+//   - the same terminal (address and creation time) now carries another
+//     forgectl.surface label: it is still the worker whatever the label says
+//     (see Abandoned), so rm is skipped and close fails, keeping the ledger
+//     row;
+//   - hc could not be read.
+//
+// The core is not read again: a different core cannot hold this terminal's
+// address and creation time, and the gap since locate read it is one kill.
+func (a *Adapter) recheckBeforeRemove(ctx context.Context, ref backend.Ref, was terminal) (bool, backend.CloseResult) {
+	t, state, cause := a.get(ctx, was.Address)
+	switch state {
+	case getAbsent:
+		return true, backend.NewCloseClosed()
+	case getUnreadable:
+		c := backend.NewStartCause(backend.FailureUnavailable, errors.New("hc get failed after kill"))
+		if cause != nil {
+			c = *cause
+		}
+		return true, backend.NewCloseFailed(c)
+	case getFound:
+	}
+	if t.Address != was.Address || t.CreatedMS != was.CreatedMS {
+		return true, backend.NewCloseClosed()
+	}
+	if t.Labels[ownerLabel] != ref.OwnershipName() {
+		return true, backend.NewCloseFailed(backend.NewStartCause(backend.FailureIdentityMismatch,
+			errors.New("the worker's program was stopped, but its terminal's forgectl.surface label changed, so it was not removed")))
+	}
+	return false, backend.CloseResult{}
 }
 
 // Probe reports whether the worker still runs. A finished terminal is gone:

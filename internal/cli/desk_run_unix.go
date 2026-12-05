@@ -36,11 +36,21 @@ var deskRunExtraRefused = []string{
 	"PI_CODING_AGENT",
 	// pi's bash tool exports it when it exposes its session.
 	"PI_SESSION_ID",
-	// codex's shell tool environment (read from the codex binary's strings,
-	// not observed live).
-	"CODEX_THREAD_ID",
+	// codex 0.169.0's shell tool environment. All ten of the observed names
+	// were seen live in `codex exec` (sandboxed); the source
+	// (codex-rs/core/src/exec_env.rs, unified_exec/process_manager.rs) sets
+	// the session, thread, tool-call, version, permission-profile and
+	// apply-patch keys on every shell child, and CODEX_CI=1 on every
+	// unified-exec child.
+	"CODEX_SESSION_ID", "CODEX_THREAD_ID", "CODEX_TOOL_CALL_ID", "CODEX_VERSION", "CODEX_CI",
+	"CODEX_PERMISSION_PROFILE", "CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS",
 	// codex sets these two when it runs a command sandboxed.
 	"CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED",
+	// codex's npm launcher (bin/codex.js) sets one MANAGED_BY key for the
+	// package manager that installed it, and the package root, on the codex
+	// process, so every shell it starts inherits them.
+	"CODEX_MANAGED_BY_NPM", "CODEX_MANAGED_BY_BUN", "CODEX_MANAGED_BY_PNPM", "CODEX_MANAGED_BY_VITE_PLUS",
+	"CODEX_MANAGED_PACKAGE_ROOT",
 }
 
 // deskRunRefusedKey reports whether key marks an environment desk run
@@ -402,9 +412,9 @@ func deskRunDetail(dirFlag, name string) (deskDetailJSON, bool) {
 }
 
 // reportDeskRun prints v and returns its exit. Under --json stdout carries
-// one deskRunVerdictJSON; in text, outcome=, rc= and resume= lines and then the
-// run's output. A stdout that went away after the launch is 141, with the
-// resume command on stderr.
+// one deskRunVerdictJSON; in text, outcome=, rc=, resume= and output_cut=
+// lines and then the run's output. A stdout that went away after the launch
+// is 141, with the resume command on stderr.
 func reportDeskRun(cmd *cobra.Command, dirFlag, name string, v deskRunResult, asJSON bool) error {
 	out := deskRunVerdictJSON{Outcome: v.outcome, RC: v.rc, Resume: v.resume}
 	if v.outcome != deskRunNotFound {
@@ -436,10 +446,18 @@ func reportDeskRun(cmd *cobra.Command, dirFlag, name string, v deskRunResult, as
 		if v.rc != nil {
 			rc = strconv.Itoa(*v.rc)
 		}
-		w.printf("outcome=%s\nrc=%s\nresume=%s\n", v.outcome, rc, safeText(v.resume))
 		// Only a run this call started prints its output: an item that was
 		// already done (not_waiting) shows an earlier run's log otherwise.
-		if launched && out.Detail != nil && out.Detail.Output != nil {
+		printOutput := launched && out.Detail != nil && out.Detail.Output != nil
+		cut := printOutput && out.Detail.OutputCut
+		w.printf("outcome=%s\nrc=%s\nresume=%s\noutput_cut=%t\n", v.outcome, rc, safeText(v.resume), cut)
+		if cut {
+			// The header line is the mark a parser reads; this note is for a
+			// person, and names the file that keeps every byte.
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "note: desk run: the output below is the last %d KiB of the log; the whole log is %s\n",
+				deskOutputMax>>10, safeText(out.Detail.Log))
+		}
+		if printOutput {
 			for line := range strings.Lines(*out.Detail.Output) {
 				w.printf("%s\n", safeText(strings.TrimSuffix(line, "\n")))
 			}

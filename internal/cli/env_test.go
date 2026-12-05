@@ -1887,29 +1887,206 @@ func TestEnvSetCmd_ParentSwapDuringConfirmation(t *testing.T) {
 	}
 }
 
-func TestEnvKeysCmd_OutsideRepo_Refused(t *testing.T) {
+// TestEnvKeysCmd_OutsideRepo_ListsNames pins forgectl#1545: keys prints key
+// names only, so it reads a file outside the repository that holds cwd (the
+// secret-leak guard suggests it for any path), while redact, which prints the
+// file's shape, still refuses the same file.
+func TestEnvKeysCmd_OutsideRepo_ListsNames(t *testing.T) {
 	base := t.TempDir()
 	repo := filepath.Join(base, "repo")
-	if err := os.MkdirAll(repo, 0o755); err != nil {
+	if err := os.MkdirAll(repo, 0o750); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
 	initEnvGitRepo(t, repo)
 	outside := filepath.Join(base, "outside")
-	if err := os.MkdirAll(outside, 0o755); err != nil {
+	if err := os.MkdirAll(outside, 0o750); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(outside, "secret.env"), []byte("KEY=1\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(outside, "secret.env"), []byte("KEY=hunter2\n"), 0o600); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
 	t.Chdir(repo)
 
 	client, _ := envFixture()
 	cmd := newEnvTestCmd(client, theme.Theme{})
-	cmd.SetOut(new(bytes.Buffer))
+	out := new(bytes.Buffer)
+	cmd.SetOut(out)
 	cmd.SetErr(new(bytes.Buffer))
 	cmd.SetArgs([]string{"keys", "--file", "../outside/secret.env"})
-
-	if err := cmd.ExecuteContext(context.Background()); err == nil {
-		t.Fatal("keys with a --file escaping the repo returned nil error, want a refusal")
+	if err := cmd.ExecuteContext(context.Background()); err != nil {
+		t.Fatalf("keys with a --file outside the repo = %v, want the key names", err)
 	}
+	if got := out.String(); got != "KEY\n" {
+		t.Errorf("stdout = %q, want %q", got, "KEY\n")
+	}
+
+	redact := newEnvTestCmd(client, theme.Theme{})
+	redact.SetOut(new(bytes.Buffer))
+	redact.SetErr(new(bytes.Buffer))
+	redact.SetArgs([]string{"redact", "--file", "../outside/secret.env"})
+	if err := redact.ExecuteContext(context.Background()); err == nil || !strings.Contains(err.Error(), "outside the repository") {
+		t.Fatalf("redact with a --file escaping the repo = %v, want the outside-the-repository refusal", err)
+	}
+}
+
+// TestEnvKeysAndCheck_NoRepo_Work pins forgectl#1545's reported case: run from
+// a directory in no git repository, keys lists names and check compares,
+// while set still refuses with the cd-into-the-repository message.
+func TestEnvKeysAndCheck_NoRepo_Work(t *testing.T) {
+	dir := t.TempDir() // no .git anywhere up from here
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("A=1\nB=2\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".env.example"), []byte("A=\nC=\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	t.Chdir(t.TempDir())
+	file := filepath.Join(dir, ".env")
+	example := filepath.Join(dir, ".env.example")
+
+	client, _ := envFixture()
+	keys := newEnvTestCmd(client, theme.Theme{})
+	out := new(bytes.Buffer)
+	keys.SetOut(out)
+	keys.SetErr(new(bytes.Buffer))
+	keys.SetArgs([]string{"keys", "--file", file})
+	if err := keys.ExecuteContext(context.Background()); err != nil {
+		t.Fatalf("keys outside any repo = %v, want the key names", err)
+	}
+	if got := out.String(); got != "A\nB\n" {
+		t.Errorf("keys stdout = %q, want %q", got, "A\nB\n")
+	}
+
+	check := newEnvTestCmd(client, theme.Theme{})
+	out.Reset()
+	checkErr := new(bytes.Buffer)
+	check.SetOut(out)
+	check.SetErr(checkErr)
+	check.SetArgs([]string{"check", "--file", file, "--example", example, "--json"})
+	err := check.ExecuteContext(context.Background())
+	if code := ExitCode(err); code != 1 {
+		t.Fatalf("check outside any repo: ExitCode = %d (err %v), want 1 for drift", code, err)
+	}
+	if got := out.String(); !strings.Contains(got, `"C"`) || !strings.Contains(got, `"B"`) {
+		t.Errorf("check stdout = %q, want C missing and B extra", got)
+	}
+	if got := checkErr.String(); got != "" {
+		t.Errorf("check --json stderr = %q, want empty on drift", got)
+	}
+
+	// A missing file outside any repo is the not-found contract (exit 2),
+	// with the path as typed.
+	missing := newEnvTestCmd(client, theme.Theme{})
+	missingErr := new(bytes.Buffer)
+	missing.SetOut(new(bytes.Buffer))
+	missing.SetErr(missingErr)
+	missing.SetArgs([]string{"check", "--file", filepath.Join(dir, "gone.env"), "--example", example, "--json"})
+	err = missing.ExecuteContext(context.Background())
+	if code := ExitCode(err); code != 2 {
+		t.Fatalf("check with a missing file outside any repo: ExitCode = %d (err %v), want 2", code, err)
+	}
+	if got := missingErr.String(); !strings.Contains(got, `"file_not_found"`) || !strings.Contains(got, "gone.env") {
+		t.Errorf("check --json stderr = %q, want the file_not_found object naming gone.env", got)
+	}
+
+	set := newEnvTestCmd(client, theme.Theme{})
+	set.SetIn(strings.NewReader("v\n"))
+	set.SetOut(new(bytes.Buffer))
+	set.SetErr(new(bytes.Buffer))
+	set.SetArgs([]string{"set", "NEW", "--file", file})
+	if err := set.ExecuteContext(context.Background()); err == nil || !strings.Contains(err.Error(), "not inside a git repository") {
+		t.Fatalf("set outside any repo = %v, want the not-in-repo refusal", err)
+	}
+}
+
+// TestEnvKeysAnyFile_OutsideRepoSymlink_PromptNamesResolved pins that the
+// --any-file prompt for a read-only target outside the repository names the
+// file the symlink resolves to, not only the name typed: approving "x.env"
+// must not silently approve whatever it points at.
+func TestEnvKeysAnyFile_OutsideRepoSymlink_PromptNamesResolved(t *testing.T) {
+	dir := t.TempDir() // no .git anywhere up from here
+	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("KEY=1\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	if err := os.Symlink("notes.txt", filepath.Join(dir, "x.env")); err != nil {
+		t.Fatalf("Symlink: %v", err)
+	}
+	t.Chdir(dir)
+
+	prevTerm := isTerminal
+	isTerminal = func() bool { return true }
+	t.Cleanup(func() { isTerminal = prevTerm })
+	var prompts []string
+	prevConfirm := confirmAnyFile
+	confirmAnyFile = func(_ theme.Theme, msg string) (bool, error) { prompts = append(prompts, msg); return false, nil }
+	t.Cleanup(func() { confirmAnyFile = prevConfirm })
+
+	client, _ := envFixture()
+	cmd := newEnvTestCmd(client, theme.Theme{})
+	cmd.SetOut(new(bytes.Buffer))
+	cmd.SetErr(new(bytes.Buffer))
+	cmd.SetArgs([]string{"keys", "--file", "x.env", "--any-file"})
+	err := cmd.ExecuteContext(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "notes.txt") {
+		t.Errorf("declined keys --any-file = %v, want a refusal naming the resolved notes.txt", err)
+	}
+	if len(prompts) != 1 || !strings.Contains(prompts[0], "notes.txt") {
+		t.Errorf("prompts = %q, want one naming the resolved notes.txt", prompts)
+	}
+}
+
+// TestEnvCheckJSON_OutsideRepoSymlink_NoAbsolutePath pins forgectl#481 for
+// the read-only resolution: a refusal whose "(resolves to …)" note names the
+// resolved file must render it relative, so the --json failure object carries
+// no machine-specific absolute prefix into a transcript.
+func TestEnvCheckJSON_OutsideRepoSymlink_NoAbsolutePath(t *testing.T) {
+	base := t.TempDir() // no .git anywhere up from here
+	work := filepath.Join(base, "work")
+	other := filepath.Join(base, "other")
+	for _, d := range []string{work, other} {
+		if err := os.MkdirAll(d, 0o750); err != nil {
+			t.Fatalf("MkdirAll: %v", err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(other, "notes.txt"), []byte("KEY=1\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(other, "notes.txt"), filepath.Join(work, ".env")); err != nil {
+		t.Fatalf("Symlink: %v", err)
+	}
+	t.Chdir(work)
+
+	client, _ := envFixture()
+	cmd := newEnvTestCmd(client, theme.Theme{})
+	stdout, stderr := new(bytes.Buffer), new(bytes.Buffer)
+	cmd.SetOut(stdout)
+	cmd.SetErr(stderr)
+	cmd.SetArgs([]string{"check", "--json"})
+	err := cmd.ExecuteContext(context.Background())
+	if code := ExitCode(err); code != 1 {
+		t.Fatalf("ExitCode = %d (err %v), want 1 for the refused name", code, err)
+	}
+	got := stderr.String()
+	if !strings.Contains(got, `"check_failed"`) || !strings.Contains(got, "../other/notes.txt") {
+		t.Errorf("stderr = %q, want a check_failed object naming ../other/notes.txt", got)
+	}
+	for _, abs := range []string{base, resolvedTestPath(t, base)} {
+		if strings.Contains(got, abs) {
+			t.Errorf("stderr = %q, carries the absolute prefix %q (forgectl#481)", got, abs)
+		}
+	}
+	if stdout.String() != "" {
+		t.Errorf("stdout = %q, want empty for a refusal", stdout.String())
+	}
+}
+
+// resolvedTestPath resolves symlinks in path (macOS's /var -> /private/var),
+// so an absence check covers both spellings of a temp directory.
+func resolvedTestPath(t *testing.T, path string) string {
+	t.Helper()
+	r, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatalf("EvalSymlinks: %v", err)
+	}
+	return r
 }

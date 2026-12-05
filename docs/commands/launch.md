@@ -54,6 +54,8 @@ add_dir         = ["~/Projects/minute/shared"]
 
 Resolution expands `~`, picks the `[[launch.project]]` whose `match` is the **longest path-prefix** of the real working directory, and merges it over `[launch.defaults]` — scalars: project wins when set; `env`: merged, project wins on collisions; `add_dir`: concatenated and de-duplicated. No match falls back to defaults alone. Inspect the result with `forgectl launch which`.
 
+A `match` written through a symlink resolves to its target when the symlink sits outside every git worktree, so a block for `~/src/foo` still applies after `~/src` becomes a link to `/Volumes/x/src`. A symlink inside a git worktree (a `.git` directory or file at or above the directory holding it) is never followed: content a repository can commit must not choose what a block covers. A block whose `match` goes through one does not apply, and a warning names the symlink. A `match` that cannot be resolved (it does not exist yet) is compared as written, with a warning. The working directory is always compared physically.
+
 **Effort is the exception to "scalars merge like the others."** It resolves *last*, against the **final** model:
 
 | Layer | Wins when |
@@ -191,7 +193,7 @@ as an ordinary flag, `--here`.
 `FORGECTL_CODEX_BIN` / `codex_binary_path` / `codex`, or
 `FORGECTL_PI_BIN` / `pi_binary_path` / `pi`.
 
-A config key is refused when `config.toml` is owned by someone other than you or root, or is writable by group or other; the environment variable still wins, and a key you did not set is never refused over the file. A binary path read from the legacy `claunch.conf` is refused, and neither migration copies it into `config.toml`: the automatic migration leaves it in the backup (`claunch.conf.bak`), `launch migrate` leaves it in `claunch.conf`, and each names the key it left out. Set it in `[launch.defaults]` in `config.toml`. The verdict comes from the file as it was read; ACLs are not read and the parent directory is not judged.
+A config key is refused when `config.toml` is owned by someone other than you or root, or is writable by group or other; the environment variable still wins, and a key you did not set is never refused over the file. A binary path read from the legacy `claunch.conf` is refused, and neither migration copies it into `config.toml`: the automatic migration leaves it in the backup (`claunch.conf.bak`, or the suffixed name the notice prints when that already exists), `launch migrate` leaves it in `claunch.conf`, and each names the key it left out. Set it in `[launch.defaults]` in `config.toml`. The verdict comes from the file as it was read; ACLs are not read and the parent directory is not judged.
 
 **On a network that requires a proxy**, set `[proxy] launch_profile` and
 `launch`, `resume`, `surface launch`, and the `forgectl pr` reviewer all inject

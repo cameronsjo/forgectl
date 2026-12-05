@@ -65,6 +65,9 @@ const (
 	// keeps the two keys hc names a sender by (HC_TERMINAL_ID, HC_SCOPE), for
 	// an hc send whose text hc should wrap in its own envelope.
 	EnvOpUnsetSessionHandlesKeepHcSender
+	// EnvOpUnsetRexHandles names no key and carries no value: the runner
+	// drops every inherited REX_ key (forgectl#1459).
+	EnvOpUnsetRexHandles
 )
 
 // KeySopsTmpdir is the one key New restricts by command: it is permitted only
@@ -130,7 +133,18 @@ func New(path sealed.Value, args []Arg, env []Env, sopsEdit bool) (Command, erro
 		if !m.valid() {
 			return Command{}, fmt.Errorf("environment mutation %d is not a permitted operation", i)
 		}
-		if _, dup := seen[m.Key]; dup {
+		// The keyless ops take a slot of their own: the two session-handle
+		// ops share one, so a command carries at most one of them, and the
+		// REX_ scrub has another.
+		slot := m.Key
+		switch m.Op {
+		case EnvOpUnsetSessionHandles, EnvOpUnsetSessionHandlesKeepHcSender:
+			slot = "\x00handles"
+		case EnvOpUnsetRexHandles:
+			slot = "\x00rex"
+		case EnvOpUnspecified, EnvOpReplace, EnvOpUnset:
+		}
+		if _, dup := seen[slot]; dup {
 			return Command{}, fmt.Errorf("environment mutation %d duplicates an earlier key", i)
 		}
 		if m.Key == KeySopsTmpdir {
@@ -141,7 +155,7 @@ func New(path sealed.Value, args []Arg, env []Env, sopsEdit bool) (Command, erro
 				return Command{}, fmt.Errorf("environment mutation %d needs an absolute path", i)
 			}
 		}
-		seen[m.Key] = struct{}{}
+		seen[slot] = struct{}{}
 		checked[i] = m
 	}
 	return Command{path: path, args: values, env: checked}, nil
@@ -157,7 +171,7 @@ func (m Env) valid() bool {
 		return m.Key != "" && m.Value.Present()
 	case EnvOpUnset:
 		return m.Key != "" && !m.Value.Set()
-	case EnvOpUnsetSessionHandles, EnvOpUnsetSessionHandlesKeepHcSender:
+	case EnvOpUnsetSessionHandles, EnvOpUnsetSessionHandlesKeepHcSender, EnvOpUnsetRexHandles:
 		return m.Key == "" && !m.Value.Set()
 	default:
 		return false

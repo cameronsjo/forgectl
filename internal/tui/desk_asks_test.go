@@ -356,3 +356,69 @@ func TestDeskAskFrame(t *testing.T) {
 		}
 	}
 }
+
+// The script list can load before the asks log; the cursor still starts on
+// the first ask in Now, not on a read-only script row (#1485).
+func TestDeskAskStartsOnTheFirstAskWhenScriptsLoadFirst(t *testing.T) {
+	s := deskAskFixture(
+		ask.Ask{Title: "a soon one", Bucket: ask.BucketSoon},
+		ask.Ask{Title: "first now"},
+	)
+	opts := DeskAsksOptions{
+		Store: s, Theme: theme.Default(), Now: func() time.Time { return s.now },
+		Scripts: func() ([]DeskAskScript, error) {
+			return []DeskAskScript{{Name: "01-merge", State: "waiting", What: "merge it", SHA256: strings.Repeat("a", 64)}}, nil
+		},
+	}
+	m := newDeskAsksModel(context.Background(), opts)
+	m.width, m.height = 100, 30
+	m.loadScripts()
+	if got := m.selectedKey(); got != "script:01-merge" {
+		t.Fatalf("fixture: with no asks read yet the script is the only row, got %q", got)
+	}
+	if err := m.readLog(); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.selectedKey(); got != "ask:ask-00000001" {
+		t.Fatalf("start on the first ask in Now, got %q", got)
+	}
+	m = deskAskPress(t, m, key("r"))
+	if m.mode != deskAsksReply {
+		t.Fatalf("r on the starting row opens the reply prompt, mode %v", m.mode)
+	}
+}
+
+// Once the operator moves, a re-read keeps their row.
+func TestDeskAskStartPlacementDoesNotOverrideTheOperator(t *testing.T) {
+	s := deskAskFixture(ask.Ask{Title: "first now"})
+	m := newDeskAskTestModel(t, s, []DeskAskScript{{Name: "01-merge", State: "waiting", What: "merge it", SHA256: strings.Repeat("a", 64)}})
+	m = deskAskPress(t, m, key("j"))
+	if got := m.selectedKey(); got != "script:01-merge" {
+		t.Fatalf("j reaches the script, got %q", got)
+	}
+	s.records = append(s.records, ask.Record{Ask: &ask.Ask{ID: "ask-new", Title: "later", At: deskAskT0, Allow: ask.Kinds, Bucket: ask.BucketNow}})
+	if err := m.readLog(); err != nil {
+		t.Fatal(err)
+	}
+	m.loadScripts()
+	if got := m.selectedKey(); got != "script:01-merge" {
+		t.Fatalf("a re-read moved the operator's cursor to %q", got)
+	}
+}
+
+// An ask that arrives after the first read does not pull the cursor off the
+// row it is on: a response key answers the row the operator was shown.
+func TestDeskAskLaterArrivalDoesNotMoveTheCursor(t *testing.T) {
+	s := deskAskFixture()
+	m := newDeskAskTestModel(t, s, []DeskAskScript{{Name: "01-merge", State: "waiting", What: "merge it", SHA256: strings.Repeat("a", 64)}})
+	if got := m.selectedKey(); got != "script:01-merge" {
+		t.Fatalf("fixture: with no asks the script is the only row, got %q", got)
+	}
+	s.records = append(s.records, ask.Record{Ask: &ask.Ask{ID: "ask-new", Title: "later", At: deskAskT0, Allow: ask.Kinds, Bucket: ask.BucketNow}})
+	if err := m.readLog(); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.selectedKey(); got != "script:01-merge" {
+		t.Fatalf("a later arrival moved the cursor to %q", got)
+	}
+}
