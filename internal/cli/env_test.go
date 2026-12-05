@@ -1887,7 +1887,11 @@ func TestEnvSetCmd_ParentSwapDuringConfirmation(t *testing.T) {
 	}
 }
 
-func TestEnvKeysCmd_OutsideRepo_Refused(t *testing.T) {
+// TestEnvKeysCmd_OutsideRepo_ListsNames pins forgectl#1545: keys prints key
+// names only, so it reads a file outside the repository that holds cwd (the
+// secret-leak guard suggests it for any path), while redact, which prints the
+// file's shape, still refuses the same file.
+func TestEnvKeysCmd_OutsideRepo_ListsNames(t *testing.T) {
 	base := t.TempDir()
 	repo := filepath.Join(base, "repo")
 	if err := os.MkdirAll(repo, 0o755); err != nil {
@@ -1898,18 +1902,80 @@ func TestEnvKeysCmd_OutsideRepo_Refused(t *testing.T) {
 	if err := os.MkdirAll(outside, 0o755); err != nil {
 		t.Fatalf("MkdirAll: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(outside, "secret.env"), []byte("KEY=1\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(outside, "secret.env"), []byte("KEY=hunter2\n"), 0o600); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
 	t.Chdir(repo)
 
 	client, _ := envFixture()
 	cmd := newEnvTestCmd(client, theme.Theme{})
-	cmd.SetOut(new(bytes.Buffer))
+	out := new(bytes.Buffer)
+	cmd.SetOut(out)
 	cmd.SetErr(new(bytes.Buffer))
 	cmd.SetArgs([]string{"keys", "--file", "../outside/secret.env"})
+	if err := cmd.ExecuteContext(context.Background()); err != nil {
+		t.Fatalf("keys with a --file outside the repo = %v, want the key names", err)
+	}
+	if got := out.String(); got != "KEY\n" {
+		t.Errorf("stdout = %q, want %q", got, "KEY\n")
+	}
 
-	if err := cmd.ExecuteContext(context.Background()); err == nil {
-		t.Fatal("keys with a --file escaping the repo returned nil error, want a refusal")
+	redact := newEnvTestCmd(client, theme.Theme{})
+	redact.SetOut(new(bytes.Buffer))
+	redact.SetErr(new(bytes.Buffer))
+	redact.SetArgs([]string{"redact", "--file", "../outside/secret.env"})
+	if err := redact.ExecuteContext(context.Background()); err == nil {
+		t.Fatal("redact with a --file escaping the repo returned nil error, want a refusal")
+	}
+}
+
+// TestEnvKeysAndCheck_NoRepo_Work pins forgectl#1545's reported case: run from
+// a directory in no git repository, keys lists names and check compares,
+// while set still refuses with the cd-into-the-repository message.
+func TestEnvKeysAndCheck_NoRepo_Work(t *testing.T) {
+	dir := t.TempDir() // no .git anywhere up from here
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("A=1\nB=2\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".env.example"), []byte("A=\nC=\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	t.Chdir(t.TempDir())
+	file := filepath.Join(dir, ".env")
+	example := filepath.Join(dir, ".env.example")
+
+	client, _ := envFixture()
+	keys := newEnvTestCmd(client, theme.Theme{})
+	out := new(bytes.Buffer)
+	keys.SetOut(out)
+	keys.SetErr(new(bytes.Buffer))
+	keys.SetArgs([]string{"keys", "--file", file})
+	if err := keys.ExecuteContext(context.Background()); err != nil {
+		t.Fatalf("keys outside any repo = %v, want the key names", err)
+	}
+	if got := out.String(); got != "A\nB\n" {
+		t.Errorf("keys stdout = %q, want %q", got, "A\nB\n")
+	}
+
+	check := newEnvTestCmd(client, theme.Theme{})
+	out.Reset()
+	check.SetOut(out)
+	check.SetErr(new(bytes.Buffer))
+	check.SetArgs([]string{"check", "--file", file, "--example", example, "--json"})
+	err := check.ExecuteContext(context.Background())
+	if code := ExitCode(err); code != 1 {
+		t.Fatalf("check outside any repo: ExitCode = %d (err %v), want 1 for drift", code, err)
+	}
+	if got := out.String(); !strings.Contains(got, `"C"`) || !strings.Contains(got, `"B"`) {
+		t.Errorf("check stdout = %q, want C missing and B extra", got)
+	}
+
+	set := newEnvTestCmd(client, theme.Theme{})
+	set.SetIn(strings.NewReader("v\n"))
+	set.SetOut(new(bytes.Buffer))
+	set.SetErr(new(bytes.Buffer))
+	set.SetArgs([]string{"set", "NEW", "--file", file})
+	if err := set.ExecuteContext(context.Background()); err == nil || !strings.Contains(err.Error(), "not inside a git repository") {
+		t.Fatalf("set outside any repo = %v, want the not-in-repo refusal", err)
 	}
 }

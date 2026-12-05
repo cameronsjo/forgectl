@@ -83,7 +83,7 @@ func TestEnvCheckJSON_Drift_StderrEmptyThroughFang(t *testing.T) {
 }
 
 // TestEnvCheckJSON_RefusedName_OneStderrObjectThroughFang pins #858's refusal
-// half for both flags, a path outside the repository, and the usage errors
+// half for both flags and the usage errors
 // cobra raises before RunE (an unknown flag, a stray argument, --example with
 // no value): stdout stays empty, stderr carries exactly one check_failed
 // object and no fang frame (no ESC byte, no "ERROR" header), path names the
@@ -102,7 +102,6 @@ func TestEnvCheckJSON_RefusedName_OneStderrObjectThroughFang(t *testing.T) {
 	}{
 		{name: "file not an env name", args: []string{"--file", "notes.txt"}, want: `refusing "notes.txt": not an env file`, wantPath: "notes.txt"},
 		{name: "example not an env name", args: []string{"--example", "notes.txt"}, want: `refusing "notes.txt": not an env file`, wantPath: "notes.txt"},
-		{name: "file outside the repository", args: []string{"--file", "../outside.env"}, want: `refusing "../outside.env": outside the repository`},
 		{name: "unknown flag", args: []string{"--bogus"}, want: "unknown flag: --bogus"},
 		{name: "stray positional argument", args: []string{"extra"}, want: `unknown command "extra"`},
 		{name: "example with no value", args: []string{"--example"}, want: "flag needs an argument: --example"},

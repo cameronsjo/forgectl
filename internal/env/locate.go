@@ -14,9 +14,10 @@ import (
 )
 
 // errNotInRepo is returned when no .git entry is found walking up from cwd.
-// The text names the fix: every env verb works on a file inside a git
-// checkout, so the caller changes into one.
-var errNotInRepo = errors.New("not inside a git repository; forgectl env works on a file inside a git checkout, so cd into the repository first")
+// The text names the fix: the verbs that need a repository (set, get, redact)
+// work on a file inside a git checkout, so the caller changes into one. keys
+// and check go through ResolveReadTarget and never see this.
+var errNotInRepo = errors.New("not inside a git repository; forgectl env set, get and redact work on a file inside a git checkout, so cd into the repository first")
 
 // Target is a --file argument that has already been resolved to its canonical
 // path and cleared for use — by the env-file-name allowlist, or by an
@@ -66,8 +67,17 @@ type Target struct {
 	Exists bool
 
 	// root is the resolved repository root the path was proven to live inside,
-	// used to render the repo-relative form.
+	// used to render the repo-relative form. A read-only target resolved
+	// outside any repository (ResolveReadTarget) carries its own directory
+	// here and renders through display instead.
 	root string
+
+	// display, when set, is what Rel renders: the --file argument as the
+	// caller typed it, for a read-only target that sits outside the current
+	// repository and so has no repo-relative form. It names nothing the caller
+	// did not already type, which keeps a machine-specific prefix out of
+	// messages the same way the repo-relative form does (forgectl#481).
+	display string
 
 	// dir is the containing directory, held open from resolution onward. Every
 	// read, write, rename, and stat happens relative to this descriptor rather
@@ -140,6 +150,9 @@ func (t Target) Clear() error {
 // check already makes impossible — so this is defensive, and it must fail
 // toward saying less rather than more.
 func (t Target) Rel() string {
+	if t.display != "" {
+		return t.display
+	}
 	rel, err := filepath.Rel(t.root, t.path)
 	if err != nil {
 		return filepath.Base(t.path)
@@ -193,6 +206,29 @@ func IsEnvFileName(base string) bool {
 // the repo; Exists reports false so callers know they're about to create,
 // not overwrite.
 func ResolveTarget(fileFlag, cwd string) (Target, error) {
+	return resolveTarget(fileFlag, cwd, true)
+}
+
+// ResolveReadTarget resolves a --file argument for a verb that only reads key
+// NAMES (`env keys`, `env check`), which needs no repository: it prints no
+// value, so the containment rail that bounds a write (or a clipboard read of a
+// value) has nothing to protect here, and refusing a file outside a checkout
+// left the secret-leak guard's suggested alternative a dead end
+// (forgectl#1545).
+//
+// A file inside the repository that holds cwd resolves exactly as
+// ResolveTarget resolves it and renders repo-relative. Any other file —
+// outside that repository, or with no repository at all — resolves the same
+// way minus the containment check, and renders as the argument the caller
+// typed. Everything else holds: symlinks are followed before the caller
+// applies the env-file-name allowlist, an existing target must be a regular
+// file, and the directory is pinned.
+func ResolveReadTarget(fileFlag, cwd string) (Target, error) {
+	return resolveTarget(fileFlag, cwd, false)
+}
+
+// resolveTarget is ResolveTarget's body; contained=false is ResolveReadTarget.
+func resolveTarget(fileFlag, cwd string, contained bool) (Target, error) {
 	if fileFlag == "" {
 		return Target{}, errors.New("env: file path required")
 	}
@@ -207,13 +243,16 @@ func ResolveTarget(fileFlag, cwd string) (Target, error) {
 		abs = filepath.Join(absCwd, fileFlag)
 	}
 
+	var realRoot string
 	root, err := findRepoRoot(absCwd)
-	if err != nil {
+	switch {
+	case err == nil:
+		realRoot, err = filepath.EvalSymlinks(root)
+		if err != nil {
+			return Target{}, fmt.Errorf("resolve repository root: %w", err)
+		}
+	case contained:
 		return Target{}, err
-	}
-	realRoot, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return Target{}, fmt.Errorf("resolve repository root: %w", err)
 	}
 
 	var resolved string
@@ -230,6 +269,15 @@ func ResolveTarget(fileFlag, cwd string) (Target, error) {
 		resolved = filepath.Join(realParent, filepath.Base(abs))
 	}
 
+	display := ""
+	if !contained && (realRoot == "" || !sandbox.WithinWorkspace(realRoot, resolved)) {
+		// Read-only and outside the repository (or with none): render the
+		// argument as typed, and give Rel a root that contains the path so
+		// validate's invariant holds.
+		realRoot = filepath.Dir(resolved)
+		display = filepath.Clean(fileFlag)
+	}
+
 	if !sandbox.WithinWorkspace(realRoot, resolved) {
 		// Names what the caller typed, not the resolved path: the resolved
 		// form of an escaping argument is by definition outside the repo, so
@@ -240,10 +288,11 @@ func ResolveTarget(fileFlag, cwd string) (Target, error) {
 	}
 
 	t := Target{
-		path:   resolved,
-		base:   filepath.Base(resolved),
-		Exists: exists,
-		root:   realRoot,
+		path:    resolved,
+		base:    filepath.Base(resolved),
+		Exists:  exists,
+		root:    realRoot,
+		display: display,
 	}
 
 	// Pin the containing directory now, while the resolution just performed is
