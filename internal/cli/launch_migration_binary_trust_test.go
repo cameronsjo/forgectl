@@ -138,6 +138,79 @@ func TestMigrationConcurrent_WaiterRecognizesAPeerThatDroppedBinaryKeys(t *testi
 	if result.Err != nil || result.Effective.Defaults.Model != "winner" || result.Retirement != retirementRemoved {
 		t.Fatalf("waiter result=%+v", result)
 	}
+	// The peer left binary_path out of config.toml; this launch must still be
+	// refused it, not sent to PATH, and told why.
+	if result.Effective.Defaults.BinaryPath != "/legacy/claude" || !errors.Is(result.Effective.Defaults.BinaryFileError("claude"), config.ErrLegacyBinaryPath) {
+		t.Errorf("waiter effective binary_path = %q (%v), want the legacy path refused", result.Effective.Defaults.BinaryPath, result.Effective.Defaults.BinaryFileError("claude"))
+	}
+	if want := "claunch.conf was migrated by another forgectl process; binary_path from claunch.conf was not migrated because nothing judged who could write that file: set it in [launch.defaults] in config.toml"; result.Notice != want {
+		t.Errorf("waiter notice = %q, want %q", result.Notice, want)
+	}
+	if len(result.DroppedBinaryKeys) != 1 || result.DroppedBinaryKeys[0] != "binary_path" {
+		t.Errorf("waiter dropped = %v, want [binary_path]", result.DroppedBinaryKeys)
+	}
+}
+
+// TestMigrationConcurrent_WaiterSaysNothingWhenConfigSetsTheKey: a key
+// config.toml already sets was never going to come from the legacy file, so
+// the waiter keeps config.toml's value and has nothing to report.
+func TestMigrationConcurrent_WaiterSaysNothingWhenConfigSetsTheKey(t *testing.T) {
+	base := t.TempDir()
+	b := transactionBoundary(t, base, []byte("[defaults]\nmodel = \"sonnet\"\nbinary_path = \"/legacy/claude\"\n"))
+	if err := os.MkdirAll(filepath.Dir(b.ConfigPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(b.ConfigPath, []byte("[launch.defaults]\nmodel = \"winner\"\nbinary_path = \"/own/claude\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ops := nativeMigrationTxnOps()
+	native := ops.sourceRevalidate
+	calls := 0
+	ops.sourceRevalidate = func(source *config.LegacySnapshot) error {
+		calls++
+		if calls == 3 {
+			return config.ErrLegacySourceMissing
+		}
+		return native(source)
+	}
+	result := migrateLegacyAutomatically(b, config.LoadPath(b.ConfigPath), ops)
+	if result.Err != nil || result.Retirement != retirementRemoved {
+		t.Fatalf("waiter result=%+v", result)
+	}
+	if result.Effective.Defaults.BinaryPath != "/own/claude" || result.Notice != "" || len(result.DroppedBinaryKeys) != 0 {
+		t.Errorf("waiter binary_path=%q notice=%q dropped=%v, want config.toml's path and no notice", result.Effective.Defaults.BinaryPath, result.Notice, result.DroppedBinaryKeys)
+	}
+}
+
+// TestExplicitMigration_EffectiveCarriesTheLegacyVerdict: no consumer resolves
+// a binary from the explicit route's profile today, and the automatic route's
+// verdict funnel does not cover it, so the profile it returns must carry the
+// legacy refusal itself; a refusal hands back no profile at all.
+func TestExplicitMigration_EffectiveCarriesTheLegacyVerdict(t *testing.T) {
+	base := t.TempDir()
+	b := transactionBoundary(t, base, []byte("[defaults]\nbinary_path = \"/legacy/claude\"\n"))
+	result := migrateLegacyExplicit(b, nativeMigrationTxnOps())
+	if result.Err != nil {
+		t.Fatal(result.Err)
+	}
+	if !errors.Is(result.Effective.Defaults.BinaryFileError("claude"), config.ErrLegacyBinaryPath) {
+		t.Errorf("explicit effective binary_path verdict = %v, want the legacy refusal", result.Effective.Defaults.BinaryFileError("claude"))
+	}
+
+	refused := transactionBoundary(t, t.TempDir(), []byte("[defaults]\nmodel = \"sonnet\"\n"))
+	if err := os.MkdirAll(filepath.Dir(refused.ConfigPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(refused.ConfigPath, []byte("[launch.defaults]\nbinary_path = \"/own/claude\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result = migrateLegacyExplicit(refused, nativeMigrationTxnOps())
+	if result.Err == nil {
+		t.Fatal("explicit migration over an existing [launch] section did not refuse")
+	}
+	if !result.Effective.IsZero() {
+		t.Errorf("refused explicit migration effective = %+v, want none (it was decoded with no verdict)", result.Effective)
+	}
 }
 
 // TestMigrationNotice_NamesOnlyKeysConfigDidNotSet: a legacy key whose value
