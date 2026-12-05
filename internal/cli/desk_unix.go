@@ -230,6 +230,8 @@ func printDeskFrame(out io.Writer, d *desk.Desk, deps module.Deps, home string, 
 			}
 		}
 	}
+	opts.FailTails = map[string][]string{}
+	tui.LoadDeskFailures(d, snap, opts.FailTails, opts.Steps)
 	width := envSize("COLUMNS", deskFrameWidth)
 	height := envSize("LINES", deskFrameHeight)
 	frame := tui.RenderDeskFrame(snap, width, height, deskNow(), opts)
