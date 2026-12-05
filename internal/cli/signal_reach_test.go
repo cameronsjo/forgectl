@@ -4,6 +4,7 @@ package cli
 
 import (
 	"bytes"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -69,8 +70,20 @@ func TestStepModules_AreInReportOnSignalScopes(t *testing.T) {
 // internal/gitenv) and is deliberately not forbidden here: it holds no secret,
 // and its cancel re-raises into whatever handler is still subscribed, which is
 // the composition reportOnSignal is built for.
+//
+// reportOnSignal is installed on every unix, and an import can sit behind a
+// build constraint, so the graph is checked for each GOOS forgectl ships on.
 func TestReportOnSignalScopes_CannotReachSops(t *testing.T) {
-	graph := importGraph(t, append([]string{cliPackage}, reportOnSignalScopes...)...)
+	for _, goos := range []string{"linux", "darwin"} {
+		t.Run(goos, func(t *testing.T) {
+			checkSopsUnreachable(t, goos)
+		})
+	}
+}
+
+func checkSopsUnreachable(t *testing.T, goos string) {
+	t.Helper()
+	graph := importGraph(t, goos, append([]string{cliPackage}, reportOnSignalScopes...)...)
 
 	// Positive control: internal/cli imports internal/sops (env.go,
 	// sops_edit.go). If the query cannot see that edge, a clean result below
@@ -95,17 +108,18 @@ func TestReportOnSignalScopes_CannotReachSops(t *testing.T) {
 }
 
 // importGraph returns the non-test import graph of pkgs and every package they
-// depend on, keyed by import path.
-func importGraph(t *testing.T, pkgs ...string) map[string][]string {
+// depend on when built for goos, keyed by import path.
+func importGraph(t *testing.T, goos string, pkgs ...string) map[string][]string {
 	t.Helper()
 	args := append([]string{"list", "-deps", "-f", "{{.ImportPath}}{{range .Imports}} {{.}}{{end}}"}, pkgs...)
 	//nolint:gosec // G204: package paths from constants in this file.
 	cmd := exec.CommandContext(t.Context(), "go", args...)
+	cmd.Env = append(os.Environ(), "GOOS="+goos)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("go list -deps: %v: %s", err, stderr.String())
+		t.Fatalf("GOOS=%s go list -deps: %v: %s", goos, err, stderr.String())
 	}
 	graph := map[string][]string{}
 	for line := range strings.Lines(string(out)) {
