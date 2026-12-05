@@ -804,6 +804,37 @@ func TestDeskFrame(t *testing.T) {
 	}
 }
 
+// A failed run's focus panel in `desk --frame` shows its log's last line,
+// with the log's escape sequences dropped (#1484).
+func TestDeskFrameFailedRunShowsLogTail(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "desk")
+	stubDeskEnv(t, map[string]string{"DESK_DIR": dir, "COLUMNS": "100", "LINES": "30"})
+	t.Setenv("NO_COLOR", "1")
+	name, sha := queueItem(t, "broken.sh", "exit 1\n")
+	d, err := desk.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finishRun(t, d, name, sha, 1)
+	log := "start\n\x1b[31merror: CHANGELOG.md has no 0.69.0 section\x1b[0m\x1b]0;pwned\x07\nEXIT=1\n"
+	if err := os.WriteFile(filepath.Join(dir, desk.DirDone, name+".log"), []byte(log), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := deskRun(t, deskDeps(), "--frame")
+	wantExit(t, err, 0)
+	if strings.Contains(out, "\x1b") || strings.Contains(out, "\x07") {
+		t.Errorf("the frame carries a raw escape:\n%q", out)
+	}
+	for _, want := range []string{"error: CHANGELOG.md has no 0.69.0 section", "l to view the log"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("frame lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "pwned") {
+		t.Errorf("the OSC title payload is shown:\n%s", out)
+	}
+}
+
 // The core refuses off Unix; this build has it, so the gate must be open.
 func TestDeskSupported(t *testing.T) {
 	if !deskSupported {

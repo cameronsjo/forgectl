@@ -1348,8 +1348,8 @@ func (f deskFrame) failLines(st theme.Styles, width int, it desk.Item, body int)
 	return out
 }
 
-// failedStep is the first failed or cancelled step of a batch's status, or
-// "" when none is.
+// failedStep is the batch's first failed step, else its first cancelled
+// step, or "" when it has neither.
 func failedStep(steps []desk.StepStatus) string {
 	for _, s := range steps {
 		if s.State == desk.StepFailed {

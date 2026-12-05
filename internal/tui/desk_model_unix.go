@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	osexec "os/exec"
 	"slices"
@@ -338,7 +339,7 @@ func (m deskModel) scanCmd() tea.Cmd {
 }
 
 func (m deskModel) scanOnce() func() tea.Msg {
-	d := m.d
+	d, now := m.d, m.now
 	return func() tea.Msg {
 		snap, err := d.Scan()
 		if err != nil {
@@ -356,8 +357,8 @@ func (m deskModel) scanOnce() func() tea.Msg {
 				}
 			}
 		}
-		tails := map[string][]string{}
-		LoadDeskFailures(d, snap, tails, steps)
+		tails, failSteps := LoadDeskFailures(d, snap, now())
+		maps.Copy(steps, failSteps)
 		return deskScanMsg{snap: snap, steps: steps, records: records, tails: tails}
 	}
 }

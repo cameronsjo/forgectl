@@ -5,6 +5,7 @@ package tui
 import (
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/cameronsjo/forgectl/internal/desk"
 )
@@ -22,24 +23,31 @@ type deskFailReader interface {
 	BatchStatus(name string) ([]desk.StepStatus, error)
 }
 
-// LoadDeskFailures reads what the focus panel shows for each failed run in
-// snap.Done that the queue panel can list (#1484): the last lines of its log,
-// sanitized as the log view sanitizes them, into tails, and a batch's step
-// states into steps. A log or status that cannot be read is left out; the
+// LoadDeskFailures reads what the focus panel shows for each failed run that
+// deskRows lists as of now (the same recent-run window, so an old failure is
+// not read again every scan) (#1484): the last lines of its log, sanitized as
+// the log view sanitizes them, by name in tails, and a batch's step states,
+// by name in steps. A log or status that cannot be read is left out; the
 // panel then falls back to its hint.
-func LoadDeskFailures(d deskFailReader, snap *desk.Snapshot, tails map[string][]string, steps map[string][]desk.StepStatus) {
+func LoadDeskFailures(d deskFailReader, snap *desk.Snapshot, now time.Time) (tails map[string][]string, steps map[string][]desk.StepStatus) {
+	tails, steps = map[string][]string{}, map[string][]desk.StepStatus{}
 	if snap == nil {
-		return
+		return tails, steps
 	}
-	for i, it := range snap.Done {
-		if i == deskRecentMax {
+	for i, it := range snap.Done { // most recent first, as deskRows reads them
+		if i == deskRecentMax || it.Ended.IsZero() || now.Sub(it.Ended) > deskRecentDone {
 			break
 		}
 		if doneKind(it) != rowFailed {
 			continue
 		}
-		if data, _, err := d.LogTail(it.Name, deskFailTailBytes); err == nil {
-			tails[it.Name] = failTail(string(data), deskFocusBodyMax)
+		if data, cut, err := d.LogTail(it.Name, deskFailTailBytes); err == nil {
+			text := string(data)
+			if cut {
+				// The tail starts mid-line; that partial line is not shown.
+				_, text, _ = strings.Cut(text, "\n")
+			}
+			tails[it.Name] = failTail(text, deskFocusBodyMax)
 		}
 		if it.Kind == desk.KindBatch {
 			if s, err := d.BatchStatus(it.Name); err == nil {
@@ -47,11 +55,13 @@ func LoadDeskFailures(d deskFailReader, snap *desk.Snapshot, tails map[string][]
 			}
 		}
 	}
+	return tails, steps
 }
 
 // failTail is the last n non-blank lines of a log, through pagerLines so
-// they are as inert as the log view's. The runner's closing EXIT= line is
-// left out: the panel's head already shows the exit code.
+// they are as inert as the log view's. The runner's EXIT= line is left out
+// (the last one, which a leftover process may have written after): the
+// panel's head already shows the exit code.
 func failTail(text string, n int) []string {
 	var out []string
 	for _, l := range pagerLines(text, true) {
@@ -59,8 +69,11 @@ func failTail(text string, n int) []string {
 			out = append(out, l)
 		}
 	}
-	if len(out) > 0 && exitLine.MatchString(out[len(out)-1]) {
-		out = out[:len(out)-1]
+	for i := len(out) - 1; i >= 0; i-- {
+		if exitLine.MatchString(out[i]) {
+			out = append(out[:i], out[i+1:]...)
+			break
+		}
 	}
 	return out[max(len(out)-n, 0):]
 }
