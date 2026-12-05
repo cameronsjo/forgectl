@@ -65,13 +65,14 @@ var (
 // adapter is built per invocation rather than cached: the endpoint a launch
 // targets is a property of the environment that launch ran in.
 func surfaceAdapterFor(name string) (backend.Adapter, error) {
-	return surfaceAdapterForWithWarnings(name, io.Discard)
+	return surfaceAdapterForWithWarnings(context.Background(), name, io.Discard)
 }
 
 // surfaceAdapterForWithWarnings is the production wiring for advisory backend
 // warnings. The plain helper keeps selection tests quiet; a real surface
-// command supplies its stderr so warnings remain visible when slog is off.
-func surfaceAdapterForWithWarnings(name string, _ io.Writer) (backend.Adapter, error) {
+// command supplies its stderr so warnings remain visible when slog is off,
+// and its own context, which bounds locating a backend binary.
+func surfaceAdapterForWithWarnings(ctx context.Context, name string, _ io.Writer) (backend.Adapter, error) {
 	kind, err := parseBackendKind(name)
 	if err != nil {
 		return nil, err
@@ -82,7 +83,7 @@ func surfaceAdapterForWithWarnings(name string, _ io.Writer) (backend.Adapter, e
 	case backend.KindHc:
 		return newHcAdapter()
 	case backend.KindRex:
-		return newRexAdapter(locateRex)
+		return newRexAdapter(ctx, locateRex)
 	case backend.KindUnspecified:
 	}
 	return nil, fmt.Errorf("%w: %s (forgectl#332)", errBackendNotImplemented, kind)
@@ -97,11 +98,13 @@ type rexLocation struct {
 	Verify func(context.Context) error
 }
 
-// rexLocator finds the `rex` binary.
-type rexLocator func() (rexLocation, error)
+// rexLocator finds the `rex` binary. ctx is the command's: cancelling it, or
+// its deadline passing, stops resolution.
+type rexLocator func(ctx context.Context) (rexLocation, error)
 
 // rexResolveTimeout bounds locating rex: a `whoami` and a signature check per
-// candidate, each with its own shorter limit inside rexbin.
+// candidate, each with its own shorter limit inside rexbin. It caps the
+// command's context and never extends it.
 const rexResolveTimeout = 60 * time.Second
 
 // locateRex is how a surface launch finds rex: the `[surface.rex] binary_path`
@@ -110,7 +113,9 @@ const rexResolveTimeout = 60 * time.Second
 // because the pin chooses an executable.
 var locateRex rexLocator = resolveRex
 
-func resolveRex() (rexLocation, error) { return resolveRexWith(config.Load) }
+func resolveRex(ctx context.Context) (rexLocation, error) {
+	return resolveRexWith(ctx, config.Load)
+}
 
 // rexPinRefusal refuses a [surface.rex] binary_path that came from a config
 // file another user could have written: the pin picks an executable, and a
@@ -129,7 +134,7 @@ func rexPinRefusal(cfg config.Config) error {
 
 // resolveRexWith is resolveRex with the config loader injected, so a test can
 // feed it a config that did not decode.
-func resolveRexWith(load func() config.Config) (rexLocation, error) {
+func resolveRexWith(ctx context.Context, load func() config.Config) (rexLocation, error) {
 	cfg := load()
 	if err := cfg.DecodeError(); err != nil {
 		return rexLocation{}, fmt.Errorf("config file: %w", termsafe.Error(err))
@@ -140,7 +145,7 @@ func resolveRexWith(load func() config.Config) (rexLocation, error) {
 	if err := rexPinRefusal(cfg); err != nil {
 		return rexLocation{}, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), rexResolveTimeout)
+	ctx, cancel := context.WithTimeout(ctx, rexResolveTimeout)
 	defer cancel()
 	r := rexbin.New(exec.OSRunner{})
 	res, err := r.Resolve(ctx, cfg.Surface.Rex.BinaryPath)
@@ -177,8 +182,8 @@ func (v verifyingRunner) RunSensitive(ctx context.Context, cmd exec.SensitiveCom
 // newRexAdapter builds the Rex adapter on the location locate finds. The path
 // is resolved here, before any command runs, for the reason every backend's
 // is: the sensitive runner requires an absolute path.
-func newRexAdapter(locate rexLocator) (backend.Adapter, error) {
-	loc, err := locate()
+func newRexAdapter(ctx context.Context, locate rexLocator) (backend.Adapter, error) {
+	loc, err := locate(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errBackendUnavailable, err)
 	}

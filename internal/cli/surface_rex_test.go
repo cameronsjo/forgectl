@@ -22,7 +22,7 @@ const rexTestPath = "/Applications/Rex Beta.app/Contents/Helpers/Rex Server.rex/
 // whatever absolute path the locator returns, and a locator that finds
 // nothing, or a relative path, is "unavailable" with a truly nil adapter.
 func TestNewRexAdapter_TakesTheLocationItsLocatorFinds(t *testing.T) {
-	a, err := newRexAdapter(func() (rexLocation, error) { return rexLocation{Path: rexTestPath}, nil })
+	a, err := newRexAdapter(t.Context(), func(context.Context) (rexLocation, error) { return rexLocation{Path: rexTestPath}, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,10 +33,10 @@ func TestNewRexAdapter_TakesTheLocationItsLocatorFinds(t *testing.T) {
 		t.Errorf("the rex adapter cannot clean up after itself: %v", err)
 	}
 	for name, locate := range map[string]rexLocator{
-		"not found": func() (rexLocation, error) { return rexLocation{}, errors.New("no rex") },
-		"relative":  func() (rexLocation, error) { return rexLocation{Path: "rex"}, nil },
+		"not found": func(context.Context) (rexLocation, error) { return rexLocation{}, errors.New("no rex") },
+		"relative":  func(context.Context) (rexLocation, error) { return rexLocation{Path: "rex"}, nil },
 	} {
-		a, err := newRexAdapter(locate)
+		a, err := newRexAdapter(t.Context(), locate)
 		if !errors.Is(err, errBackendUnavailable) {
 			t.Errorf("%s: err = %v, want errBackendUnavailable", name, err)
 		}
@@ -166,7 +166,7 @@ func TestResolveRexWith_RefusesAnUnreadableConfig(t *testing.T) {
 		if err := os.WriteFile(path, []byte("[surface.rex\nbinary_path = "), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		_, err := resolveRexWith(func() config.Config { return config.LoadPath(path) })
+		_, err := resolveRexWith(t.Context(), func() config.Config { return config.LoadPath(path) })
 		if err == nil || !strings.Contains(err.Error(), "config file") {
 			t.Fatalf("err = %v, want a config-file refusal", err)
 		}
@@ -178,7 +178,7 @@ func TestResolveRexWith_RefusesAnUnreadableConfig(t *testing.T) {
 		if !cfg.DecodeDegraded() && cfg.DecodeError() == nil {
 			t.Skip("this platform locates a config path without HOME")
 		}
-		_, err := resolveRexWith(func() config.Config { return cfg })
+		_, err := resolveRexWith(t.Context(), func() config.Config { return cfg })
 		// The refusal's own text, so reaching the resolver (which fails for an
 		// unrelated reason on a machine without Rex) cannot pass this.
 		if err == nil || (!strings.Contains(err.Error(), "could not be located") && !strings.Contains(err.Error(), "config file")) {
@@ -196,7 +196,7 @@ func TestResolveRexWith_RefusesAPinFromAnUntrustedConfigFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte("[surface.rex]\nbinary_path = \"/nonexistent/rex\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := resolveRexWith(func() config.Config { return config.LoadPath(path) })
+	_, err := resolveRexWith(t.Context(), func() config.Config { return config.LoadPath(path) })
 	if err == nil || strings.Contains(err.Error(), "not trusted") {
 		t.Fatalf("err = %v, want the trusted file past the check and refused later", err)
 	}
@@ -206,9 +206,33 @@ func TestResolveRexWith_RefusesAPinFromAnUntrustedConfigFile(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the owner and mode check needs a Unix stat")
 	}
-	_, err = resolveRexWith(func() config.Config { return config.LoadPath(path) })
+	_, err = resolveRexWith(t.Context(), func() config.Config { return config.LoadPath(path) })
 	if err == nil || !strings.Contains(err.Error(), "binary_path is not trusted") || !strings.Contains(err.Error(), "writable by group or other") {
 		t.Fatalf("err = %v, want the untrusted-config refusal", err)
+	}
+}
+
+// TestResolveRexWith_StopsWhenTheCommandIsCancelled: resolution runs under
+// the command's context, not a fresh one, so a cancelled command does not go
+// on to run the pinned binary's whoami (forgectl#1426).
+func TestResolveRexWith_StopsWhenTheCommandIsCancelled(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the pinned stand-in is a shell script")
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "rex")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil { //nolint:gosec // G306: the stand-in must be executable
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(path, []byte("[surface.rex]\nbinary_path = \""+bin+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := resolveRexWith(ctx, func() config.Config { return config.LoadPath(path) })
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled from the command's context", err)
 	}
 }
 
@@ -242,7 +266,7 @@ func TestLiveResolveRex(t *testing.T) {
 		t.Skip("set FORGECTL_LIVE_REX=1 to resolve the installed Rex")
 	}
 	t.Setenv("PATH", t.TempDir())
-	loc, err := resolveRex()
+	loc, err := resolveRex(t.Context())
 	if err != nil {
 		t.Fatalf("resolveRex with no PATH: %v", err)
 	}
@@ -268,7 +292,7 @@ func TestLiveRexThroughTheCLISeam(t *testing.T) {
 		t.Skip("set FORGECTL_LIVE_REX=1 to start a scratch block in the installed Rex")
 	}
 	t.Setenv("PATH", t.TempDir())
-	adapter, err := newRexAdapter(locateRex)
+	adapter, err := newRexAdapter(t.Context(), locateRex)
 	if err != nil {
 		t.Fatalf("newRexAdapter with rex off PATH: %v", err)
 	}

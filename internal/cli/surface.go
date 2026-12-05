@@ -403,7 +403,7 @@ func runSurfaceLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOp
 		return WithExitCode(errors.New("--profile, --model, --inherit-mode, --herdr-space and --parent need --worktree; only a worker launch takes them"), exitUsage)
 	}
 
-	adapter, err := surfaceAdapterForWithWarnings(opts.Backend, cmd.ErrOrStderr())
+	adapter, err := surfaceAdapterForWithWarnings(cmd.Context(), opts.Backend, cmd.ErrOrStderr())
 	if err != nil {
 		return WithExitCode(err, exitUsage)
 	}

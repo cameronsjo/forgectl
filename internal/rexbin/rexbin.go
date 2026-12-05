@@ -74,11 +74,12 @@ type Resolved struct {
 //
 // The gate level follows the path, not the label. A path inside an .app, or a
 // symlink that resolves into one, is re-gated in full (chain, regular
-// executable file, signature) whatever its Source says; a symlink that names an
-// .app but resolves outside one, or cannot be resolved, is refused, so a pinned `binary_path` that names the bundle binary gets the
-// same check as a discovered one. Any other path must still be an executable
-// regular file. A Path that is not absolute and already clean (no `..`, no
-// doubled separators) is refused, because the kernel resolves `..` after
+// executable file, signature) whatever its Source says, so a pinned
+// `binary_path` that names the bundle binary gets the same check as a
+// discovered one; a symlink that names an .app but resolves outside one, or
+// cannot be resolved, is refused. Any other path must still be an executable
+// regular file. A Path that is not absolute, or not clean (it holds `..` or a
+// doubled separator), is refused, because the kernel resolves `..` after
 // following symlinks and would open a different file than the one gated, and
 // a Source that is not one of the three constants is refused. Verify narrows
 // the window to the gap between Verify and exec; it does not close it (see the
@@ -212,7 +213,9 @@ func WithLookPath(fn func(string) (string, error)) Option {
 }
 
 // WithBundlePatterns replaces the app-bundle glob patterns, tried in order.
-// Each match must lie inside an `.app` directory.
+// Each match must lie inside an `.app` directory. [WithHome] also sets the
+// patterns, so pass WithBundlePatterns after it; options apply in order and
+// the later one wins.
 func WithBundlePatterns(patterns ...string) Option {
 	return func(r *Resolver) { r.patterns = patterns }
 }
@@ -226,7 +229,9 @@ func WithGOOS(goos string) Option { return func(r *Resolver) { r.goos = goos } }
 
 // WithHome replaces the home directory used to expand a `~/` config value and
 // to build the per-user bundle pattern. A non-nil err, or a non-absolute home,
-// means there is none.
+// means there is none. It resets the bundle patterns to
+// [DefaultBundlePatterns] for that home, overwriting any set by an earlier
+// [WithBundlePatterns].
 func WithHome(home string, err error) Option {
 	return func(r *Resolver) {
 		r.setHome(home, err)
