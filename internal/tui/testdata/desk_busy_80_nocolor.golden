@@ -26,7 +26,7 @@ desk ● 3 waiting · forgectl 0.0.0-test · host-a · ~/.local/st…  up 4h37m 
 │  ┆     echo "an indented line"                                               │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭ timeline ─┤ newest first ├───────────────────────────────────────────────────╮
-│   Needs you · enter takes you to it ──────────────────────────────────── 3   │
+│   Needs you ──────────────────────────────────────────────────────────── 3   │
 │       5m  ◌ Refresh the sudo ticket           18 refresh-credentials · tty   │
 │           │ waiting for you · queued 5m ago · runs in the desk's pane        │
 │      12m  ◌ Merge the feature branch once checks p… 17 merge-feature-branch  │
@@ -37,4 +37,4 @@ desk ● 3 waiting · forgectl 0.0.0-test · host-a · ~/.local/st…  up 4h37m 
 ╰──────────────────────────────────────────────────────────────────────────────╯
 
 
- y run · s skip · v view · a all · l log · r runs · t timeline · ? help · q quit
+ y run · s skip · v view · a all · l log · r run view · ? help · q quit

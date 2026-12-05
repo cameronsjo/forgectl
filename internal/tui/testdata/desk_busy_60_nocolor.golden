@@ -22,7 +22,7 @@ desk ● 3 waiting · forgectl 0.0.0-test · …  up 4h37m · 19:07
 │ ┆     echo "an indented line"                            │
 ╰──────────────────────────────────────────────────────────╯
 ╭ timeline ────────────────────────────────────────────────╮
-│  Needs you · enter takes you to it ────────────────── 3  │
+│  Needs you ────────────────────────────────────────── 3  │
 │      5m  ◌ Refresh the sudo ticket                       │
 │          │ waiting for you · queued 5m ago · runs in t…  │
 │     12m  ◌ Merge the feature branch once checks pass     │

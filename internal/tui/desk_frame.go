@@ -1376,7 +1376,7 @@ const deskTimelineMin = 3
 // tlView is the timeline frame the panel draws its lines from: no selection,
 // and nothing marked new (that is the t hint's job).
 func (f deskFrame) tlView(width int) tlFrame {
-	return tlFrame{snap: f.snap, steps: f.opts.Steps, width: deskTextW(width), now: f.now, seen: f.now, cursor: -1, loose: f.roomy}
+	return tlFrame{snap: f.snap, steps: f.opts.Steps, width: deskTextW(width), now: f.now, seen: f.now, cursor: -1, loose: f.roomy, panel: true}
 }
 
 // timelinePanel is the timeline in a panel: what needs the operator first,
@@ -1530,12 +1530,12 @@ type deskBinding struct {
 // deskBindings are the dashboard's keys in footer order.
 var deskBindings = []deskBinding{
 	{"y", "run", "run the selected item at once; check its short sha256 first", 2},
-	{"s", "skip", "skip the selected item, or clear a lost run (asks first)", 5},
+	{"s", "skip", "skip the selected item, or clear a lost run (asks first)", 3},
 	{"u", "undo", "undo the last skip", 7},
-	{"v", "view", "view the selected item's script: the bytes y runs", 6},
-	{"a", "all", "run every waiting item on screen (asks first, listing each full sha256)", 3},
-	{"l", "log", "view the selected run's log", 4},
-	{"r", "runs", "open the run view: flow, events, replay", 8},
+	{"v", "view", "view the selected item's script: the bytes y runs", 4},
+	{"a", "all", "run every waiting item on screen (asks first, listing each full sha256)", 6},
+	{"l", "log", "view the selected run's log", 5},
+	{"r", "run view", "open the run view: flow, events, replay", 8},
 	{"t", "timeline", "open the timeline: what needs you, then everything on the desk by day, in plain words", 8},
 	{"h", "history", "show the finished runs in place of the timeline panel; h again brings it back", 8},
 	{"j/k", "move", "move the selection (also the arrow keys)", 9},

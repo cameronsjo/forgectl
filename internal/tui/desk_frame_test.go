@@ -949,7 +949,7 @@ func TestDeskFrame_FooterKeepsQuitAndHelp(t *testing.T) {
 	// j/k goes first, then r: the move hint is the least needed.
 	out := ansi.Strip(RenderDeskFrame(snap, 75, 40, deskNow, opts))
 	footer := out[strings.LastIndex(out, "\n")+1:]
-	if strings.Contains(footer, "j/k") || !strings.Contains(footer, "r runs") {
+	if strings.Contains(footer, "j/k") || !strings.Contains(footer, "r run view") {
 		t.Errorf("75 columns: %q", footer)
 	}
 }
@@ -1273,5 +1273,43 @@ func TestDeskKeysHelpListsEveryBinding(t *testing.T) {
 		if ansi.StringWidth(l) > 80 {
 			t.Errorf("line is %d wide: %q", ansi.StringWidth(l), l)
 		}
+	}
+}
+
+// A narrow footer drops a before s and v, which act on the selected row
+// (#1488), and r carries the name the key list uses.
+func TestDeskKeys_NarrowKeepsSkipAndViewOverAll(t *testing.T) {
+	st := theme.Default().Styles()
+	s := keyState{rows: true, run: true, skip: true, waiting: true, runs: true}
+	// At 40 columns the issue's frame kept "a all" and dropped both.
+	if f := ansi.Strip(deskKeys(st, 40, s)); !strings.Contains(f, "s skip") || strings.Contains(f, "a all") {
+		t.Errorf("40 columns kept a all over s skip: %q", f)
+	}
+	narrow := ansi.Strip(deskKeys(st, 44, s))
+	for _, k := range []string{"y run", "s skip", "v view", "q quit"} {
+		if !strings.Contains(narrow, k) {
+			t.Errorf("44 columns dropped %q: %q", k, narrow)
+		}
+	}
+	if strings.Contains(narrow, "a all") {
+		t.Errorf("44 columns kept a all over s and v: %q", narrow)
+	}
+	wide := ansi.Strip(deskKeys(st, 200, s))
+	if !strings.Contains(wide, "r run view") {
+		t.Errorf("r is not labelled as the key list names it: %q", wide)
+	}
+}
+
+// The dashboard's timeline panel does not offer Enter, which does nothing
+// there; the timeline itself still does (#1488).
+func TestTimelineHeading_PanelOffersNoEnter(t *testing.T) {
+	st := theme.Default().Styles()
+	panel := tlFrame{now: deskNow, panel: true}
+	if h := ansi.Strip(panel.dayHeading(st, 80, tlNeedsYou, deskNow, 1)); strings.Contains(h, "enter") {
+		t.Errorf("the panel's needs-you heading offers enter: %q", h)
+	}
+	full := tlFrame{now: deskNow}
+	if h := ansi.Strip(full.dayHeading(st, 80, tlNeedsYou, deskNow, 1)); !strings.Contains(h, "enter takes you to it") {
+		t.Errorf("the timeline's needs-you heading lost its enter hint: %q", h)
 	}
 }
