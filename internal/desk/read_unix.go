@@ -70,6 +70,72 @@ func (d *Desk) Record(name string) ([]byte, Kind, error) {
 	return nil, "", ErrNotFound
 }
 
+// PendingBytes returns the bytes of the pending item name, read the way a
+// claim reads them: through the pinned root, the final component opened
+// O_NOFOLLOW, a regular file with one link, at most 1 MiB. A symlink, a hard
+// link or an oversized file is ErrRefused; no pending item is ErrNotFound.
+// Nothing is moved and no meta is written, so it serves a read-only desk.
+func (d *Desk) PendingBytes(name string) ([]byte, error) {
+	data, _, err := d.pendingBytes(name)
+	return data, err
+}
+
+func (d *Desk) pendingBytes(name string) ([]byte, Kind, error) {
+	kind, err := d.findKind(DirPending, name)
+	if err != nil {
+		return nil, "", err
+	}
+	data, _, err := d.readItem(DirPending, name+kind.Ext())
+	return data, kind, err
+}
+
+// PendingInfo is what a caller checks before claiming one item by name: see
+// [Desk.PendingItem].
+type PendingInfo struct {
+	// InPending is false when the item exists only in running/, done/ or
+	// skipped/; the other fields are then zero.
+	InPending bool
+	Kind      Kind
+	// Meta is the item's pending meta; HasMeta is false for a hand-dropped
+	// item no desk has hashed yet, which cannot be claimed.
+	Meta    Meta
+	HasMeta bool
+	// SHA256 is the hash of the bytes read now, which Meta.SHA256 may not
+	// match. Headers come from the same bytes.
+	SHA256 string
+	Headers
+}
+
+// PendingItem reads one item read-only, for a check before [Desk.Claim]:
+// whether it is in pending/, its kind, its meta (with the hash recorded at
+// queue time, or none), and its header lines from the bytes read through
+// [Desk.PendingBytes]. It returns ErrNotFound when no protocol directory
+// holds the item, and PendingBytes' refusal when the pending file cannot be
+// read. Nothing is moved and no meta is written. Claim re-reads and re-checks
+// everything, so a change after this read is caught there.
+func (d *Desk) PendingItem(name string) (PendingInfo, error) {
+	data, kind, err := d.pendingBytes(name)
+	if errors.Is(err, ErrNotFound) {
+		for _, sub := range [...]string{DirRunning, DirDone, DirSkipped} {
+			if _, ferr := d.findKind(sub, name); ferr == nil {
+				return PendingInfo{}, nil
+			}
+		}
+		return PendingInfo{}, ErrNotFound
+	}
+	if err != nil {
+		return PendingInfo{}, err
+	}
+	meta, ok, err := d.readMeta(DirPending, name)
+	if err != nil {
+		return PendingInfo{}, err
+	}
+	return PendingInfo{
+		InPending: true, Kind: kind, Meta: meta, HasMeta: ok,
+		SHA256: SHA256Hex(data), Headers: HeadersFor(kind, data),
+	}, nil
+}
+
 // LogTail returns at most the last maxBytes of done/<name>.log, and whether
 // anything before them was left out.
 func (d *Desk) LogTail(name string, maxBytes int64) (data []byte, cut bool, err error) {

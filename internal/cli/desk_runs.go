@@ -47,7 +47,7 @@ func newDeskRunsCmd(dir *string, deps module.Deps) *cobra.Command {
 	var log deskLogOpts
 	cmd := &cobra.Command{
 		Use:   "runs",
-		Short: "List runs and how far each got: steps done, failed, live or ended",
+		Short: "List runs and how far each got (desk run starts one): steps done, failed, live or ended",
 		Long: `runs lists every desk run (running, done and skipped items) with its progress:
 the run's state, its steps done of total, failed steps, and the time since it
 last did anything. Live runs come first, then the most recent. --log adds a

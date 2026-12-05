@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -126,6 +127,21 @@ func openDeskDirFor(cmd *cobra.Command, deps module.Deps, flag string) (*desk.De
 	return d, nil
 }
 
+// openExistingDeskFor is openDeskDirFor for a verb that must not create a
+// desk (desk run): a directory that is not a desk is a usage error (exit 2)
+// that names it, so a mistyped --dir or DESK_DIR is not turned into an empty
+// desk that then reports the item missing. The desk it opens has the same
+// operator-signal clearing.
+func openExistingDeskFor(cmd *cobra.Command, deps module.Deps, flag, verb string) (*desk.Desk, error) {
+	if err := requireDesk(flag, verb); err != nil {
+		if errors.Is(err, errNoDesk) {
+			return nil, withJSONUsageCode(WithExitCode(err, deskExitUsage))
+		}
+		return nil, err
+	}
+	return openDeskDirFor(cmd, deps, flag)
+}
+
 func runDeskDashboard(cmd *cobra.Command, deps module.Deps, dirFlag string, frame bool) error {
 	if !frame && !deskHasTerminal() {
 		return WithExitCode(tui.ErrDeskNeedsTerminal, deskExitUsage)
@@ -143,7 +159,9 @@ func runDeskDashboard(cmd *cobra.Command, deps module.Deps, dirFlag string, fram
 	if err != nil {
 		return err
 	}
-	defer d.Close()           //nolint:errcheck // read side; nothing to flush
+	defer d.Close() //nolint:errcheck // read side; nothing to flush
+	// Every claim the dashboard makes (y and a) records run_by=dashboard.
+	d.SetRunBy(desk.RunByDashboard)
 	home, _ := deskUserHome() // display only: no home shows the full path
 	ascii := deskNoIcons(cmd, deps)
 	onWaiting, release := newDeskSignal(deps).waitingRow(newProgramStatus())
@@ -303,6 +321,11 @@ func runDeskAdd(cmd *cobra.Command, deps module.Deps, dirFlag, file string, o de
 	if term, sel := deskQueuingTerminal(deskLookupEnv); term != "" {
 		d.SetTerminal(term, sel)
 	}
+	// Where the item was staged from, as the stager reports it. SetStaging
+	// records "" for a folder or session id that is not well-formed; a getwd
+	// failure records no folder rather than failing the add.
+	folder, _ := deskGetwd()
+	d.SetStaging(folder, deskGetenv("CLAUDE_CODE_SESSION_ID"))
 	what, why := strings.TrimSpace(o.what), strings.TrimSpace(o.why)
 	signalWhat := what
 	if signalWhat == "" {
@@ -520,6 +543,9 @@ type deskItemJSON struct {
 	Refusal         string     `json:"refusal"`
 	Hold            string     `json:"hold"`
 	PID             int        `json:"pid"`
+	// RunBy is who claimed the item to run: "dashboard", "cli", or "" for a
+	// run before the field existed or an item never claimed.
+	RunBy string `json:"run_by"`
 	// Work is the item's state in the shared vocabulary (internal/workstate).
 	Work workstate.Work `json:"work"`
 }
@@ -548,7 +574,47 @@ type deskDetailJSON struct {
 	Steps        []deskStepJSON    `json:"steps"`
 	Summary      *desk.Summary     `json:"summary"`
 	Record       *deskRecordDigest `json:"record"`
+	// Staged is where the item was staged from, as the stager reported it.
+	Staged deskStagedJSON `json:"staged"`
+	// HashMatches compares freshly read pending bytes with the hash recorded
+	// at queue time: only for a waiting, held or refused item with a recorded
+	// hash whose bytes could be read; null otherwise.
+	HashMatches *bool `json:"hash_matches"`
+	// Output is the last deskOutputMax bytes at most of done/NAME.log, cut at
+	// a rune boundary, for a running, lost or done item; null otherwise.
+	// It comes before the script fields, so a reader that stops early still
+	// has the result.
+	Output *string `json:"output"`
+	// OutputCut is true when the log was longer than Output.
+	OutputCut bool `json:"output_cut"`
+	// OutputUTF8 is false when the tail held invalid UTF-8 (shown as
+	// U+FFFD); null when Output is null.
+	OutputUTF8 *bool `json:"output_utf8"`
+	// ScriptSHA256, ScriptUTF8 and ScriptHiddenRunes describe the item's
+	// bytes (the pending file while it waits, the run record once it runs);
+	// each is null when no bytes were read. They are filled with or without
+	// --script.
+	ScriptSHA256      *string `json:"script_sha256"`
+	ScriptUTF8        *bool   `json:"script_utf8"`
+	ScriptHiddenRunes *int    `json:"script_hidden_runes"`
+	// Script is those bytes as text (invalid UTF-8 as U+FFFD), only with
+	// --script; null otherwise. Last, since it can be 1 MiB.
+	Script *string `json:"script"`
 }
+
+// deskStagedJSON is where an item was staged from. Every field is the
+// stager's own report, "" when not recorded: a label, never a trust signal.
+type deskStagedJSON struct {
+	Folder       string `json:"folder"`
+	Session      string `json:"session"`
+	Terminal     string `json:"terminal"`
+	TerminalCore string `json:"terminal_core"`
+	// Pane is the meta's signal_pane: the herdr pane that queued the item.
+	Pane string `json:"pane"`
+}
+
+// deskOutputMax caps the run output `desk status NAME --json` carries.
+const deskOutputMax = 64 << 10
 
 // deskRecordDigest names the bytes a running or finished item ran.
 type deskRecordDigest struct {
@@ -573,7 +639,8 @@ func itemView(it desk.Item, now time.Time) deskItemJSON {
 		What: it.What, Why: it.Why, TTY: it.TTY, After: it.After, SHA256: it.Meta.SHA256,
 		AddedAt: it.Meta.AddedAt, Stale: it.Stale, ExitCode: it.ExitCode,
 		SkipReason: it.Meta.SkipReason, SkipNote: it.Meta.SkipNote, SkippedBy: it.Meta.SkippedBy, SkippedAt: it.Meta.SkippedAt, Refusal: it.Refusal, Hold: it.Hold, PID: it.Meta.PID,
-		Work: workstate.ForDeskItem(it),
+		RunBy: it.Meta.RunBy,
+		Work:  workstate.ForDeskItem(it),
 	}
 	if v.After == nil {
 		v.After = []string{}
@@ -618,7 +685,10 @@ func itemViews(items []desk.Item, now time.Time) []deskItemJSON {
 	return out
 }
 
-func runDeskStatus(cmd *cobra.Command, deps module.Deps, dirFlag, name string, asJSON, full bool) error {
+func runDeskStatus(cmd *cobra.Command, deps module.Deps, dirFlag, name string, asJSON, full, withScript bool) error {
+	if withScript && (name == "" || !asJSON) {
+		return deskUsage("desk status: --script needs NAME and --json")
+	}
 	if name != "" {
 		if err := checkDeskName(name); err != nil {
 			return err
@@ -640,7 +710,7 @@ func runDeskStatus(cmd *cobra.Command, deps module.Deps, dirFlag, name string, a
 	out := cmd.OutOrStdout()
 	if name != "" {
 		name = resolveName(name, func(n string) bool { return snapshotHasItem(snap, n) })
-		return printDeskDetail(out, d, snap, name, now, asJSON)
+		return printDeskDetail(out, d, snap, name, now, asJSON, withScript)
 	}
 	if asJSON {
 		return writeJSON(out, deskStatusJSON{
@@ -779,16 +849,63 @@ func findItem(snap *desk.Snapshot, name string) (desk.Item, bool) {
 	return desk.Item{}, false
 }
 
-func printDeskDetail(out io.Writer, d *desk.Desk, snap *desk.Snapshot, name string, now time.Time, asJSON bool) error {
+// deskDetail builds `desk status NAME --json` for the item name in snap. It
+// only reads: the pending bytes through desk.PendingBytes, a run's record
+// through desk.Record, and the combined log's tail through desk.LogTail
+// (never a batch step's private log under done/NAME.d/steps/). withScript
+// fills Script with the bytes as text; every other field is filled either
+// way. The one error is an item snap does not hold.
+func deskDetail(d *desk.Desk, snap *desk.Snapshot, name string, now time.Time, withScript bool) (deskDetailJSON, error) {
 	it, ok := findItem(snap, name)
 	if !ok {
-		return deskNotFound("desk status", "item", name, "waiting", waitingNames(d))
+		return deskDetailJSON{}, deskNotFound("desk status", "item", name, "waiting", waitingNames(d))
 	}
-	events, eventsExist, showEvents := detailEvents(d, it)
-	res := deskDetailJSON{Item: itemView(it, now), Log: d.LogPath(name), Events: events, EventsExists: eventsExist}
-	if it.State != desk.StateWaiting && it.State != desk.StateHeld && it.State != desk.StateRefused {
+	events, eventsExist, _ := detailEvents(d, it)
+	res := deskDetailJSON{
+		Item: itemView(it, now), Log: d.LogPath(name), Events: events, EventsExists: eventsExist,
+		Staged: deskStagedJSON{
+			Folder: it.Meta.Folder, Session: it.Meta.Session,
+			Terminal: it.Meta.Terminal, TerminalCore: it.Meta.TerminalCore, Pane: it.Meta.SignalPane,
+		},
+	}
+	var script []byte
+	readScript := false
+	switch it.State {
+	case desk.StateWaiting, desk.StateHeld, desk.StateRefused:
+		// The hash compared is the one in the meta on disk: a read-only scan
+		// hashes a hand-dropped item in memory, but until a writing verb
+		// records it there is no queued hash to match.
+		info, ierr := d.PendingItem(name)
+		if data, err := d.PendingBytes(name); err == nil {
+			script, readScript = data, true
+			if ierr == nil && info.InPending && info.HasMeta && info.Meta.SHA256 != "" {
+				res.HashMatches = new(desk.SHA256Hex(data) == info.Meta.SHA256)
+			}
+		}
+	default:
 		if data, _, err := d.Record(name); err == nil {
 			res.Record = &deskRecordDigest{SHA256: desk.SHA256Hex(data), Bytes: len(data)}
+			if it.State == desk.StateRunning || it.State == desk.StateLost || it.State == desk.StateDone {
+				script, readScript = data, true
+			}
+		}
+	}
+	if readScript {
+		res.ScriptSHA256 = new(desk.SHA256Hex(script))
+		res.ScriptUTF8 = new(utf8.Valid(script))
+		res.ScriptHiddenRunes = new(hiddenRunes(script))
+		if withScript {
+			res.Script = new(strings.ToValidUTF8(string(script), "\uFFFD"))
+		}
+	}
+	if it.State == desk.StateRunning || it.State == desk.StateLost || it.State == desk.StateDone {
+		if tail, cut, err := d.LogTail(name, deskOutputMax); err == nil {
+			if cut {
+				tail = trimToRuneStart(tail)
+			}
+			res.Output = new(strings.ToValidUTF8(string(tail), "\uFFFD"))
+			res.OutputCut = cut
+			res.OutputUTF8 = new(utf8.Valid(tail))
 		}
 	}
 	if it.Kind == desk.KindBatch {
@@ -801,12 +918,49 @@ func printDeskDetail(out io.Writer, d *desk.Desk, snap *desk.Snapshot, name stri
 			}
 		}
 	}
-	if asJSON {
-		if res.Steps == nil {
-			res.Steps = []deskStepJSON{}
+	if res.Steps == nil {
+		res.Steps = []deskStepJSON{}
+	}
+	return res, nil
+}
+
+// hiddenRunes counts the characters in data that termsafe classes as
+// unsafe on a terminal (controls, bidi formatting) or invisible, leaving
+// out newline and tab, which every script holds. Invalid UTF-8 is not
+// counted here; script_utf8 reports it.
+func hiddenRunes(data []byte) int {
+	n := 0
+	for _, r := range string(data) {
+		if r == '\n' || r == '\t' {
+			continue
 		}
+		if termsafe.IsUnsafeTerminalRune(r) || termsafe.IsInvisibleRune(r) {
+			n++
+		}
+	}
+	return n
+}
+
+// trimToRuneStart drops the continuation bytes a byte-offset cut can leave
+// at the head of a log tail (at most utf8.UTFMax-1), so the tail starts on a
+// rune boundary.
+func trimToRuneStart(b []byte) []byte {
+	for i := 0; i < utf8.UTFMax-1 && len(b) > 0 && !utf8.RuneStart(b[0]); i++ {
+		b = b[1:]
+	}
+	return b
+}
+
+func printDeskDetail(out io.Writer, d *desk.Desk, snap *desk.Snapshot, name string, now time.Time, asJSON, withScript bool) error {
+	res, err := deskDetail(d, snap, name, now, withScript)
+	if err != nil {
+		return err
+	}
+	if asJSON {
 		return writeJSON(out, res)
 	}
+	it, _ := findItem(snap, name)
+	_, _, showEvents := detailEvents(d, it)
 	v := res.Item
 	w := &stickyWriter{w: out}
 	// Every value goes through safeText, even ones the desk validated:
@@ -838,7 +992,10 @@ func printDeskDetail(out io.Writer, d *desk.Desk, snap *desk.Snapshot, name stri
 	if v.Stale {
 		kv("stale", "true")
 	}
-	for _, f := range []struct{ k, v string }{{"skip_reason", v.SkipReason}, {"skipped_by", v.SkippedBy}, {"skip_note", v.SkipNote}, {"refusal", v.Refusal}, {"hold", v.Hold}} {
+	for _, f := range []struct{ k, v string }{
+		{"skip_reason", v.SkipReason}, {"skipped_by", v.SkippedBy}, {"skip_note", v.SkipNote}, {"refusal", v.Refusal}, {"hold", v.Hold},
+		{"staged_folder", res.Staged.Folder}, {"staged_session", res.Staged.Session}, {"run_by", v.RunBy},
+	} {
 		if f.v != "" {
 			kv(f.k, safeText(f.v))
 		}
@@ -934,28 +1091,9 @@ func runDeskWatch(cmd *cobra.Command, deps module.Deps, dirFlag, name string, de
 	}
 	defer d.Close() //nolint:errcheck // read side
 	name = resolveDeskName(d, name)
-	if deadline == deskWatchDeadlineUnset {
-		// No --deadline: wait for the run when stdin is a terminal (a person
-		// at it, even with stdout piped to tee), but never without bound for
-		// a caller with no terminal on stdin (forgectl#1094).
-		deadline = 0
-		if !deskStdinIsTerminal() {
-			deadline = deskWatchDefaultDeadline
-		}
-	}
-	// A write to a closed stdout must come back as EPIPE, not kill the
-	// process with SIGPIPE before it can say where to resume.
-	signal.Ignore(syscall.SIGPIPE)
-	defer signal.Reset(syscall.SIGPIPE)
-	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	watchCtx, stopWatch := context.WithCancel(ctx)
-	defer stopWatch()
-	if deadline > 0 {
-		var cancel context.CancelFunc
-		watchCtx, cancel = context.WithTimeout(watchCtx, time.Duration(deadline)*time.Second)
-		defer cancel()
-	}
+	deadline = deskWatchDeadline(deadline)
+	ctx, watchCtx, stopWatch, release := deskFollowContexts(cmd.Context(), deadline)
+	defer release()
 	w := &stickyWriter{w: cmd.OutOrStdout()}
 	// OSC 7501: the existing NotifyContext above already turns a signal into
 	// an interrupted return, so the outcome mapping covers it and no
@@ -982,15 +1120,15 @@ func runDeskWatch(cmd *cobra.Command, deps module.Deps, dirFlag, name string, de
 		}
 	}
 	state, seen, err := d.WatchNotify(watchCtx, name, skip, deskWatchInterval, emit, func(st desk.WatchState) { reportDeskWatchState(status, name, st) })
+	stopped := deskFollowStopped(ctx, err)
 	switch {
 	case w.err != nil:
 		// stdout is gone, so the resume point goes in the error, on stderr.
-		return WithExitCode(fmt.Errorf("desk watch: stdout closed (%w); resume with %s",
-			w.err, watchResume(name, skip+printed, deadline, dirFlag)), deskExitBrokenPipe)
-	case errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil:
+		return deskStdoutClosed("desk watch", w.err, watchResume(name, skip+printed, deadline, dirFlag))
+	case stopped == deskFollowDeadline:
 		w.printf("resume=%s\n", watchResume(name, seen, deadline, dirFlag))
 		return WithExitCode(fmt.Errorf("desk watch: %s did not finish within %ds", name, deadline), deskExitTempFail)
-	case err != nil && ctx.Err() != nil:
+	case stopped == deskFollowInterrupted:
 		w.printf("resume=%s\n", watchResume(name, seen, deadline, dirFlag))
 		return WithExitCode(fmt.Errorf("desk watch: interrupted while watching %s", name), deskExitInterrupted)
 	case errors.Is(err, desk.ErrNotFound):
@@ -1026,6 +1164,74 @@ func runDeskWatch(cmd *cobra.Command, deps module.Deps, dirFlag, name string, de
 	}
 	finished = true
 	return nil
+}
+
+// deskWatchDeadline applies desk watch's rule to a --deadline that was not
+// given (deskWatchDeadlineUnset): wait for the run when stdin is a terminal (a
+// person at it, even with stdout piped to tee), but never without bound for a
+// caller with no terminal on stdin (forgectl#1094). A given deadline is
+// returned as it is.
+func deskWatchDeadline(deadline int) int {
+	switch {
+	case deadline != deskWatchDeadlineUnset:
+		return deadline
+	case deskStdinIsTerminal():
+		return 0
+	}
+	return deskWatchDefaultDeadline
+}
+
+// deskFollowContexts sets up following one run, for desk watch and desk run:
+// ctx ends on SIGINT or SIGTERM; watchCtx, under it, also ends on stopWatch
+// and, when deadline is above 0, after deadline seconds. Until release runs,
+// SIGPIPE is ignored, so a write to a closed stdout comes back as EPIPE
+// instead of killing the process before it can say where to resume. Call it
+// after any child is started: an ignored signal stays ignored across exec.
+func deskFollowContexts(parent context.Context, deadline int) (ctx, watchCtx context.Context, stopWatch context.CancelFunc, release func()) {
+	signal.Ignore(syscall.SIGPIPE)
+	ctx, stopSignals := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+	watchCtx, stopWatch = context.WithCancel(ctx)
+	stopDeadline := context.CancelFunc(func() {})
+	if deadline > 0 {
+		watchCtx, stopDeadline = context.WithTimeout(watchCtx, time.Duration(deadline)*time.Second)
+	}
+	return ctx, watchCtx, stopWatch, func() {
+		stopDeadline()
+		stopWatch()
+		stopSignals()
+		signal.Reset(syscall.SIGPIPE)
+	}
+}
+
+// deskFollowStop is why a follow returned.
+type deskFollowStop int
+
+const (
+	// deskFollowEnded: the watch returned on its own (the run ended, was
+	// lost or skipped, or the watch failed).
+	deskFollowEnded deskFollowStop = iota
+	// deskFollowDeadline: the deadline passed first.
+	deskFollowDeadline
+	// deskFollowInterrupted: a signal ended ctx.
+	deskFollowInterrupted
+)
+
+// deskFollowStopped reads why WatchNotify returned err under the contexts
+// deskFollowContexts made.
+func deskFollowStopped(ctx context.Context, err error) deskFollowStop {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil:
+		return deskFollowDeadline
+	case err != nil && ctx.Err() != nil:
+		return deskFollowInterrupted
+	}
+	return deskFollowEnded
+}
+
+// deskStdoutClosed is the 141 error for a follower whose stdout went away:
+// stdout cannot carry the resume point, so the error on stderr does.
+func deskStdoutClosed(verb string, werr error, resume string) error {
+	return WithExitCode(fmt.Errorf("%s: stdout closed (%w); resume with %s", verb, werr, resume), deskExitBrokenPipe)
 }
 
 // reportDeskWatchState reports what the watched item is doing. WatchWaiting is

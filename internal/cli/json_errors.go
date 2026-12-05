@@ -44,6 +44,9 @@ const (
 	// jsonCodeUnknownCommand: the verb or subverb named does not exist, so
 	// nothing ran (unknownCommandJSON). It exits as a usage error does.
 	jsonCodeUnknownCommand = "unknown_command"
+	// jsonCodeRefused: a safety rule refused the call before it ran (exit
+	// 4). desk run's object also carries refused_keys.
+	jsonCodeRefused = "refused"
 )
 
 // jsonFailureObject is the --json failure wire shape on stderr: always all

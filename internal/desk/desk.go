@@ -43,6 +43,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
@@ -94,8 +95,14 @@ const (
 // Errors callers branch on.
 var (
 	// ErrChanged reports an item whose bytes no longer match the hash fixed
-	// when it was queued. The item has been moved to skipped/.
+	// when it was queued. Unless the error is also [ErrWrongSHA], the item has
+	// been moved to skipped/.
 	ErrChanged = errors.New("desk: item changed since it was queued")
+	// ErrWrongSHA reports an approval that named a hash other than the one the
+	// item was queued with. Nothing was moved: the item is still waiting. It
+	// wraps ErrChanged, so errors.Is(err, ErrChanged) holds for it too; a
+	// caller that must tell the two apart checks ErrWrongSHA first.
+	ErrWrongSHA error = wrongSHAError{}
 	// ErrClaimed reports that another desk claimed the item first.
 	ErrClaimed = errors.New("desk: item already claimed")
 	// ErrRefused reports an item that is not a regular file with one link,
@@ -111,6 +118,18 @@ var (
 	// ErrUnsupported reports a platform without the primitives the desk needs.
 	ErrUnsupported = errors.New("desk: not supported on this platform")
 )
+
+// wrongSHAError is [ErrWrongSHA]. Its text is ErrChanged's, so a message
+// that names the refusal reads as it did before the two were told apart.
+type wrongSHAError struct{}
+
+func (wrongSHAError) Error() string { return ErrChanged.Error() }
+func (wrongSHAError) Unwrap() error { return ErrChanged }
+
+// EnvItem is the variable every item, batch step and TTY run starts with,
+// set to the item's name (see [ApplyItemEnv]). `desk run` refuses to start
+// from an environment that holds it, so an approved item cannot run another.
+const EnvItem = "FORGECTL_DESK_ITEM"
 
 // Kind is an item's kind, chosen by its file extension.
 type Kind string
@@ -159,6 +178,34 @@ var sha256Re = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // lowercase hex characters. A meta file is untrusted input; a hash of any
 // other shape is never shown or compared.
 func ValidSHA256(s string) bool { return sha256Re.MatchString(s) }
+
+var sessionRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// maxStagingFolder caps a recorded staging folder, in bytes: a path longer
+// than any the OS hands back from getcwd is not one.
+const maxStagingFolder = 4096
+
+// StagingFolder is folder as `desk add` records it: unchanged when it is an
+// absolute path of valid UTF-8, at most 4096 bytes, with no control, bidi or
+// invisible character (termsafe's classifiers); "" otherwise.
+func StagingFolder(folder string) string {
+	if folder == "" || len(folder) > maxStagingFolder || !filepath.IsAbs(folder) || !utf8.ValidString(folder) {
+		return ""
+	}
+	if strings.ContainsFunc(folder, func(r rune) bool { return termsafe.IsUnsafeTerminalRune(r) || termsafe.IsInvisibleRune(r) }) {
+		return ""
+	}
+	return folder
+}
+
+// StagingSession is session as `desk add` records it: unchanged when it is
+// UUID-shaped, "" otherwise.
+func StagingSession(session string) string {
+	if !sessionRe.MatchString(session) {
+		return ""
+	}
+	return session
+}
 
 // ValidName reports whether name is a protocol item name: "NN-stem".
 func ValidName(name string) bool {
@@ -402,6 +449,19 @@ type Meta struct {
 	// TerminalCore is the selection digest of the hc core Terminal belongs to
 	// (hcadapter.Selection): a terminal address is unique only within one core.
 	TerminalCore string `json:"terminal_core,omitempty"`
+	// Folder is the absolute directory `desk add` ran in, as the stager
+	// reported it. Untrusted text: the stager wrote it, so it says where the
+	// item was staged from, never who staged it. Add records it only when it
+	// is absolute and free of control, bidi and invisible characters.
+	Folder string `json:"folder,omitempty"`
+	// Session is the Claude Code session id ($CLAUDE_CODE_SESSION_ID) of the
+	// stager, as it reported it. Untrusted text, like Folder; Add records it
+	// only when it is UUID-shaped.
+	Session string `json:"session,omitempty"`
+	// RunBy is who claimed the item to run: "dashboard" or "cli" (see
+	// RunByDashboard), as the claiming caller reported it. Untrusted text on
+	// read; empty for runs before the field existed.
+	RunBy string `json:"run_by,omitempty"`
 	// SignalledAt is when `desk add` finished telling the operator the item
 	// is waiting, with every enabled signal sent. Absent when the add died
 	// before signalling or a signal failed, so a retry that finds the item

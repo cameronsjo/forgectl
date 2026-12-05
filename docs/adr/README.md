@@ -19,3 +19,4 @@ Records of significant design decisions made in forgectl development.
 | 0013 | [Desk run sources and the run visualizer](0013-desk-run-sources-and-visualizer.md) | Proposed | 2026-10-06 |
 | 0014 | [Log lenses: teaching the run view to read an app's log](0014-log-lenses.md) | Proposed | 2026-10-07 |
 | 0015 | [One exit-code table for every verb](0015-exit-code-table.md) | Accepted | 2026-10-06 |
+| 0016 | [Desk run from a non-terminal caller: refuse agent environments](0016-desk-run-from-a-non-terminal-caller.md) | Accepted | 2026-12-04 |

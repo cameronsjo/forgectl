@@ -342,6 +342,7 @@ forgectl desk watch 17-fix --deadline 540  # stream its events; exit 0/1 with th
 forgectl desk runs                       # every run and how far it got
 forgectl desk show 17-fix --events       # one run as a flow, with its event timeline; --at N replays
 forgectl desk status --json              # the queue as JSON
+forgectl desk run 17-fix --sha <sha256> --json  # an app's Run control, with y's hash check; exits 4 from an agent
 forgectl desk layout --progress 'CMD'    # herdr split: this pane left, the desk right, CMD below it
 forgectl desk layout --below             # herdr: the desk in a full-width row under every pane in the tab
 # FORGECTL_DESK_ASKS_HOST=<ssh host> sends ask, asks, respond and watch --responses to that host over ssh

@@ -278,8 +278,12 @@ func TestClaimRefusesTheWrongOnScreenHash(t *testing.T) {
 	d := openDesk(t)
 	added := addScript(t, d, "hello.sh", "echo hi\n")
 	other := SHA256Hex([]byte("something else"))
-	if _, err := d.Claim(added.Name, other); !errors.Is(err, ErrChanged) {
+	_, err := d.Claim(added.Name, other)
+	if !errors.Is(err, ErrChanged) {
 		t.Fatalf("Claim = %v, want ErrChanged", err)
+	}
+	if !errors.Is(err, ErrWrongSHA) {
+		t.Fatalf("Claim = %v, want ErrWrongSHA", err)
 	}
 	if _, err := os.Stat(filepath.Join(d.Path(), DirPending, added.Name+".sh")); err != nil {
 		t.Error("a hash mismatch on the caller's side moved the item")

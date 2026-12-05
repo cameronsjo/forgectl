@@ -71,7 +71,7 @@ func (d *Desk) Launch(c *Claimed) (int, error) {
 	cmd := exec.CommandContext(context.Background(), argv[0], argv[1:]...) //nolint:gosec // G204: re-executing this binary's own hidden subcommand
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil // /dev/null
-	if err := ApplyItemEnv(cmd); err != nil {
+	if err := ApplyItemEnv(cmd, name); err != nil {
 		return 0, errors.Join(err, d.Release(name, SkipLaunchFailed))
 	}
 	if err := cmd.Start(); err != nil {
@@ -233,7 +233,7 @@ func (d *Desk) superviseScript(name string, data []byte, sigs <-chan os.Signal) 
 	cmd := exec.CommandContext(context.Background(), "/bin/bash", ScriptFDPath) //nolint:gosec // G204: constant argv; the script arrives on fd 3
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, logF, logF
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := ApplyItemEnv(cmd); err != nil {
+	if err := ApplyItemEnv(cmd, name); err != nil {
 		_, _ = fmt.Fprintf(logF, "desk: could not start: %v\n", err)
 		_ = logF.Close()
 		return 2, errors.Join(err, run.Finish(2, "internal"))

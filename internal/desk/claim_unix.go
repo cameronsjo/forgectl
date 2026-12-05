@@ -83,6 +83,9 @@ func (c *Claimed) AttachScript(cmd *exec.Cmd) (release func(), err error) {
 // those exact bytes to a fresh file that replaces the claimed one as the
 // record. Run Claimed.Content (through [Claimed.AttachScript]), not the file.
 // An item whose bytes changed moves to skipped/ and Claim returns ErrChanged.
+// A wantSHA that is not the queued hash moves nothing and returns
+// [ErrWrongSHA], which also matches ErrChanged. A claim that goes ahead
+// records the value [Desk.SetRunBy] set as the meta's run_by.
 //
 // wantSHA must be 64 lowercase hex digits: an approval names the whole hash,
 // never an empty one or a prefix. An item whose file is not the kind it was
@@ -114,7 +117,9 @@ func (d *Desk) Claim(name, wantSHA string) (*Claimed, error) {
 		return nil, fmt.Errorf("%w: %s was queued as a %s, but the file found is a %s", ErrRefused, describe(name), meta.Kind, kind)
 	}
 	if wantSHA != meta.SHA256 {
-		return nil, fmt.Errorf("%w: %s: the hash on screen is not the hash it was queued with", ErrChanged, describe(name))
+		// Nothing has moved: the item stays waiting. ErrWrongSHA wraps
+		// ErrChanged, so callers that only know ErrChanged still refuse.
+		return nil, fmt.Errorf("%w: %s: the hash on screen is not the hash it was queued with", ErrWrongSHA, describe(name))
 	}
 	// running/ may already hold an item of this name, whose record a claim
 	// must not replace (forgectl#1157). Either kind counts: a same-named run
@@ -161,6 +166,7 @@ func (d *Desk) Claim(name, wantSHA string) (*Claimed, error) {
 	unclaimed := meta
 	claimed := d.now().UTC()
 	meta.ClaimedAt = &claimed
+	meta.RunBy = d.runBy
 	if err := d.writeMeta(DirPending, name, meta); err != nil {
 		return nil, err
 	}
@@ -468,6 +474,13 @@ func (d *Desk) Release(name, reason string) error {
 const (
 	SkippedByDashboard = "dashboard"
 	SkippedByCLI       = "cli"
+)
+
+// Who claimed an item to run, recorded in meta as run_by (see
+// [Desk.SetRunBy]): the dashboard's y and a, or `desk run`.
+const (
+	RunByDashboard = "dashboard"
+	RunByCLI       = "cli"
 )
 
 // Skip moves a pending item to skipped/ with reason. A lost running item
