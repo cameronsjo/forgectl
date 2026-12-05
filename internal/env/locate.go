@@ -382,8 +382,8 @@ func resolveTarget(fileFlag, cwd string, contained bool) (Target, error) {
 // into transcripts (forgectl#481), so a failed Rel falls back to the basename.
 func resolvedRelNote(abs, resolved string) string {
 	typedDir := filepath.Dir(filepath.Clean(abs))
-	if real, err := filepath.EvalSymlinks(typedDir); err == nil {
-		typedDir = real
+	if realDir, err := filepath.EvalSymlinks(typedDir); err == nil {
+		typedDir = realDir
 	}
 	if filepath.Join(typedDir, filepath.Base(abs)) == resolved {
 		return ""
