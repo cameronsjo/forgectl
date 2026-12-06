@@ -1053,6 +1053,18 @@ func TestDeskFrame_LogHintFollowsTheSelection(t *testing.T) {
 	}
 }
 
+// rowHasLog is the timeline's hasRun for every row kind (#1584).
+func TestRowHasLogMatchesHasRun(t *testing.T) {
+	for k := rowWaiting; k <= rowHeld+1; k++ {
+		for _, reason := range []string{"", desk.SkipLost, desk.SkipChanged} {
+			r := queueRow{kind: k, item: desk.Item{Meta: desk.Meta{SkipReason: reason}}}
+			if got, want := rowHasLog(r), (tlEntry{row: r}).hasRun(); got != want {
+				t.Errorf("kind %d reason %q: rowHasLog %v, hasRun %v", k, reason, got, want)
+			}
+		}
+	}
+}
+
 // The dashboard's bottom panel is the timeline: what needs the operator
 // first, then the desk by day, newest first. The history is behind h.
 func TestDeskFrame_TimelineIsTheDefaultPanel(t *testing.T) {

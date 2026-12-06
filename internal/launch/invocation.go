@@ -344,6 +344,14 @@ var workerEnvKeys = []string{
 // a terminal (docs/herdr.md § Intake).
 const DrainWorkerEnv = "FORGECTL_DRAIN_WORKER"
 
+// QuestionAutoOpenEnv turns off the familiar mod's opening of a waiting
+// question by itself (cameronsjo/cadence#2535). BuildInvocation sets it to "0"
+// on every claude worker launch, alongside DrainWorkerEnv: another agent types
+// into a worker's pane, and an Enter it sends would land on an auto-opened
+// question dialog and answer it as the person. A person-facing launch leaves
+// it alone. Asking on demand (`/familiar ask`) still works in a worker.
+const QuestionAutoOpenEnv = "FAMILIAR_QUESTION_AUTO_OPEN"
+
 // workerBaseEnv keeps the entries of env named in workerEnvKeys, and the
 // LC_* locale variables.
 func workerBaseEnv(env []string) []string {
@@ -647,7 +655,11 @@ func buildEnv(req InvocationRequest, profile Profile) []string {
 	if req.Worker {
 		// Set last, so neither the inherited snapshot nor a profile's env
 		// can remove or change it.
-		env = MergeEnv(env, map[string]string{DrainWorkerEnv: "1"})
+		workerEnv := map[string]string{DrainWorkerEnv: "1"}
+		if profile.Harness == "claude" {
+			workerEnv[QuestionAutoOpenEnv] = "0"
+		}
+		env = MergeEnv(env, workerEnv)
 	}
 	return env
 }

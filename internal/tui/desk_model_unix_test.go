@@ -22,6 +22,7 @@ import (
 
 	"github.com/cameronsjo/forgectl/internal/desk"
 	"github.com/cameronsjo/forgectl/internal/herdr"
+	"github.com/cameronsjo/forgectl/internal/runview"
 	"github.com/cameronsjo/forgectl/internal/termsafe/termsafetest"
 	"github.com/cameronsjo/forgectl/internal/theme"
 )
@@ -864,6 +865,31 @@ func TestDesk_SkippingALostRunIsFinal(t *testing.T) {
 	}
 	if snap.Skipped[0].Meta.SkipReason != desk.SkipLost {
 		t.Errorf("skip reason %q, want %q", snap.Skipped[0].Meta.SkipReason, desk.SkipLost)
+	}
+}
+
+// A run skipped as lost keeps its log in done/, so the scan lists it as
+// done too and l is offered and opens it: the footer's done-or-running test
+// covers a lost skip without counting skipped/ (#1584).
+func TestDesk_LOpensALostSkipsLog(t *testing.T) {
+	h := newDeskHarness(t)
+	h.drop("01-alpha.sh", plainScript("alpha"))
+	h.scan()
+	makeLost(t, h, "01-alpha")
+	h.press("s", "y")
+	writeDone(t, h, map[string]string{"01-alpha.log": "half done\n"}) // the runner's log
+	h.scan()
+	if len(h.m.snap.Done) != 1 || len(h.m.snap.Skipped) != 1 {
+		t.Fatalf("fixture: done %d, skipped %d, want 1 and 1", len(h.m.snap.Done), len(h.m.snap.Skipped))
+	}
+	h.m.message = ""
+	view := ansi.Strip(h.m.View().Content)
+	if footer := view[strings.LastIndex(view, "\n")+1:]; !strings.Contains(footer, "l log") {
+		t.Errorf("footer does not offer l: %q", footer)
+	}
+	h.press("l")
+	if h.m.pager == nil || !strings.Contains(h.m.pager.title, "01 alpha") {
+		t.Fatalf("l did not open 01-alpha's log; footer %q", ansi.Strip(h.m.footer()))
 	}
 }
 
@@ -2050,6 +2076,97 @@ func TestDesk_LandingRestartsWhenTheDashboardComesBack(t *testing.T) {
 		if footer := ansi.Strip(h.m.footer()); !strings.Contains(footer, "the cursor just moved to 02 b") {
 			t.Errorf("after %v then q: footer = %q", open, footer)
 		}
+	}
+}
+
+// Closing the run view restarts the landing window too, whether the
+// operator closes it or a load finds the selected item has no run (#1570).
+func TestDesk_LandingRestartsWhenTheRunViewCloses(t *testing.T) {
+	for _, closeBy := range []string{"q", "no run"} {
+		h := newDeskHarness(t)
+		h.drop("01-a.sh", plainScript("a"))
+		h.drop("02-b.sh", plainScript("b"))
+		h.scan()
+		h.press("y")
+		h.m.runGen++
+		h.m.rv = &deskRunView{gen: h.m.runGen, want: "01-a", loading: true}
+		h.clock.advance(2 * deskLandGuard)
+		if closeBy == "q" {
+			h.press("q")
+		} else {
+			out, _ := h.m.Update(deskRunLoadMsg{gen: h.m.runGen, refs: []runview.RunRef{{Name: "07-other"}}, ref: runview.RunRef{Name: "07-other"}})
+			h.m = out.(deskModel)
+		}
+		if h.m.rv != nil {
+			t.Fatalf("%s: the run view is still open", closeBy)
+		}
+		h.press("y")
+		if !slices.Equal(h.backend.launched, []string{"01-a"}) {
+			t.Fatalf("%s: after the run view closed, y launched %v, want only [01-a]", closeBy, h.backend.launched)
+		}
+		if footer := ansi.Strip(h.m.footer()); !strings.Contains(footer, "the cursor just moved to 02 b") {
+			t.Errorf("%s: footer = %q", closeBy, footer)
+		}
+	}
+}
+
+// The landing window restarts when a TTY run hands the screen back (#1570).
+func TestDesk_LandingRestartsAfterATTYRun(t *testing.T) {
+	h := newDeskHarness(t)
+	h.drop("01-console.sh", ttyScript("console"))
+	h.drop("02-b.sh", plainScript("b"))
+	h.scan()
+	h.selectItem("01-console")
+	ready, ok := h.startY()().(deskTTYReadyMsg)
+	if !ok || ready.err != nil {
+		t.Fatalf("y on a TTY item: %+v", ready)
+	}
+	// A landing recorded before the run, as one from an earlier s would be.
+	h.m.landed, h.m.landedAt = "02-b", h.clock.now()
+	h.clock.advance(2 * deskLandGuard)
+	devnull, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer devnull.Close() //nolint:errcheck // read-only
+	var term bytes.Buffer
+	ready.run.SetStdin(devnull)
+	ready.run.SetStdout(&term)
+	ready.run.SetStderr(&term)
+	out, _ := h.m.Update(deskTTYDoneMsg{run: ready.run, err: ready.run.Run()})
+	h.m = out.(deskModel)
+	if !h.m.landedAt.Equal(h.clock.now()) {
+		t.Errorf("landedAt = %v after the TTY run, want %v", h.m.landedAt, h.clock.now())
+	}
+}
+
+// A second y on an item that y just started, before a scan shows it
+// running, says so and keeps the cursor move: it does not try to claim the
+// item again and fail with "claimed" (#1570).
+func TestDesk_SecondYBeforeTheRescanKeepsTheAdvance(t *testing.T) {
+	h := newDeskHarness(t)
+	h.drop("01-a.sh", plainScript("a"))
+	h.drop("02-b.sh", plainScript("b"))
+	h.scan()
+	result := h.startY()() // the launch, without the rescan it asks for
+	out, _ := h.m.Update(result)
+	h.m = out.(deskModel)
+	if r, _ := h.m.selected(); r.item.Name != "01-a" || h.m.busy {
+		t.Fatalf("fixture: cursor on %s, busy %v", r.item.Name, h.m.busy)
+	}
+	h.press("y")
+	if !slices.Equal(h.backend.launched, []string{"01-a"}) {
+		t.Fatalf("launched %v, want only [01-a]", h.backend.launched)
+	}
+	if footer := ansi.Strip(h.m.footer()); !strings.Contains(footer, "01 a is starting") || strings.Contains(footer, "claimed") {
+		t.Errorf("footer = %q", footer)
+	}
+	if h.m.advance != "01-a" {
+		t.Fatalf("the second y dropped the advance (%q)", h.m.advance)
+	}
+	h.scan()
+	if r, _ := h.m.selected(); r.item.Name != "02-b" {
+		t.Fatalf("after the scan the cursor is on %s, want 02-b", r.item.Name)
 	}
 }
 

@@ -646,3 +646,68 @@ func TestWorkerEnvCarriesTheDrainWorkerMarker(t *testing.T) {
 		}
 	}
 }
+
+// TestWorkerEnvTurnsOffQuestionAutoOpen: a claude worker's pane is typed into
+// by another agent, so every claude worker launch sets
+// FAMILIAR_QUESTION_AUTO_OPEN=0, over the profile's env, an injected default
+// and an inherited value (cameronsjo/cadence#2535). The inherited value never
+// reaches the merge, because the worker env allowlist drops it first; the
+// profile's env and the injected default do, so they are what the =0 has to
+// beat. A person-facing launch does not add it, and a non-claude worker, which
+// runs no familiar mod, does not either.
+func TestWorkerEnvTurnsOffQuestionAutoOpen(t *testing.T) {
+	target := projectDir(t)
+	bin := fixedResolver(ResolvedBinary{Path: "/stub/harness", Source: BinaryPATH})
+	build := func(worker bool, harness string, base []string, injected, profileEnv map[string]string) []string {
+		built, err := BuildInvocation(InvocationRequest{
+			StdoutTerminal: true,
+			Config:         config.LaunchConfig{Defaults: config.LaunchDefaults{PermissionMode: "plan", Env: profileEnv}},
+			CWD:            target, Worker: worker, Harness: harness, Resolve: bin, BaseEnv: base, InjectedEnv: injected,
+		})
+		if err != nil {
+			t.Fatalf("BuildInvocation: %v", err)
+		}
+		if got := built.Profile.Env[QuestionAutoOpenEnv]; got != profileEnv[QuestionAutoOpenEnv] {
+			t.Fatalf("resolved profile env has %s=%q, want %q", QuestionAutoOpenEnv, got, profileEnv[QuestionAutoOpenEnv])
+		}
+		return built.Invocation.Env
+	}
+	if QuestionAutoOpenEnv != "FAMILIAR_QUESTION_AUTO_OPEN" {
+		t.Fatalf("QuestionAutoOpenEnv is %q; the familiar mod reads FAMILIAR_QUESTION_AUTO_OPEN", QuestionAutoOpenEnv)
+	}
+	entries := func(env []string) []string {
+		var seen []string
+		for _, e := range env {
+			if strings.HasPrefix(e, QuestionAutoOpenEnv+"=") {
+				seen = append(seen, e)
+			}
+		}
+		return seen
+	}
+	profileOn := map[string]string{QuestionAutoOpenEnv: "1"}
+	// The fixture is live: without the worker override, the profile's value
+	// lands in the harness env.
+	if got, want := entries(build(false, "", []string{"PATH=/usr/bin"}, nil, profileOn)), []string{QuestionAutoOpenEnv + "=1"}; !slices.Equal(got, want) {
+		t.Fatalf("a person-facing launch with the profile's env carries %q, want %q", got, want)
+	}
+	want := []string{QuestionAutoOpenEnv + "=0"}
+	for _, tc := range []struct {
+		name     string
+		base     []string
+		injected map[string]string
+	}{
+		{"profile env", []string{"PATH=/usr/bin"}, nil},
+		{"profile, injected and inherited env", []string{"PATH=/usr/bin", QuestionAutoOpenEnv + "=1"}, map[string]string{QuestionAutoOpenEnv: "1"}},
+	} {
+		worker := build(true, "", tc.base, tc.injected, profileOn)
+		if got := entries(worker); !slices.Equal(got, want) {
+			t.Fatalf("%s: claude worker env carries %q, want exactly %q: %q", tc.name, got, want, worker)
+		}
+	}
+	if got := entries(build(false, "", []string{"PATH=/usr/bin"}, nil, nil)); len(got) > 0 {
+		t.Fatalf("a person-facing launch carries %q", got)
+	}
+	if got := entries(build(true, "codex", []string{"PATH=/usr/bin"}, nil, nil)); len(got) > 0 {
+		t.Fatalf("a codex worker carries %q", got)
+	}
+}

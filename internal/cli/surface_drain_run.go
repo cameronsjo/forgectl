@@ -1015,7 +1015,8 @@ func classifyLaunchError(err error) drain.ErrClass {
 		// would find it again.
 		return drain.ErrRowInvalid
 	case errors.Is(err, errUntrustedFolder):
-		// Refused before anything was created, and a retry is refused the
+		// Refused before the worktree or surface was created (a pi base
+		// re-check leaves only a failed ledger row), and a retry is refused the
 		// same way until the operator trusts the repository by hand.
 		return drain.ErrRowInvalid
 	case launchConfigFailure(err):

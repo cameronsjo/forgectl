@@ -165,7 +165,7 @@ When the `[[resume.on_update]]` restart action restarts a session, it SHALL post
 - **THEN** a "restarting a session" notification is posted before the stop and a summary reads `1 session(s): 1 resumed`
 
 ### Requirement: Code Mode sessions resume in Code Mode
-`forgectl resume` SHALL read the last `{"type":"repl-mode"}` record for the session's own id in its transcript. When that record's `replMode` is `true`, resume MUST set `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` in claude's exec environment, overriding any inherited or profile value, and `--dry-run` SHALL print it on an `env` line. When the transcript records no Code Mode, records it last as `false`, or cannot be read, resume MUST NOT set the variable.
+`forgectl resume` SHALL read the last `{"type":"repl-mode"}` record for the session's own id in its transcript. When that record's `replMode` is `true`, resume MUST set `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` in claude's exec environment, overriding any inherited or profile value, and `--dry-run` SHALL print it on an `env` line. When the transcript records no Code Mode, records it last as `false`, or cannot be read or is not a regular file, resume MUST NOT set the variable.
 
 #### Scenario: Code Mode session
 - **WHEN** the session's transcript records `{"type":"repl-mode","replMode":true}` for its id and the operator runs `forgectl resume <id>`
@@ -178,3 +178,10 @@ When the `[[resume.on_update]]` restart action restarts a session, it SHALL post
 #### Scenario: Ordinary session
 - **WHEN** the session's transcript has no `repl-mode` record
 - **THEN** claude's environment gains no `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` from resume
+
+### Requirement: Code Mode on resume is transcript-driven and on only
+The session's transcript selects Code Mode on resume, so anything that can write the transcript can turn Code Mode on. Resume MUST only ever set `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` to `1`: nothing in the transcript SHALL remove or lower an inherited or profile value when the transcript does not record Code Mode on.
+
+#### Scenario: Operator turns Code Mode on by hand
+- **WHEN** detection misses and the operator runs `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 forgectl resume <id>`
+- **THEN** claude is exec'd with `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` in its environment

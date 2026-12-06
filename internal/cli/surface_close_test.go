@@ -197,6 +197,22 @@ func TestCloseWorkerGuards(t *testing.T) {
 		}
 	})
 
+	t.Run("an hc terminal relabeled after kill names the hc rm that ends it", func(t *testing.T) {
+		f := fakeClose{result: backend.NewCloseFailed(backend.NewStartCause(backend.FailureIdentityMismatch, errors.New("x"))), facts: cleanFacts}
+		got := closeWorker(ctx, launchedHcRow(t), false, now, f.steps())
+		if got.Closed || got.Forgotten || !strings.Contains(got.Reason, "hc rm t7, then run surface close again") {
+			t.Fatalf("result %+v", got)
+		}
+		if strings.Join(f.calls, " ") != "close" {
+			t.Fatalf("calls %q, want close only: the row and worktree stay", f.calls)
+		}
+		// Another failed hc close keeps the generic reason.
+		f = fakeClose{result: backend.NewCloseFailed(backend.NewStartCause(backend.FailureTargetBusy, errors.New("x")))}
+		if got := closeWorker(ctx, launchedHcRow(t), false, now, f.steps()); !strings.Contains(got.Reason, "did not close the terminal") {
+			t.Fatalf("reason %q", got.Reason)
+		}
+	})
+
 	t.Run("a row already removed by another close counts as forgotten", func(t *testing.T) {
 		f := fakeClose{result: backend.NewCloseClosed(), facts: cleanFacts}
 		steps := f.steps()

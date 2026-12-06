@@ -246,15 +246,23 @@ func TestResumeSession_KeepPermissionMode(t *testing.T) {
 // CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1; a session that never used it must not
 // get the variable.
 func TestResumeSession_CodeMode(t *testing.T) {
+	const on = `{"type":"repl-mode","replMode":true,"sessionId":"SID"}`
 	cases := []struct {
 		name       string
 		transcript string // "" writes no transcript; SID stands for the session id
+		// profileOff sets the variable to "0" in the launch profile's Env,
+		// which must not win over a Code Mode transcript either.
+		profileOff bool
+		fork       bool
 		want       bool
 	}{
-		{"code mode session", `{"type":"repl-mode","replMode":true,"sessionId":"SID"}`, true},
-		{"left code mode", `{"type":"repl-mode","replMode":true,"sessionId":"SID"}` + "\n" + `{"type":"repl-mode","replMode":false,"sessionId":"SID"}`, false},
-		{"ordinary session", `{"type":"permission-mode","permissionMode":"plan","sessionId":"SID"}`, false},
-		{"no transcript", "", false},
+		{"code mode session", on, false, false, true},
+		{"left code mode", on + "\n" + `{"type":"repl-mode","replMode":false,"sessionId":"SID"}`, false, false, false},
+		{"ordinary session", `{"type":"permission-mode","permissionMode":"plan","sessionId":"SID"}`, false, false, false},
+		{"no transcript", "", false, false, false},
+		{"profile env off is overridden", on, true, false, true},
+		{"profile env off stays for an ordinary session", "", true, false, false},
+		{"fork of a code mode session", on, false, true, true},
 	}
 	const wantVar = resume.CodeModeEnv + "=1"
 	for _, tc := range cases {
@@ -285,8 +293,12 @@ func TestResumeSession_CodeMode(t *testing.T) {
 				}
 			}
 
+			cfg := usageResumeConfig(false)
+			if tc.profileOff {
+				cfg.Launch.Defaults.Env = map[string]string{resume.CodeModeEnv: "0"}
+			}
 			dry, out, _ := newTestCmd()
-			if err := resumeSessionWith(dry, usageResumeConfig(false), nil, s, resumeFlags{dryRun: true}); err != nil {
+			if err := resumeSessionWith(dry, cfg, nil, s, resumeFlags{dryRun: true, fork: tc.fork}); err != nil {
 				t.Fatalf("dry run: %v", err)
 			}
 			if got := strings.Contains(out.String(), "env     "+wantVar); got != tc.want {
@@ -294,7 +306,7 @@ func TestResumeSession_CodeMode(t *testing.T) {
 			}
 
 			cmd, _, errOut := newTestCmd()
-			if err := resumeSessionWith(cmd, usageResumeConfig(false), nil, s, resumeFlags{}); err != nil {
+			if err := resumeSessionWith(cmd, cfg, nil, s, resumeFlags{fork: tc.fork}); err != nil {
 				t.Fatalf("resumeSessionWith: %v", err)
 			}
 			if got := slices.Contains(gotEnv, wantVar); got != tc.want {
@@ -303,9 +315,40 @@ func TestResumeSession_CodeMode(t *testing.T) {
 			if tc.want && slices.Contains(gotEnv, resume.CodeModeEnv+"=0") {
 				t.Error("exec env kept the inherited off value beside the on one")
 			}
+			// Without Code Mode, resume leaves the variable alone, so the
+			// profile's own off value still reaches claude.
+			if tc.profileOff && !tc.want && !slices.Contains(gotEnv, resume.CodeModeEnv+"=0") {
+				t.Errorf("exec env lost the profile's %s=0", resume.CodeModeEnv)
+			}
 			if got := strings.Contains(errOut.String(), "Code Mode"); got != tc.want {
 				t.Errorf("stderr mentions Code Mode = %t, want %t: %q", got, tc.want, errOut.String())
 			}
 		})
+	}
+}
+
+// TestResumeSession_CodeModeByHand: when the transcript records no Code Mode
+// (detection missed), an operator's own CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1
+// reaches claude untouched. Resume only ever sets the variable on.
+func TestResumeSession_CodeModeByHand(t *testing.T) {
+	fakeClaudeBin(t)
+	pinResumePaths(t)
+	pinCwd(t)
+	pinLaunchStdoutTerminal(t, true)
+	t.Setenv(resume.CodeModeEnv, "1")
+	var gotEnv []string
+	prevExec := execHarness
+	execHarness = func(_, _ string, _ []string, env []string) error {
+		gotEnv = append([]string(nil), env...)
+		return nil
+	}
+	t.Cleanup(func() { execHarness = prevExec })
+
+	cmd, _, _ := newTestCmd()
+	if err := resumeSessionWith(cmd, usageResumeConfig(false), nil, deadSession(t), resumeFlags{}); err != nil {
+		t.Fatalf("resumeSessionWith: %v", err)
+	}
+	if !slices.Contains(gotEnv, resume.CodeModeEnv+"=1") {
+		t.Errorf("exec env lost the operator's %s=1", resume.CodeModeEnv)
 	}
 }

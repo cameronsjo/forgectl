@@ -534,18 +534,21 @@ func resumeSessionWith(cmd *cobra.Command, cfg config.Config, boundary *config.L
 	if !launchStdoutIsTerminal() {
 		profile.AllowDanger = false
 	}
+	// One pass over the transcript serves both --keep-permission-mode and
+	// Code Mode.
+	modes := transcriptModes(s)
 	// After the AllowDanger clear, so an unattended resume can never carry
 	// bypassPermissions in through the transcript either.
 	if flags.keepMode {
 		var note string
-		profile, note = carryPermissionMode(profile, s)
+		profile, note = launch.CarryPermissionMode(profile, modes.PermissionMode)
 		_, _ = fmt.Fprintf(errOut, "forgectl: %s\n", note)
 	}
 	args := launch.ResumeArgs(profile, s.ID, fork)
 	// A session started in Code Mode cannot be resumed without it: claude
 	// refuses with "started in Code Mode (experimental), which is off". The
 	// transcript says whether it was, so no flag is needed (forgectl#1534).
-	codeMode := codeModeEnv(s)
+	codeMode := modes.CodeMode
 
 	// Before the dry-run branch and before any task is restored: a refusal here
 	// is a pure function of the config, so it must not arrive after this command
@@ -574,8 +577,8 @@ func resumeSessionWith(cmd *cobra.Command, cfg config.Config, boundary *config.L
 		// Escaped and NOT capped: this line is the review of what resume would
 		// exec, and a cut would hide the tail of the argv (#782's rule).
 		_, _ = fmt.Fprintf(out, "exec    %s %s\n", termsafe.SafeLine(claudePath), termsafe.SafeLine(strings.Join(args, " ")))
-		for k, v := range codeMode {
-			_, _ = fmt.Fprintf(out, "env     %s=%s (the session was started in Code Mode)\n", k, v)
+		if codeMode {
+			_, _ = fmt.Fprintf(out, "env     %s=1 (the session was started in Code Mode)\n", resume.CodeModeEnv)
 		}
 		_, _ = fmt.Fprintf(out, "tasks   %d held%s\n", len(s.Tasks), forkTaskNote(fork))
 		if blocked != nil {
@@ -625,11 +628,12 @@ func resumeSessionWith(cmd *cobra.Command, cfg config.Config, boundary *config.L
 	//
 	// The Code Mode variable goes on last: without it claude refuses the
 	// resume, so neither an inherited value nor a profile entry may turn it off.
-	env := launch.MergeEnv(
-		launch.StripEnv(withoutClaudeInbox(os.Environ()), unset),
-		launch.MergeMaps(launch.MergeMaps(injected, profile.Env), codeMode),
-	)
-	if len(codeMode) > 0 {
+	layered := launch.MergeMaps(injected, profile.Env)
+	if codeMode {
+		layered = launch.MergeMaps(layered, map[string]string{resume.CodeModeEnv: "1"})
+	}
+	env := launch.MergeEnv(launch.StripEnv(withoutClaudeInbox(os.Environ()), unset), layered)
+	if codeMode {
 		_, _ = fmt.Fprintf(errOut, "forgectl: the session was started in Code Mode; setting %s=1\n", resume.CodeModeEnv)
 	}
 	_, _ = fmt.Fprintf(errOut, "forgectl: resuming %s in %s\n", safeName(s), termsafe.QuotePath(s.Cwd))
@@ -649,25 +653,16 @@ func resumeSessionWith(cmd *cobra.Command, cfg config.Config, boundary *config.L
 	return execHarness("", claudePath, args, env)
 }
 
-// carryPermissionMode applies --keep-permission-mode: the mode s's transcript
-// last recorded, checked by launch.CarryPermissionMode, or the posture's own
-// mode with a note saying why not.
-func carryPermissionMode(profile launch.Profile, s resume.Session) (launch.Profile, string) {
-	var mode string
-	if paths, err := resumePaths(); err == nil {
-		mode = resume.LastPermissionMode(paths, s.ID, s.Cwd)
-	}
-	return launch.CarryPermissionMode(profile, mode)
-}
-
-// codeModeEnv returns {CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "1"} when s's
-// transcript last recorded Code Mode on, and nil otherwise.
-func codeModeEnv(s resume.Session) map[string]string {
+// transcriptModes reads s's transcript once for the modes a resume carries:
+// the last permission mode (for --keep-permission-mode, checked by
+// launch.CarryPermissionMode) and whether Code Mode was last on. Both are
+// zero when the transcript cannot be read.
+func transcriptModes(s resume.Session) resume.Modes {
 	paths, err := resumePaths()
-	if err != nil || !resume.InCodeMode(paths, s.ID, s.Cwd) {
-		return nil
+	if err != nil {
+		return resume.Modes{}
 	}
-	return map[string]string{resume.CodeModeEnv: "1"}
+	return resume.ReadModes(paths, s.ID, s.Cwd)
 }
 
 // forkTaskNote annotates the dry-run task line so a fork's task behavior is

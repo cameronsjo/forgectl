@@ -112,8 +112,10 @@ herdr restored) is closed.
 With --surface hc, close runs hc kill (while the program still runs) and then
 hc rm, only on a terminal whose forgectl.surface label, creation time and hc
 core all match the ledger's reference. Anything else is refused. The terminal
-check (address, creation time, label) runs again between kill and rm, which narrows (but cannot close) the window in
-which a terminal that took the worker's address could be removed.
+check (address, creation time, label) runs again between kill and rm, which
+narrows (but cannot close) the window in which a terminal that took the
+worker's address could be removed. A terminal whose label changed after kill
+is kept, and close names the hc rm to run before closing again.
 
 When the workspace is closed and no worktree remains, the ledger row is
 removed. A kept worktree keeps the row at stage "closed"; run close again
@@ -340,6 +342,9 @@ func closeWorker(ctx context.Context, row worker.Row, keepWorktree bool, now tim
 		case backend.CloseUnreadable:
 			return refuse(ws.ref.Kind().String() + " could not be read (" + causeText(cr) + ")")
 		default:
+			if hint := hcRelabeledHint(ws.ref, cr); hint != "" {
+				return refuse(hint)
+			}
 			return refuse(ws.ref.Kind().String() + " did not close the " + surfaceNoun(ws.ref) + " (" + causeText(cr) + ")")
 		}
 	} else {
@@ -448,4 +453,23 @@ func reportClose(cmd *cobra.Command, r closeResult, asJSON bool) error {
 	}
 	_, err := fmt.Fprint(out, b.String())
 	return err
+}
+
+// hcRelabeledHint names the way out when hc close sent kill but kept the
+// terminal because its forgectl.surface label changed after kill (the only
+// failed close an hc adapter classifies as an identity mismatch). A cause
+// renders its class and nothing else, so the hint is built here.
+func hcRelabeledHint(ref backend.Ref, cr backend.CloseResult) string {
+	if ref.Kind() != backend.KindHc || cr.State() != backend.CloseFailed {
+		return ""
+	}
+	if c, ok := cr.Cause(); !ok || c.Class() != backend.FailureIdentityMismatch {
+		return ""
+	}
+	id, err := ref.HcIdentity()
+	if err != nil {
+		return ""
+	}
+	return "the terminal was sent hc kill, but its forgectl.surface label changed, so it was not removed; " +
+		"remove it with hc rm " + id.Terminal() + ", then run surface close again"
 }

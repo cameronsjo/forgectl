@@ -49,7 +49,7 @@ A worker MUST inherit only an allowlisted environment (such as `PATH`, `HOME`, `
 - **THEN** the ledger row holds the brief's marker and the harness receives the brief as its prompt argument
 
 ### Requirement: Folder trust preflight
-A claude or codex launch MUST be refused before anything is created when its harness has not trusted the launch folder (for a worker, its repository root) for the account the session runs as (`CLAUDE_CONFIG_DIR` for claude, `CODEX_HOME` for codex), naming the `cd <repo root> && <harness>` fix. forgectl MUST NOT write trust itself. A missing or unreadable account config refuses nothing.
+A claude, codex or pi launch MUST be refused before anything is created when its harness has not trusted the launch folder (for a worker, its repository root) for the account the session runs as (`CLAUDE_CONFIG_DIR` for claude, `CODEX_HOME` for codex, `PI_CODING_AGENT_DIR` for pi), naming the `cd <repo root> && <harness>` fix; a new pi worker branch's base is checked again once read. forgectl MUST NOT write trust itself. A missing or unreadable account config refuses nothing.
 
 #### Scenario: Untrusted repository
 - **WHEN** a claude worker launch targets a repository absent from the account's trusted folders
@@ -70,6 +70,18 @@ A claude or codex launch MUST be refused before anything is created when its har
 #### Scenario: Any recorded codex decision counts
 - **WHEN** codex has an entry for the repository root, by exact or physical path, with any `trust_level`, `untrusted` included
 - **THEN** a codex launch into it is not refused
+
+#### Scenario: Untrusted pi repository
+- **WHEN** a pi launch, worker or `--dry-run`, targets a repository with trust-requiring project resources (under `.pi`, or a `.agents/skills` in it or a parent other than the home directory's), the account's `defaultProjectTrust` is `ask`, and `<agent dir>/trust.json` has no saved decision for its physical path or a parent (a missing `trust.json` has none)
+- **THEN** the launch exits non-zero before creating anything, naming `cd <repo root> && pi`
+
+#### Scenario: Pi would not ask
+- **WHEN** the repository has no trust-requiring project resources, the account's `defaultProjectTrust` is `always` or `never`, or `trust.json` saves `true` or `false` for the repository or a parent
+- **THEN** a pi launch into it is not refused
+
+#### Scenario: New pi worker branch whose base makes pi ask
+- **WHEN** a pi worker starts a new branch, and the base commit read from GitHub when the launch runs tracks trust-requiring resources that no ref the preflight read tracks, with no saved decision
+- **THEN** the launch is refused after reading the base and before creating the worktree, its ledger row recording the failure, naming `cd <repo root> && pi` and `/trust`
 
 ### Requirement: Launch dry run and JSON
 `surface launch --dry-run` SHALL run the launch's pre-write checks and print what it would create, creating no worktree, branch, ledger row, or surface and calling no backend, and MUST NOT print the harness path, arguments, environment, or brief. With `--json`, a real launch prints `{"surface","name","target","harness","ref","workspace_id","tab_id","pane_id","terminal_id","worker"}`, and a worker whose ledger row cannot be completed still prints the object and exits 1.
@@ -225,8 +237,15 @@ Under hc, `surface close` MUST check the terminal's address, creation time and `
 - **WHEN** the worker's terminal is removed during `hc kill` and another terminal takes its address
 - **THEN** `surface close` reports the worker closed and does not run `hc rm` on the newcomer
 
+### Requirement: hc close keeps a relabeled terminal
+Under hc, when the check after `hc kill` finds the same address and creation time with another `forgectl.surface` label, `surface close` MUST NOT run `hc rm` and MUST refuse, keeping the ledger row and naming the `hc rm` that removes the terminal.
+
+#### Scenario: Terminal relabeled while kill runs
+- **WHEN** the worker's terminal keeps its address and creation time but carries another `forgectl.surface` label after `hc kill`
+- **THEN** `surface close` refuses, does not run `hc rm`, and keeps the ledger row
+
 ### Requirement: hc brief Escape
-Under hc, `surface brief` MUST send one Escape to the worker immediately before `hc send`, so a dialog open at that moment is declined. It MUST NOT send that Escape when the worker's status or turn changed since the brief's checks, or when its prompt area shows a vim mode line. A claude worker's prompt MUST NOT be in vim editor mode.
+Under hc, `surface brief` MUST send one Escape to the worker after the brief's checks and before `hc send`, so a dialog open at that moment is declined; the wait in "hc brief empty input after the Escape" sits between the two. It MUST NOT send that Escape when the worker's status or turn changed since the brief's checks, or when its prompt area shows a vim mode line. A claude worker's prompt MUST NOT be in vim editor mode.
 
 #### Scenario: A turn starts before the Escape
 - **WHEN** an hc worker passed the brief's checks and then started a turn before the Escape
@@ -321,7 +340,7 @@ The worker rule MUST keep the review-marker and board-task bans, and MUST forbid
 - **THEN** a test fails naming that clause
 
 ### Requirement: hc brief empty input after the Escape
-Under hc, after the Escape and before recording the brief, `surface brief` SHALL read the worker's screen again until it shows the harness's input prompt with the input box empty, for a bounded wait. When the box does not read empty within that wait, or a dialog shows, it MUST refuse at step `input` naming the worker, MUST NOT send or record the brief, and MUST NOT quote the box's text.
+Under hc, after the Escape and before recording the brief, `surface brief` SHALL read the worker's screen again until it shows the harness's input prompt with the input box empty, for a bounded wait. When the box does not read empty within that wait, or a dialog shows or the worker's terminal is gone (either refuses at once), it MUST refuse at step `input` naming the worker, MUST NOT send or record the brief, and MUST NOT quote the box's text.
 
 #### Scenario: A draft in the input box after the Escape
 - **WHEN** an hc worker passed the brief's checks and, after the Escape, its input box holds text that does not clear within the bounded wait

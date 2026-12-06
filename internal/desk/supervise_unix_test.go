@@ -530,11 +530,17 @@ func TestHistoryReadsTheExitCodeFromMetaFirst(t *testing.T) {
 }
 
 // A second signal ends the grace period instead of re-arming it: a script
-// that ignores SIGTERM is killed at once.
+// that survives SIGTERM is killed at once.
+//
+// The script notes each SIGTERM the supervisor forwards and keeps running.
+// The test sends the second signal only after that note appears: two signals
+// pending before the supervisor reads the first are delivered as one.
 func TestSupervisorSecondSignalKillsAtOnce(t *testing.T) {
 	d := openDesk(t)
-	pidFile := filepath.Join(t.TempDir(), "script.pid")
-	c := queue(t, d, "stubborn.sh", "trap '' TERM\necho $$ > "+pidFile+"\nsleep 30\n")
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "script.pid")
+	termFile := filepath.Join(dir, "term.seen")
+	c := queue(t, d, "stubborn.sh", "trap 'echo term >> "+termFile+"' TERM\necho $$ > "+pidFile+"\nwhile :; do sleep 1; done\n")
 	t.Cleanup(func() {
 		if pid, err := strconv.Atoi(strings.TrimSpace(readFileOr(pidFile))); err == nil {
 			_ = unix.Kill(-pid, unix.SIGKILL)
@@ -548,7 +554,7 @@ func TestSupervisorSecondSignalKillsAtOnce(t *testing.T) {
 	if err := unix.Kill(pid, unix.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(300 * time.Millisecond)
+	waitFor(t, 10*time.Second, func() bool { return readFileOr(termFile) != "" })
 	start := time.Now()
 	if err := unix.Kill(pid, unix.SIGTERM); err != nil {
 		t.Fatal(err)
