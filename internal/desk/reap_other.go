@@ -4,6 +4,6 @@ package desk
 
 // adoptOrphans is Linux-only (PR_SET_CHILD_SUBREAPER); elsewhere orphans go
 // to the system's init, which reaps them.
-func adoptOrphans() {}
+func adoptOrphans() bool { return false }
 
 func reapOrphans() {}
