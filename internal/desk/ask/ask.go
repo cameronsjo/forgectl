@@ -684,7 +684,9 @@ func CheckWithdraw(it Item, w WithdrawRequest) (Response, error) {
 		case w.Token == "":
 			return Response{}, fmt.Errorf("%w: %s was asked by a session, and this caller has no session id ($CLAUDE_CODE_SESSION_ID); pass --from-other to withdraw it anyway, which is logged", ErrNotAsker, it.Ask.ID)
 		}
-		return Response{}, fmt.Errorf("%w: %s was asked by another session; pass --from-other to withdraw it anyway, which is logged", ErrNotAsker, it.Ask.ID)
+		// Ownership is proven here, and it is someone else's: the likely
+		// mistake is a wrong id, so point at checking it, not at the flag.
+		return Response{}, fmt.Errorf("%w: %s was asked by another session, not this one; check the id with forgectl desk asks %s. --from-other is only for deliberately cleaning up another session's ask, and is logged", ErrNotAsker, it.Ask.ID, it.Ask.ID)
 	}
 	return Response{Ask: it.Ask.ID, Kind: KindWithdrawn, Text: reason, Asker: w.Token, FromOther: !mine}, nil
 }

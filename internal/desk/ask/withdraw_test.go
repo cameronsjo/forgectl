@@ -113,6 +113,28 @@ func TestCheckWithdraw(t *testing.T) {
 	}
 }
 
+// A refusal for an ask another session made points at checking the id;
+// --from-other is offered as a fix only where ownership cannot be proven.
+func TestCheckWithdrawRefusalWording(t *testing.T) {
+	mine, theirs := AskerToken("session-mine"), AskerToken("session-theirs")
+	owned := Item{Ask: Ask{ID: "ask-00000001", Allow: Kinds, Asker: theirs}, State: StateOpen}
+	legacy := Item{Ask: Ask{ID: "ask-00000002", Allow: Kinds}, State: StateOpen}
+	_, err := CheckWithdraw(owned, WithdrawRequest{Ask: owned.Ask.ID, Reason: "done", Token: mine})
+	if err == nil || !strings.Contains(err.Error(), "check the id with forgectl desk asks ask-00000001") ||
+		strings.Contains(err.Error(), "withdraw it anyway") || !strings.Contains(err.Error(), "deliberately cleaning up") {
+		t.Fatalf("other-session refusal = %v", err)
+	}
+	for _, tc := range []struct {
+		it  Item
+		tok string
+	}{{legacy, mine}, {owned, ""}} {
+		_, err := CheckWithdraw(tc.it, WithdrawRequest{Ask: tc.it.Ask.ID, Reason: "done", Token: tc.tok})
+		if err == nil || !strings.Contains(err.Error(), "pass --from-other to withdraw it anyway") {
+			t.Fatalf("unprovable-ownership refusal = %v", err)
+		}
+	}
+}
+
 func TestFoldWithdrawn(t *testing.T) {
 	a := Ask{ID: "ask-00000001", Title: "Approve", Bucket: BucketNow, Allow: Kinds}
 	w := Response{ID: "resp-00000001", Ask: a.ID, At: t0, Kind: KindWithdrawn, Text: "finished"}
