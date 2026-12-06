@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/cameronsjo/forgectl/internal/desk/ask"
 )
 
 // Asks on another machine. The desk directory is machine-local, and a laptop
@@ -30,7 +32,29 @@ const (
 	deskExitSSH = 255
 	// deskExitNotFound is a POSIX shell's "command not found".
 	deskExitNotFound = 127
+	// deskAskerEnv carries the asker token (ask.AskerToken of the caller's
+	// $CLAUDE_CODE_SESSION_ID) from a client to the asks host, where the
+	// session id itself is not set. desk ask stores it and desk withdraw
+	// checks it there. When set it must be a token; it outranks the
+	// session id.
+	deskAskerEnv = "FORGECTL_DESK_ASKER"
+	// deskSessionEnv is Claude Code's session id variable.
+	deskSessionEnv = "CLAUDE_CODE_SESSION_ID"
 )
+
+// deskAskerToken is the caller's asker token: $FORGECTL_DESK_ASKER as sent
+// by a client, else the token of $CLAUDE_CODE_SESSION_ID, else "" (no
+// session). It never comes from a flag. A malformed $FORGECTL_DESK_ASKER is
+// a usage error, never ignored.
+func deskAskerToken(getenv func(string) string) (string, error) {
+	if v := getenv(deskAskerEnv); v != "" {
+		if !ask.ValidAskerToken(v) {
+			return "", deskUsage("desk: $%s must be a 64-digit lowercase hex asker token, got %s", deskAskerEnv, strconv.QuoteToASCII(clipRunes(v, deskQuoteMax)))
+		}
+		return v, nil
+	}
+	return ask.AskerToken(getenv(deskSessionEnv)), nil
+}
 
 var (
 	// deskAsksHostRe is an ssh config alias or a hostname. No user@, no
@@ -97,9 +121,12 @@ func shSingleQuote(s string) string {
 // login shell parses, so each remote word is single-quoted here, the binary
 // included. The remote command runs under env with $FORGECTL_DESK_ASKS_HOST
 // emptied, so a host whose own environment names itself (shared dotfiles)
-// uses its local desk instead of calling ssh again.
-func deskRemoteArgv(r deskAsksRemote, words []string) []string {
-	remote := append([]string{"env", deskAsksHostEnv + "=", r.Bin, "desk"}, words...)
+// uses its local desk instead of calling ssh again. It also empties
+// $CLAUDE_CODE_SESSION_ID and sets $FORGECTL_DESK_ASKER to asker (the
+// client's token, or ""), so the host judges who is asking or withdrawing
+// only by what this client sent.
+func deskRemoteArgv(r deskAsksRemote, asker string, words []string) []string {
+	remote := append([]string{"env", deskAsksHostEnv + "=", deskSessionEnv + "=", deskAskerEnv + "=" + asker, r.Bin, "desk"}, words...)
 	argv := make([]string, 0, 12+len(remote))
 	// ConnectTimeout bounds an unreachable host; the keepalives end a session
 	// whose link died mid-watch instead of letting it hang past --deadline.
@@ -189,6 +216,20 @@ func asksRemoteWords(id string, all, asJSON bool) []string {
 		w = append(w, "--", id)
 	}
 	return w
+}
+
+// withdrawRemoteWords are the remote words for desk withdraw: the reason as
+// --reason=value, so a reason that starts with "-" stays a reason, and the
+// id after "--".
+func withdrawRemoteWords(id string, o deskWithdrawOpts) []string {
+	w := []string{"withdraw", "--reason=" + o.reason}
+	if o.fromOther {
+		w = append(w, "--from-other")
+	}
+	if o.asJSON {
+		w = append(w, "--json")
+	}
+	return append(w, "--", id)
 }
 
 // respondRemoteWords are the remote words for desk respond: the arguments as

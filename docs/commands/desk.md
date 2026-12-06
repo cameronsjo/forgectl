@@ -28,6 +28,7 @@ forgectl desk ask --title "..." --bucket now --notify self   # ask for something
 forgectl desk watch --responses ask-1a2b3c4d --deadline 540  # block until the ask is answered
 forgectl desk asks                              # open asks by bucket
 forgectl desk respond ask-1a2b3c4d done         # answer one from a shell
+forgectl desk withdraw ask-1a2b3c4d --reason "merged in PR 12"  # the asker takes its own ask back
 forgectl desk ui                                # asks and scripts in one live TUI
 forgectl desk serve                             # the same as a local web page, for a phone
 ```
@@ -500,12 +501,14 @@ forgectl desk ask --title "Approve the new deploy key" --steps-file steps.md \
 | `--steps-file FILE` or `-` | markdown steps, at most 16 KiB; shown with raw HTML off |
 | `--bucket` | `now`, `soon` ("when you have 10 minutes", the default), `optional`, `coming` |
 | `--link URL` or `LABEL=URL` | repeatable; `http` and `https` only |
-| `--from` | who is asking; defaults to `$FORGECTL_WORKER`, else the Claude session |
+| `--from` | who is asking; defaults to `$FORGECTL_WORKER`, else the Claude session. A label only: the caller chooses it |
 | `--notify self` | tell your own hc terminal (`$HC_TERMINAL_ID`) about each response; another address is refused. This catches a mistaken address; it is not a boundary, since the variable comes from the caller's own environment |
 | `--allow` | the responses allowed, from `done,reply,link,snooze` (all by default) |
 | `--json` | print the recorded ask |
 
 It prints `id=`, `bucket=` and `watch=` lines and exits 0 only when the ask is recorded; 2 on a refused flag (a `javascript:` link, a two-line title).
+
+The ask also stores an **asker token**: a sha256 of `$CLAUDE_CODE_SESSION_ID`, never the id itself, and never taken from a flag. `desk withdraw` checks it. With no session id in the environment the ask stores no token.
 
 ### Responses
 
@@ -516,9 +519,9 @@ It prints `id=`, `bucket=` and `watch=` lines and exits 0 only when the ask is r
 | `link` | answers with an `http` or `https` URL |
 | `snooze` | hides the ask until a time at most 30 days out; then it is open again |
 
-An answered ask refuses every later response. Each response records its `origin`, the kind of front end it came through: `operator` for `desk ui` and `desk serve`, `agent` for `desk respond`, which any local process can run. `operator` says which path an answer took, not who took it: a process running as you that drives the page or the TUI records `operator` too.
+An answered or withdrawn ask refuses every later response. `withdrawn` is not a response kind: `desk respond`, `--allow` and the operator front ends cannot give it; only `desk withdraw` records one. Each response records its `origin`, the kind of front end it came through: `operator` for `desk ui` and `desk serve`, `agent` for `desk respond`, which any local process can run. `operator` says which path an answer took, not who took it: a process running as you that drives the page or the TUI records `operator` too.
 
-Limits: at most 200 open asks on the desk, and at most 20 under one `--from` name (the name is the caller's choice, so only the overall limit bounds a runaway caller). `desk ask` stops taking new asks once the log reaches 24 MiB; answers still fit up to the 32 MiB read limit.
+Limits: at most 200 open asks on the desk, and at most 20 under one `--from` name (answered and withdrawn asks do not count) (the name is the caller's choice, so only the overall limit bounds a runaway caller). `desk ask` stops taking new asks once the log reaches 24 MiB; answers still fit up to the 32 MiB read limit.
 
 When the ask has a notify address, forgectl reads that terminal first and types only when it is live, runs an agent harness hc recognizes, and sits at its prompt (with `--if idle` when idle). Then it runs `hc send` (never with `--force`) with one line:
 
@@ -530,19 +533,29 @@ The line names the front end that recorded the answer and quotes every piece of 
 
 ### `forgectl desk watch --responses [ASK-ID]`
 
-With an ASK-ID: prints that ask's responses as JSON lines (`{"ask","title","response","offset","state"}`) and exits 0 once it is answered, at once if it already was; a snooze is printed and the watch goes on. Exit 1 when there is no such ask. With no ASK-ID: prints each new response as it arrives (`--since 0` replays the log first). On the deadline (540 seconds with no terminal on stdin and no `--deadline`) it exits 75 after `resume=forgectl desk watch --responses [ID] --since OFFSET ...`.
+With an ASK-ID: prints that ask's responses as JSON lines (`{"ask","title","response","offset","state"}`) and exits 0 once it is answered, at once if it already was; a snooze is printed and the watch goes on. When the asker withdrew the ask it prints the `withdrawn` line (`"state":"withdrawn"`, the reason in `response.text`) and exits **79**: a withdrawal closes the ask but is never an answer, so a watcher waiting for approval fails closed. Exit 1 when there is no such ask. With no ASK-ID: prints each new response as it arrives (`--since 0` replays the log first). On the deadline (540 seconds with no terminal on stdin and no `--deadline`) it exits 75 after `resume=forgectl desk watch --responses [ID] --since OFFSET ...`.
 
 ### `forgectl desk asks [ASK-ID]`
 
-The open and snoozed asks by bucket; `--all` adds answered ones; `--json` prints the folded items. With an ASK-ID it prints the ask, every response, and every notify attempt.
+The open and snoozed asks by bucket; `--all` adds answered ones and withdrawn ones (under "Withdrawn by the asker (not answered)", with the reason); `--json` prints the folded items, a withdrawn one with `"state":"withdrawn"` and its `withdrawal` (no `answer`). With an ASK-ID it prints the ask, every response, and every notify attempt.
 
 ### `forgectl desk respond ASK-ID done | reply TEXT | link URL | snooze DURATION`
 
 The operator's shell answer. `DURATION` is a Go duration (`90m`, `4h`) or `Nd`. Agents must not answer their own asks.
 
+### `forgectl desk withdraw ASK-ID --reason TEXT [--from-other]`
+
+The asker takes its own ask back: the work behind it finished another way, or the ask is no longer needed. This is how an agent closes an ask it made. It never answers it, because an answer means a person approved or did something, and a withdrawal means nobody did.
+
+- **Closed, not answered.** The ask moves to state `withdrawn`. Every later response is refused, nobody is notified, and `desk watch --responses ASK-ID` exits 79.
+- **Visible.** The reason (one line, at most 500 characters, required) shows in `desk asks --all`, `desk asks ASK-ID`, the `desk ui` closed list and the `desk serve` history ("withdrawn by the asker, not answered: …").
+- **Only the asker.** withdraw computes the caller's asker token from `$CLAUDE_CODE_SESSION_ID` and must match the token the ask stored. A different session, a caller with no session id, or an ask with no stored token (made before withdraw existed) is refused with exit 4 unless `--from-other` is passed. `--from-other` is recorded on the withdrawal and shown with it. Like the rest of the desk, this stops a cooperative agent's mistake, not a same-user process that sets the variable.
+- **Exit codes.** 0 withdrawn; 1 no such ask, or already answered or withdrawn; 2 usage (no `--reason`, a bad id); 4 not the asking session.
+- `--json` prints `{"response","item"}`.
+
 ### Asks on another machine
 
-The desk directory is local to each machine, and a laptop sleeps. To keep one asks log for every machine, set `FORGECTL_DESK_ASKS_HOST` to an always-on host that you reach over ssh. Then `desk ask`, `desk asks [ASK-ID]`, `desk respond` and `desk watch --responses` run on that host:
+The desk directory is local to each machine, and a laptop sleeps. To keep one asks log for every machine, set `FORGECTL_DESK_ASKS_HOST` to an always-on host that you reach over ssh. Then `desk ask`, `desk asks [ASK-ID]`, `desk respond`, `desk withdraw` and `desk watch --responses` run on that host:
 
 ```bash
 export FORGECTL_DESK_ASKS_HOST=desk-host            # an ssh config alias or hostname
@@ -558,15 +571,16 @@ forgectl desk ask --title "Approve the new deploy key" --steps-file steps.md
 A value of another shape is refused with exit 2; nothing falls back to the local desk.
 
 - **Which desk.** `--dir`, `DESK_DIR` or `CLAUDE_DESK_DIR` names a local desk and keeps asks local. The host must not have `DESK_DIR` pointed somewhere unexpected, since it resolves its own desk the usual way.
-- **Transport.** forgectl runs `ssh -o BatchMode=yes -T -- HOST env FORGECTL_DESK_ASKS_HOST= BIN desk VERB ARGS...` directly, with no local shell. ssh hands the words after the host to the remote login shell as one string, so forgectl wraps every word in single quotes. The remote login shell must be a POSIX shell (sh, bash, zsh, dash); fish reads backslashes inside single quotes and is not supported. The command clears `FORGECTL_DESK_ASKS_HOST` for the remote run, so a host whose own environment names itself still uses its local desk.
-- **Arguments.** Flags travel as `--flag=value` and positionals after `--`, so a reply that starts with `-` stays a reply. Ask ids are checked here before the call. `--steps-file FILE` and `--steps-file -` are read here and sent on ssh's stdin as `--steps-file -`. `--from` is resolved here (`$FORGECTL_WORKER`, else the session) and sent, so the host records the real asker. `watch --responses` resolves its default deadline here, because the remote stdin is never a terminal.
+- **Transport.** forgectl runs `ssh -o BatchMode=yes -T -- HOST env FORGECTL_DESK_ASKS_HOST= CLAUDE_CODE_SESSION_ID= FORGECTL_DESK_ASKER=TOKEN BIN desk VERB ARGS...` directly, with no local shell. ssh hands the words after the host to the remote login shell as one string, so forgectl wraps every word in single quotes. The remote login shell must be a POSIX shell (sh, bash, zsh, dash); fish reads backslashes inside single quotes and is not supported. The command clears `FORGECTL_DESK_ASKS_HOST` for the remote run, so a host whose own environment names itself still uses its local desk.
+- **Asker token.** `desk ask` and `desk withdraw` compute the asker token here and send it as `FORGECTL_DESK_ASKER` (empty for the other verbs); the remote command also clears `CLAUDE_CODE_SESSION_ID`. The host stores the token (`ask`) or checks it against the stored one (`withdraw`), so the asker check runs on the host. A set `FORGECTL_DESK_ASKER` that is not 64 lowercase hex digits is refused with exit 2.
+- **Arguments.** Flags travel as `--flag=value` and positionals after `--`, so a reply or a withdraw reason that starts with `-` stays text. Ask ids are checked here before the call. `--steps-file FILE` and `--steps-file -` are read here and sent on ssh's stdin as `--steps-file -`. `--from` is resolved here (`$FORGECTL_WORKER`, else the session) and sent, so the host records the real asker. `watch --responses` resolves its default deadline here, because the remote stdin is never a terminal.
 - **`--notify` is refused.** The hc terminal it would name is on this machine, not the host. Use `desk watch --responses`.
 - **Output and exit codes.** stdout and stderr stream unchanged (a `--responses` watch prints its JSON lines as they arrive), and the remote exit code is passed through. An ssh failure exits 255 with an error naming the host and saying the ask (or response) was not recorded; if the connection dropped after the request was sent, check `desk asks` before asking again. Exit 127 means the host could not find the binary: set `FORGECTL_DESK_ASKS_REMOTE_BIN`.
 - **What stays local.** `desk add`, the dashboard, `desk watch NAME` for scripts and every other script verb. Scripts run where they are staged. `desk ui` and `desk serve` read the local desk, so to answer asks held on the host, run `desk serve` (or `desk ui`) on the host itself and open it there or through `tailscale serve` on that host.
 
 ### `forgectl desk ui`
 
-A live TUI over the asks log and the queue. Asks are grouped Now, When you have 10 minutes, Optional, Coming, then Snoozed and recently answered; queued scripts are listed read-only with their sha256 (run them from the dashboard). When `desk ui` opens with open asks, the cursor starts on the first one; asks that arrive later do not move it. Keys: `j`/`k` move, `enter` details, `d` done, `r` reply, `l` link, `s` snooze, `?` help, `q` quit. Only the responses the ask allows are offered. `--frame` prints one frame sized by `$COLUMNS` and `$LINES`.
+A live TUI over the asks log and the queue. Asks are grouped Now, When you have 10 minutes, Optional, Coming, then Snoozed and recently answered or withdrawn; queued scripts are listed read-only with their sha256 (run them from the dashboard). When `desk ui` opens with open asks, the cursor starts on the first one; asks that arrive later do not move it. Keys: `j`/`k` move, `enter` details, `d` done, `r` reply, `l` link, `s` snooze, `?` help, `q` quit. Only the responses the ask allows are offered. `--frame` prints one frame sized by `$COLUMNS` and `$LINES`.
 
 ### `forgectl desk serve`
 

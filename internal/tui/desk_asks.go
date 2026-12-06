@@ -253,7 +253,7 @@ func (m deskAsksModel) selectedKey() string {
 // rebuildRows lays the list out: open asks per bucket, snoozed, scripts,
 // then the most recently answered.
 func (m *deskAsksModel) rebuildRows() {
-	open, snoozed, answered := ask.Grouped(m.items)
+	open, snoozed, closed := ask.Grouped(m.items)
 	var rows []deskAsksRow
 	add := func(heading string, items []ask.Item) {
 		if len(items) == 0 {
@@ -278,10 +278,10 @@ func (m *deskAsksModel) rebuildRows() {
 			rows = append(rows, deskAsksRow{script: &m.scripts[i]})
 		}
 	}
-	if len(answered) > deskAsksAnsweredMax {
-		answered = answered[:deskAsksAnsweredMax]
+	if len(closed) > deskAsksAnsweredMax {
+		closed = closed[:deskAsksAnsweredMax]
 	}
-	add("Recently answered", answered)
+	add("Recently answered or withdrawn", closed)
 	m.rows = rows
 }
 
@@ -453,7 +453,10 @@ func (m deskAsksModel) startResponse(kind ask.Kind) (tea.Model, tea.Cmd) {
 	case !ok:
 		m.status, m.statusWarn = "select an ask first (scripts run from the desk dashboard)", false
 		return m, nil
-	case it.State == ask.StateAnswered:
+	case it.State == ask.StateWithdrawn:
+		m.status, m.statusWarn = "withdrawn by its asker: closed, takes no response", false
+		return m, nil
+	case it.State.Terminal():
 		m.status, m.statusWarn = "already answered", false
 		return m, nil
 	case !it.Ask.Allows(kind):
@@ -710,8 +713,9 @@ func (m deskAsksModel) askRowLine(it ask.Item, sel bool, width int) string {
 	switch it.State {
 	case ask.StateSnoozed:
 		tail = "until " + it.SnoozedUntil.Local().Format("Mon 15:04")
-	case ask.StateAnswered:
-		tail = termsafe.SafeLineMax(string(it.Answer.Kind), 12) + " " + ageLabel(m.now().Sub(it.Answer.At)) + " ago"
+	case ask.StateAnswered, ask.StateWithdrawn:
+		c := it.Closing()
+		tail = termsafe.SafeLineMax(string(c.Kind), 12) + " " + ageLabel(m.now().Sub(c.At)) + " ago"
 	default:
 		if a := ageLabel(m.now().Sub(it.Ask.At)); a != "" {
 			tail = a
@@ -719,7 +723,7 @@ func (m deskAsksModel) askRowLine(it ask.Item, sel bool, width int) string {
 	}
 	if sel {
 		title = m.styles.Selected.Render(title)
-	} else if it.State == ask.StateAnswered {
+	} else if it.State.Terminal() {
 		title = m.styles.Muted.Render(title)
 	}
 	return m.marker(sel) + title + "  " + m.styles.Dim.Render(tail)
@@ -799,6 +803,12 @@ func (m deskAsksModel) detailLines(width int) []string {
 	switch it.State {
 	case ask.StateAnswered:
 		lines = append(lines, s.OK.Render("answered: "+answerText(*it.Answer)))
+	case ask.StateWithdrawn:
+		who := "withdrawn by the asker"
+		if it.Withdrawal.FromOther {
+			who = "withdrawn with --from-other (not by the asker)"
+		}
+		lines = append(lines, s.Muted.Render(who+", not answered: "+termsafe.SafeLineMax(it.Withdrawal.Text, 200)))
 	default:
 		var keys []string
 		for _, k := range []struct {

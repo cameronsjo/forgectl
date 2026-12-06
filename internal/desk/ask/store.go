@@ -352,7 +352,7 @@ func (s *Store) Add(a Ask) (Ask, error) {
 		}
 		open, total := 0, 0
 		for _, it := range Fold(recs, s.now()) {
-			if it.State == StateAnswered {
+			if it.State.Terminal() {
 				continue
 			}
 			total++
@@ -435,6 +435,55 @@ func (s *Store) Respond(ctx context.Context, r Response) (it Item, saved Respons
 		}
 	}
 	return it, r, notifyErr, nil
+}
+
+// Withdraw records the asker taking its ask back ([CheckWithdraw] says
+// who may). The check and the append happen under one lock, so an answer
+// and a withdrawal cannot both close the ask. A withdrawal is not an
+// answer: nobody is notified, and the asking agent's watch exits non-zero.
+func (s *Store) Withdraw(w WithdrawRequest) (Item, Response, error) {
+	if !ValidID(w.Ask) {
+		return Item{}, Response{}, fmt.Errorf("%w: %q", ErrNotFound, clip(w.Ask, 40))
+	}
+	var r Response
+	err := s.withLock(func() error {
+		recs, err := s.Records()
+		if err != nil {
+			return err
+		}
+		now := s.now()
+		cur, ok := Find(Fold(recs, now), w.Ask)
+		if !ok {
+			return fmt.Errorf("%w: %s", ErrNotFound, w.Ask)
+		}
+		r, err = CheckWithdraw(cur, w)
+		if err != nil {
+			return err
+		}
+		used := map[string]bool{}
+		for _, rec := range recs {
+			if rec.Response != nil {
+				used[rec.Response.ID] = true
+			}
+		}
+		r.ID, err = newID("resp-", func(id string) bool { return used[id] })
+		if err != nil {
+			return err
+		}
+		r.At = now.UTC()
+		r.Via = "cli"
+		r.Origin = OriginAgent
+		return s.appendRecord(Record{Response: &r}, maxAnyLogBytes)
+	})
+	if err != nil {
+		return Item{}, r, err
+	}
+	items, err := s.Items()
+	if err != nil {
+		return Item{}, r, err
+	}
+	it, _ := Find(items, w.Ask)
+	return it, r, nil
 }
 
 // notify sends the response to the ask's terminal and records the outcome.

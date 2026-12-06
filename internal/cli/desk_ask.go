@@ -62,8 +62,9 @@ func newDeskAsksCmd(dir *string, deps module.Deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "asks [ASK-ID]",
 		Short: "List open asks, or show one with its responses",
-		Long: `asks lists the open and snoozed asks by bucket. --all adds answered ones.
-With an ASK-ID it shows that ask, its responses and every notify attempt.`,
+		Long: `asks lists the open and snoozed asks by bucket. --all adds answered ones
+and ones their asker withdrew (with the reason). With an ASK-ID it shows that
+ask, its responses (a withdrawal included) and every notify attempt.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := ""
@@ -73,8 +74,8 @@ With an ASK-ID it shows that ask, its responses and every notify attempt.`,
 			return runDeskAsks(cmd, deps, *dir, id, all, asJSON)
 		},
 	}
-	cmd.Flags().BoolVar(&all, "all", false, "include answered asks")
-	cmd.Flags().BoolVar(&asJSON, "json", false, `print [{"ask","state","responses","answer","snoozed_until","notified"}], or one such object with ASK-ID`)
+	cmd.Flags().BoolVar(&all, "all", false, "include answered and withdrawn asks")
+	cmd.Flags().BoolVar(&asJSON, "json", false, `print [{"ask","state","responses","answer","withdrawal","snoozed_until","notified"}], or one such object with ASK-ID`)
 	return cmd
 }
 
@@ -104,12 +105,55 @@ own asks.`,
 	return cmd
 }
 
+// deskWithdrawOpts are `desk withdraw`'s flags.
+type deskWithdrawOpts struct {
+	reason            string
+	fromOther, asJSON bool
+}
+
+func newDeskWithdrawCmd(dir *string, deps module.Deps) *cobra.Command {
+	var o deskWithdrawOpts
+	cmd := &cobra.Command{
+		Use:   "withdraw <ask-id> --reason <text> [--from-other]",
+		Short: "Take back your own ask: closed, not answered",
+		Long: `withdraw closes an ask its asker no longer needs: the work behind it
+finished another way, or the question went away. A withdrawn ask is not an
+answer. Nobody is notified, the operator front ends show it under the closed
+asks with its reason, and desk watch --responses ASK-ID exits 79 with a
+withdrawn line, so a watcher waiting for approval never reads it as one.
+
+Only the session that asked may withdraw: desk ask stores a token derived
+from $CLAUDE_CODE_SESSION_ID, and withdraw must present the same one. To
+withdraw another session's ask, or an ask that stored no token (made before
+withdraw existed, or with no session id), pass --from-other; it is recorded
+on the withdrawal. Without it such a withdraw is refused with exit 4.
+
+Agents must never answer asks with desk respond. Withdraw is how an agent
+closes an ask it made.
+
+Exit codes: 0 withdrawn; 1 no such ask, or already answered or withdrawn;
+2 usage; 4 not the asking session (pass --from-other).`,
+		Example: `  forgectl desk withdraw ask-1a2b3c4d --reason "merged in PR 12; no approval needed"
+  forgectl desk withdraw ask-1a2b3c4d --reason "orchestrator cleanup" --from-other`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runDeskWithdraw(cmd, deps, *dir, args[0], o)
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&o.reason, "reason", "", "one line saying why the ask is no longer needed (required)")
+	f.BoolVar(&o.fromOther, "from-other", false, "withdraw an ask this session did not make, or one with no asker token; recorded on the withdrawal")
+	f.BoolVar(&o.asJSON, "json", false, `print {"response","item"}`)
+	return cmd
+}
+
 // deskWatchResponsesHelp is the --responses paragraph of `desk watch --help`.
 const deskWatchResponsesHelp = `
 
 With --responses, watch follows the asks log instead of a run. Given an
 ASK-ID it prints that ask's responses as JSON lines and exits 0 once the ask
 is answered (done, reply or link; a snooze is printed and the watch goes on),
+79 when its asker withdrew it (a "withdrawn" line: closed, never an answer),
 1 when there is no such ask. With no ASK-ID it prints each new response as
 it arrives (--since 0 replays the log first). On the deadline it exits 75
 with a resume= line whose --since is the log offset to continue from.`

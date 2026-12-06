@@ -329,7 +329,7 @@ var flashes = map[string]string{
 	"notified":      "Answered, and the asking agent was told.",
 	"notify-failed": "Answered, but telling the asking agent failed. The response is recorded; it can read it with forgectl desk watch --responses.",
 	"snoozed":       "Snoozed.",
-	"closed":        "That ask was already answered.",
+	"closed":        "That ask was already answered or withdrawn.",
 	"invalid":       "That response was not accepted: check the text or link.",
 	"not-allowed":   "That ask does not take that kind of response.",
 	"gone":          "No such ask.",
@@ -446,7 +446,7 @@ func view(it ask.Item, now time.Time, loc *time.Location) itemView {
 		}
 		v.Links = append(v.Links, lv)
 	}
-	if it.State != ask.StateAnswered {
+	if !it.State.Terminal() {
 		v.Done, v.Reply, v.Link, v.Snooze = it.Ask.Allows(ask.KindDone), it.Ask.Allows(ask.KindReply), it.Ask.Allows(ask.KindLink), it.Ask.Allows(ask.KindSnooze)
 	}
 	if it.SnoozedUntil != nil {
@@ -462,6 +462,18 @@ func view(it ask.Item, now time.Time, loc *time.Location) itemView {
 			v.Answer = string(a.Kind)
 		}
 		if v.Age = age(now.Sub(a.At)); v.Age != "just now" {
+			v.Age += " ago"
+		}
+	}
+	if wd := it.Withdrawal; wd != nil {
+		// A withdrawal is the asker closing its own ask; say plainly that
+		// nobody answered it.
+		who := "withdrawn by the asker"
+		if wd.FromOther {
+			who = "withdrawn with --from-other (not by the asker)"
+		}
+		v.Answer = who + ", not answered: " + wd.Text
+		if v.Age = age(now.Sub(wd.At)); v.Age != "just now" {
 			v.Age += " ago"
 		}
 	}
