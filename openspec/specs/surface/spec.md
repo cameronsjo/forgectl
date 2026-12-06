@@ -49,7 +49,7 @@ A worker MUST inherit only an allowlisted environment (such as `PATH`, `HOME`, `
 - **THEN** the ledger row holds the brief's marker and the harness receives the brief as its prompt argument
 
 ### Requirement: Folder trust preflight
-A claude or codex launch MUST be refused before anything is created when its harness has not trusted the launch folder (for a worker, its repository root) for the account the session runs as (`CLAUDE_CONFIG_DIR` for claude, `CODEX_HOME` for codex), naming the `cd <repo root> && <harness>` fix. forgectl MUST NOT write trust itself. A missing or unreadable account config refuses nothing.
+A claude, codex or pi launch MUST be refused before anything is created when its harness has not trusted the launch folder (for a worker, its repository root) for the account the session runs as (`CLAUDE_CONFIG_DIR` for claude, `CODEX_HOME` for codex, `PI_CODING_AGENT_DIR` for pi), naming the `cd <repo root> && <harness>` fix. forgectl MUST NOT write trust itself. A missing or unreadable account config refuses nothing.
 
 #### Scenario: Untrusted repository
 - **WHEN** a claude worker launch targets a repository absent from the account's trusted folders
@@ -70,6 +70,14 @@ A claude or codex launch MUST be refused before anything is created when its har
 #### Scenario: Any recorded codex decision counts
 - **WHEN** codex has an entry for the repository root, by exact or physical path, with any `trust_level`, `untrusted` included
 - **THEN** a codex launch into it is not refused
+
+#### Scenario: Untrusted pi repository
+- **WHEN** a pi launch, worker or `--dry-run`, targets a repository with trust-requiring project resources (under `.pi`, or a `.agents/skills` in it or a parent other than the home directory's), the account's `defaultProjectTrust` is `ask`, and `<agent dir>/trust.json` has no saved decision for its physical path or a parent (a missing `trust.json` has none)
+- **THEN** the launch exits non-zero before creating anything, naming `cd <repo root> && pi`
+
+#### Scenario: Pi would not ask
+- **WHEN** the repository has no trust-requiring project resources, the account's `defaultProjectTrust` is `always` or `never`, or `trust.json` saves `true` or `false` for the repository or a parent
+- **THEN** a pi launch into it is not refused
 
 ### Requirement: Launch dry run and JSON
 `surface launch --dry-run` SHALL run the launch's pre-write checks and print what it would create, creating no worktree, branch, ledger row, or surface and calling no backend, and MUST NOT print the harness path, arguments, environment, or brief. With `--json`, a real launch prints `{"surface","name","target","harness","ref","workspace_id","tab_id","pane_id","terminal_id","worker"}`, and a worker whose ledger row cannot be completed still prints the object and exits 1.

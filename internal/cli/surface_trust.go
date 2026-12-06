@@ -16,7 +16,7 @@ import (
 )
 
 // errUntrustedFolder refuses a surface launch whose directory the harness
-// (Claude Code or codex) has never trusted for the account the session will
+// (Claude Code, codex or pi) has never trusted for the account the session will
 // run as (forgectl#1240).
 // Without it the launch exits 0 and the session sits at the folder-trust
 // dialog in a pane nobody may be watching, and the first sign is `surface
@@ -226,8 +226,8 @@ func checkCodexFolderTrust(dir, root, codexHome string) error {
 
 // checkSurfaceFolderTrust is the trust preflight for a plain surface launch:
 // the claude check for a claude session, the codex check (with the folder's
-// repository root, when it is in one) for a codex session. Other harnesses
-// are not checked.
+// repository root, when it is in one) for a codex session, the pi check for a
+// pi session. Other harnesses are not checked.
 func checkSurfaceFolderTrust(ctx context.Context, run worker.GitRunner, harness, dir string, env []string) error {
 	switch harness {
 	case "claude":
@@ -238,6 +238,8 @@ func checkSurfaceFolderTrust(ctx context.Context, run worker.GitRunner, harness,
 			root = "" // not a repository: codex trusts the folder itself
 		}
 		return checkCodexFolderTrust(dir, root, envValue(env, "CODEX_HOME"))
+	case "pi":
+		return checkPiFolderTrust(dir, envValue(env, "PI_CODING_AGENT_DIR"))
 	}
 	return nil
 }

@@ -1,0 +1,203 @@
+package cli
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/cameronsjo/forgectl/internal/config"
+)
+
+func writePiFile(t *testing.T, dir, name, body string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// piRepo makes a folder holding .pi/extensions, a resource pi asks about,
+// and returns its physical path.
+func piRepo(t *testing.T) string {
+	t.Helper()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(base, "projects", "repo")
+	if err := os.MkdirAll(filepath.Join(repo, ".pi", "extensions"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	return repo
+}
+
+// TestPiFolderTrust pins pi 1.7.0's reading (core/project-trust.js): a
+// folder with no project resources is never asked about, a defaultProjectTrust
+// of always or never settles it, and otherwise any saved decision for the
+// folder or a parent counts, false included.
+func TestPiFolderTrust(t *testing.T) {
+	repo := piRepo(t)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(repo, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	q := func(p string) string { return `"` + filepath.ToSlash(p) + `"` }
+	cases := []struct {
+		name, trust, settings, dir string
+		want                       claudeTrustState
+	}{
+		{name: "trusted itself", trust: `{` + q(repo) + `:true}`, dir: repo, want: trustTrusted},
+		{name: "trusted parent", trust: `{` + q(filepath.Dir(repo)) + `:true}`, dir: repo, want: trustTrusted},
+		{name: "saved do-not-trust", trust: `{` + q(repo) + `:false}`, dir: repo, want: trustTrusted},
+		{name: "through a symlink", trust: `{` + q(repo) + `:true}`, dir: link, want: trustTrusted},
+		{name: "a null entry", trust: `{` + q(repo) + `:null}`, dir: repo, want: trustUntrusted},
+		{name: "another folder", trust: `{"/elsewhere":true}`, dir: repo, want: trustUntrusted},
+		{name: "no trust store", dir: repo, want: trustUntrusted},
+		{name: "always", settings: `{"defaultProjectTrust":"always"}`, dir: repo, want: trustTrusted},
+		{name: "never", settings: `{"defaultProjectTrust":"never"}`, dir: repo, want: trustTrusted},
+		{name: "ask", settings: `{"defaultProjectTrust":"ask"}`, dir: repo, want: trustUntrusted},
+		{name: "unreadable settings read as ask", settings: `{`, dir: repo, want: trustUntrusted},
+		{name: "a malformed trust store", trust: `[`, dir: repo, want: trustUnknown},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			agentDir := t.TempDir()
+			if c.trust != "" {
+				writePiFile(t, agentDir, "trust.json", c.trust)
+			}
+			if c.settings != "" {
+				writePiFile(t, agentDir, "settings.json", c.settings)
+			}
+			if got := piFolderTrust(agentDir, "", c.dir); got != c.want {
+				t.Errorf("trust = %v, want %v", got, c.want)
+			}
+		})
+	}
+	if got := piFolderTrust("", "", repo); got != trustUnknown {
+		t.Errorf("no agent dir = %v, want unknown", got)
+	}
+}
+
+// TestPiHasTrustRequiringResources mirrors pi's hasTrustRequiringProjectResources:
+// any listed entry under .pi counts, .agents/skills counts in the folder or a
+// parent, and the home directory's own .agents/skills does not.
+func TestPiHasTrustRequiringResources(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(base, "home")
+	repo := filepath.Join(home, "repo")
+	if err := os.MkdirAll(filepath.Join(repo, ".pi"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if piHasTrustRequiringResources(repo, home) {
+		t.Error("an empty .pi counts")
+	}
+	writePiFile(t, filepath.Join(repo, ".pi"), "sessions.json", "{}")
+	if piHasTrustRequiringResources(repo, home) {
+		t.Error("an entry pi does not list counts")
+	}
+	if err := os.MkdirAll(filepath.Join(home, ".agents", "skills"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if piHasTrustRequiringResources(repo, home) {
+		t.Error("the home directory's own .agents/skills counts")
+	}
+	if !piHasTrustRequiringResources(repo, "") {
+		t.Error("with no home known, a parent's .agents/skills is missed")
+	}
+	for _, entry := range piTrustRequiringResources {
+		dir := filepath.Join(base, "r-"+entry)
+		writePiFile(t, filepath.Join(dir, ".pi"), entry, "")
+		if !piHasTrustRequiringResources(dir, home) {
+			t.Errorf(".pi/%s does not count", entry)
+		}
+	}
+}
+
+// TestPiFolderTrust_NoResources: a folder holding nothing pi asks about is
+// opened without the dialog, whatever the trust store says.
+func TestPiFolderTrust_NoResources(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentDir := t.TempDir()
+	writePiFile(t, agentDir, "trust.json", `[`)
+	if got := piFolderTrust(agentDir, "", dir); got != trustTrusted {
+		t.Errorf("trust = %v, want trusted", got)
+	}
+}
+
+func TestPiAgentDir(t *testing.T) {
+	home := filepath.FromSlash("/home/u")
+	cases := []struct{ env, home, want string }{
+		{"", home, filepath.Join(home, ".pi", "agent")},
+		{"", "", ""},
+		{filepath.FromSlash("/srv/pi"), home, filepath.FromSlash("/srv/pi")},
+		{"~", home, home},
+		{"~/alt", home, filepath.Join(home, "alt")},
+		{"~/alt", "", ""},
+		{"relative", home, ""},
+	}
+	for _, c := range cases {
+		if got := piAgentDir(c.env, c.home); got != c.want {
+			t.Errorf("piAgentDir(%q, %q) = %q, want %q", c.env, c.home, got, c.want)
+		}
+	}
+}
+
+// TestCheckPiFolderTrust_Message names the one command that fixes it, with
+// the account's agent dir when it is not the default.
+func TestCheckPiFolderTrust_Message(t *testing.T) {
+	repo := piRepo(t)
+	agentDir := t.TempDir()
+	err := checkPiFolderTrust(repo, agentDir)
+	if !errors.Is(err, errUntrustedFolder) {
+		t.Fatalf("err = %v, want errUntrustedFolder", err)
+	}
+	if want := "cd " + repo + " && PI_CODING_AGENT_DIR=" + agentDir + " pi"; !strings.Contains(err.Error(), want) {
+		t.Errorf("message %q lacks %q", err, want)
+	}
+	writePiFile(t, agentDir, "trust.json", `{"`+filepath.ToSlash(repo)+`":true}`)
+	if err := checkPiFolderTrust(repo, agentDir); err != nil {
+		t.Errorf("trusted: %v", err)
+	}
+}
+
+// TestCheckWorkerFolderTrust_Pi is forgectl#1585: a pi worker is checked
+// against the PI_CODING_AGENT_DIR it runs with, as claude and codex workers
+// are against their own accounts.
+func TestCheckWorkerFolderTrust_Pi(t *testing.T) {
+	top := piRepo(t)
+	agentDir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", agentDir)
+	bin := stubHarnessBinary(t)
+	pi := config.LaunchConfig{Defaults: config.LaunchDefaults{Harness: "pi", PiBinaryPath: bin}}
+	claude := config.LaunchConfig{Defaults: config.LaunchDefaults{BinaryPath: bin, PiBinaryPath: bin}}
+	// The claude account trusts top, so --harness pi is the only refusal.
+	cfgDir := t.TempDir()
+	writeClaudeConfig(t, cfgDir, `{"projects":{"`+filepath.ToSlash(top)+`":{"hasTrustDialogAccepted":true}}}`)
+	t.Setenv("CLAUDE_CONFIG_DIR", cfgDir)
+
+	if err := checkWorkerFolderTrust(pi, top, workerSpec{name: "w"}, nil, nil); !errors.Is(err, errUntrustedFolder) {
+		t.Errorf("untrusted pi worker: err = %v, want errUntrustedFolder", err)
+	}
+	if err := checkWorkerFolderTrust(claude, top, workerSpec{name: "w", harness: "pi"}, nil, nil); !errors.Is(err, errUntrustedFolder) {
+		t.Errorf("--harness pi: err = %v, want errUntrustedFolder", err)
+	}
+	other := t.TempDir()
+	writePiFile(t, other, "trust.json", `{"`+filepath.ToSlash(top)+`":true}`)
+	if err := checkWorkerFolderTrust(pi, top, workerSpec{name: "w"}, map[string]string{"PI_CODING_AGENT_DIR": other}, nil); err != nil {
+		t.Errorf("an injected account that trusts top: %v", err)
+	}
+	writePiFile(t, agentDir, "trust.json", `{"`+filepath.ToSlash(top)+`":true}`)
+	if err := checkWorkerFolderTrust(pi, top, workerSpec{name: "w"}, nil, nil); err != nil {
+		t.Errorf("trusted pi worker: %v", err)
+	}
+}

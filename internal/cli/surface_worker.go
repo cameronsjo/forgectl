@@ -592,10 +592,10 @@ func runWorkerLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOpt
 	return err
 }
 
-// checkWorkerFolderTrust refuses a claude or codex worker whose repository
-// root the harness has not trusted for the account the worker runs as
-// (forgectl#1240). The account is CLAUDE_CONFIG_DIR for claude and
-// CODEX_HOME for codex. It runs
+// checkWorkerFolderTrust refuses a claude, codex or pi worker whose
+// repository root the harness has not trusted for the account the worker runs
+// as (forgectl#1240, forgectl#1585). The account is CLAUDE_CONFIG_DIR for
+// claude, CODEX_HOME for codex and PI_CODING_AGENT_DIR for pi. It runs
 // before the worktree or ledger row exists. The repository root is checked:
 // the worktree under <repo>/.claude/worktrees/ does not exist yet, and it
 // inherits the root's trust.
@@ -618,6 +618,8 @@ func checkWorkerFolderTrust(lc config.LaunchConfig, top string, spec workerSpec,
 		return checkClaudeFolderTrust(top, envValue(built.Invocation.Env, "CLAUDE_CONFIG_DIR"))
 	case "codex":
 		return checkCodexFolderTrust(top, top, envValue(built.Invocation.Env, "CODEX_HOME"))
+	case "pi":
+		return checkPiFolderTrust(top, envValue(built.Invocation.Env, "PI_CODING_AGENT_DIR"))
 	}
 	return nil
 }

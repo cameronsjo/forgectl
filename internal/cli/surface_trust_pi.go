@@ -1,0 +1,190 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/cameronsjo/forgectl/internal/termsafe"
+)
+
+// piTrustRequiringResources are the entries under a folder's .pi directory
+// that make pi ask whether to trust the folder (pi 1.7.0,
+// core/trust-manager.js TRUST_REQUIRING_PROJECT_CONFIG_RESOURCES). A folder
+// with none of them, and no .agents/skills in it or a parent, is trusted
+// without asking.
+var piTrustRequiringResources = []string{
+	"settings.json",
+	"mcp.json",
+	"extensions",
+	"skills",
+	"prompts",
+	"themes",
+	"SYSTEM.md",
+	"APPEND_SYSTEM.md",
+}
+
+// piAgentDir is the directory pi keeps its account state in, trust.json and
+// settings.json included: PI_CODING_AGENT_DIR (with a leading ~ expanded),
+// else ~/.pi/agent. "" when neither is known, or when the variable names a
+// relative path, which pi resolves against a working directory forgectl does
+// not model.
+func piAgentDir(envDir, home string) string {
+	if envDir != "" {
+		switch {
+		case envDir == "~":
+			envDir = home
+		case strings.HasPrefix(envDir, "~/"):
+			if home == "" {
+				return ""
+			}
+			envDir = filepath.Join(home, envDir[2:])
+		}
+		if !filepath.IsAbs(envDir) {
+			return ""
+		}
+		return filepath.Clean(envDir)
+	}
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".pi", "agent")
+}
+
+// piHasTrustRequiringResources mirrors pi's hasTrustRequiringProjectResources:
+// a trust-requiring entry under dir/.pi, or a .agents/skills folder in dir or
+// any parent of it other than the home directory's own. home is "" when it is
+// unknown.
+func piHasTrustRequiringResources(dir, home string) bool {
+	physical := physicalPath(dir)
+	for _, entry := range piTrustRequiringResources {
+		if pathExists(filepath.Join(physical, ".pi", entry)) {
+			return true
+		}
+	}
+	userSkills := ""
+	if home != "" {
+		userSkills = filepath.Join(physicalPath(home), ".agents", "skills")
+	}
+	for d := physical; ; d = filepath.Dir(d) {
+		skills := filepath.Join(d, ".agents", "skills")
+		if skills != userSkills && pathExists(skills) {
+			return true
+		}
+		if filepath.Dir(d) == d {
+			return false
+		}
+	}
+}
+
+// piDefaultProjectTrust is the account's defaultProjectTrust setting from
+// <agent dir>/settings.json: "always" or "never" settle trust without a
+// dialog, and anything else (the "ask" default, a missing or unreadable file)
+// reads as "ask", as it does for pi.
+func piDefaultProjectTrust(agentDir string) string {
+	data, err := os.ReadFile(filepath.Join(agentDir, "settings.json")) //nolint:gosec // G304: the harness account's own settings, read only
+	if err != nil {
+		return "ask"
+	}
+	var doc struct {
+		DefaultProjectTrust string `json:"defaultProjectTrust"`
+	}
+	if json.Unmarshal(stripBOM(data), &doc) != nil {
+		return "ask"
+	}
+	if doc.DefaultProjectTrust == "always" || doc.DefaultProjectTrust == "never" {
+		return doc.DefaultProjectTrust
+	}
+	return "ask"
+}
+
+// piFolderTrust reports whether pi would open dir without its folder-trust
+// dialog, for the account whose state lives in agentDir. pi 1.7.0
+// (core/project-trust.js resolveProjectTrusted) asks only when all of these
+// hold: the folder has trust-requiring project resources, the account's
+// defaultProjectTrust is "ask", and trust.json holds no decision for the
+// folder or any parent of it. Like codex, any saved decision counts, false
+// included: pi then loads no project resources and does not ask again.
+//
+// pi compares the folder's physical path against each trust.json key and
+// walks up through its parents, so the spelling given counts only through
+// its physical path. An unreadable or malformed trust.json reads as unknown
+// (pi itself fails on it), and so does an unknown agent dir.
+func piFolderTrust(agentDir, home, dir string) claudeTrustState {
+	if !piHasTrustRequiringResources(dir, home) {
+		return trustTrusted
+	}
+	if agentDir == "" {
+		return trustUnknown
+	}
+	if piDefaultProjectTrust(agentDir) != "ask" {
+		return trustTrusted
+	}
+	data, err := os.ReadFile(filepath.Join(agentDir, "trust.json")) //nolint:gosec // G304: the harness account's own trust store, read only
+	if os.IsNotExist(err) {
+		return trustUntrusted
+	}
+	if err != nil {
+		return trustUnknown
+	}
+	var store map[string]*bool
+	if json.Unmarshal(stripBOM(data), &store) != nil {
+		return trustUnknown
+	}
+	decided := make(map[string]bool, len(store))
+	for key, v := range store {
+		if v != nil {
+			decided[filepath.Clean(key)] = true
+		}
+	}
+	for d := physicalPath(dir); ; d = filepath.Dir(d) {
+		if decided[d] {
+			return trustTrusted
+		}
+		if filepath.Dir(d) == d {
+			return trustUntrusted
+		}
+	}
+}
+
+// checkPiFolderTrust refuses a pi launch into dir when pi would stop at its
+// folder-trust dialog for the account in piDir (PI_CODING_AGENT_DIR as the
+// session gets it, "" for the default ~/.pi/agent). Only a definite
+// "untrusted" refuses.
+func checkPiFolderTrust(dir, piDir string) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = ""
+	}
+	agentDir := piAgentDir(piDir, home)
+	if piFolderTrust(agentDir, home, dir) != trustUntrusted {
+		return nil
+	}
+	run := "pi"
+	if piDir != "" {
+		run = "PI_CODING_AGENT_DIR=" + quoteShellWord(piDir) + " pi"
+	}
+	return fmt.Errorf("%w: %s has project resources pi asks about and no trust decision, for it or a parent, in %s; trust it once by hand: cd %s && %s, choose \"Trust\", then /quit",
+		errUntrustedFolder, termsafe.QuotePath(dir), termsafe.QuotePath(filepath.Join(agentDir, "trust.json")), quoteShellWord(dir), run)
+}
+
+// physicalPath is dir with symlinks resolved, or dir cleaned when it cannot
+// be resolved, as pi's canonicalizePath does.
+func physicalPath(dir string) string {
+	if p, err := filepath.EvalSymlinks(dir); err == nil {
+		return p
+	}
+	return filepath.Clean(dir)
+}
+
+func pathExists(path string) bool {
+	_, err := os.Stat(path) //nolint:gosec // G703: a fixed entry under the launch folder, only stat'd
+	return err == nil
+}
+
+func stripBOM(data []byte) []byte {
+	return bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
+}

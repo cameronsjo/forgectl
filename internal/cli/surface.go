@@ -188,8 +188,8 @@ docs/commands/launch.md), at most claude auto, or codex
 workspace-write with on-request approvals; anything looser is refused, and
 workers never get --allow-dangerously-skip-permissions. A pi worker has no
 posture flag to cap, so it runs with pi's own config and extensions (ADR-0010,
-2026-10-08 amendment). A harness forgectl has no worker posture mapping for
-is refused.
+2026-10-08 amendment). Any other harness is refused, because forgectl has no
+worker posture for it.
 
 --brief gives a worker its first brief as the harness's prompt argument, so
 the harness starts its first turn with it and nothing is typed into the pane.
