@@ -101,7 +101,8 @@ func RunSupervisor(dir, name, sha, kind string) int {
 		fmt.Fprintln(os.Stderr, "desk _supervise:", err)
 		return 2
 	}
-	defer d.Close() //nolint:errcheck // exiting
+	defer d.Close()       //nolint:errcheck // exiting
+	d.reapsOrphans = true // this process exists only to run the item
 	rc, err := d.supervise(name, sha, Kind(kind))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "desk _supervise:", err)
@@ -243,6 +244,7 @@ func (d *Desk) superviseScript(name string, data []byte, sigs <-chan os.Signal) 
 		_ = logF.Close()
 		return 2, errors.Join(err, run.Finish(2, "internal"))
 	}
+	adopted := d.reapsOrphans && adoptOrphans()
 	startErr := cmd.Start()
 	release() // the child holds its own copy of the read end
 	if startErr != nil {
@@ -277,7 +279,7 @@ func (d *Desk) superviseScript(name string, data []byte, sigs <-chan os.Signal) 
 	}
 	// Nothing the script started may outlive its run: a leftover writing to
 	// the log after EXIT would muddle the record.
-	d.endGroup(pgid)
+	d.endGroup(pgid, adopted)
 	_ = logF.Close()
 	rc := exitCode(cmd.ProcessState)
 	reason := stepOK
@@ -296,13 +298,23 @@ func (d *Desk) superviseScript(name string, data []byte, sigs <-chan os.Signal) 
 // Every signal that matters is preceded by a signal-0 probe, and the moment a
 // probe finds the group empty it is never signalled again: its pgid may then
 // belong to a new group.
-func (d *Desk) endGroup(pgid int) {
+//
+// adopted: this process is the script's subreaper (adoptOrphans), so the
+// group's orphans come here, and only here can their zombies be reaped.
+func (d *Desk) endGroup(pgid int, adopted bool) {
+	reap := func() {
+		if adopted {
+			reapOrphans()
+		}
+	}
+	reap()
 	if !signalGroup(pgid, 0) || !signalGroup(pgid, unix.SIGTERM) {
 		return
 	}
 	deadline := time.Now().Add(d.grace)
 	for time.Now().Before(deadline) {
 		time.Sleep(batchTick)
+		reap()
 		if !signalGroup(pgid, 0) {
 			return
 		}

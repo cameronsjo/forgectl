@@ -41,6 +41,9 @@ type Desk struct {
 	// grace is how long a finished script's leftover processes get between
 	// SIGTERM and SIGKILL.
 	grace time.Duration
+	// reapsOrphans is set only in a supervisor process (RunSupervisor): it may
+	// adopt and reap the script's orphans, which an in-process caller must not.
+	reapsOrphans bool
 
 	// signalPane is stamped into the meta of every item Add queues; onLeave
 	// runs when an item leaves pending/ (see SetSignalPane, OnLeavePending).
