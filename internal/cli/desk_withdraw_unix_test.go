@@ -55,8 +55,10 @@ func TestDeskWithdraw_OwnAskClosesWithoutAnAnswer(t *testing.T) {
 	out, _, err := deskRun(t, deskDeps(), "ask", "--title", "Approve the deploy", "--notify", "self")
 	wantExit(t, err, 0)
 	id := askID(t, out)
-	if it := askItem(t, id); it.Ask.Asker != ask.AskerToken(sessionMine) {
-		t.Fatalf("stored asker %q, want the session's token", it.Ask.Asker)
+	// The output shows a 12-digit prefix, never the full token withdraw
+	// checks (the store test pins what is stored).
+	if it := askItem(t, id); it.Ask.Asker != ask.AskerToken(sessionMine)[:12]+"…" || ask.ValidAskerToken(it.Ask.Asker) {
+		t.Fatalf("shown asker %q, want the session token's 12-digit prefix", it.Ask.Asker)
 	}
 
 	// Another session is refused (exit 4) and the ask stays open.

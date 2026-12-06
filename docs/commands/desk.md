@@ -508,7 +508,7 @@ forgectl desk ask --title "Approve the new deploy key" --steps-file steps.md \
 
 It prints `id=`, `bucket=` and `watch=` lines and exits 0 only when the ask is recorded; 2 on a refused flag (a `javascript:` link, a two-line title).
 
-The ask also stores an **asker token**: a sha256 of `$CLAUDE_CODE_SESSION_ID`, never the id itself, and never taken from a flag. `desk withdraw` checks it. With no session id in the environment the ask stores no token.
+The ask also stores an **asker token**: a sha256 of `$CLAUDE_CODE_SESSION_ID`, never the id itself, and never taken from a flag. `desk withdraw` checks it. With no session id in the environment the ask stores no token. Output (`--json`, watch lines) shows only the token's first 12 hex digits, so no reader is handed a value to replay.
 
 ### Responses
 

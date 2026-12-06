@@ -92,6 +92,7 @@ func runDeskAsk(cmd *cobra.Command, _ module.Deps, dirFlag string, o deskAskOpts
 	}
 	out := cmd.OutOrStdout()
 	if o.asJSON {
+		a.Asker = shownToken(a.Asker)
 		return termsafe.JSONEncoder(out).Encode(a)
 	}
 	w := &stickyWriter{w: out}
@@ -205,7 +206,7 @@ func runDeskAsks(cmd *cobra.Command, _ module.Deps, dirFlag, id string, all, asJ
 			return fmt.Errorf("desk asks: no ask %s", termsafe.SafeLineMax(id, deskQuoteMax))
 		}
 		if asJSON {
-			return termsafe.JSONEncoder(out).Encode(it)
+			return termsafe.JSONEncoder(out).Encode(shownItem(it))
 		}
 		return writeAskDetail(out, it)
 	}
@@ -219,10 +220,11 @@ func runDeskAsks(cmd *cobra.Command, _ module.Deps, dirFlag, id string, all, asJ
 		items = kept
 	}
 	if asJSON {
-		if items == nil {
-			items = []ask.Item{}
+		shown := make([]ask.Item, len(items))
+		for i, it := range items {
+			shown[i] = shownItem(it)
 		}
-		return termsafe.JSONEncoder(out).Encode(items)
+		return termsafe.JSONEncoder(out).Encode(shown)
 	}
 	return writeAskList(out, items, deskNow())
 }
@@ -352,6 +354,37 @@ func responseValue(r ask.Response) string {
 	return ""
 }
 
+// shownToken cuts an asker token to its first 12 hex digits for output. The
+// full token is what desk withdraw checks, so printing it would hand any
+// reader a value to paste into $FORGECTL_DESK_ASKER; the prefix still tells
+// askers apart and is refused as a token.
+func shownToken(tok string) string {
+	if len(tok) > 12 {
+		return tok[:12] + "…"
+	}
+	return tok
+}
+
+// shownItem is it with every asker token cut for output.
+func shownItem(it ask.Item) ask.Item {
+	it.Ask.Asker = shownToken(it.Ask.Asker)
+	it.Responses = slices.Clone(it.Responses)
+	for i := range it.Responses {
+		it.Responses[i].Asker = shownToken(it.Responses[i].Asker)
+	}
+	if it.Answer != nil {
+		a := *it.Answer
+		a.Asker = shownToken(a.Asker)
+		it.Answer = &a
+	}
+	if it.Withdrawal != nil {
+		w := *it.Withdrawal
+		w.Asker = shownToken(w.Asker)
+		it.Withdrawal = &w
+	}
+	return it
+}
+
 func runDeskWithdraw(cmd *cobra.Command, _ module.Deps, dirFlag, id string, o deskWithdrawOpts) error {
 	if !ask.ValidID(id) {
 		return deskUsage("desk withdraw: %q is not an ask id (ask-xxxxxxxx)", termsafe.SafeLineMax(id, deskQuoteMax))
@@ -388,7 +421,8 @@ func runDeskWithdraw(cmd *cobra.Command, _ module.Deps, dirFlag, id string, o de
 		v := struct {
 			Response ask.Response `json:"response"`
 			Item     ask.Item     `json:"item"`
-		}{Response: saved, Item: it}
+		}{Response: saved, Item: shownItem(it)}
+		v.Response.Asker = shownToken(v.Response.Asker)
 		return termsafe.JSONEncoder(cmd.OutOrStdout()).Encode(v)
 	}
 	w := &stickyWriter{w: cmd.OutOrStdout()}
@@ -452,7 +486,7 @@ func runDeskRespond(cmd *cobra.Command, _ module.Deps, dirFlag string, args []st
 			Response    ask.Response `json:"response"`
 			Item        ask.Item     `json:"item"`
 			NotifyError string       `json:"notify_error,omitempty"`
-		}{Response: saved, Item: it}
+		}{Response: saved, Item: shownItem(it)}
 		if notifyErr != nil {
 			v.NotifyError = notifyErr.Error()
 		}
@@ -591,6 +625,7 @@ func runDeskWatchResponses(cmd *cobra.Command, _ module.Deps, dirFlag, id string
 				continue
 			}
 			line := askWatchLine{Ask: r.Ask, Title: asks[r.Ask].Title, Response: *r, Offset: rec.Offset}
+			line.Response.Asker = shownToken(line.Response.Asker)
 			if it, ok := ask.Find(items, r.Ask); ok {
 				line.State = it.State
 			}
