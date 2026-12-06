@@ -243,6 +243,7 @@ func (d *Desk) superviseScript(name string, data []byte, sigs <-chan os.Signal) 
 		_ = logF.Close()
 		return 2, errors.Join(err, run.Finish(2, "internal"))
 	}
+	adoptOrphans()
 	startErr := cmd.Start()
 	release() // the child holds its own copy of the read end
 	if startErr != nil {
@@ -297,12 +298,14 @@ func (d *Desk) superviseScript(name string, data []byte, sigs <-chan os.Signal) 
 // probe finds the group empty it is never signalled again: its pgid may then
 // belong to a new group.
 func (d *Desk) endGroup(pgid int) {
+	reapOrphans()
 	if !signalGroup(pgid, 0) || !signalGroup(pgid, unix.SIGTERM) {
 		return
 	}
 	deadline := time.Now().Add(d.grace)
 	for time.Now().Before(deadline) {
 		time.Sleep(batchTick)
+		reapOrphans()
 		if !signalGroup(pgid, 0) {
 			return
 		}
