@@ -95,6 +95,10 @@ type hcBriefFake struct {
 // screenReadFails, as a scripted screen, makes that read fail.
 const screenReadFails = "\x00read fails"
 
+// screenWorkerGone, as a scripted screen, makes that read report the worker's
+// terminal gone.
+const screenWorkerGone = "\x00worker gone"
+
 func (f *hcBriefFake) steps() hcBriefSteps {
 	now := time.Unix(0, 0)
 	return hcBriefSteps{
@@ -114,8 +118,11 @@ func (f *hcBriefFake) steps() hcBriefSteps {
 				if len(f.screens) > 1 {
 					f.screens = f.screens[1:]
 				}
-				if shown == screenReadFails {
+				switch shown {
+				case screenReadFails:
 					return "", errors.New("hc read: timeout")
+				case screenWorkerGone:
+					return "", hcadapter.ErrWorkerGone
 				}
 				return shown, nil
 			}
@@ -497,6 +504,17 @@ func TestSendBriefHCWaitsForAnEmptyInputAfterTheEscape(t *testing.T) {
 		res := sendBriefHC(context.Background(), f.steps(), "run the tests", "m1")
 		if res.Outcome != briefRefused || res.Step != "input" || !strings.Contains(res.Reason, "could not be read") || len(f.sent) != 0 {
 			t.Fatalf("outcome %q step %q reason %q sent %v, want refused at input on the unreadable screen", res.Outcome, res.Step, res.Reason, f.sent)
+		}
+	})
+
+	t.Run("a worker gone during the wait refuses at once", func(t *testing.T) {
+		f := hcBriefFake{statuses: []hcadapter.Worker{idle}, screens: []string{clean, screenWorkerGone, clean}, clear: 3 * time.Second, sendRes: sent}
+		res := sendBriefHC(context.Background(), f.steps(), "run the tests", "m1")
+		if res.Outcome != briefRefused || res.Step != "input" || !strings.Contains(res.Reason, "terminal is gone") || len(f.sent) != 0 || len(f.recorded) != 0 {
+			t.Fatalf("outcome %q step %q reason %q sent %v recorded %v, want refused at input on the gone worker", res.Outcome, res.Step, res.Reason, f.sent, f.recorded)
+		}
+		if !slices.Equal(f.slept, []time.Duration{time.Second, briefEscapeSpacing}) {
+			t.Errorf("slept %v, want one interval before the read, then the Escape spacing: no retry", f.slept)
 		}
 	})
 

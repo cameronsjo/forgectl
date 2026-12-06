@@ -327,7 +327,7 @@ func Matches(s Session, filter string) bool {
 // historyLineMax whole: a history entry embeds pasted content verbatim, so
 // single lines run to megabytes and each is a session.
 func scanHistory(path string) (map[string]*Session, error) {
-	f, err := os.Open(path) // #nosec G304 -- a fixed name under the caller's own ~/.claude
+	f, err := openRegular(path)
 	if err != nil {
 		// No history is an empty list, not a failure: a fresh machine has
 		// nothing to resume and should say so calmly.
@@ -555,7 +555,7 @@ func readTranscript(p Paths, id, cwd string, idx *projectIndex) (branch, title s
 	if path == "" {
 		return "", ""
 	}
-	f, err := os.Open(path) // #nosec G304 -- resolved under the caller's own ~/.claude/projects
+	f, err := openRegular(path)
 	if err != nil {
 		return "", ""
 	}

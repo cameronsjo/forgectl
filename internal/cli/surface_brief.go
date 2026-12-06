@@ -101,11 +101,11 @@ worker first and sends no key if its status or turn moved. The limit: a
 dialog drawn after the post-Escape read and before the paste is not covered.
 After the Escape, brief reads the screen again and pastes only once the input
 box reads empty; text still there after 2 s (a draft someone is typing), or a
-dialog, refuses, naming the worker, with nothing typed or recorded. It records the brief,
-then sends
-(with --if idle when it was idle, so a turn that started in between refuses
-the send). It never passes --force, so hc itself refuses a blocked worker. hc's
-refusal reports refused; any other send failure reports unconfirmed.
+dialog, refuses, naming the worker, with nothing typed or recorded. It
+records the brief, then sends (with --if idle when it was idle, so a turn
+that started in between refuses the send). It never passes --force, so hc
+itself refuses a blocked worker. hc's refusal reports refused; any other
+send failure reports unconfirmed.
 --readback-timeout has no step under hc.
 
 Each brief gets a new random marker and asks the worker to end its final

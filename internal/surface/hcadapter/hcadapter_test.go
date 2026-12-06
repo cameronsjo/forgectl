@@ -310,11 +310,15 @@ func TestCloseRefusesReusedAddress(t *testing.T) {
 // worker's terminal is removed and its address handed to another terminal
 // while kill runs. rm must not reach the newcomer.
 func TestCloseLeavesAddressReusedDuringKill(t *testing.T) {
+	// Real hc refuses rm on a live terminal, so the finished newcomer is the
+	// one rm could actually remove.
 	for _, tc := range []struct {
-		name, label string
+		name, label, state string
 	}{
-		{"owner label", ""},
-		{"foreign label", "fc-surface-someoneelse"},
+		{"owner label", "", "live"},
+		{"foreign label", "fc-surface-someoneelse", "live"},
+		{"finished newcomer", "", "finished"},
+		{"finished foreign newcomer", "fc-surface-someoneelse", "finished"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakeHC{coreID: "core1", terminals: map[string]string{}}
@@ -326,7 +330,7 @@ func TestCloseLeavesAddressReusedDuringKill(t *testing.T) {
 			}
 			f.onVerb = func(verb string) {
 				if verb == "kill" {
-					f.terminals["t1"] = getReply("t1", label, 1793409999999, "live", `null`)
+					f.terminals["t1"] = getReply("t1", label, 1793409999999, tc.state, `null`)
 				}
 			}
 			f.verbs = nil
@@ -355,8 +359,11 @@ func TestCloseKeepsRelabeledTerminalAfterKill(t *testing.T) {
 	}
 	f.verbs = nil
 	res := a.Close(context.Background(), ref)
-	if res.State() == backend.CloseClosed || res.State() == backend.CloseAlreadyGone {
-		t.Fatalf("Close = %v, want a failure that keeps the ledger row", res)
+	if res.State() != backend.CloseFailed {
+		t.Fatalf("Close = %v, want failed, which keeps the ledger row", res)
+	}
+	if cause, ok := res.Cause(); !ok || cause.Class() != backend.FailureIdentityMismatch {
+		t.Fatalf("Close cause = %v (set %v), want identity-mismatch", cause, ok)
 	}
 	if slices.Contains(f.verbs, "rm") {
 		t.Fatalf("verbs = %v: rm reached a terminal whose label changed", f.verbs)
