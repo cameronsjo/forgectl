@@ -219,18 +219,7 @@ forgectl recipe afk --rename parked       # /rename the session before compactin
 forgectl recipe afk --skip-receipt        # do not read the pane back to confirm /compact ran
 forgectl recipe afk --prompt /cadence:journaling  # submit a different slash command instead of /go:afk
 
-# workflow — run declarative workflows composing forgectl's other verbs (alias: flow; see docs/commands/workflow.md)
-forgectl workflow run <name>              # run a workflow by name (alias: workflow r)
-forgectl workflow run <name> --param k=v  # set a workflow param (repeatable)
-forgectl workflow run <name> --dry-run    # print the resolved plan, run nothing
-forgectl workflow run <name> --resume     # resume the last run from its first incomplete step
-forgectl workflow status <name>           # show the last run's per-step checkpoint state (--json)
-forgectl workflow list                    # list the built-in workflow names (--json)
-forgectl workflow bless <name>            # approve a user workflow's exact bytes (Touch ID; macOS only)
-forgectl workflow verify <name>           # check a workflow's blessing without running it (--json)
-forgectl workflow trust init              # make this machine the trust anchor and first blesser (one-time)
-forgectl workflow trust rebuild           # rebuild a lost or corrupt trust store from the installed anchor
-forgectl workflow trust list              # show the anchor and the enrolled keys (--json)
+# workflow — see [docs/commands/workflow.md](docs/commands/workflow.md)
 
 # bench — discover, health-check, and wire the local dev bench:
 #   hearth (telemetry stack), chronicle (transcript-retention layer)
@@ -499,10 +488,6 @@ forgectl projects list / pick
     ├── gh repo list (github.com, per owner) ─┐ concurrent
     └── tea repo ls  (your Gitea host)       ─┘
 
-forgectl workflow run <name>
-    └── parse a TOML step list → resolve params → plan (--dry-run stops here)
-            └── execute: each step drives an existing seam (git, launch, tmux)
-
 forgectl pr prs / dash / pick
     ├── gh search prs (authored / assigned / review-requested) ─┐ concurrent
     │   dimmed against a local reviewed-state store ────────────┘
@@ -517,7 +502,7 @@ forgectl pr prs / dash / pick
 
 `projects` builds a unified inventory across local clones, GitHub, and whichever Gitea instance `tea` is logged into. A project that isn't checked out locally shows as `[uncloned]`; picking it clones from the right host before opening the tmux session. `list --json` emits structured records to stdout — degradation notes (e.g. a host that's unreachable) go to stderr so the pipe stays clean.
 
-`workflow` is the composition layer: a declarative TOML step list forgectl parses, plans, and executes through the same seams the hand-run verbs use. User workflows must be blessed (a Touch ID signature, macOS only) before they run. Running, dry runs, params, resume, blessing, and the trust store: [docs/commands/workflow.md](docs/commands/workflow.md).
+`workflow` is the composition layer — see [docs/commands/workflow.md](docs/commands/workflow.md).
 
 `quarantine` and the clean-room workflow share one default carrier list. The
 standalone command reversibly renames matches; clean-room `strip` permanently
