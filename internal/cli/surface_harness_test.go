@@ -227,8 +227,9 @@ func TestCheckClaimedRefusesABadHarness(t *testing.T) {
 	}
 }
 
-// TestSurfaceLaunchHelpPiPosture: the worker posture paragraph of
-// `surface launch --help` matches applyWorkerFloor. A pi worker runs with
+// TestSurfaceLaunchHelpPiPosture pins the help wording of the worker posture
+// paragraph of `surface launch --help`, which describes applyWorkerFloor
+// (whose default branch is tested in internal/launch). A pi worker runs with
 // pi's own config (ADR-0010, 2026-10-08 amendment) rather than being refused,
 // and a harness with no worker posture mapping is refused (forgectl#1441).
 func TestSurfaceLaunchHelpPiPosture(t *testing.T) {
@@ -236,7 +237,7 @@ func TestSurfaceLaunchHelpPiPosture(t *testing.T) {
 	if strings.Contains(long, "pi and anything looser are refused") {
 		t.Errorf("help still says pi workers are refused:\n%s", long)
 	}
-	for _, want := range []string{"pi worker has no posture flag to cap", "pi's own config", "no worker posture mapping for is refused"} {
+	for _, want := range []string{"pi worker has no posture flag to cap", "pi's own config", "Any other harness is refused"} {
 		if !strings.Contains(long, want) {
 			t.Errorf("surface launch help lacks %q", want)
 		}

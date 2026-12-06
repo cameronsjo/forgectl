@@ -1,0 +1,32 @@
+## MODIFIED Requirements
+
+### Requirement: Folder trust preflight
+A claude, codex or pi launch MUST be refused before anything is created when its harness has not trusted the launch folder (for a worker, its repository root) for the account the session runs as (`CLAUDE_CONFIG_DIR` for claude, `CODEX_HOME` for codex, `PI_CODING_AGENT_DIR` for pi), naming the `cd <repo root> && <harness>` fix. forgectl MUST NOT write trust itself. A missing or unreadable account config refuses nothing.
+
+#### Scenario: Untrusted repository
+- **WHEN** a claude worker launch targets a repository absent from the account's trusted folders
+- **THEN** the launch exits non-zero before creating a worktree, branch, ledger row, or surface
+
+#### Scenario: Claude trust inherits
+- **WHEN** Claude Code trusts a parent folder of the launch folder
+- **THEN** a claude launch into it is not refused
+
+#### Scenario: Untrusted codex repository
+- **WHEN** a codex launch, worker or `--dry-run`, targets a repository with no trust entry in `$CODEX_HOME/config.toml`
+- **THEN** the launch exits non-zero before creating anything, naming `cd <repo root> && codex`
+
+#### Scenario: Codex trust does not inherit
+- **WHEN** codex trusts a parent folder but has no entry for the repository root
+- **THEN** a codex launch into the repository is refused
+
+#### Scenario: Any recorded codex decision counts
+- **WHEN** codex has an entry for the repository root, by exact or physical path, with any `trust_level`, `untrusted` included
+- **THEN** a codex launch into it is not refused
+
+#### Scenario: Untrusted pi repository
+- **WHEN** a pi launch, worker or `--dry-run`, targets a repository with trust-requiring project resources (under `.pi`, or a `.agents/skills` in it or a parent other than the home directory's), the account's `defaultProjectTrust` is `ask`, and `<agent dir>/trust.json` has no saved decision for its physical path or a parent (a missing `trust.json` has none)
+- **THEN** the launch exits non-zero before creating anything, naming `cd <repo root> && pi`
+
+#### Scenario: Pi would not ask
+- **WHEN** the repository has no trust-requiring project resources, the account's `defaultProjectTrust` is `always` or `never`, or `trust.json` saves `true` or `false` for the repository or a parent
+- **THEN** a pi launch into it is not refused
