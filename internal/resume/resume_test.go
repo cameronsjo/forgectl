@@ -634,14 +634,18 @@ func TestFirstLine_ClipsByRune(t *testing.T) {
 
 // TestWorkerTask_ShowsTheTask: a worker's launch prompt and typed brief show
 // the task in the picker, not forgectl's envelope or preamble
-// (forgectl#1466); any other prompt is untouched.
+// (forgectl#1466), with or without a sender; any other prompt is untouched.
 func TestWorkerTask_ShowsTheTask(t *testing.T) {
 	launch := worker.Envelope("t1k", worker.KindLaunch, worker.Compose("Fix the login bug.", "00112233aabb", worker.ViaLaunch))
+	// A launch from an unknown terminal has no from attribute and opens with
+	// the sender-less preamble (forgectl#1469); the picker strips both.
+	senderless := worker.Envelope("", worker.KindLaunch, worker.Compose("Fix the login bug.", "00112233aabb", worker.ViaLaunch))
 	typed := worker.TypedBrief("Run the tests.", "00112233aabb", "t1k")
 	for name, c := range map[string]struct{ in, want string }{
-		"launch":   {launch, "Fix the login bug."},
-		"typed":    {typed, "Run the tests. When you finish"},
-		"operator": {"<forgectlx> is not ours", "<forgectlx> is not ours"},
+		"launch":             {launch, "Fix the login bug."},
+		"sender-less launch": {senderless, "Fix the login bug."},
+		"typed":              {typed, "Run the tests. When you finish"},
+		"operator":           {"<forgectlx> is not ours", "<forgectlx> is not ours"},
 	} {
 		if got := firstLine(workerTask(c.in)); !strings.HasPrefix(got, c.want) {
 			t.Errorf("%s: picker line %q, want it to start %q", name, got, c.want)
