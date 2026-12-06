@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -52,6 +53,38 @@ func runEndGroupHelper(t *testing.T, mode string) time.Duration {
 		t.Fatalf("helper said %q, %v", line, err)
 	}
 	return time.Duration(ms) * time.Millisecond
+}
+
+// A real supervisor adopts its script's orphans: a grandchild whose parent
+// exits is reparented to the supervisor, not to init. Without that, a PID 1
+// that never reaps keeps the orphan's zombie in the group.
+func TestSupervisorAdoptsTheScriptsOrphans(t *testing.T) {
+	d := openDesk(t)
+	dir := t.TempDir()
+	gcFile := filepath.Join(dir, "gc.pid")
+	ppidFile := filepath.Join(dir, "gc.ppid")
+	supFile := filepath.Join(dir, "sup.pid")
+	body := "( sleep 30 & echo $! > " + gcFile + " )\n" +
+		"read gc < " + gcFile + "\n" +
+		"for i in 1 2 3 4 5 6 7 8 9 10; do p=$(awk '{print $4}' /proc/$gc/stat); [ \"$p\" = \"$PPID\" ] && break; sleep 0.1; done\n" +
+		"echo \"$p\" > " + ppidFile + "\n" +
+		"echo $PPID > " + supFile + "\n"
+	c := queue(t, d, "adopt.sh", body)
+	t.Cleanup(func() {
+		if pid, err := strconv.Atoi(strings.TrimSpace(readFileOr(gcFile))); err == nil {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+	if _, err := d.Launch(c); err != nil {
+		t.Fatal(err)
+	}
+	if _, state := watchUntil(t, d, c.Name, 20*time.Second); state != WatchEnded {
+		t.Fatalf("state = %s", state)
+	}
+	sup, ppid := strings.TrimSpace(readFileOr(supFile)), strings.TrimSpace(readFileOr(ppidFile))
+	if sup == "" || ppid != sup {
+		t.Errorf("the orphaned grandchild's parent is %q, want the supervisor %q", ppid, sup)
+	}
 }
 
 // A group whose only member is a zombie is still found by signal 0, so
