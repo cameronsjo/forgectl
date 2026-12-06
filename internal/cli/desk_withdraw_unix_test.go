@@ -105,6 +105,43 @@ func TestDeskWithdraw_OwnAskClosesWithoutAnAnswer(t *testing.T) {
 	}
 }
 
+// Every output path shows a prefix of the asker token, never the full value
+// desk withdraw checks.
+func TestDeskAskOutputsNeverPrintTheFullToken(t *testing.T) {
+	dir := newDeskDir(t)
+	stubAskNotifier(t)
+	asSession(t, dir, sessionMine, nil)
+	full := ask.AskerToken(sessionMine)
+	check := func(what, out string) {
+		t.Helper()
+		if strings.Contains(out, full) {
+			t.Fatalf("%s printed the full asker token:\n%s", what, out)
+		}
+		if !strings.Contains(out, full[:12]) {
+			t.Fatalf("%s lacks the token prefix:\n%s", what, out)
+		}
+	}
+	out, _, err := deskRun(t, deskDeps(), "ask", "--title", "one", "--json")
+	wantExit(t, err, 0)
+	check("ask --json", out)
+	var a ask.Ask
+	if jerr := json.Unmarshal([]byte(out), &a); jerr != nil {
+		t.Fatal(jerr)
+	}
+	out, _, err = deskRun(t, deskDeps(), "respond", "--json", a.ID, "snooze", "1h")
+	wantExit(t, err, 0)
+	check("respond --json", out)
+	out, _, err = deskRun(t, deskDeps(), "asks", "--all", "--json")
+	wantExit(t, err, 0)
+	check("asks --all --json", out)
+	out, _, err = deskRun(t, deskDeps(), "withdraw", "--json", a.ID, "--reason", "done")
+	wantExit(t, err, 0)
+	check("withdraw --json", out)
+	out, _, err = deskRun(t, deskDeps(), "watch", "--responses", a.ID, "--deadline", "5")
+	wantExit(t, err, deskExitWithdrawn)
+	check("watch --responses", out)
+}
+
 func TestDeskWatchResponses_WithdrawnFailsClosed(t *testing.T) {
 	dir := newDeskDir(t)
 	stubAskNotifier(t)
