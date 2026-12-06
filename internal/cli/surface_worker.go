@@ -357,7 +357,7 @@ func prepareWorker(ctx context.Context, warn io.Writer, deps module.Deps, spec w
 	if err != nil {
 		return workerSetup{}, WithExitCode(termsafe.Error(err), exitUsage)
 	}
-	if err := checkWorkerFolderTrust(deps.Cfg.Launch, top, spec, injected, unset); err != nil {
+	if err := checkWorkerFolderTrust(ctx, deps.Runner, deps.Cfg.Launch, top, spec, injected, unset); err != nil {
 		return workerSetup{}, err
 	}
 	return workerSetup{adapter: adapter, top: top, led: led, self: self, injected: injected, unset: unset}, nil
@@ -598,7 +598,9 @@ func runWorkerLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOpt
 // claude, CODEX_HOME for codex and PI_CODING_AGENT_DIR for pi. It runs
 // before the worktree or ledger row exists. The repository root is checked:
 // the worktree under <repo>/.claude/worktrees/ does not exist yet, and it
-// inherits the root's trust.
+// inherits the root's trust. pi also asks only when the folder holds project
+// resources, so for a pi worker the commits the worktree may be checked out
+// from count as well as the root's working tree.
 //
 // The harness and the account come from the worker's own build
 // (buildWorkerInvocation's request, through launch.BuildInvocation), so the
@@ -606,7 +608,7 @@ func runWorkerLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOpt
 // dir over the profile's env, the injected values and the allowlisted
 // inherited value. A build that fails here refuses nothing: the launch's own
 // build refuses it later with its own error.
-func checkWorkerFolderTrust(lc config.LaunchConfig, top string, spec workerSpec, injected map[string]string, unset []string) error {
+func checkWorkerFolderTrust(ctx context.Context, run worker.GitRunner, lc config.LaunchConfig, top string, spec workerSpec, injected map[string]string, unset []string) error {
 	req := spec.request(lc, worker.WorktreePath(top, spec.name), injected, unset)
 	req.Worker = true
 	built, err := launch.BuildInvocation(req)
@@ -619,7 +621,8 @@ func checkWorkerFolderTrust(lc config.LaunchConfig, top string, spec workerSpec,
 	case "codex":
 		return checkCodexFolderTrust(top, top, envValue(built.Invocation.Env, "CODEX_HOME"))
 	case "pi":
-		return checkPiFolderTrust(top, envValue(built.Invocation.Env, "PI_CODING_AGENT_DIR"))
+		extra := piRefsHaveResources(ctx, run, top, piWorkerRefs(spec.branch)...)
+		return checkPiFolderTrust(top, envValue(built.Invocation.Env, "PI_CODING_AGENT_DIR"), extra)
 	}
 	return nil
 }

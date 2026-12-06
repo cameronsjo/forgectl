@@ -444,8 +444,8 @@ func runSurfaceLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOp
 	if err != nil {
 		return err
 	}
-	// Before anything is created, and in --dry-run too: a claude or codex
-	// session in a folder its account never trusted would sit at the trust
+	// Before anything is created, and in --dry-run too: a claude, codex or
+	// pi session in a folder its account never trusted would sit at the trust
 	// dialog.
 	if err := checkSurfaceFolderTrust(cmd.Context(), deps.Runner, built.Invocation.Harness, built.Invocation.CWD, built.Invocation.Env); err != nil {
 		return err

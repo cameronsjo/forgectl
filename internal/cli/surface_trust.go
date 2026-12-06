@@ -239,7 +239,7 @@ func checkSurfaceFolderTrust(ctx context.Context, run worker.GitRunner, harness,
 		}
 		return checkCodexFolderTrust(dir, root, envValue(env, "CODEX_HOME"))
 	case "pi":
-		return checkPiFolderTrust(dir, envValue(env, "PI_CODING_AGENT_DIR"))
+		return checkPiFolderTrust(dir, envValue(env, "PI_CODING_AGENT_DIR"), false)
 	}
 	return nil
 }

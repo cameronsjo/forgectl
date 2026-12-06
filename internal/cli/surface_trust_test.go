@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/exec"
 )
 
 func writeClaudeConfig(t *testing.T, dir, body string) string {
@@ -156,7 +157,7 @@ func TestCheckWorkerFolderTrust(t *testing.T) {
 	t.Setenv("CODEX_HOME", codexHome)
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			err := checkWorkerFolderTrust(c.lc, top, c.spec, c.injected, c.unset)
+			err := checkWorkerFolderTrust(t.Context(), exec.OSRunner{}, c.lc, top, c.spec, c.injected, c.unset)
 			if c.refused != errors.Is(err, errUntrustedFolder) || (!c.refused && err != nil) {
 				t.Errorf("err = %v, refused want %v", err, c.refused)
 			}
@@ -176,7 +177,7 @@ func TestCheckWorkerFolderTrust(t *testing.T) {
 
 	// A codex account with no entry for top refuses the worker.
 	writeCodexConfig(t, codexHome, "")
-	if err := checkWorkerFolderTrust(codex, top, workerSpec{name: "w"}, nil, nil); !errors.Is(err, errUntrustedFolder) {
+	if err := checkWorkerFolderTrust(t.Context(), exec.OSRunner{}, codex, top, workerSpec{name: "w"}, nil, nil); !errors.Is(err, errUntrustedFolder) {
 		t.Errorf("untrusted codex home: err = %v, want errUntrustedFolder", err)
 	}
 }

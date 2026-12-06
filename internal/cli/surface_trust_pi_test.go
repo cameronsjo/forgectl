@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/exec"
 )
 
 func writePiFile(t *testing.T, dir, name, body string) {
@@ -55,6 +56,8 @@ func TestPiFolderTrust(t *testing.T) {
 		{name: "saved do-not-trust", trust: `{` + q(repo) + `:false}`, dir: repo, want: trustTrusted},
 		{name: "through a symlink", trust: `{` + q(repo) + `:true}`, dir: link, want: trustTrusted},
 		{name: "a null entry", trust: `{` + q(repo) + `:null}`, dir: repo, want: trustUntrusted},
+		{name: "a null entry under a trusted parent", trust: `{` + q(repo) + `:null,` + q(filepath.Dir(repo)) + `:true}`, dir: repo, want: trustTrusted},
+		{name: "a literal null store", trust: `null`, dir: repo, want: trustUnknown},
 		{name: "another folder", trust: `{"/elsewhere":true}`, dir: repo, want: trustUntrusted},
 		{name: "no trust store", dir: repo, want: trustUntrusted},
 		{name: "always", settings: `{"defaultProjectTrust":"always"}`, dir: repo, want: trustTrusted},
@@ -72,12 +75,12 @@ func TestPiFolderTrust(t *testing.T) {
 			if c.settings != "" {
 				writePiFile(t, agentDir, "settings.json", c.settings)
 			}
-			if got := piFolderTrust(agentDir, "", c.dir); got != c.want {
+			if got := piFolderTrust(agentDir, "", c.dir, false); got != c.want {
 				t.Errorf("trust = %v, want %v", got, c.want)
 			}
 		})
 	}
-	if got := piFolderTrust("", "", repo); got != trustUnknown {
+	if got := piFolderTrust("", "", repo, false); got != trustUnknown {
 		t.Errorf("no agent dir = %v, want unknown", got)
 	}
 }
@@ -128,9 +131,39 @@ func TestPiFolderTrust_NoResources(t *testing.T) {
 		t.Fatal(err)
 	}
 	agentDir := t.TempDir()
-	writePiFile(t, agentDir, "trust.json", `[`)
-	if got := piFolderTrust(agentDir, "", dir); got != trustTrusted {
+	writePiFile(t, agentDir, "trust.json", `{}`)
+	// The real home, so the home directory's own .agents/skills is excluded
+	// as pi excludes it, whatever this machine has there.
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = ""
+	}
+	if got := piFolderTrust(agentDir, home, dir, false); got != trustTrusted {
 		t.Errorf("trust = %v, want trusted", got)
+	}
+	if got := piFolderTrust(agentDir, home, dir, true); got != trustUntrusted {
+		t.Errorf("with resources only the worktree's commit has: trust = %v, want untrusted", got)
+	}
+}
+
+// TestPiRefsHaveResources: a resource tracked only by a branch counts for
+// that branch, and a ref that does not resolve says nothing.
+func TestPiRefsHaveResources(t *testing.T) {
+	top := dryRunRepo(t)
+	gitIn(t, top, "checkout", "-q", "-b", "with-pi")
+	writePiFile(t, filepath.Join(top, ".pi"), "settings.json", "{}")
+	gitIn(t, top, "add", ".pi/settings.json")
+	gitIn(t, top, "commit", "-q", "-m", "pi")
+	gitIn(t, top, "checkout", "-q", "main")
+	run := exec.OSRunner{}
+	if !piRefsHaveResources(t.Context(), run, top, piWorkerRefs("with-pi")...) {
+		t.Error("a branch tracking .pi/settings.json has none")
+	}
+	if piRefsHaveResources(t.Context(), run, top, piWorkerRefs("main")...) {
+		t.Error("main, which tracks no .pi, has some")
+	}
+	if piRefsHaveResources(t.Context(), run, top, piWorkerRefs("nosuch")...) {
+		t.Error("a missing branch has some")
 	}
 }
 
@@ -157,7 +190,7 @@ func TestPiAgentDir(t *testing.T) {
 func TestCheckPiFolderTrust_Message(t *testing.T) {
 	repo := piRepo(t)
 	agentDir := t.TempDir()
-	err := checkPiFolderTrust(repo, agentDir)
+	err := checkPiFolderTrust(repo, agentDir, false)
 	if !errors.Is(err, errUntrustedFolder) {
 		t.Fatalf("err = %v, want errUntrustedFolder", err)
 	}
@@ -165,7 +198,7 @@ func TestCheckPiFolderTrust_Message(t *testing.T) {
 		t.Errorf("message %q lacks %q", err, want)
 	}
 	writePiFile(t, agentDir, "trust.json", `{"`+filepath.ToSlash(repo)+`":true}`)
-	if err := checkPiFolderTrust(repo, agentDir); err != nil {
+	if err := checkPiFolderTrust(repo, agentDir, false); err != nil {
 		t.Errorf("trusted: %v", err)
 	}
 }
@@ -185,19 +218,40 @@ func TestCheckWorkerFolderTrust_Pi(t *testing.T) {
 	writeClaudeConfig(t, cfgDir, `{"projects":{"`+filepath.ToSlash(top)+`":{"hasTrustDialogAccepted":true}}}`)
 	t.Setenv("CLAUDE_CONFIG_DIR", cfgDir)
 
-	if err := checkWorkerFolderTrust(pi, top, workerSpec{name: "w"}, nil, nil); !errors.Is(err, errUntrustedFolder) {
+	if err := checkWorkerFolderTrust(t.Context(), exec.OSRunner{}, pi, top, workerSpec{name: "w"}, nil, nil); !errors.Is(err, errUntrustedFolder) {
 		t.Errorf("untrusted pi worker: err = %v, want errUntrustedFolder", err)
 	}
-	if err := checkWorkerFolderTrust(claude, top, workerSpec{name: "w", harness: "pi"}, nil, nil); !errors.Is(err, errUntrustedFolder) {
+	if err := checkWorkerFolderTrust(t.Context(), exec.OSRunner{}, claude, top, workerSpec{name: "w", harness: "pi"}, nil, nil); !errors.Is(err, errUntrustedFolder) {
 		t.Errorf("--harness pi: err = %v, want errUntrustedFolder", err)
 	}
 	other := t.TempDir()
 	writePiFile(t, other, "trust.json", `{"`+filepath.ToSlash(top)+`":true}`)
-	if err := checkWorkerFolderTrust(pi, top, workerSpec{name: "w"}, map[string]string{"PI_CODING_AGENT_DIR": other}, nil); err != nil {
+	if err := checkWorkerFolderTrust(t.Context(), exec.OSRunner{}, pi, top, workerSpec{name: "w"}, map[string]string{"PI_CODING_AGENT_DIR": other}, nil); err != nil {
 		t.Errorf("an injected account that trusts top: %v", err)
 	}
 	writePiFile(t, agentDir, "trust.json", `{"`+filepath.ToSlash(top)+`":true}`)
-	if err := checkWorkerFolderTrust(pi, top, workerSpec{name: "w"}, nil, nil); err != nil {
+	if err := checkWorkerFolderTrust(t.Context(), exec.OSRunner{}, pi, top, workerSpec{name: "w"}, nil, nil); err != nil {
 		t.Errorf("trusted pi worker: %v", err)
+	}
+}
+
+// TestCheckWorkerFolderTrust_PiBranchResources is the worktree half of
+// forgectl#1585: the root's working tree holds no pi resources, but the
+// worker's existing branch tracks some, so pi would ask in the worktree.
+func TestCheckWorkerFolderTrust_PiBranchResources(t *testing.T) {
+	top := dryRunRepo(t)
+	gitIn(t, top, "checkout", "-q", "-b", "with-pi")
+	writePiFile(t, filepath.Join(top, ".pi", "extensions"), "x.ts", "")
+	gitIn(t, top, "add", ".pi")
+	gitIn(t, top, "commit", "-q", "-m", "pi")
+	gitIn(t, top, "checkout", "-q", "main")
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
+	pi := config.LaunchConfig{Defaults: config.LaunchDefaults{Harness: "pi", PiBinaryPath: stubHarnessBinary(t)}}
+	run := exec.OSRunner{}
+	if err := checkWorkerFolderTrust(t.Context(), run, pi, top, workerSpec{name: "w", branch: "with-pi"}, nil, nil); !errors.Is(err, errUntrustedFolder) {
+		t.Errorf("branch with pi resources: err = %v, want errUntrustedFolder", err)
+	}
+	if err := checkWorkerFolderTrust(t.Context(), run, pi, top, workerSpec{name: "w", branch: "fresh"}, nil, nil); err != nil {
+		t.Errorf("a new branch from a tree with none: %v", err)
 	}
 }
