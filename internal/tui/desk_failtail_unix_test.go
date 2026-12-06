@@ -131,6 +131,13 @@ func TestDeskFrame_FailLinesByRoom(t *testing.T) {
 			[]string{"┆ log · its last lines", "┆ tail line 6", "┆ tail line 7", "┆ tail line 8", "┆ l to view the log"}},
 		{"batch step no tail", batch, nil, map[string][]desk.StepStatus{batch.Name: failedSteps}, deskFocusBody,
 			[]string{"┆ failed step test", "┆ l to view the log"}},
+		// Below deskScriptMin the room is one line, whatever body is.
+		{"script body 2", script, map[string][]string{script.Name: eightLineTail()}, nil, 2,
+			[]string{"┆ tail line 8"}},
+		{"batch body 2", batch, map[string][]string{batch.Name: eightLineTail()}, map[string][]desk.StepStatus{batch.Name: failedSteps}, 2,
+			[]string{"┆ failed step test"}},
+		{"script body 2 no tail", script, nil, nil, 2,
+			[]string{"┆ l to view the log"}},
 	}
 	for _, c := range cases {
 		f := deskFrame{opts: DeskFrameOptions{FailTails: c.tails, Steps: c.steps}}
@@ -141,7 +148,11 @@ func TestDeskFrame_FailLinesByRoom(t *testing.T) {
 		if strings.Join(got, "\n") != strings.Join(c.want, "\n") {
 			t.Errorf("%s: got\n%s\nwant\n%s", c.name, strings.Join(got, "\n"), strings.Join(c.want, "\n"))
 		}
-		if room := c.body + 2; c.body >= deskScriptMin && len(got) > room {
+		room := 1
+		if c.body >= deskScriptMin {
+			room = c.body + 2
+		}
+		if len(got) > room {
 			t.Errorf("%s: %d lines in a room of %d", c.name, len(got), room)
 		}
 	}
@@ -151,7 +162,7 @@ func TestDeskFrame_FailLinesByRoom(t *testing.T) {
 // and its focus panel shows the log's last line whenever it shows a
 // preview at all.
 func TestDeskFrame_FailedRunFitsTheWindow(t *testing.T) {
-	previews := 0
+	previews, batchTails := 0, 0
 	for _, kind := range []desk.Kind{desk.KindScript, desk.KindBatch} {
 		for _, w := range []int{66, 120} {
 			for _, h := range []int{12, 24, 40} {
@@ -191,18 +202,29 @@ func TestDeskFrame_FailedRunFitsTheWindow(t *testing.T) {
 					continue
 				}
 				previews++
-				want := "tail line 8"
+				want := []string{"tail line 8"}
 				if kind == desk.KindBatch {
-					want = "failed step test"
+					// The step always shows; the log's last line too once
+					// the room is more than one line.
+					want = []string{"failed step test"}
+					if strings.Count(focus, "┆") > 1 {
+						want = append(want, "tail line 8")
+						batchTails++
+					}
 				}
-				if !strings.Contains(focus, want) {
-					t.Errorf("%s %dx%d: focus panel lacks %q:\n%s", kind, w, h, want, focus)
+				for _, s := range want {
+					if !strings.Contains(focus, s) {
+						t.Errorf("%s %dx%d: focus panel lacks %q:\n%s", kind, w, h, s, focus)
+					}
 				}
 			}
 		}
 	}
 	if previews == 0 {
 		t.Error("no window showed the failure preview")
+	}
+	if batchTails == 0 {
+		t.Error("no window showed a batch's log tail under its failed step")
 	}
 }
 
@@ -257,5 +279,58 @@ func TestLoadDeskFailures_ReadsOnlyListedFailures(t *testing.T) {
 	r = &failReader{logs: map[string]string{old.Name: "x\n"}}
 	if tails, _ := LoadDeskFailures(r, &desk.Snapshot{Done: []desk.Item{old}}, deskNow); len(tails) != 0 || len(r.reads) != 0 {
 		t.Errorf("an old failure was read: tails %v, reads %v", tails, r.reads)
+	}
+}
+
+// A cut tail drops its partial first line, unless that line is all there is
+// (one line longer than the read, alone or before the EXIT= line): then its
+// end is kept, marked, so the error at the end of that line still shows
+// (#1589).
+func TestCutTail(t *testing.T) {
+	cases := []struct {
+		name, text string
+		cut        bool
+		want       []string
+	}{
+		{"not cut", "first\nsecond\nEXIT=1\n", false, []string{"first", "second"}},
+		{"cut drops the partial line", "rtial\nwhole\nEXIT=1\n", true, []string{"whole"}},
+		{"one giant line", "end of a giant line: error", true, []string{"…end of a giant line: error"}},
+		{"giant line then EXIT", "end of a giant line: error\nEXIT=1\n", true, []string{"…end of a giant line: error"}},
+		{"cut and blank", "   \n\nEXIT=1\n", true, nil},
+		{"cut and empty", "", true, nil},
+	}
+	for _, c := range cases {
+		if got := cutTail(c.text, c.cut); strings.Join(got, "|") != strings.Join(c.want, "|") {
+			t.Errorf("%s: cutTail = %q, want %q", c.name, got, c.want)
+		}
+	}
+	// A hostile partial line stays as inert as any other tail line.
+	got := cutTail(termsafetest.Hostile("payload"), true)
+	termsafetest.AssertInert(t, "cut tail", strings.Join(got, "\n"))
+}
+
+// The panel shows a cut line's end, where its error is, and any other line's
+// start (#1589).
+func TestFailCut(t *testing.T) {
+	long := strings.Repeat("x", 50) + " error: at the end"
+	if got, want := failCut(failCutMark+long, 20), failCutMark+long[len(long)-19:]; got != want || ansi.StringWidth(got) != 20 {
+		t.Errorf("failCut of a marked line = %q (%d cells)", got, ansi.StringWidth(got))
+	}
+	if got := failCut(long, 20); !strings.HasPrefix(got, "xxxx") || ansi.StringWidth(got) != 20 {
+		t.Errorf("failCut of a plain line = %q", got)
+	}
+	if got := failCut(failCutMark+"short", 20); got != "…short" {
+		t.Errorf("failCut of a short marked line = %q", got)
+	}
+}
+
+// LoadDeskFailures keeps the end of a cut log's only line.
+func TestLoadDeskFailures_KeepsAGiantLastLine(t *testing.T) {
+	it := item("10-giant", desk.KindScript, desk.StateDone)
+	it.Ended, it.ExitCode = ago(time.Minute), rcPtr(1)
+	r := &failReader{logs: map[string]string{it.Name: "ne: boom\nEXIT=1\n"}, cut: true}
+	tails, _ := LoadDeskFailures(r, &desk.Snapshot{Done: []desk.Item{it}}, deskNow)
+	if got := strings.Join(tails[it.Name], "|"); got != "…ne: boom" {
+		t.Errorf("tail = %q, want the cut line's end", got)
 	}
 }

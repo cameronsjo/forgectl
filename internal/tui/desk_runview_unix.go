@@ -217,6 +217,7 @@ func (m deskModel) applyRunLoad(t deskRunLoadMsg) (tea.Model, tea.Cmd) {
 			// The selected item has no run (gone since the dashboard's scan):
 			// say so rather than show another item's run as its own (#1106).
 			m.rv = nil
+			m.refreshLanding() // the view covered the dashboard while it loaded
 			m.message = m.styles().Muted.Render(safeMessage(itemLabel(v.want) + " has no run to show"))
 			return m, nil
 		}
