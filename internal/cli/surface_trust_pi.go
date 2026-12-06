@@ -171,19 +171,24 @@ func piFolderTrust(agentDir, home, dir string, extraResources bool) claudeTrustS
 // folder whether or not pi asked at start: a worker refused for resources only
 // its branch tracks gets no start-up dialog at the repository root.
 func checkPiFolderTrust(dir, piDir, envHome string, extraResources bool) error {
+	ownHome, err := os.UserHomeDir()
+	if err != nil {
+		ownHome = ""
+	}
 	home := envHome
-	if home == "" {
-		if h, err := os.UserHomeDir(); err == nil {
-			home = h
-		}
+	if !filepath.IsAbs(home) {
+		// Unset, or relative and so resolved against a working directory forgectl does not model.
+		home = ownHome
 	}
 	agentDir := piAgentDir(piDir, home)
 	if piFolderTrust(agentDir, home, dir, extraResources) != trustUntrusted {
 		return nil
 	}
+	// The command runs in the operator's shell, whose HOME may not be the session's: name the
+	// resolved agent dir whenever it is not the one a bare `pi` there would use.
 	run := "pi"
-	if piDir != "" {
-		run = "PI_CODING_AGENT_DIR=" + quoteShellWord(piDir) + " pi"
+	if agentDir != piAgentDir("", ownHome) {
+		run = "PI_CODING_AGENT_DIR=" + quoteShellWord(agentDir) + " pi"
 	}
 	return fmt.Errorf("%w: %s has project resources pi asks about and no trust decision, for it or a parent, in %s; trust it once by hand: cd %s && %s, type /trust and choose \"Trust\" (answer \"Trust\" if pi asks first), then /quit",
 		errUntrustedFolder, termsafe.QuotePath(dir), termsafe.QuotePath(filepath.Join(agentDir, "trust.json")), quoteShellWord(dir), run)

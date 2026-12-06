@@ -49,7 +49,7 @@ A worker MUST inherit only an allowlisted environment (such as `PATH`, `HOME`, `
 - **THEN** the ledger row holds the brief's marker and the harness receives the brief as its prompt argument
 
 ### Requirement: Folder trust preflight
-A claude, codex or pi launch MUST be refused before anything is created when its harness has not trusted the launch folder (for a worker, its repository root) for the account the session runs as (`CLAUDE_CONFIG_DIR` for claude, `CODEX_HOME` for codex, `PI_CODING_AGENT_DIR` for pi), naming the `cd <repo root> && <harness>` fix. forgectl MUST NOT write trust itself. A missing or unreadable account config refuses nothing.
+A claude, codex or pi launch MUST be refused before anything is created when its harness has not trusted the launch folder (for a worker, its repository root) for the account the session runs as (`CLAUDE_CONFIG_DIR` for claude, `CODEX_HOME` for codex, `PI_CODING_AGENT_DIR` for pi), naming the `cd <repo root> && <harness>` fix; a new pi worker branch's base is checked again once read. forgectl MUST NOT write trust itself. A missing or unreadable account config refuses nothing.
 
 #### Scenario: Untrusted repository
 - **WHEN** a claude worker launch targets a repository absent from the account's trusted folders

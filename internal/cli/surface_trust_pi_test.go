@@ -178,9 +178,32 @@ func TestCheckPiFolderTrust_Message(t *testing.T) {
 	if want := "cd " + repo + " && PI_CODING_AGENT_DIR=" + agentDir + " pi"; !strings.Contains(err.Error(), want) {
 		t.Errorf("message %q lacks %q", err, want)
 	}
+	if !strings.Contains(err.Error(), "/trust") {
+		t.Errorf("message %q does not name /trust", err)
+	}
 	writePiFile(t, agentDir, "trust.json", `{"`+filepath.ToSlash(repo)+`":true}`)
 	if err := checkPiFolderTrust(repo, agentDir, "", false); err != nil {
 		t.Errorf("trusted: %v", err)
+	}
+}
+
+// TestCheckPiFolderTrust_SessionHome: with no PI_CODING_AGENT_DIR, the agent
+// dir is under the HOME the session gets, and the fix names it, since the
+// operator's own pi would use another.
+func TestCheckPiFolderTrust_SessionHome(t *testing.T) {
+	repo := piRepo(t)
+	sessionHome := t.TempDir()
+	agentDir := filepath.Join(sessionHome, ".pi", "agent")
+	err := checkPiFolderTrust(repo, "", sessionHome, false)
+	if !errors.Is(err, errUntrustedFolder) {
+		t.Fatalf("err = %v, want errUntrustedFolder", err)
+	}
+	if want := "PI_CODING_AGENT_DIR=" + agentDir + " pi"; !strings.Contains(err.Error(), want) {
+		t.Errorf("message %q lacks %q", err, want)
+	}
+	writePiFile(t, agentDir, "trust.json", `{"`+filepath.ToSlash(repo)+`":true}`)
+	if err := checkPiFolderTrust(repo, "", sessionHome, false); err != nil {
+		t.Errorf("trusted under the session's HOME: %v", err)
 	}
 }
 
