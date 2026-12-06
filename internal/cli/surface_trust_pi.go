@@ -207,14 +207,17 @@ func piRefsHaveResources(ctx context.Context, run worker.GitRunner, top string, 
 	return false
 }
 
-// piWorkerRefs are the commits a worker's worktree may be checked out from:
-// its branch when it exists locally, and the remote default branch's head.
+// piWorkerRefs are the commits a worker's worktree may be checked out from,
+// as worker.AddWorktree picks them: its local branch, else origin's, else a
+// new branch from the default branch's head (origin/HEAD stands in for the
+// GitHub head, which may be newer) or HEAD. Listing them all can only add
+// refusals, which trusting the root once settles.
 func piWorkerRefs(branch string) []string {
-	refs := []string{"refs/remotes/origin/HEAD"}
+	refs := make([]string, 0, 4)
 	if branch != "" {
-		refs = append([]string{"refs/heads/" + branch}, refs...)
+		refs = append(refs, "refs/heads/"+branch, "refs/remotes/origin/"+branch)
 	}
-	return refs
+	return append(refs, "refs/remotes/origin/HEAD", "HEAD")
 }
 
 // physicalPath is dir with symlinks resolved, or dir cleaned when it cannot

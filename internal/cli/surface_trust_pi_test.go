@@ -154,10 +154,14 @@ func TestPiRefsHaveResources(t *testing.T) {
 	writePiFile(t, filepath.Join(top, ".pi"), "settings.json", "{}")
 	gitIn(t, top, "add", ".pi/settings.json")
 	gitIn(t, top, "commit", "-q", "-m", "pi")
+	gitIn(t, top, "update-ref", "refs/remotes/origin/remote-only", "with-pi")
 	gitIn(t, top, "checkout", "-q", "main")
 	run := exec.OSRunner{}
 	if !piRefsHaveResources(t.Context(), run, top, piWorkerRefs("with-pi")...) {
 		t.Error("a branch tracking .pi/settings.json has none")
+	}
+	if !piRefsHaveResources(t.Context(), run, top, piWorkerRefs("remote-only")...) {
+		t.Error("a branch only on origin tracking .pi/settings.json has none")
 	}
 	if piRefsHaveResources(t.Context(), run, top, piWorkerRefs("main")...) {
 		t.Error("main, which tracks no .pi, has some")
