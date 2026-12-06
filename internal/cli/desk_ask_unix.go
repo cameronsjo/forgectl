@@ -56,6 +56,10 @@ func runDeskAsk(cmd *cobra.Command, _ module.Deps, dirFlag string, o deskAskOpts
 	if from == "" {
 		from = defaultAskFrom(deskGetenv)
 	}
+	asker, err := deskAskerToken(deskGetenv)
+	if err != nil {
+		return err
+	}
 	remote, err := deskAsksRemoteTarget(dirFlag, deskGetenv)
 	if err != nil {
 		return err
@@ -68,7 +72,7 @@ func runDeskAsk(cmd *cobra.Command, _ module.Deps, dirFlag string, o deskAskOpts
 		if o.stepsFile != "" {
 			stdin = strings.NewReader(steps)
 		}
-		return runDeskAsksRemote(cmd, remote, "desk ask", askRemoteWords(o, from, o.stepsFile != ""), stdin,
+		return runDeskAsksRemoteAs(cmd, remote, "desk ask", asker, askRemoteWords(o, from, o.stepsFile != ""), stdin,
 			"the ask was NOT recorded, unless the connection dropped after it was sent: check forgectl desk asks before asking again")
 	}
 	notify, err := resolveAskNotify(o.notify, deskGetenv)
@@ -79,7 +83,7 @@ func runDeskAsk(cmd *cobra.Command, _ module.Deps, dirFlag string, o deskAskOpts
 	if err != nil {
 		return err
 	}
-	a, err := s.Add(ask.Ask{Title: o.title, Steps: steps, Bucket: bucket, Links: links, From: from, Notify: notify, Allow: allow})
+	a, err := s.Add(ask.Ask{Title: o.title, Steps: steps, Bucket: bucket, Links: links, From: from, Asker: asker, Notify: notify, Allow: allow})
 	if errors.Is(err, ask.ErrInvalid) {
 		return deskUsage("desk ask: %w", err)
 	}
@@ -88,6 +92,7 @@ func runDeskAsk(cmd *cobra.Command, _ module.Deps, dirFlag string, o deskAskOpts
 	}
 	out := cmd.OutOrStdout()
 	if o.asJSON {
+		a.Asker = shownToken(a.Asker)
 		return termsafe.JSONEncoder(out).Encode(a)
 	}
 	w := &stickyWriter{w: out}
@@ -201,32 +206,42 @@ func runDeskAsks(cmd *cobra.Command, _ module.Deps, dirFlag, id string, all, asJ
 			return fmt.Errorf("desk asks: no ask %s", termsafe.SafeLineMax(id, deskQuoteMax))
 		}
 		if asJSON {
-			return termsafe.JSONEncoder(out).Encode(it)
+			return termsafe.JSONEncoder(out).Encode(shownItem(it))
 		}
 		return writeAskDetail(out, it)
 	}
 	if !all {
 		kept := items[:0]
 		for _, it := range items {
-			if it.State != ask.StateAnswered {
+			if !it.State.Terminal() {
 				kept = append(kept, it)
 			}
 		}
 		items = kept
 	}
 	if asJSON {
-		if items == nil {
-			items = []ask.Item{}
+		shown := make([]ask.Item, len(items))
+		for i, it := range items {
+			shown[i] = shownItem(it)
 		}
-		return termsafe.JSONEncoder(out).Encode(items)
+		return termsafe.JSONEncoder(out).Encode(shown)
 	}
 	return writeAskList(out, items, deskNow())
 }
 
-// writeAskList prints asks grouped by bucket, then snoozed, then answered.
+// writeAskList prints asks grouped by bucket, then snoozed, then answered,
+// then withdrawn.
 func writeAskList(out io.Writer, items []ask.Item, now time.Time) error {
 	w := &stickyWriter{w: out}
-	open, snoozed, answered := ask.Grouped(items)
+	open, snoozed, closed := ask.Grouped(items)
+	var answered, withdrawn []ask.Item
+	for _, it := range closed {
+		if it.State == ask.StateWithdrawn {
+			withdrawn = append(withdrawn, it)
+		} else {
+			answered = append(answered, it)
+		}
+	}
 	shown := false
 	for _, b := range ask.Buckets {
 		if len(open[b]) == 0 {
@@ -250,6 +265,13 @@ func writeAskList(out io.Writer, items []ask.Item, now time.Time) error {
 		w.printf("Answered\n")
 		for _, it := range answered {
 			w.printf("  %s  %s  (%s)\n", it.Ask.ID, safeText(it.Ask.Title), safeText(string(it.Answer.Kind)))
+		}
+	}
+	if len(withdrawn) > 0 {
+		shown = true
+		w.printf("Withdrawn by the asker (not answered)\n")
+		for _, it := range withdrawn {
+			w.printf("  %s  %s  (withdrawn:%s)\n", it.Ask.ID, safeText(it.Ask.Title), responseValue(*it.Withdrawal))
 		}
 	}
 	if !shown {
@@ -322,8 +344,90 @@ func responseValue(r ask.Response) string {
 		if r.Until != nil {
 			return " until " + r.Until.UTC().Format(time.RFC3339)
 		}
+	case ask.KindWithdrawn:
+		s := " " + safeText(strings.Join(strings.Fields(r.Text), " "))
+		if r.FromOther {
+			s += " [by --from-other: from another session, or an ask with no asker token]"
+		}
+		return s
 	}
 	return ""
+}
+
+// shownToken cuts an asker token to its first 12 hex digits for output. The
+// full token is what desk withdraw checks, so printing it would hand any
+// reader a value to paste into $FORGECTL_DESK_ASKER; the prefix still tells
+// askers apart and is refused as a token.
+func shownToken(tok string) string {
+	if len(tok) > 12 {
+		return tok[:12] + "…"
+	}
+	return tok
+}
+
+// shownItem is it with every asker token cut for output.
+func shownItem(it ask.Item) ask.Item {
+	it.Ask.Asker = shownToken(it.Ask.Asker)
+	it.Responses = slices.Clone(it.Responses)
+	for i := range it.Responses {
+		it.Responses[i].Asker = shownToken(it.Responses[i].Asker)
+	}
+	if it.Answer != nil {
+		a := *it.Answer
+		a.Asker = shownToken(a.Asker)
+		it.Answer = &a
+	}
+	if it.Withdrawal != nil {
+		w := *it.Withdrawal
+		w.Asker = shownToken(w.Asker)
+		it.Withdrawal = &w
+	}
+	return it
+}
+
+func runDeskWithdraw(cmd *cobra.Command, _ module.Deps, dirFlag, id string, o deskWithdrawOpts) error {
+	if !ask.ValidID(id) {
+		return deskUsage("desk withdraw: %q is not an ask id (ask-xxxxxxxx)", termsafe.SafeLineMax(id, deskQuoteMax))
+	}
+	if _, err := ask.NormalizeReason(o.reason); err != nil {
+		return deskUsage("desk withdraw: %w", err)
+	}
+	token, err := deskAskerToken(deskGetenv)
+	if err != nil {
+		return err
+	}
+	remote, err := deskAsksRemoteTarget(dirFlag, deskGetenv)
+	if err != nil {
+		return err
+	}
+	if remote != nil {
+		return runDeskAsksRemoteAs(cmd, remote, "desk withdraw", token, withdrawRemoteWords(id, o), nil,
+			"the ask was NOT withdrawn, unless the connection dropped after it was sent: check forgectl desk asks "+id)
+	}
+	s, _, err := openAskStore(dirFlag)
+	if err != nil {
+		return err
+	}
+	it, saved, err := s.Withdraw(ask.WithdrawRequest{Ask: id, Reason: o.reason, Token: token, FromOther: o.fromOther})
+	switch {
+	case errors.Is(err, ask.ErrInvalid):
+		return deskUsage("desk withdraw: %w", err)
+	case errors.Is(err, ask.ErrNotAsker):
+		return WithExitCode(fmt.Errorf("desk withdraw: %w", err), exitRefused)
+	case err != nil:
+		return fmt.Errorf("desk withdraw: %w", err)
+	}
+	if o.asJSON {
+		v := struct {
+			Response ask.Response `json:"response"`
+			Item     ask.Item     `json:"item"`
+		}{Response: saved, Item: shownItem(it)}
+		v.Response.Asker = shownToken(v.Response.Asker)
+		return termsafe.JSONEncoder(cmd.OutOrStdout()).Encode(v)
+	}
+	w := &stickyWriter{w: cmd.OutOrStdout()}
+	w.printf("response=%s\nstate=%s\nfrom_other=%t\n", saved.ID, it.State, saved.FromOther)
+	return w.err
 }
 
 func runDeskRespond(cmd *cobra.Command, _ module.Deps, dirFlag string, args []string, asJSON bool) error {
@@ -382,7 +486,7 @@ func runDeskRespond(cmd *cobra.Command, _ module.Deps, dirFlag string, args []st
 			Response    ask.Response `json:"response"`
 			Item        ask.Item     `json:"item"`
 			NotifyError string       `json:"notify_error,omitempty"`
-		}{Response: saved, Item: it}
+		}{Response: saved, Item: shownItem(it)}
 		if notifyErr != nil {
 			v.NotifyError = notifyErr.Error()
 		}
@@ -521,6 +625,7 @@ func runDeskWatchResponses(cmd *cobra.Command, _ module.Deps, dirFlag, id string
 				continue
 			}
 			line := askWatchLine{Ask: r.Ask, Title: asks[r.Ask].Title, Response: *r, Offset: rec.Offset}
+			line.Response.Asker = shownToken(line.Response.Asker)
 			if it, ok := ask.Find(items, r.Ask); ok {
 				line.State = it.State
 			}
@@ -535,7 +640,12 @@ func runDeskWatchResponses(cmd *cobra.Command, _ module.Deps, dirFlag, id string
 		}
 		off = next
 		if id != "" {
-			if it, ok := ask.Find(items, id); ok && it.State == ask.StateAnswered {
+			if it, ok := ask.Find(items, id); ok && it.State.Terminal() {
+				if it.State == ask.StateWithdrawn {
+					// Fail closed: a withdrawal closes the ask but is not an
+					// answer, so a caller waiting on approval must not go on.
+					return WithExitCode(fmt.Errorf("desk watch: %s was withdrawn by its asker, not answered: this is not an answer or an approval (exit %d)", id, deskExitWithdrawn), deskExitWithdrawn)
+				}
 				return nil
 			}
 		}

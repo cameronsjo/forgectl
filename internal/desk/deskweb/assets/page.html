@@ -60,7 +60,7 @@
 <p class="hash"><code>sha256={{.SHA256}}</code></p>
 </div>{{end}}
 </section>
-{{if .Answered}}<section class="bucket answered"><h2>Recently answered</h2>
+{{if .Answered}}<section class="bucket answered"><h2>Recently answered or withdrawn</h2>
 {{range .Answered}}<div class="card">{{template "ask" .}}</div>{{end}}
 </section>{{end}}
 </main>

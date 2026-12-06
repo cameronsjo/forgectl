@@ -102,8 +102,9 @@ const (
 
 // The numbers behind the classes. 5 (unreachable) and 6 (not_found) are
 // reserved by ADR-0015 and deliberately absent: no verb emits them, and a new
-// verb must not reuse them. Outside the table: 75, 130 and 141 (desk watch,
-// interrupts) and the exit codes of pass-through verbs.
+// verb must not reuse them. Outside the table: 75, 79, 130 and 141 (desk
+// watch, a withdrawn ask, interrupts) and the exit codes of pass-through
+// verbs.
 const (
 	exitOK           = 0
 	exitFailed       = 1

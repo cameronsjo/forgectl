@@ -23,6 +23,8 @@
 package ask
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
@@ -82,9 +84,15 @@ const (
 	KindReply  Kind = "reply"
 	KindLink   Kind = "link"
 	KindSnooze Kind = "snooze"
+	// KindWithdrawn is the asker taking its own ask back: the work behind it
+	// finished another way, or the ask is no longer needed. It is not an
+	// answer and is deliberately absent from Kinds, so desk respond, --allow
+	// and every operator front end can never produce it; only
+	// [Store.Withdraw] writes one.
+	KindWithdrawn Kind = "withdrawn"
 )
 
-// Kinds lists every response kind.
+// Kinds lists every response kind the operator can give.
 var Kinds = []Kind{KindDone, KindReply, KindLink, KindSnooze}
 
 // Resolves reports whether a response of this kind answers the ask. A snooze
@@ -127,8 +135,15 @@ type Ask struct {
 	Steps  string `json:"steps,omitempty"`
 	Bucket Bucket `json:"bucket"`
 	Links  []Link `json:"links,omitempty"`
-	// From is who asked: a worker name or a session.
+	// From is who asked: a worker name or a session. The caller chooses it
+	// (desk ask --from), so it labels the ask and proves nothing.
 	From string `json:"from,omitempty"`
+	// Asker is the asking session's token ([AskerToken] of its session id),
+	// or "" when the asker had no session id. It is taken from the
+	// environment, never a flag, and desk withdraw must present the same
+	// one. Like every check on this desk it stops a mistake by a
+	// cooperative agent, not a same-user process that sets the variable.
+	Asker string `json:"asker,omitempty"`
 	// Notify is a terminal address told about each response, or "".
 	Notify string `json:"notify,omitempty"`
 	Allow  []Kind `json:"allow"`
@@ -158,6 +173,11 @@ type Response struct {
 	// process that drives a front end records "operator" too. Set by the
 	// store, never by the caller.
 	Origin string `json:"origin,omitempty"`
+	// Asker is the withdrawing session's token, on a withdrawal.
+	Asker string `json:"asker,omitempty"`
+	// FromOther marks a withdrawal made with --from-other: by a session
+	// other than the asker, or of an ask that stored no asker token.
+	FromOther bool `json:"from_other,omitempty"`
 }
 
 // Origins a response can have.
@@ -199,13 +219,15 @@ const recordVersion = 1
 
 // Limits on what an ask or response may hold.
 const (
-	MaxTitle  = 200
-	MaxSteps  = 16 << 10
-	MaxLinks  = 12
-	MaxURL    = 2048
-	MaxLabel  = 120
-	MaxFrom   = 120
-	MaxReply  = 4000
+	MaxTitle = 200
+	MaxSteps = 16 << 10
+	MaxLinks = 12
+	MaxURL   = 2048
+	MaxLabel = 120
+	MaxFrom  = 120
+	MaxReply = 4000
+	// MaxReason caps a withdrawal's reason, one line.
+	MaxReason = 500
 	MaxSnooze = 30 * 24 * time.Hour
 	// MaxOpenPerAsker caps the open and snoozed asks under one --from name.
 	// The name is the caller's own choice, so this only keeps one honest
@@ -225,8 +247,12 @@ var (
 	ErrInvalid = errors.New("ask: invalid")
 	// ErrNotFound reports an ask id the log does not hold.
 	ErrNotFound = errors.New("ask: no such ask")
-	// ErrClosed reports a response to an ask that is already answered.
-	ErrClosed = errors.New("ask: already answered")
+	// ErrClosed reports a response to an ask that is already answered or
+	// withdrawn.
+	ErrClosed = errors.New("ask: already answered or withdrawn")
+	// ErrNotAsker reports a withdrawal by a session that is not the asker
+	// (or of an ask with no stored asker), made without --from-other.
+	ErrNotAsker = errors.New("ask: not the asking session")
 	// ErrTooMany reports a desk or an asker at its open-ask limit.
 	ErrTooMany = errors.New("ask: too many open asks")
 	// ErrLogFull reports a log too large to take another record.
@@ -383,6 +409,9 @@ func Normalize(a Ask) (Ask, error) {
 	if utf8.RuneCountInString(a.From) > MaxFrom || !oneLine(a.From) {
 		return a, invalid("--from must be one line of at most %d characters", MaxFrom)
 	}
+	if a.Asker != "" && !ValidAskerToken(a.Asker) {
+		return a, invalid("the asker token is not %d hex digits", askerTokenLen)
+	}
 	if a.Notify != "" && !ValidAddress(a.Notify) {
 		return a, invalid("--notify %q is not a terminal address", clip(a.Notify, 40))
 	}
@@ -400,7 +429,7 @@ func Normalize(a Ask) (Ask, error) {
 // CheckResponse validates r against the ask it answers, at time now. It
 // trims a reply's text.
 func CheckResponse(it Item, r Response, now time.Time) (Response, error) {
-	if it.State == StateAnswered {
+	if it.State.Terminal() {
 		return r, fmt.Errorf("%w: %s", ErrClosed, it.Ask.ID)
 	}
 	if !it.Ask.Allows(r.Kind) {
@@ -448,15 +477,26 @@ const (
 	StateOpen     State = "open"
 	StateSnoozed  State = "snoozed"
 	StateAnswered State = "answered"
+	// StateWithdrawn is an ask its asker took back with desk withdraw. It is
+	// closed but was never answered: nothing in it is approval.
+	StateWithdrawn State = "withdrawn"
 )
+
+// Terminal reports whether an ask in state s is closed (answered or
+// withdrawn) and takes no more responses. Every check for "no longer open"
+// goes through it, so a new closed state cannot be read as open.
+func (s State) Terminal() bool { return s == StateAnswered || s == StateWithdrawn }
 
 // Item is an ask with its responses folded in.
 type Item struct {
 	Ask       Ask        `json:"ask"`
 	State     State      `json:"state"`
 	Responses []Response `json:"responses,omitempty"`
-	// Answer is the response that answered the ask, when answered.
+	// Answer is the response that answered the ask, when answered. A
+	// withdrawn ask has none.
 	Answer *Response `json:"answer,omitempty"`
+	// Withdrawal is the asker's withdrawal, when withdrawn.
+	Withdrawal *Response `json:"withdrawal,omitempty"`
 	// SnoozedUntil is the end of the current snooze, when snoozed.
 	SnoozedUntil *time.Time `json:"snoozed_until,omitempty"`
 	// Notified lists every notify attempt, in order.
@@ -481,13 +521,16 @@ func Fold(records []Record, now time.Time) []Item {
 			items = append(items, Item{Ask: *rec.Ask, State: StateOpen})
 		case rec.Response != nil:
 			i, ok := index[rec.Response.Ask]
-			if !ok || items[i].State == StateAnswered {
+			if !ok || items[i].State.Terminal() {
 				continue
 			}
 			r := *rec.Response
 			byResponse[r.ID] = i
 			items[i].Responses = append(items[i].Responses, r)
 			switch {
+			case r.Kind == KindWithdrawn:
+				items[i].State = StateWithdrawn
+				items[i].SnoozedUntil = nil
 			case r.Kind.Resolves():
 				items[i].State = StateAnswered
 				items[i].Answer = &items[i].Responses[len(items[i].Responses)-1]
@@ -503,10 +546,17 @@ func Fold(records []Record, now time.Time) []Item {
 		}
 	}
 	for i := range items {
-		if items[i].State == StateAnswered {
-			// Answer points into Responses, which may have been reallocated
-			// by later appends; re-point it at the last response.
-			items[i].Answer = &items[i].Responses[len(items[i].Responses)-1]
+		if items[i].State.Terminal() {
+			// Answer and Withdrawal point into Responses, which may have
+			// been reallocated by later appends; point the closing one at
+			// the last response.
+			last := &items[i].Responses[len(items[i].Responses)-1]
+			items[i].Answer, items[i].Withdrawal = nil, nil
+			if items[i].State == StateWithdrawn {
+				items[i].Withdrawal = last
+			} else {
+				items[i].Answer = last
+			}
 			continue
 		}
 		if items[i].SnoozedUntil != nil {
@@ -530,9 +580,19 @@ func Find(items []Item, id string) (Item, bool) {
 	return Item{}, false
 }
 
+// Closing is the response that closed the ask (its answer or its
+// withdrawal), or nil while it is open or snoozed.
+func (it Item) Closing() *Response {
+	if it.Answer != nil {
+		return it.Answer
+	}
+	return it.Withdrawal
+}
+
 // Grouped returns the open items per bucket (most urgent first), then the
-// snoozed ones, then the answered ones most recent first.
-func Grouped(items []Item) (open map[Bucket][]Item, snoozed, answered []Item) {
+// snoozed ones, then the closed ones (answered or withdrawn) most recent
+// first.
+func Grouped(items []Item) (open map[Bucket][]Item, snoozed, closed []Item) {
 	open = map[Bucket][]Item{}
 	for _, it := range items {
 		switch it.State {
@@ -540,12 +600,95 @@ func Grouped(items []Item) (open map[Bucket][]Item, snoozed, answered []Item) {
 			open[it.Ask.Bucket] = append(open[it.Ask.Bucket], it)
 		case StateSnoozed:
 			snoozed = append(snoozed, it)
-		case StateAnswered:
-			answered = append(answered, it)
+		case StateAnswered, StateWithdrawn:
+			closed = append(closed, it)
 		}
 	}
-	slices.SortStableFunc(answered, func(a, b Item) int { return b.Answer.At.Compare(a.Answer.At) })
-	return open, snoozed, answered
+	slices.SortStableFunc(closed, func(a, b Item) int { return b.Closing().At.Compare(a.Closing().At) })
+	return open, snoozed, closed
+}
+
+// askerTokenLen is the length of an asker token: sha256 in hex.
+const askerTokenLen = 64
+
+// AskerToken is the token an ask stores for the session that made it: a
+// hash of the session id, so the log never holds the id itself. An empty
+// session id has no token.
+func AskerToken(sessionID string) string {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("forgectl desk asker\x00" + sessionID))
+	return hex.EncodeToString(sum[:])
+}
+
+// ValidAskerToken reports whether s has the shape AskerToken returns.
+func ValidAskerToken(s string) bool {
+	if len(s) != askerTokenLen {
+		return false
+	}
+	for _, c := range []byte(s) {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// WithdrawRequest is an asker taking its ask back.
+type WithdrawRequest struct {
+	Ask string
+	// Reason says why, one line. It is shown with the ask's history.
+	Reason string
+	// Token is the caller's [AskerToken], or "" when it has no session id.
+	Token string
+	// FromOther allows withdrawing an ask this caller did not make, or one
+	// with no stored asker token. It is recorded on the withdrawal.
+	FromOther bool
+}
+
+// NormalizeReason trims a withdrawal reason and checks it is one line of
+// at most MaxReason characters.
+func NormalizeReason(reason string) (string, error) {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return "", invalid("--reason is required: say why the ask is no longer needed")
+	}
+	if utf8.RuneCountInString(reason) > MaxReason || !oneLine(reason) {
+		return "", invalid("--reason must be one line of at most %d characters", MaxReason)
+	}
+	return reason, nil
+}
+
+// CheckWithdraw validates a withdrawal of it and returns the response to
+// record. Only the asking session may withdraw: a caller whose token does
+// not match the stored one (or an ask with none stored) is refused with
+// ErrNotAsker unless FromOther is set.
+func CheckWithdraw(it Item, w WithdrawRequest) (Response, error) {
+	if it.State.Terminal() {
+		return Response{}, fmt.Errorf("%w: %s", ErrClosed, it.Ask.ID)
+	}
+	reason, err := NormalizeReason(w.Reason)
+	if err != nil {
+		return Response{}, err
+	}
+	if w.Token != "" && !ValidAskerToken(w.Token) {
+		return Response{}, invalid("the asker token is not %d hex digits", askerTokenLen)
+	}
+	mine := it.Ask.Asker != "" && w.Token == it.Ask.Asker
+	if !mine && !w.FromOther {
+		switch {
+		case it.Ask.Asker == "":
+			return Response{}, fmt.Errorf("%w: %s records no asking session (made before desk withdraw, or without a session id); pass --from-other to withdraw it anyway, which is logged", ErrNotAsker, it.Ask.ID)
+		case w.Token == "":
+			return Response{}, fmt.Errorf("%w: %s was asked by a session, and this caller has no session id ($CLAUDE_CODE_SESSION_ID); pass --from-other to withdraw it anyway, which is logged", ErrNotAsker, it.Ask.ID)
+		}
+		// Ownership is proven here, and it is someone else's: the likely
+		// mistake is a wrong id, so point at checking it, not at the flag.
+		return Response{}, fmt.Errorf("%w: %s was asked by another session, not this one; check the id with forgectl desk asks %s. --from-other is only for deliberately cleaning up another session's ask, and is logged", ErrNotAsker, it.Ask.ID, it.Ask.ID)
+	}
+	return Response{Ask: it.Ask.ID, Kind: KindWithdrawn, Text: reason, Asker: w.Token, FromOther: !mine}, nil
 }
 
 // NotifyText is the one line sent to the asking agent's terminal for r.

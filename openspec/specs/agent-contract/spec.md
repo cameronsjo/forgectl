@@ -36,11 +36,15 @@ Every verb SHALL map its outcome to one table: 0 ok (including already done and 
 - **THEN** it exits 2, including when `--help` is also passed
 
 ### Requirement: Codes outside the table
-Beyond the table, a verb SHALL exit only with: 75 when `desk watch` hits its deadline or `surface send` queues a message; 130 when interrupted or a pick is cancelled; 141 when stdout closes; or a child's code from a pass-through verb (`launch`, `surface _exec`, `docs read`, `k8s`, `desk watch`). Its own errors MUST NOT use 126, 127 or 128 and above, apart from 130 and 141.
+Beyond the table, a verb SHALL exit only with: 75 when `desk watch` hits its deadline or `surface send` queues a message; 79 when `desk watch --responses ASK-ID` finds the ask withdrawn by its asker; 130 when interrupted or a pick is cancelled; 141 when stdout closes; or a child's code from a pass-through verb (`launch`, `surface _exec`, `docs read`, `k8s`, `desk watch`). Its own errors MUST NOT use 126, 127 or 128 and above, apart from 130 and 141.
 
 #### Scenario: Pass-through child code
 - **WHEN** `forgectl k8s logs` runs and kubectl exits 3
 - **THEN** forgectl exits 3
+
+#### Scenario: Watched ask withdrawn
+- **WHEN** `forgectl desk watch --responses ASK-ID` runs and the ask was withdrawn
+- **THEN** forgectl exits 79
 
 ### Requirement: Usage exceptions keep exit 1
 Where exit 2 already means something else in a verb, usage errors MUST exit 1 instead: `env check`, `k8s`, `resume snapshot` and `surface event`. `resume snapshot` and `surface event` are Claude Code hook verbs and MUST NOT exit 2 for a bad flag, an unresolvable `$HOME`, or an unparseable config.

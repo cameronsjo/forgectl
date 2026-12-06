@@ -43,6 +43,11 @@ const (
 	// deskExitBrokenPipe: `desk watch` could not write to stdout (its reader
 	// went away), 128+SIGPIPE as a shell reports a process killed by it.
 	deskExitBrokenPipe = 141
+	// deskExitWithdrawn: `desk watch --responses ASK-ID` saw the ask
+	// withdrawn by its asker (desk withdraw). A withdrawal is not an answer,
+	// so the watch fails closed: a caller waiting for approval must never
+	// read it as one.
+	deskExitWithdrawn = 79
 	// deskQuoteMax caps an argument quoted back in an error.
 	deskQuoteMax = 120
 	// deskWatchDeadlineUnset is the deadline runDeskWatch gets when the flag
@@ -178,6 +183,7 @@ bytes, not anything the script sources, calls or downloads.`,
 		newDeskAskCmd(&dir, deps),
 		newDeskAsksCmd(&dir, deps),
 		newDeskRespondCmd(&dir, deps),
+		newDeskWithdrawCmd(&dir, deps),
 		newDeskUICmd(&dir, deps),
 		newDeskServeCmd(&dir, deps),
 		newDeskLayoutCmd(deps, &dir),
