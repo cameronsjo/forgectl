@@ -315,6 +315,11 @@ func TestResumeSession_CodeMode(t *testing.T) {
 			if tc.want && slices.Contains(gotEnv, resume.CodeModeEnv+"=0") {
 				t.Error("exec env kept the inherited off value beside the on one")
 			}
+			// Without Code Mode, resume leaves the variable alone, so the
+			// profile's own off value still reaches claude.
+			if tc.profileOff && !tc.want && !slices.Contains(gotEnv, resume.CodeModeEnv+"=0") {
+				t.Errorf("exec env lost the profile's %s=0", resume.CodeModeEnv)
+			}
 			if got := strings.Contains(errOut.String(), "Code Mode"); got != tc.want {
 				t.Errorf("stderr mentions Code Mode = %t, want %t: %q", got, tc.want, errOut.String())
 			}

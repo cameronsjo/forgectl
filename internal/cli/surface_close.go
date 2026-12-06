@@ -115,7 +115,7 @@ core all match the ledger's reference. Anything else is refused. The terminal
 check (address, creation time, label) runs again between kill and rm, which
 narrows (but cannot close) the window in which a terminal that took the
 worker's address could be removed. A terminal whose label changed after kill
-is kept, and close names the hc rm that ends it.
+is kept, and close names the hc rm to run before closing again.
 
 When the workspace is closed and no worktree remains, the ledger row is
 removed. A kept worktree keeps the row at stage "closed"; run close again
@@ -471,5 +471,5 @@ func hcRelabeledHint(ref backend.Ref, cr backend.CloseResult) string {
 		return ""
 	}
 	return "the terminal was sent hc kill, but its forgectl.surface label changed, so it was not removed; " +
-		"remove it with hc rm " + id.Terminal() + ", then run surface forget"
+		"remove it with hc rm " + id.Terminal() + ", then run surface close again"
 }

@@ -174,7 +174,7 @@ func (a *Adapter) recheckBeforeRemove(ctx context.Context, ref backend.Ref, was 
 	}
 	if t.Labels[ownerLabel] != ref.OwnershipName() {
 		return true, backend.NewCloseFailed(backend.NewStartCause(backend.FailureIdentityMismatch,
-			fmt.Errorf("the worker's program was sent kill, but its terminal's forgectl.surface label changed, so it was not removed; remove it with hc rm %s, then run surface forget", t.Address)))
+			fmt.Errorf("the terminal was sent hc kill, but its forgectl.surface label changed, so it was not removed; remove it with hc rm %s, then run surface close again", t.Address)))
 	}
 	return false, backend.CloseResult{}
 }

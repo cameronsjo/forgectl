@@ -200,7 +200,7 @@ func TestCloseWorkerGuards(t *testing.T) {
 	t.Run("an hc terminal relabeled after kill names the hc rm that ends it", func(t *testing.T) {
 		f := fakeClose{result: backend.NewCloseFailed(backend.NewStartCause(backend.FailureIdentityMismatch, errors.New("x"))), facts: cleanFacts}
 		got := closeWorker(ctx, launchedHcRow(t), false, now, f.steps())
-		if got.Closed || got.Forgotten || !strings.Contains(got.Reason, "hc rm t7, then run surface forget") {
+		if got.Closed || got.Forgotten || !strings.Contains(got.Reason, "hc rm t7, then run surface close again") {
 			t.Fatalf("result %+v", got)
 		}
 		if strings.Join(f.calls, " ") != "close" {

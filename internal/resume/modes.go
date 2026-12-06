@@ -44,17 +44,25 @@ func ReadModes(p Paths, id, cwd string) Modes {
 var errNotRegular = errors.New("not a regular file")
 
 // openRegular opens path only when it is a regular file (a symlink to one
-// counts), so a FIFO placed at a transcript's path cannot block the open
-// and hang the resume.
+// counts). The open does not block on a FIFO, and the type is checked on the
+// open handle, so a FIFO placed at the path, even between a check and the
+// open, cannot hang the reader. Every transcript and history read goes
+// through it.
 func openRegular(path string) (*os.File, error) {
-	fi, err := os.Stat(path)
+	f, err := openNonblock(path)
 	if err != nil {
 		return nil, err
 	}
-	if !fi.Mode().IsRegular() {
-		return nil, errNotRegular
+	fi, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
 	}
-	return os.Open(path) // #nosec G304 -- resolved under the caller's own ~/.claude/projects
+	if !fi.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, &os.PathError{Op: "open", Path: path, Err: errNotRegular}
+	}
+	return f, nil
 }
 
 // lastModes streams r once and keeps the last value of each mode. A

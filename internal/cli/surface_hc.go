@@ -339,8 +339,9 @@ func escapeWait(now, last time.Time) time.Duration {
 // awaitEmptyInput reads the worker's screen after the brief's Escape until it
 // shows the harness's input prompt with an empty input box, and reports
 // false with a refusal otherwise: a dialog or a gone terminal at once,
-// anything else once s.clear has passed. The refusal names the worker and never quotes the
-// box's text, which is untrusted and may be a person's draft.
+// anything else once s.clear has passed. The refusal names the worker and
+// never quotes the box's text, which is untrusted and may be a person's
+// draft.
 func awaitEmptyInput(ctx context.Context, s hcBriefSteps) (briefResult, bool) {
 	who := "the worker"
 	if s.name != "" {
