@@ -61,17 +61,17 @@ func TestLastPermissionMode(t *testing.T) {
 			if body != "" {
 				body += "\n"
 			}
-			if got := lastPermissionMode(strings.NewReader(body)); got != tc.want {
-				t.Errorf("lastPermissionMode = %q, want %q", got, tc.want)
+			if got := lastModes(strings.NewReader(body), testSID).PermissionMode; got != tc.want {
+				t.Errorf("lastModes(...).PermissionMode = %q, want %q", got, tc.want)
 			}
 		})
 	}
 }
 
-// TestLastPermissionMode_LocatesTranscript checks the path lookup is the one
+// TestReadModes_LocatesTranscript checks the path lookup is the one
 // Scan uses: the cwd slug first, then any project dir holding <id>.jsonl, and
 // "" when there is no transcript.
-func TestLastPermissionMode_LocatesTranscript(t *testing.T) {
+func TestReadModes_LocatesTranscript(t *testing.T) {
 	root := t.TempDir()
 	p := Paths{ClaudeHome: filepath.Join(root, ".claude"), StoreDir: filepath.Join(root, "store")}
 	cwd := filepath.Join(root, "repo")
@@ -98,8 +98,8 @@ func TestLastPermissionMode_LocatesTranscript(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := LastPermissionMode(p, tc.id, tc.cwd); got != tc.want {
-				t.Errorf("LastPermissionMode = %q, want %q", got, tc.want)
+			if got := ReadModes(p, tc.id, tc.cwd).PermissionMode; got != tc.want {
+				t.Errorf("ReadModes(...).PermissionMode = %q, want %q", got, tc.want)
 			}
 		})
 	}

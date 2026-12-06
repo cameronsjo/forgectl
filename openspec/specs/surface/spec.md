@@ -225,8 +225,15 @@ Under hc, `surface close` MUST check the terminal's address, creation time and `
 - **WHEN** the worker's terminal is removed during `hc kill` and another terminal takes its address
 - **THEN** `surface close` reports the worker closed and does not run `hc rm` on the newcomer
 
+### Requirement: hc close keeps a relabeled terminal
+Under hc, when the check after `hc kill` finds the same address and creation time with another `forgectl.surface` label, `surface close` MUST NOT run `hc rm` and MUST refuse, keeping the ledger row and naming the `hc rm` that removes the terminal.
+
+#### Scenario: Terminal relabeled while kill runs
+- **WHEN** the worker's terminal keeps its address and creation time but carries another `forgectl.surface` label after `hc kill`
+- **THEN** `surface close` refuses, does not run `hc rm`, and keeps the ledger row
+
 ### Requirement: hc brief Escape
-Under hc, `surface brief` MUST send one Escape to the worker immediately before `hc send`, so a dialog open at that moment is declined. It MUST NOT send that Escape when the worker's status or turn changed since the brief's checks, or when its prompt area shows a vim mode line. A claude worker's prompt MUST NOT be in vim editor mode.
+Under hc, `surface brief` MUST send one Escape to the worker after the brief's checks and before `hc send`, so a dialog open at that moment is declined; the wait in "hc brief empty input after the Escape" sits between the two. It MUST NOT send that Escape when the worker's status or turn changed since the brief's checks, or when its prompt area shows a vim mode line. A claude worker's prompt MUST NOT be in vim editor mode.
 
 #### Scenario: A turn starts before the Escape
 - **WHEN** an hc worker passed the brief's checks and then started a turn before the Escape
@@ -321,7 +328,7 @@ The worker rule MUST keep the review-marker and board-task bans, and MUST forbid
 - **THEN** a test fails naming that clause
 
 ### Requirement: hc brief empty input after the Escape
-Under hc, after the Escape and before recording the brief, `surface brief` SHALL read the worker's screen again until it shows the harness's input prompt with the input box empty, for a bounded wait. When the box does not read empty within that wait, or a dialog shows, it MUST refuse at step `input` naming the worker, MUST NOT send or record the brief, and MUST NOT quote the box's text.
+Under hc, after the Escape and before recording the brief, `surface brief` SHALL read the worker's screen again until it shows the harness's input prompt with the input box empty, for a bounded wait. When the box does not read empty within that wait, or a dialog shows or the worker's terminal is gone (either refuses at once), it MUST refuse at step `input` naming the worker, MUST NOT send or record the brief, and MUST NOT quote the box's text.
 
 #### Scenario: A draft in the input box after the Escape
 - **WHEN** an hc worker passed the brief's checks and, after the Escape, its input box holds text that does not clear within the bounded wait

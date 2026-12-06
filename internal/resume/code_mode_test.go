@@ -38,16 +38,17 @@ func TestLastReplMode(t *testing.T) {
 			if body != "" {
 				body += "\n"
 			}
-			if got := lastReplMode(strings.NewReader(body), testSID); got != tc.want {
-				t.Errorf("lastReplMode = %t, want %t", got, tc.want)
+			if got := lastModes(strings.NewReader(body), testSID).CodeMode; got != tc.want {
+				t.Errorf("lastModes(...).CodeMode = %t, want %t", got, tc.want)
 			}
 		})
 	}
 }
 
-// TestInCodeMode_LocatesTranscript checks InCodeMode reads the transcript
-// LastPermissionMode would, and is false with no transcript.
-func TestInCodeMode_LocatesTranscript(t *testing.T) {
+// TestReadModes_CodeMode checks ReadModes reads Code Mode from the
+// transcript the permission mode comes from, in the same pass, and is false
+// with no transcript.
+func TestReadModes_CodeMode(t *testing.T) {
 	root := t.TempDir()
 	p := Paths{ClaudeHome: filepath.Join(root, ".claude"), StoreDir: filepath.Join(root, "store")}
 	cwd := filepath.Join(root, "repo")
@@ -55,17 +56,18 @@ func TestInCodeMode_LocatesTranscript(t *testing.T) {
 	if err := os.MkdirAll(d, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	body := `{"type":"repl-mode","replMode":true,"sessionId":"` + testSID + `"}` + "\n"
+	body := `{"type":"repl-mode","replMode":true,"sessionId":"` + testSID + `"}` + "\n" +
+		`{"type":"permission-mode","permissionMode":"acceptEdits"}` + "\n"
 	if err := os.WriteFile(filepath.Join(d, testSID+".jsonl"), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if !InCodeMode(p, testSID, cwd) {
-		t.Error("InCodeMode = false for a transcript that records Code Mode on")
+	if got := ReadModes(p, testSID, cwd); !got.CodeMode || got.PermissionMode != "acceptEdits" {
+		t.Errorf("ReadModes = %+v, want Code Mode on and acceptEdits", got)
 	}
-	if InCodeMode(p, "cccccccc-0000-0000-0000-000000000003", cwd) {
-		t.Error("InCodeMode = true with no transcript")
+	if got := ReadModes(p, "cccccccc-0000-0000-0000-000000000003", cwd); got != (Modes{}) {
+		t.Errorf("ReadModes = %+v with no transcript, want zero", got)
 	}
-	if InCodeMode(p, "", cwd) {
-		t.Error("InCodeMode = true with no id")
+	if got := ReadModes(p, "", cwd); got != (Modes{}) {
+		t.Errorf("ReadModes = %+v with no id, want zero", got)
 	}
 }

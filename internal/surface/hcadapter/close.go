@@ -3,6 +3,7 @@ package hcadapter
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/surface/backend"
@@ -173,7 +174,7 @@ func (a *Adapter) recheckBeforeRemove(ctx context.Context, ref backend.Ref, was 
 	}
 	if t.Labels[ownerLabel] != ref.OwnershipName() {
 		return true, backend.NewCloseFailed(backend.NewStartCause(backend.FailureIdentityMismatch,
-			errors.New("the worker's program was stopped, but its terminal's forgectl.surface label changed, so it was not removed")))
+			fmt.Errorf("the worker's program was sent kill, but its terminal's forgectl.surface label changed, so it was not removed; remove it with hc rm %s, then run surface forget", t.Address)))
 	}
 	return false, backend.CloseResult{}
 }

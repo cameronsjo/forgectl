@@ -338,8 +338,8 @@ func escapeWait(now, last time.Time) time.Duration {
 
 // awaitEmptyInput reads the worker's screen after the brief's Escape until it
 // shows the harness's input prompt with an empty input box, and reports
-// false with a refusal otherwise: a dialog at once, anything else once
-// s.clear has passed. The refusal names the worker and never quotes the
+// false with a refusal otherwise: a dialog or a gone terminal at once,
+// anything else once s.clear has passed. The refusal names the worker and never quotes the
 // box's text, which is untrusted and may be a person's draft.
 func awaitEmptyInput(ctx context.Context, s hcBriefSteps) (briefResult, bool) {
 	who := "the worker"
@@ -360,9 +360,13 @@ func awaitEmptyInput(ctx context.Context, s hcBriefSteps) (briefResult, bool) {
 		}
 		var last string
 		shown, err := s.screen(ctx)
-		if err != nil {
+		switch {
+		case errors.Is(err, hcadapter.ErrWorkerGone):
+			// A closed worker will not come back within s.clear.
+			return refuse(who+"'s terminal is gone; it closed while brief waited for its input box to read empty", ready.Verdict{})
+		case err != nil:
 			last = "its screen could not be read: " + termsafe.SafeLineMax(err.Error(), maxLedgerFailureLen)
-		} else {
+		default:
 			switch v := s.promptShown(shown); {
 			case v.State == ready.StateBlocked:
 				return refuse(who+"'s screen shows a dialog after the Escape: "+v.Reason, v)
@@ -400,9 +404,9 @@ func awaitEmptyInput(ctx context.Context, s hcBriefSteps) (briefResult, bool) {
 // interrupts a running turn and hc keys has no idle guard, so the Escape
 // re-reads the worker and refuses unless its status and turn are the checked
 // ones. The limits: a dialog drawn after the post-Escape read (below) and
-// before hc pastes is not covered, nor a turn that starts in the one round trip between that
-// re-read and the key. hc also refuses a blocked terminal itself, and --force
-// is never passed.
+// before hc pastes is not covered, nor a turn that starts in the one round
+// trip between that re-read and the key. hc also refuses a blocked terminal
+// itself, and --force is never passed.
 //
 // After the Escape the screen is read again, until it shows the input prompt
 // empty or s.clear passes (forgectl#1447): text typed into the input box
