@@ -55,4 +55,11 @@ func TestCheckWorkerFolderTrust_PiBranchResources(t *testing.T) {
 	if err := checkWorkerFolderTrust(t.Context(), run, pi, top, workerSpec{name: "w", branch: "fresh"}, nil, nil); err != nil {
 		t.Errorf("a new branch from a tree with none: %v", err)
 	}
+	// A new branch's base, read from GitHub after the preflight, can track
+	// resources no local ref does; the launch re-checks with it.
+	base := gitIn(t, top, "rev-parse", "with-pi")
+	gitIn(t, top, "branch", "-q", "-D", "with-pi")
+	if err := checkWorkerFolderTrust(t.Context(), run, pi, top, workerSpec{name: "w", branch: "fresh"}, nil, nil, base); !errors.Is(err, errUntrustedFolder) {
+		t.Errorf("a base commit with pi resources: err = %v, want errUntrustedFolder", err)
+	}
 }

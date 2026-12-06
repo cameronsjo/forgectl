@@ -376,7 +376,16 @@ func (s workerSetup) steps(deps module.Deps, spec workerSpec, prompt string, bri
 		},
 		addWorktree: func(ctx context.Context) (worker.Worktree, error) {
 			return worker.AddWorktree(ctx, deps.Runner, s.top, spec.name, spec.branch, func() (string, error) {
-				return workerBase(ctx, deps.Runner, s.top, warn)
+				base, err := workerBase(ctx, deps.Runner, s.top, warn)
+				if err != nil {
+					return "", err
+				}
+				// The base can be newer than any ref the preflight read; a pi
+				// worker must not start from a commit whose resources make pi ask.
+				if err := checkWorkerFolderTrust(ctx, deps.Runner, deps.Cfg.Launch, s.top, spec, s.injected, s.unset, base); err != nil {
+					return "", err
+				}
+				return base, nil
 			})
 		},
 		build: func(cwd string) (launch.BuiltInvocation, error) {
@@ -600,7 +609,10 @@ func runWorkerLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOpt
 // the worktree under <repo>/.claude/worktrees/ does not exist yet, and it
 // inherits the root's trust. pi also asks only when the folder holds project
 // resources, so for a pi worker the commits the worktree may be checked out
-// from count as well as the root's working tree.
+// from count as well as the root's working tree. baseRefs adds the commit a
+// new branch starts from, known only once workerBase has read it from GitHub:
+// the launch calls this again with it, after that read and before the
+// worktree is created.
 //
 // The harness and the account come from the worker's own build
 // (buildWorkerInvocation's request, through launch.BuildInvocation), so the
@@ -608,7 +620,7 @@ func runWorkerLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOpt
 // dir over the profile's env, the injected values and the allowlisted
 // inherited value. A build that fails here refuses nothing: the launch's own
 // build refuses it later with its own error.
-func checkWorkerFolderTrust(ctx context.Context, run worker.GitRunner, lc config.LaunchConfig, top string, spec workerSpec, injected map[string]string, unset []string) error {
+func checkWorkerFolderTrust(ctx context.Context, run worker.GitRunner, lc config.LaunchConfig, top string, spec workerSpec, injected map[string]string, unset []string, baseRefs ...string) error {
 	req := spec.request(lc, worker.WorktreePath(top, spec.name), injected, unset)
 	req.Worker = true
 	built, err := launch.BuildInvocation(req)
@@ -621,8 +633,8 @@ func checkWorkerFolderTrust(ctx context.Context, run worker.GitRunner, lc config
 	case "codex":
 		return checkCodexFolderTrust(top, top, envValue(built.Invocation.Env, "CODEX_HOME"))
 	case "pi":
-		extra := piRefsHaveResources(ctx, run, top, piWorkerRefs(spec.branch)...)
-		return checkPiFolderTrust(top, envValue(built.Invocation.Env, "PI_CODING_AGENT_DIR"), extra)
+		extra := piRefsHaveResources(ctx, run, top, append(piWorkerRefs(spec.branch), baseRefs...)...)
+		return checkPiFolderTrust(top, envValue(built.Invocation.Env, "PI_CODING_AGENT_DIR"), envValue(built.Invocation.Env, "HOME"), extra)
 	}
 	return nil
 }

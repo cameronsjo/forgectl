@@ -147,11 +147,13 @@ func TestPiFolderTrust_NoResources(t *testing.T) {
 }
 
 func TestPiAgentDir(t *testing.T) {
-	home := filepath.FromSlash("/home/u")
+	// Temporary dirs are absolute on every platform; a bare /home/u is not on Windows.
+	home := t.TempDir()
+	srv := filepath.Join(t.TempDir(), "pi")
 	cases := []struct{ env, home, want string }{
 		{"", home, filepath.Join(home, ".pi", "agent")},
 		{"", "", ""},
-		{filepath.FromSlash("/srv/pi"), home, filepath.FromSlash("/srv/pi")},
+		{srv, home, srv},
 		{"~", home, home},
 		{"~/alt", home, filepath.Join(home, "alt")},
 		{"~/alt", "", ""},
@@ -169,7 +171,7 @@ func TestPiAgentDir(t *testing.T) {
 func TestCheckPiFolderTrust_Message(t *testing.T) {
 	repo := piRepo(t)
 	agentDir := t.TempDir()
-	err := checkPiFolderTrust(repo, agentDir, false)
+	err := checkPiFolderTrust(repo, agentDir, "", false)
 	if !errors.Is(err, errUntrustedFolder) {
 		t.Fatalf("err = %v, want errUntrustedFolder", err)
 	}
@@ -177,7 +179,7 @@ func TestCheckPiFolderTrust_Message(t *testing.T) {
 		t.Errorf("message %q lacks %q", err, want)
 	}
 	writePiFile(t, agentDir, "trust.json", `{"`+filepath.ToSlash(repo)+`":true}`)
-	if err := checkPiFolderTrust(repo, agentDir, false); err != nil {
+	if err := checkPiFolderTrust(repo, agentDir, "", false); err != nil {
 		t.Errorf("trusted: %v", err)
 	}
 }

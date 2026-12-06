@@ -162,12 +162,20 @@ func piFolderTrust(agentDir, home, dir string, extraResources bool) claudeTrustS
 
 // checkPiFolderTrust refuses a pi launch into dir when pi would stop at its
 // folder-trust dialog for the account in piDir (PI_CODING_AGENT_DIR as the
-// session gets it, "" for the default ~/.pi/agent). Only a definite
-// "untrusted" refuses.
-func checkPiFolderTrust(dir, piDir string, extraResources bool) error {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		home = ""
+// session gets it, "" for the default ~/.pi/agent). envHome is the HOME the
+// session gets, which pi resolves ~ and its default agent dir against; ""
+// falls back to forgectl's own home (on Windows pi reads USERPROFILE, which a
+// worker's environment does not carry). Only a definite "untrusted" refuses.
+//
+// The fix it names is pi's /trust command, which saves a decision for the
+// folder whether or not pi asked at start: a worker refused for resources only
+// its branch tracks gets no start-up dialog at the repository root.
+func checkPiFolderTrust(dir, piDir, envHome string, extraResources bool) error {
+	home := envHome
+	if home == "" {
+		if h, err := os.UserHomeDir(); err == nil {
+			home = h
+		}
 	}
 	agentDir := piAgentDir(piDir, home)
 	if piFolderTrust(agentDir, home, dir, extraResources) != trustUntrusted {
@@ -177,7 +185,7 @@ func checkPiFolderTrust(dir, piDir string, extraResources bool) error {
 	if piDir != "" {
 		run = "PI_CODING_AGENT_DIR=" + quoteShellWord(piDir) + " pi"
 	}
-	return fmt.Errorf("%w: %s has project resources pi asks about and no trust decision, for it or a parent, in %s; trust it once by hand: cd %s && %s, choose \"Trust\", then /quit",
+	return fmt.Errorf("%w: %s has project resources pi asks about and no trust decision, for it or a parent, in %s; trust it once by hand: cd %s && %s, type /trust and choose \"Trust\" (answer \"Trust\" if pi asks first), then /quit",
 		errUntrustedFolder, termsafe.QuotePath(dir), termsafe.QuotePath(filepath.Join(agentDir, "trust.json")), quoteShellWord(dir), run)
 }
 

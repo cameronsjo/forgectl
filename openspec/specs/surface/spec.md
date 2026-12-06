@@ -79,6 +79,10 @@ A claude, codex or pi launch MUST be refused before anything is created when its
 - **WHEN** the repository has no trust-requiring project resources, the account's `defaultProjectTrust` is `always` or `never`, or `trust.json` saves `true` or `false` for the repository or a parent
 - **THEN** a pi launch into it is not refused
 
+#### Scenario: New pi worker branch whose base makes pi ask
+- **WHEN** a pi worker starts a new branch, and the base commit read from GitHub when the launch runs tracks trust-requiring resources that no ref the preflight read tracks, with no saved decision
+- **THEN** the launch is refused after reading the base and before creating the worktree, its ledger row recording the failure, naming `cd <repo root> && pi` and `/trust`
+
 ### Requirement: Launch dry run and JSON
 `surface launch --dry-run` SHALL run the launch's pre-write checks and print what it would create, creating no worktree, branch, ledger row, or surface and calling no backend, and MUST NOT print the harness path, arguments, environment, or brief. With `--json`, a real launch prints `{"surface","name","target","harness","ref","workspace_id","tab_id","pane_id","terminal_id","worker"}`, and a worker whose ledger row cannot be completed still prints the object and exits 1.
 
