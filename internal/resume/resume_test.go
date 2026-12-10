@@ -639,9 +639,10 @@ func TestWorkerTask_ShowsTheTask(t *testing.T) {
 	launch := worker.Envelope("t1k", worker.KindLaunch, worker.Compose("Fix the login bug.", "00112233aabb", worker.ViaLaunch))
 	typed := worker.TypedBrief("Run the tests.", "00112233aabb", "t1k")
 	for name, c := range map[string]struct{ in, want string }{
-		"launch":   {launch, "Fix the login bug."},
-		"typed":    {typed, "Run the tests. When you finish"},
-		"operator": {"<forgectlx> is not ours", "<forgectlx> is not ours"},
+		"launch":       {launch, "Fix the login bug."},
+		"older launch": {worker.Envelope("t1k", worker.KindLaunch, worker.PriorLaunchPreambles[0]+"\n\nFix the old bug."), "Fix the old bug."},
+		"typed":        {typed, "Run the tests. When you finish"},
+		"operator":     {"<forgectlx> is not ours", "<forgectlx> is not ours"},
 	} {
 		if got := firstLine(workerTask(c.in)); !strings.HasPrefix(got, c.want) {
 			t.Errorf("%s: picker line %q, want it to start %q", name, got, c.want)

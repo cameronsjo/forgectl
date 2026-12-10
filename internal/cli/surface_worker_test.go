@@ -572,7 +572,7 @@ func TestBuildWorkerInvocationAddsProvenance(t *testing.T) {
 		}
 	}
 	// The note rides inside the envelope, so no part of the prompt is bare.
-	if !strings.HasSuffix(prompt, "leave all four out.\n</forgectl>") {
+	if !strings.HasSuffix(prompt, worker.ProvenanceNote(id, "904dbab7f3dd")+"\n</forgectl>") {
 		t.Fatalf("the provenance note is not inside the envelope: %q", prompt)
 	}
 	empty, err := buildWorkerInvocation(req, "", func() (string, error) { return id, nil }, io.Discard)
