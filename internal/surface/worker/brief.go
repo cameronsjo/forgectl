@@ -188,8 +188,11 @@ const ApproveMergeRule = "Never approve or merge a pull request, by gh or any ot
 
 // CommandRules asks a worker for shell commands its permission mode can
 // approve without stopping (cameronsjo/forgectl#1220). The reason is in the
-// text so the worker can judge a case the list does not name.
-const CommandRules = "Run each shell command on its own, with no $(...), backticks or heredocs, and write nothing under /tmp; any of those stops you at a permission prompt nobody will answer. Write a file you need with your file-writing tool inside this worktree, and do not commit it. Commit with -m per paragraph and --trailer per trailer."
+// text so the worker can judge a case the list does not name, and the text
+// says the rules hold in every permission mode, so a worker whose mode never
+// prompts does not read them as optional. The file sentence is scoped to
+// scratch files, so it never reads as a ban on committing the task's work.
+const CommandRules = "In every permission mode, run each shell command on its own, with no $(...), backticks or heredocs, and write nothing under /tmp: under some modes any of those stops an unattended worker at a prompt nobody answers. Write a scratch file you need (a message, notes) with your file-writing tool inside this worktree, and do not commit it. Commit with -m per paragraph and --trailer per trailer."
 
 // ProvenanceNote gives a worker the producer-tuple values forgectl knows, so
 // it writes them as given instead of computing them in the shell

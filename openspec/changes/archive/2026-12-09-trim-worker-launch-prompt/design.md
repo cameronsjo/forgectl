@@ -1,32 +1,46 @@
 ## Rules shared with the chief-of-staff worker brief
 
-A chief-of-staff worker reads two prompts: forgectl's launch block (`internal/surface/worker/brief.go`) and a `brief.md` rendered from the cadence template `plugins/cadence-forge/skills/chief-of-staff/references/worker-brief.md`. That template's Authority, Shell rules and Report blocks are pasted into every brief, and several of their rules repeat the launch block. Two copies of a rule drift. They also make the model reconcile two wordings, and when one copy drops an exception (the operator's one approval or merge) the two contradict each other.
+A chief-of-staff worker reads two prompts: forgectl's launch block (`internal/surface/worker/brief.go`) and a `brief.md` rendered from the cadence template `plugins/cadence-forge/skills/chief-of-staff/references/worker-brief.md`. That template's Authority, Shell rules and Report blocks are pasted into every brief, and several of their rules repeat the launch block. Two copies of a rule drift, and the model has to reconcile two wordings. Where one copy drops an exception (the operator's one approval or merge), the two contradict each other.
 
-**The split rule.** A rule lives in forgectl's launch block when it must hold for every worker, whatever launched it: a drain worker, a `surface launch --brief`, or a chief-of-staff worker. A rule lives in the template when it is specific to a chief-of-staff run: the report file and how to wake the orchestrator, the wrap-up, naming the orchestrator, and the authority a particular operator grant gives. The other prompt keeps nothing, or a one-line pointer.
+**The split rule.** A rule's home is forgectl's launch block when it must hold for every worker, whatever launched it: a drain worker, a `surface launch --brief`, or a chief-of-staff worker. A rule's home is the template when it is specific to a chief-of-staff run: the report file and how to wake the orchestrator, the wrap-up, naming the orchestrator, and the authority a particular operator grant gives.
+
+**The exception: safety bans keep a second copy in the template.** The launch block cannot reach two kinds of chief-of-staff reader:
+
+- **A worker after `/clear` or a compaction.** The launch prompt is gone from its context. It can reread `brief.md`, but it cannot reread the launch block.
+- **A fix-up worker run as a subagent.** It never sees a launch block at all. The template pastes its Shell rules, and the orchestrator pastes the Authority block, into the subagent's prompt.
+
+A ban that guards an irreversible or outward-facing action, or that keeps an unattended worker from stalling, must still reach both readers. So the template keeps its own copy of each such ban. Every other shared rule lives in one place, and the other prompt keeps nothing or a one-line pointer.
+
+The template's own copy of the approve-and-merge ban stays its short form ("do not merge, … approve"). It never restates forgectl's rule with the operator's exception, because a restatement that drops the exception contradicts the launch rule. The template already says this (`worker-brief.md` § Rules for every brief). The operator's own typed instruction for one named pull request outranks the short form (`working-with-chief-of-staff`).
 
 Template line numbers below are from the installed copy of the template at the time of writing (cadence-forge `43d8cc11`).
 
-### The duplicated rules
+### Kept in both prompts, on purpose
 
-| # | Rule | Launch block | Template | Home | The other prompt keeps |
+| # | Rule | Launch block | Template line | Why the template keeps its copy |
+|---|---|---|---|---|
+| 2 | Never approve or merge a pull request | `ApproveMergeRule` (with the operator's exception) | Authority, 68 ("do not merge, … approve") | Irreversible and outward-facing. It must survive `/clear` and reach subagents. The template keeps the short form, never a restatement of the exception |
+| 3 | Never post the review marker | `MarkerRule` | Authority, 68 ("post PR reviews or comments (… a review marker there reads as a review)") | A marker reads as a review the merge policy counts. The template keeps its broader no-reviews-or-comments ban, and the marker clause with it |
+| 5 | Write nothing under `/tmp`, and never commit with `-F` reading a `/tmp` file | `CommandRules`, sentence 1 | Authority, 70 | A `/tmp` write or a `-F /tmp/…` read stops an unattended worker at a prompt nobody answers, and a subagent is just as unattended |
+| 8 | No heredocs | `CommandRules`, sentence 1 (no heredocs at all) | Shell rules, 82 (never pipe one into an interpreter; write the script to a file) | A heredoc whose quoting breaks leaves an interpreter waiting on stdin for ever. The template's narrower form, with its remedy, stays in the worker brief and in every subagent copy |
+| 4 | Commit messages with `-m` per paragraph, trailers with `--trailer` | `CommandRules`, sentence 3 | Authority, 70 | Same sentence as row 5 in the template, and subagents commit too. The template keeps it whole |
+
+### One home, with a pointer or nothing in the other prompt
+
+| # | Rule | Launch block | Template line | Home | The other prompt keeps |
 |---|---|---|---|---|---|
-| 1 | Follow-ups come from the same sender, in a forgectl or hc tag | `LaunchPreamble`, sentence 3 | opening line, 38 | launch | Template: its orchestrator line, which names the session and terminal; drop "in a forgectl, hc or herdr-bridge envelope" |
-| 2 | Never approve or merge a pull request (and the operator's one exception) | `ApproveMergeRule` | Authority, 68: "Do not merge, …, approve" | launch | Template: drop "merge" and "approve" from line 68 and add the pointer "Approving and merging: forgectl's launch rule governs." |
-| 3 | Never post the review marker | `MarkerRule` | Authority, 68: "post PR reviews or comments (… a review marker there reads as a review)" | launch, for the marker | Template keeps the broader ban on PR reviews and comments with its reason ("you post as the operator's account") and drops the review-marker clause |
-| 4 | Commit messages with `-m` per paragraph, trailers with `--trailer` | `CommandRules`, sentence 3 | Authority, 70 | launch | Template keeps explicit paths (`-- <paths>`) and the push-then-`ls-remote` check, with the pointer "following forgectl's command and trailer rules" |
-| 5 | Write nothing under `/tmp`; never `-F` with a `/tmp` file | `CommandRules`, sentence 1 | Authority, 70 | launch | Template: nothing |
-| 6 | Notes go in a file inside the worktree and are not committed | `CommandRules`, sentence 2 | Authority, 70 | launch | Template keeps the Report block's "remove any scratch notes you created" (line 93), which is about close-out |
-| 7 | Producer-tuple trailers come from forgectl, passed as written | `ProvenanceNote` | Authority, 70: "the producer-tuple trailers forgectl provides" | launch | Template: nothing beyond the pointer in row 4 |
-| 8 | No heredocs | `CommandRules`, sentence 1 (no heredocs at all) | Shell rules, 82 (never pipe one into an interpreter, write the script to a file instead) | launch, for workers | Template drops the bullet from the worker brief's Shell rules, but keeps it in the copy it pastes into a fix-up subagent's prompt: a subagent never sees the launch block |
-| 9 | End the final message with the `REPORT <marker>:` line | `Compose` instruction | Report, 93: "If forgectl's launch or follow-up prompt also asks for a `REPORT <marker>:` line, still end your final chat message with that line." | launch | Template keeps its one-line pointer as it is |
+| 1 | Follow-ups come from the same sender, in a forgectl or hc tag | `LaunchPreamble`, sentence 3 | opening line, 38 | launch | Template: its orchestrator-naming line, which names the session and terminal. It may drop "in a forgectl, hc or herdr-bridge envelope" |
+| 6 | A scratch file (a message, notes) goes in the worktree and is not committed | `CommandRules`, sentence 2 | Authority, 70 ("put any needed notes inside this worktree and do not commit them") | launch | Template: its clause stays, because it sits in row 5's sentence and gives the alternative to a `/tmp` file. The Report block's "remove any scratch notes" (line 93) is close-out and stays too |
+| 7 | Producer-tuple trailers come from forgectl and are passed as written | `ProvenanceNote` | Authority, 70 ("the producer-tuple trailers forgectl provides") | launch | Template: its existing pointer phrase, unchanged |
+| 9 | End the final message with the `REPORT <marker>:` line | `Compose` instruction | Report, 93 | launch | Template: its existing one-line pointer, unchanged |
 
 ### Rules that stay where they are
 
-- **Launch block only:** the assignment notice (`LaunchPreamble`, sentences 1, 2 and 4), the rule list header, and the reason given for the command rules.
+- **Launch block only:** the assignment notice (`LaunchPreamble`, sentences 1, 2 and 4), the rule list header, and the command rules' every-mode clause and reason.
 - **Template only:** the report file contract, the wake-up (`forgectl surface send`, then `SendMessage`), the wrap-up brief, naming the orchestrator, `working-with-chief-of-staff`, and the rest of the Authority block. That covers no ready flip, force-push, rebase, tags, releases, thread resolution, issues or messages, merging rather than rebasing to update a branch, no `rex` or agent launches, and stopping for a product decision. It also covers the other Shell rules: time limits, nothing left running, and skipping a missing linter.
 
-### Effect on the launch block
+### Effect on each prompt
 
-Every duplicated rule's home is the launch block, because each must hold for every worker, and none of them is specific to a chief-of-staff run. So nothing moves out of the launch block, and its text does not change beyond this change's trim. The envelope tests keep pinning every control. The template is where the duplicates are trimmed, in a separate cadence change that follows this table.
-
-The `working-with-chief-of-staff` skill restates row 3 as well ("Never post PR reviews or `cadence-review` markers"). The same cadence change should cut that to a pointer to the launch rule and keep only the ban on PR reviews.
+- **Launch block:** every shared rule must hold for every worker, so none moves out. Its text changes only in this change's trim. The envelope tests pin every control.
+- **Template:** the safety bans stay as they are (the five kept rows). The trim there is small: at most row 1's envelope list. The separate cadence change should not remove rows 2 to 5 or 8.
+- **`working-with-chief-of-staff` skill:** it also restates the review-marker ban (row 3). A worker can reread that skill after `/clear` too, so the copy is redundant but harmless. Leave it.
