@@ -7,11 +7,11 @@ A chief-of-staff worker reads two prompts: forgectl's launch block (`internal/su
 **The exception: safety bans keep a second copy in the template.** The launch block cannot reach two kinds of chief-of-staff reader:
 
 - **A worker after `/clear` or a compaction.** The launch prompt is gone from its context. It can reread `brief.md`, but it cannot reread the launch block.
-- **A fix-up worker run as a subagent.** It never sees a launch block at all. The template pastes its Shell rules, and the orchestrator pastes the Authority block, into the subagent's prompt.
+- **A fix-up worker run as a subagent.** It never sees a launch block at all. The chief-of-staff skill pastes only its Shell rules block into the subagent's prompt. The Authority rules do not reach fix-up subagents today; cameronsjo/cadence#2733 tracks that gap.
 
-A ban that guards an irreversible or outward-facing action, or that keeps an unattended worker from stalling, must still reach both readers. So the template keeps its own copy of each such ban. Every other shared rule lives in one place, and the other prompt keeps nothing or a one-line pointer.
+A ban that guards an irreversible or outward-facing action, or that keeps an unattended worker from stalling, should still reach both readers. Today the Shell rules reach a fix-up subagent and the Authority rules do not. So the template keeps its own copy of each such ban. Every other shared rule lives in one place, and the other prompt keeps nothing or a one-line pointer.
 
-The template's own copy of the approve-and-merge ban stays its short form ("do not merge, … approve"). It never restates forgectl's rule with the operator's exception, because a restatement that drops the exception contradicts the launch rule. The template already says this (`worker-brief.md` § Rules for every brief). The operator's own typed instruction for one named pull request outranks the short form (`working-with-chief-of-staff`).
+The template's own copy of the approve-and-merge ban stays its short form ("do not merge, … approve"). It never restates forgectl's rule with the operator's exception, because a restatement that drops the exception contradicts the launch rule. The template already says this (`worker-brief.md` § Rules for every brief). The operator's own typed instruction for one named pull request outranks the short form (the worker brief's "Rules for every brief" section, `references/worker-brief.md`).
 
 Template line numbers below are from the installed copy of the template at the time of writing (cadence-forge `43d8cc11`).
 
@@ -19,11 +19,11 @@ Template line numbers below are from the installed copy of the template at the t
 
 | # | Rule | Launch block | Template line | Why the template keeps its copy |
 |---|---|---|---|---|
-| 2 | Never approve or merge a pull request | `ApproveMergeRule` (with the operator's exception) | Authority, 68 ("do not merge, … approve") | Irreversible and outward-facing. It must survive `/clear` and reach subagents. The template keeps the short form, never a restatement of the exception |
+| 2 | Never approve or merge a pull request | `ApproveMergeRule` (with the operator's exception) | Authority, 68 ("do not merge, … approve") | Irreversible and outward-facing. It must survive `/clear`. It does not reach fix-up subagents today (cameronsjo/cadence#2733). The template keeps the short form, never a restatement of the exception |
 | 3 | Never post the review marker | `MarkerRule` | Authority, 68 ("post PR reviews or comments (… a review marker there reads as a review)") | A marker reads as a review the merge policy counts. The template keeps its broader no-reviews-or-comments ban, and the marker clause with it |
-| 5 | Write nothing under `/tmp`, and never commit with `-F` reading a `/tmp` file | `CommandRules`, sentence 1 | Authority, 70 | A `/tmp` write or a `-F /tmp/…` read stops an unattended worker at a prompt nobody answers, and a subagent is just as unattended |
+| 5 | Write nothing under `/tmp`, and never commit with `-F` reading a `/tmp` file | `CommandRules`, sentence 1 (covers the `/tmp` half; `CommandRules` never mentions `-F`, so the launch block covers the `-F` half only by implication: nothing is written under `/tmp`) | Authority, 70 | A `/tmp` write or a `-F /tmp/…` read stops an unattended worker at a prompt nobody answers. A fix-up subagent is just as unattended, but Authority does not reach it today (cameronsjo/cadence#2733) |
 | 8 | No heredocs | `CommandRules`, sentence 1 (no heredocs at all) | Shell rules, 82 (never pipe one into an interpreter; write the script to a file) | A heredoc whose quoting breaks leaves an interpreter waiting on stdin for ever. The template's narrower form, with its remedy, stays in the worker brief and in every subagent copy |
-| 4 | Commit messages with `-m` per paragraph, trailers with `--trailer` | `CommandRules`, sentence 3 | Authority, 70 | Same sentence as row 5 in the template, and subagents commit too. The template keeps it whole |
+| 4 | Commit messages with `-m` per paragraph, trailers with `--trailer` | `CommandRules`, sentence 3 | Authority, 70 | Same sentence as row 5 in the template. Subagents commit too, but Authority does not reach them today (cameronsjo/cadence#2733). The template keeps it whole |
 
 ### One home, with a pointer or nothing in the other prompt
 
