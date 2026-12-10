@@ -14,3 +14,8 @@
 - [x] 3.2 Make the typed-cap "write fewer" case independent of the room's remainder.
 - [x] 3.3 Update `docs/herdr.md` § The worker rule.
 - [x] 3.4 Archive this change in the PR that merges it.
+
+## 4. Split with the chief-of-staff brief
+
+- [x] 4.1 List the rules the launch block and the chief-of-staff worker-brief template both carry, and give each one home (`design.md`).
+- [x] 4.2 Trim the launch block where the split moves a rule out of it: none moves, so its text is unchanged.

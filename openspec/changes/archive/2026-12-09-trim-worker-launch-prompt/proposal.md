@@ -28,4 +28,4 @@ The launch prompt goes from 2,139 to 1,947 characters (365 to 330 words) around 
 - `internal/resume/index.go`: strips any known assignment notice.
 - Tests in `internal/surface/worker`, `internal/cli`.
 - `docs/herdr.md` § The worker rule.
-- The prompt audit report: `audit.md` in this change.
+- The prompt audit report: `audit.md` in this change. Which prompt owns each rule the chief-of-staff worker brief also carries: `design.md`.
