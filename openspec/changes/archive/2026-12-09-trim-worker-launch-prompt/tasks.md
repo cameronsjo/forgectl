@@ -6,7 +6,7 @@
 
 - [x] 2.1 Rewrite `WorkerRules` as one list, one item per control; split out `MarkerRule`.
 - [x] 2.2 Tighten `ApproveMergeRule`, `CommandRules` (with its reason), `LaunchPreamble`, the report instruction and `ProvenanceNote`.
-- [x] 2.3 Keep the resume picker stripping the previous preamble (`PriorLaunchPreambles`).
+- [x] 2.3 Keep the resume picker stripping the previous preamble (`LaunchPreambles`).
 
 ## 3. Tests and docs
 

@@ -410,7 +410,7 @@ func workerTask(s string) string {
 	if !ok {
 		return rest
 	}
-	for _, p := range append([]string{worker.LaunchPreamble}, worker.PriorLaunchPreambles...) {
+	for _, p := range worker.LaunchPreambles() {
 		if task, ok := strings.CutPrefix(after, p+"\n\n"); ok {
 			return task
 		}
