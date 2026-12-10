@@ -191,7 +191,7 @@ func TestFindReportCapsLength(t *testing.T) {
 // the scan.
 func TestComposeLaunchCarriesTheWorkerRules(t *testing.T) {
 	got := Compose("Fix the login bug.", testMarker, ViaLaunch)
-	for _, want := range []string{"never post the merge policy's review marker", "Never approve a pull request", "never merge one"} {
+	for _, want := range []string{"Never post the merge policy's review marker", "Never approve or merge a pull request"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("launch brief lacks %q:\n%s", want, got)
 		}
@@ -235,7 +235,7 @@ func TestProvenanceNote(t *testing.T) {
 		want              []string
 		absent            []string
 	}{
-		{"both", id, "904dbab7f3dd", []string{`--trailer "Session-Id: ` + id + `"`, `--trailer "Machine: 904dbab7f3dd"`, "Never run a command", "does not own"}, nil},
+		{"both", id, "904dbab7f3dd", []string{`--trailer "Session-Id: ` + id + `"`, `--trailer "Machine: 904dbab7f3dd"`, "never run a command", "does not own"}, nil},
 		{"machine only (no session id for the harness)", "", "904dbab7f3dd", []string{`--trailer "Machine: 904dbab7f3dd"`}, []string{"Session-Id"}},
 		{"session only (host name unknown)", id, "", []string{`--trailer "Session-Id: ` + id + `"`}, []string{"Machine:"}},
 	}

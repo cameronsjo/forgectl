@@ -406,10 +406,16 @@ func workerTask(s string) string {
 	if !ok {
 		return s
 	}
-	if after, ok := strings.CutPrefix(rest, "\n"); ok {
-		rest = strings.TrimPrefix(after, worker.LaunchPreamble+"\n\n")
+	after, ok := strings.CutPrefix(rest, "\n")
+	if !ok {
+		return rest
 	}
-	return rest
+	for _, p := range worker.LaunchPreambles() {
+		if task, ok := strings.CutPrefix(after, p+"\n\n"); ok {
+			return task
+		}
+	}
+	return after
 }
 
 // firstLine reduces a prompt to a single truncated line. Prompts are
