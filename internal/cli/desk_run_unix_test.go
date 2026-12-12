@@ -332,6 +332,11 @@ func TestDeskRun_HelpNamesAgentsAndRuns(t *testing.T) {
 type deskRunHarness struct {
 	t                   *testing.T
 	base, home, deskDir string
+	// stubBin holds osascript and terminal-notifier stubs that append their
+	// argv to notifyLog instead of posting: the child's PATH puts it first,
+	// so a desk add raises its macOS signal through the stub and the
+	// developer's screen gets no banner (and no Script Editor one).
+	stubBin, notifyLog string
 }
 
 func newDeskRunHarness(t *testing.T) *deskRunHarness {
@@ -340,16 +345,25 @@ func newDeskRunHarness(t *testing.T) *deskRunHarness {
 		t.Fatal("TestMain built no forgectl binary")
 	}
 	base := t.TempDir()
-	h := &deskRunHarness{t: t, base: base, home: filepath.Join(base, "home"), deskDir: filepath.Join(base, "desk")}
+	h := &deskRunHarness{t: t, base: base, home: filepath.Join(base, "home"), deskDir: filepath.Join(base, "desk"), stubBin: filepath.Join(base, "notify-bin"), notifyLog: filepath.Join(base, "notify.log")}
 	if err := os.MkdirAll(h.home, 0o700); err != nil {
 		t.Fatal(err)
+	}
+	if err := os.MkdirAll(h.stubBin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stub := "#!/bin/sh\nprintf '%s %s\\n' \"$(basename \"$0\")\" \"$*\" >> '" + h.notifyLog + "'\n"
+	for _, name := range []string{"osascript", "terminal-notifier"} {
+		if err := os.WriteFile(filepath.Join(h.stubBin, name), []byte(stub), 0o700); err != nil { //nolint:gosec // G306: an executable stub in the test's temp dir
+			t.Fatal(err)
+		}
 	}
 	return h
 }
 
 func (h *deskRunHarness) env(extra ...string) []string {
 	h.t.Helper()
-	env := append([]string{"HOME=" + h.home, "DESK_DIR=" + h.deskDir, "PATH=/usr/bin:/bin", "LANG=C"}, extra...)
+	env := append([]string{"HOME=" + h.home, "DESK_DIR=" + h.deskDir, "PATH=" + h.stubBin + ":/usr/bin:/bin", "LANG=C"}, extra...)
 	// The harness's own guard: the child's desk must be this test's.
 	for _, kv := range env {
 		if v, ok := strings.CutPrefix(kv, "DESK_DIR="); ok {
@@ -708,5 +722,22 @@ func TestDeskRun_NotWaitingPrintsNoEarlierOutput(t *testing.T) {
 	}
 	if strings.Contains(out, "EARLIER-RUN-OUTPUT") {
 		t.Errorf("not_waiting printed the earlier run's output: %q", out)
+	}
+}
+
+// TestDeskRunHarness_NotificationsGoToTheStub pins the harness's mock: a desk
+// add through the built binary raises its macOS signal, and it reaches the
+// stub terminal-notifier on the child's PATH, not a real sender. Without the
+// stub the child's PATH (/usr/bin:/bin) hid terminal-notifier, and osascript
+// posted a real Script Editor banner for every desk test.
+func TestDeskRunHarness_NotificationsGoToTheStub(t *testing.T) {
+	h := newDeskRunHarness(t)
+	h.add("stub-check.sh", "#!/bin/sh\necho hi\n")
+	b, err := os.ReadFile(h.notifyLog)
+	if err != nil {
+		t.Fatalf("no stub sender ran: %v", err)
+	}
+	if got := string(b); !strings.HasPrefix(got, "terminal-notifier ") || strings.Contains(got, "osascript ") {
+		t.Errorf("stub log = %q, want terminal-notifier only", got)
 	}
 }
