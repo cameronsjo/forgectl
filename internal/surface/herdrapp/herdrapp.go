@@ -208,6 +208,7 @@ func (c *Client) Split(ctx context.Context, pane string, argv []string) (Placed,
 }
 
 func (c *Client) do(ctx context.Context, verb exec.Arg, name string, args any) (Placed, error) {
+	// termsafe:allow-raw-json herdr-app argv payload: the values must reach herdr-app exactly, and no terminal shows it
 	payload, err := json.Marshal(args)
 	if err != nil {
 		return Placed{}, fmt.Errorf("%w: %s arguments: %w", ErrBadRequest, name, err)

@@ -50,6 +50,7 @@ func AppendAudit(dir string, entries []AuditEntry) error {
 		return fmt.Errorf("open the restore audit: %w", termsafe.Error(err))
 	}
 	w := bufio.NewWriter(f)
+	// termsafe:allow-raw-json persisted audit record, never command output; --history re-encodes through termsafe
 	enc := json.NewEncoder(w)
 	for _, e := range entries {
 		if err := enc.Encode(e); err != nil {

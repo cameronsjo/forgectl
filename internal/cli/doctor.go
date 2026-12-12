@@ -26,7 +26,9 @@ var doctorModule = module.Manifest{
 
 // newDoctorCmd builds `forgectl doctor` over the registry Deps.
 func newDoctorCmd(deps module.Deps) *cobra.Command {
-	return newDoctorCmdForDeps(doctor.NewDeps(deps.Cfg, deps.Runner), deps.Theme)
+	d := doctor.NewDeps(deps.Cfg, deps.Runner)
+	d.RestoreWriters = restoreWritersForDoctor
+	return newDoctorCmdForDeps(d, deps.Theme)
 }
 
 // newDoctorCmdForDeps builds the command over an already-constructed

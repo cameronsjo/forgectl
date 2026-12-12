@@ -146,12 +146,16 @@ func TestPlanRefusalRows(t *testing.T) {
 			reason: "outside resume.restore_roots",
 		},
 		"harness not installed": {
-			launch: func(string, string, string) (Launch, error) { return Launch{}, errors.New("no resume argv: codex is not installed") },
-			check:  okCwd, reason: "not installed",
+			launch: func(string, string, string) (Launch, error) {
+				return Launch{}, errors.New("no resume argv: codex is not installed")
+			},
+			check: okCwd, reason: "not installed",
 		},
 		"resolver cwd disagrees": {
-			launch: func(kind, s, _ string) (Launch, error) { return Launch{Argv: []string{"/bin/claude"}, Cwd: "/elsewhere"}, nil },
-			check:  okCwd, reason: "another cwd",
+			launch: func(kind, s, _ string) (Launch, error) {
+				return Launch{Argv: []string{"/bin/claude"}, Cwd: "/elsewhere"}, nil
+			},
+			check: okCwd, reason: "another cwd",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -316,7 +320,7 @@ func TestCheckWriters(t *testing.T) {
 }
 
 func TestDecodeGet(t *testing.T) {
-	raw := []byte(`{"address":"t2b6","argv":["/bin/zsh","-l"],"created_ms":1,"cwd":"/w","exit_code":null,"finished_ms":null,"foreground":{"argv":["agy","--conversation=`+sidD+`"],"cwd":"/w","name":"agy","pid":2},"labels":{"agent.kind":"agy"},"reason":null,"state":"live","status_ms":5}`)
+	raw := []byte(`{"address":"t2b6","argv":["/bin/zsh","-l"],"created_ms":1,"cwd":"/w","exit_code":null,"finished_ms":null,"foreground":{"argv":["agy","--conversation=` + sidD + `"],"cwd":"/w","name":"agy","pid":2},"labels":{"agent.kind":"agy"},"reason":null,"state":"live","status_ms":5}`)
 	term, err := DecodeGet(raw)
 	if err != nil {
 		t.Fatal(err)
