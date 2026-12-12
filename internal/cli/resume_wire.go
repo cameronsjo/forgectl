@@ -92,8 +92,11 @@ sessions after a reboot or a closed herdr space.
 
 Each entry runs this forgectl by absolute path (the Homebrew link on PATH
 when it is the same file, so an upgrade does not break it), with a 5 second
-timeout. An entry is found by " resume mark --harness <h>" in its command:
-one with another path or other flags is replaced, never duplicated. Every
+timeout. An entry is wire's when its whole command is a forgectl path (any)
+followed by exactly the mark arguments above: one with another forgectl path
+is replaced, never duplicated. A hook that runs resume mark inside a longer
+command (foo && forgectl resume mark ...) is the operator's: wire leaves it
+and prints a note naming it. Every
 other hook and setting is kept; a second run changes nothing. The file is
 written through a temp file and a rename and keeps its mode. A symlinked
 file is refused, and so is a missing Claude settings.json (Claude Code is
@@ -137,6 +140,9 @@ type wireChange struct {
 type wirePlan struct {
 	Status  wireStatus
 	Changes []wireChange
+	// Foreign are hook entries that run resume mark inside a longer command
+	// (a user's own compound hook). wire leaves them as they are.
+	Foreign []wireChange
 	// Out is the new file content; nil when nothing changes.
 	Out []byte
 }
@@ -160,10 +166,11 @@ func runResumeWire(out, warn io.Writer, only string, check, dryRun bool) error {
 			return err
 		}
 		if check {
-			st, err := checkWireFile(h, path)
+			st, foreign, err := checkWireFile(h, path)
 			if err != nil {
 				return err
 			}
+			printWireForeign(out, h, foreign)
 			if st != wireWired {
 				failed = true
 			}
@@ -284,23 +291,30 @@ func readWireFile(path string) (data []byte, mode fs.FileMode, exists bool, err 
 	return data, fi.Mode().Perm(), true, nil
 }
 
-func checkWireFile(h wireHarness, path string) (wireStatus, error) {
+func checkWireFile(h wireHarness, path string) (wireStatus, []wireChange, error) {
 	data, _, exists, err := readWireFile(path)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if !exists {
-		return wireMissing, nil
+		return wireMissing, nil, nil
 	}
 	exe, err := wireExecutable(io.Discard)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	plan, err := planWire(h, data, exists, exe)
 	if err != nil {
-		return "", fmt.Errorf("%s: %w", termsafe.QuotePath(path), err)
+		return "", nil, fmt.Errorf("%s: %w", termsafe.QuotePath(path), err)
 	}
-	return plan.Status, nil
+	return plan.Status, plan.Foreign, nil
+}
+
+// printWireForeign names the hooks wire leaves alone though they run mark.
+func printWireForeign(out io.Writer, h wireHarness, foreign []wireChange) {
+	for _, c := range foreign {
+		_, _ = fmt.Fprintln(out, safeText(fmt.Sprintf("note %s %s: left as is, runs resume mark inside a longer command: %s", h.Name, c.Event, c.Command)))
+	}
 }
 
 func applyWireFile(out io.Writer, h wireHarness, path, exe string, dryRun bool) error {
@@ -321,6 +335,7 @@ func applyWireFile(out io.Writer, h wireHarness, path, exe string, dryRun bool) 
 	if err != nil {
 		return fmt.Errorf("%s: %w", termsafe.QuotePath(path), err)
 	}
+	printWireForeign(out, h, plan.Foreign)
 	for _, c := range plan.Changes {
 		sign := "-"
 		if c.Add {
@@ -388,7 +403,9 @@ func writeWireFile(path string, was, data []byte, mode fs.FileMode, existed bool
 
 // planWire merges h's entries into a hook file's content. It does no I/O.
 //
-// An entry is ours when its command contains " resume mark --harness <h>".
+// An entry is ours when its whole command is one wire would write, with any
+// forgectl path (wireOwnedCommand). One that runs mark inside a longer
+// command is the operator's: it is kept and listed in Foreign.
 // An event is wired when it holds exactly one of ours, equal to the wanted
 // entry, alone in a group with no matcher. Otherwise every one of ours in
 // that event is removed (a group left with no hooks goes too) and one fresh
@@ -407,7 +424,7 @@ func planWire(h wireHarness, data []byte, exists bool, exe string) (wirePlan, er
 		}
 	}
 	marker := " resume mark --harness " + h.Name
-	var changes []wireChange
+	var changes, foreign []wireChange
 	wired, ours := 0, 0
 	for _, e := range h.Events {
 		want, err := wireCommand(exe, e)
@@ -445,7 +462,10 @@ func planWire(h wireHarness, data []byte, exists bool, exe string) (wirePlan, er
 					Command string   `json:"command"`
 					Timeout *float64 `json:"timeout"`
 				}
-				if json.Unmarshal(hk, &entry) != nil || !strings.Contains(entry.Command, marker) {
+				if json.Unmarshal(hk, &entry) != nil || !wireOwnedCommand(h, entry.Command) {
+					if strings.Contains(entry.Command, marker) {
+						foreign = append(foreign, wireChange{Event: e.Name, Command: entry.Command})
+					}
 					rest = append(rest, hk)
 					continue
 				}
@@ -478,7 +498,7 @@ func planWire(h wireHarness, data []byte, exists bool, exe string) (wirePlan, er
 		kept = append(kept, fresh)
 		hooks.set(e.Name, encodeJSONArray(kept))
 	}
-	plan := wirePlan{Status: wireStale, Changes: changes}
+	plan := wirePlan{Status: wireStale, Changes: changes, Foreign: foreign}
 	switch {
 	case wired == len(h.Events):
 		plan.Status = wireWired
@@ -494,6 +514,52 @@ func planWire(h wireHarness, data []byte, exists bool, exe string) (wirePlan, er
 	buf.WriteByte('\n')
 	plan.Out = buf.Bytes()
 	return plan, nil
+}
+
+// wireOwnedCommand reports whether command is one wire would write for h:
+// a forgectl binary (one shell word: an absolute path whose base name is
+// forgectl, or bare forgectl), a space, and exactly the mark arguments of one
+// of h's events. Only these are replaced or removed; anything longer is the
+// operator's.
+func wireOwnedCommand(h wireHarness, command string) bool {
+	for _, e := range h.Events {
+		word, ok := strings.CutSuffix(command, " "+e.Args)
+		if !ok {
+			continue
+		}
+		p, ok := unquoteShellWord(word)
+		if ok && filepath.Base(p) == "forgectl" && (p == "forgectl" || filepath.IsAbs(p)) {
+			return true
+		}
+	}
+	return false
+}
+
+// unquoteShellWord reads one shell word in the forms shellQuote writes: a
+// bare word of shellWordRe, or single-quoted runs joined by \'. Anything else
+// (spaces, operators, other quoting) is not one word.
+func unquoteShellWord(w string) (string, bool) {
+	if shellWordRe.MatchString(w) {
+		return w, true
+	}
+	var b strings.Builder
+	for w != "" {
+		switch {
+		case strings.HasPrefix(w, `\'`):
+			b.WriteByte('\'')
+			w = w[2:]
+		case w[0] == '\'':
+			end := strings.IndexByte(w[1:], '\'')
+			if end < 0 {
+				return "", false
+			}
+			b.WriteString(w[1 : 1+end])
+			w = w[end+2:]
+		default:
+			return "", false
+		}
+	}
+	return b.String(), b.Len() > 0
 }
 
 // wireGroup is the hook group wire appends for one event.

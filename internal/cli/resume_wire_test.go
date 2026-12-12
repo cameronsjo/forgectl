@@ -320,3 +320,47 @@ func TestSelectWireHarnesses(t *testing.T) {
 		t.Error("bash accepted")
 	}
 }
+
+func TestWireOwnsOnlyItsOwnCommands(t *testing.T) {
+	h := wireHarnessNamed(t, "claude")
+	for cmd, want := range map[string]bool{
+		wireExe + " resume mark --harness claude --hook-stdin":                true,
+		wireExe + " resume mark --harness claude --hook-stdin --state ended":  true,
+		"forgectl resume mark --harness claude --hook-stdin":                  true,
+		"'/Users/a b/bin/forgectl' resume mark --harness claude --hook-stdin": true,
+		`'/Users/it'\''s/forgectl' resume mark --harness claude --hook-stdin`: true,
+		"foo && forgectl resume mark --harness claude --hook-stdin":           false,
+		"forgectl resume mark --harness claude --hook-stdin; foo":             false,
+		"/bin/echo resume mark --harness claude --hook-stdin":                 false,
+		"bin/forgectl resume mark --harness claude --hook-stdin":              false,
+		wireExe + " resume mark --harness claude --hook-stdin --verbose":      false,
+		wireExe + " resume mark --harness codex --hook-stdin":                 false,
+		"'/x/forgectl resume mark --harness claude --hook-stdin":              false,
+	} {
+		if got := wireOwnedCommand(h, cmd); got != want {
+			t.Errorf("wireOwnedCommand(%q) = %v, want %v", cmd, got, want)
+		}
+	}
+}
+
+func TestPlanWireLeavesACompoundHook(t *testing.T) {
+	h := wireHarnessNamed(t, "codex")
+	compound := "foo && forgectl resume mark --harness codex --hook-stdin"
+	in := `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"` + compound + `"}]}]}}`
+	plan, err := planWire(h, []byte(in), true, wireExe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := wireCommands(t, plan.Out)["Stop"]
+	if len(stop) != 2 || stop[0] != compound {
+		t.Errorf("Stop = %q, want the compound hook kept and wire's added", stop)
+	}
+	if len(plan.Foreign) != 1 || plan.Foreign[0].Command != compound {
+		t.Errorf("foreign = %+v", plan.Foreign)
+	}
+	for _, c := range plan.Changes {
+		if !c.Add {
+			t.Errorf("removed %q", c.Command)
+		}
+	}
+}
