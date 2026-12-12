@@ -172,6 +172,14 @@ const (
 	KindHcCleanup
 	KindHcLabel
 
+	// KindHerdrApp* drive the herdr-app window CLI: ls is `herdr-app ls` (the
+	// spaces, tabs and panes the window shows), and do is `herdr-app do
+	// <command> <json>` (space.new, tab.new, pane.split), which `forgectl resume
+	// restore` uses to reopen sessions. Do carries a harness argv and a cwd,
+	// which is why neither goes through Runner.
+	KindHerdrAppLs
+	KindHerdrAppDo
+
 	// KindRex* drive Rex's `rex`: readiness is `rex whoami`, preflight is the
 	// `test -d` that proves the target directory exists before Rex is asked
 	// to start in it (Rex starts a missing one in $HOME and reports success),
@@ -253,6 +261,9 @@ var kindNames = [kindCount]string{
 	KindHcKeys:      "hc.keys",
 	KindHcCleanup:   "hc.cleanup",
 	KindHcLabel:     "hc.label",
+
+	KindHerdrAppLs: "herdr-app.ls",
+	KindHerdrAppDo: "herdr-app.do",
 
 	KindRexReadiness: "rex.readiness",
 	KindRexPreflight: "rex.preflight",

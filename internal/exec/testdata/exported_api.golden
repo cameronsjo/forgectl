@@ -38,6 +38,8 @@ const KindHcRead CommandKind
 const KindHcReadiness CommandKind
 const KindHcReconcile CommandKind
 const KindHcSend CommandKind
+const KindHerdrAppDo CommandKind
+const KindHerdrAppLs CommandKind
 const KindHerdrBootstrap CommandKind
 const KindHerdrCleanup CommandKind
 const KindHerdrCreate CommandKind

@@ -35,6 +35,11 @@ func (a *Adapter) ListJSON(ctx context.Context) ([]byte, error) {
 	return a.query(ctx, "ls", exec.KindHcProbe, exec.MustFixed("ls"), exec.MustFixed("--json"))
 }
 
+// ListAllJSON returns `hc ls --all --json`, finished terminals included.
+func (a *Adapter) ListAllJSON(ctx context.Context) ([]byte, error) {
+	return a.query(ctx, "ls", exec.KindHcProbe, exec.MustFixed("ls"), exec.MustFixed("--all"), exec.MustFixed("--json"))
+}
+
 // ReadText returns `hc read <target>`, the terminal's screen as text. It is
 // untrusted: the caller strips and escapes it before showing it. The read
 // keeps the end of the screen (exec.CaptureTail), where the live prompt and
