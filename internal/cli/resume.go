@@ -41,7 +41,7 @@ func newResumeCmd(deps module.Deps) *cobra.Command {
 	var limit int
 
 	cmd := &cobra.Command{
-		Use:         "resume [filter]",
+		Use:         "resume [filter] [-- prompt]",
 		Annotations: map[string]string{rootHelpUseAnnotation: "resume"},
 		Short:       "Resume a recent Claude Code session in any repo",
 		Long: `resume lists every recent Claude Code session across every repo — name,
@@ -55,6 +55,7 @@ neither repo nor branch.
   forgectl resume              pick from the recent sessions
   forgectl resume forgectl     filter by repo, name, cwd, or id; one hit resumes
   forgectl resume --dry-run f  resolve and print, exec nothing
+  forgectl resume f --fork -- "check the pin drift"  fork, with a first prompt
   forgectl resume ls --json    list without acting
   forgectl resume snapshot     capture what a session's exit would destroy
   forgectl resume outdated     list live sessions older than the installed claude
@@ -114,20 +115,28 @@ CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 set, because claude refuses to resume it
 otherwise. resume reads that from the session's transcript; no flag is needed,
 and --dry-run prints the variable on an env line.
 
+Everything after -- is handed to claude as the resumed session's first
+prompt: one argument (quote it), placed last in claude's argv behind its own
+--, so a prompt that starts with "-" is never read as a flag. --dry-run prints
+it on the exec line.
+
 Exit codes: 0 resumed; 1 no session matched, the filter was ambiguous and there
 was no way to pick; 2 the target is still running
 (recoverable — use --fork); 130 the pick was cancelled (Esc or Ctrl+C). Note that ` + "`resume ls`" + ` exits 0 with an empty
 list when nothing matches, so ` + "`resume ls X && resume X`" + ` is NOT a valid
 guard; test the ls output instead.`,
-		Args:          cobra.MaximumNArgs(1),
+		Args: func(cmd *cobra.Command, args []string) error {
+			_, _, err := splitResumeArgs(args, cmd.ArgsLenAtDash())
+			return err
+		},
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			filter := ""
-			if len(args) == 1 {
-				filter = args[0]
+			filter, prompt, err := splitResumeArgs(args, cmd.ArgsLenAtDash())
+			if err != nil {
+				return err
 			}
-			return runResume(cmd, deps.Cfg, deps.LegacyBoundary, filter, limit, resumeFlags{fork: fork, dryRun: dryRun, keepMode: keepMode}, deps.Theme)
+			return runResume(cmd, deps.Cfg, deps.LegacyBoundary, filter, limit, resumeFlags{fork: fork, dryRun: dryRun, keepMode: keepMode, prompt: prompt}, deps.Theme)
 		},
 	}
 	cmd.Flags().BoolVar(&fork, "fork", false, "branch a new session off the transcript instead of continuing it")
@@ -137,6 +146,31 @@ guard; test the ls output instead.`,
 
 	cmd.AddCommand(newResumeLsCmd(), newResumeSnapshotCmd(), newResumeOutdatedCmd(deps), newResumeRestartCmd(deps), newResumeHooksCmd(deps))
 	return cmd
+}
+
+// splitResumeArgs splits resume's positional args at cobra's "--" (dash is
+// cmd.ArgsLenAtDash(), -1 when there is none) into the filter before it and
+// the prompt after it. Each side takes at most one argument: the prompt is one
+// argv item for claude, so two words after the dash are an unquoted prompt,
+// refused rather than joined with a guessed separator.
+func splitResumeArgs(args []string, dash int) (filter, prompt string, err error) {
+	before, after := args, []string(nil)
+	if dash >= 0 && dash <= len(args) {
+		before, after = args[:dash], args[dash:]
+	}
+	if len(before) > 1 {
+		return "", "", WithExitCode(fmt.Errorf("resume takes at most one filter, got %d; put a prompt after --", len(before)), exitUsage)
+	}
+	if len(after) > 1 {
+		return "", "", WithExitCode(fmt.Errorf("the prompt after -- must be one argument, got %d; quote it", len(after)), exitUsage)
+	}
+	if len(before) == 1 {
+		filter = before[0]
+	}
+	if len(after) == 1 {
+		prompt = after[0]
+	}
+	return filter, prompt, nil
 }
 
 // resumePaths is the location seam for every resume subcommand — a
@@ -452,6 +486,9 @@ type resumeFlags struct {
 	// recorded permission mode instead of the posture's. A restart run's
 	// relaunch line sets it (forgectl#1332).
 	keepMode bool
+	// prompt is everything after "--": the resumed session's first prompt,
+	// appended last to claude's argv behind its own "--". Empty means none.
+	prompt string
 }
 
 // resumeSession resumes s with the posture's own permission mode. See
@@ -545,6 +582,11 @@ func resumeSessionWith(cmd *cobra.Command, cfg config.Config, boundary *config.L
 		_, _ = fmt.Fprintf(errOut, "forgectl: %s\n", note)
 	}
 	args := launch.ResumeArgs(profile, s.ID, fork)
+	// Last and behind "--": --add-dir is variadic and would swallow a bare
+	// prompt, and a prompt starting with "-" would otherwise parse as a flag.
+	if flags.prompt != "" {
+		args = append(args, "--", flags.prompt)
+	}
 	// A session started in Code Mode cannot be resumed without it: claude
 	// refuses with "started in Code Mode (experimental), which is off". The
 	// transcript says whether it was, so no flag is needed (forgectl#1534).
