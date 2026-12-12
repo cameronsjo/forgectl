@@ -96,6 +96,7 @@ func TestInvokesHookVerb(t *testing.T) {
 		{[]string{"resume", "list"}, false},
 		{[]string{"snapshot"}, false},
 		{[]string{"surface", "event", "--harness", "claude"}, true},
+		{[]string{"resume", "mark", "--harness", "claude", "--hook-stdin"}, true},
 		{[]string{"surface", "send", "coord", "hi"}, false},
 		{nil, false},
 	} {

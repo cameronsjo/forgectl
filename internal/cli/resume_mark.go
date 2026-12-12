@@ -60,10 +60,16 @@ explicit exit (prompt_input_exit, logout, clear); any other or missing reason
 offers the session. A mark without --state clears an earlier state.
 
 forgectl resume wire installs these hooks for Claude Code and Codex.`,
-		Args:          cobra.NoArgs,
+		// A hook that exits 2 blocks a Claude Code Stop: a stray argument is
+		// logged and refused with exit 0 like every other refusal.
+		Args:          cobra.ArbitraryArgs,
 		SilenceUsage:  true,
 		SilenceErrors: true,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				logMarkUsageRefusal(harness, "takes no arguments")
+				return nil
+			}
 			runResumeMark(cmd.Context(), cmd.InOrStdin(), markRequest{
 				Harness: harness, Session: session, State: state, HookStdin: hookStdin,
 				Terminal: os.Getenv("HC_TERMINAL_ID"), Entrypoint: os.Getenv("CLAUDE_CODE_ENTRYPOINT"),
@@ -75,7 +81,19 @@ forgectl resume wire installs these hooks for Claude Code and Codex.`,
 	cmd.Flags().StringVar(&session, "session", "", "the harness session id (canonical lowercase UUID)")
 	cmd.Flags().BoolVar(&hookStdin, "hook-stdin", false, "read session_id from the hook payload on stdin")
 	cmd.Flags().StringVar(&state, "state", "", "ended, when the session ended on purpose")
+	// A flag this forgectl does not know (a hook written by a newer one) is
+	// a refusal, not a usage error: exit 2 would block the hook's Stop.
+	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+		logMarkUsageRefusal(harness, err.Error())
+		return nil
+	})
 	return cmd
+}
+
+// logMarkUsageRefusal logs a mark refused for its own arguments, under the
+// message every mark refusal uses.
+func logMarkUsageRefusal(harness, reason string) {
+	slog.Warn("Refused resume mark.", "harness", harness, "hc_terminal", os.Getenv("HC_TERMINAL_ID"), "reason", reason)
 }
 
 type markRequest struct {
