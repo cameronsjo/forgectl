@@ -16,6 +16,7 @@ forgectl resume outdated           # list live sessions running an older claude 
 forgectl resume outdated --json    # stable JSON array for scripts; see `resume outdated --help` for the field table
 forgectl resume restart --outdated # stop + resume those sessions in their herdr panes once each is idle (--dry-run: plan only)
 forgectl resume restore            # reopen agent sessions a reboot or a closed tab took away (--dry-run: plan only)
+forgectl resume wire               # install the Claude Code and Codex hooks that run resume mark (--check, --dry-run)
 forgectl resume hooks run          # fire the [[resume.on_update]] hooks if claude changed version (--dry-run: show what would fire)
 forgectl resume hooks install      # install the launchd watcher that runs the hooks when claude updates (macOS)
 forgectl resume hooks status       # watcher installed/loaded, recorded versions, last hook runs (--json)
@@ -79,9 +80,22 @@ forgectl resume restore --json       # the plan as JSON; applies only with --yes
 forgectl resume restore --check      # is each harness's writer wired? exit 1 when one is not
 forgectl resume restore --history    # the audit trail (--json for scripts)
 forgectl resume mark --harness codex --hook-stdin   # a writer: label this hc terminal with its session
+forgectl resume wire                                # install the Claude Code and Codex mark hooks
+forgectl resume wire --check                        # wired, missing or stale per harness; exit 1 unless all wired
 ```
 
-**Where the sessions come from.** hc keeps finished terminals and their labels across core restarts, so the labels are the record. `resume mark --harness <claude|codex|pi|agy> (--session <id> | --hook-stdin)` sets `agent.kind` and `agent.session` on `$HC_TERMINAL_ID` (`--state ended` marks a session that ended on purpose). It is built for hooks and status lines: it always exits 0, prints nothing, refuses a session id that is not a canonical lowercase UUID, skips hc when nothing changed in 30 seconds, and bounds its one hc call to a second. Claude Code needs no writer: herdr's `transcript_path` label names the session.
+**Where the sessions come from.** hc keeps finished terminals and their labels across core restarts, so the labels are the record. `resume mark --harness <claude|codex|pi|agy> (--session <id> | --hook-stdin)` sets `agent.kind` and `agent.session` on `$HC_TERMINAL_ID` (`--state ended` marks a session that ended on purpose). It is built for hooks and status lines: it always exits 0, prints nothing, refuses a session id that is not a canonical lowercase UUID, skips hc when nothing changed in 30 seconds, and bounds its one hc call to a second. A mark without `--state` removes any earlier `agent.state`, so a session that starts in a terminal where another ended (a `/clear`) is offered again. With `--hook-stdin --state ended`, mark reads the payload's `reason` and marks `ended` only for an explicit exit (`prompt_input_exit`, `logout`, `clear`). Any other reason, or none, changes nothing: closing a herdr space hangs the session up, and an `ended` mark then would hide exactly the session restore exists for. Claude Code's session id also comes from herdr's `transcript_path` label; the hooks add the `ended` mark.
+
+**Wiring the writers: `resume wire`.** `forgectl resume wire` adds the hook entries that run `resume mark`, and is safe to repeat:
+
+| Harness | File | Entries |
+| --- | --- | --- |
+| claude | `$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json` | `SessionStart` and `Stop`: `mark --harness claude --hook-stdin`; `SessionEnd`: the same with `--state ended` |
+| codex | `$CODEX_HOME/hooks.json`, else `~/.codex/hooks.json` | `SessionStart` and `Stop`: `mark --harness codex --hook-stdin` (Codex never marks `ended`) |
+| pi | wired outside forgectl, in pi-extensions (`pi-memory/continuity`) | - |
+| agy | wired outside forgectl, in dotfiles-core (`statusline.sh`) | - |
+
+Each entry runs this `forgectl` by absolute path with a 5 second timeout. When the `forgectl` on `PATH` is the same file (Homebrew's `bin` link to its versioned install), that path is used, so an upgrade does not break the hooks; a `go run` build is refused. An entry is found by ` resume mark --harness <h>` in its command: one with another path or other flags is replaced, never duplicated, and a second run changes nothing. Every other hook and setting is kept, in its order, and the file keeps its mode; it is written through a temp file and a rename, and the write is refused when the harness changed the file meanwhile. A symlinked file is refused, and so is a missing Claude `settings.json` (Claude Code is not set up); a missing Codex `hooks.json` is created `0600`. `--harness claude|codex` limits it to one; `--dry-run` prints the entries it would add (`+`) and remove (`-`) and writes nothing; `--check` prints `wired`, `missing` or `stale` per harness and exits 1 unless all are wired.
 
 **What is offered.** A terminal is a candidate when it carries a harness session and either finished with reason `killed` or `lost`, or is live but was reset to a login shell (`[shell, "-l"]`) by a core restart. A session already running in another terminal (its `transcript_path`, its `agent.session` label, or an id in its foreground argv such as `--resume <id>`, `codex resume <id>` or `--conversation=<id>`), or started by a restore under two minutes ago, shows as `skipped-live`. A session labelled `agent.state` `ended`, `restored` or `dismissed` is never offered. Several terminals with one session make one row; the newest is the one shown.
 

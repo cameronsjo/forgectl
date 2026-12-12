@@ -60,6 +60,7 @@ neither repo nor branch.
   forgectl resume outdated     list live sessions older than the installed claude
   forgectl resume restart --outdated  restart those sessions in their herdr panes
   forgectl resume hooks install  restart them automatically when claude updates
+  forgectl resume wire           install the hooks that let resume restore find sessions
 
 THIS COMMAND REPLACES THE PROCESS. On success it execs claude in place (via
 syscall.Exec, the same path forgectl launch uses) and never returns — the
@@ -135,7 +136,7 @@ guard; test the ls output instead.`,
 	cmd.Flags().IntVar(&limit, "limit", resume.DefaultLimit, "how many recent sessions to consider (0 or negative means the default)")
 	cmd.Flags().BoolVar(&keepMode, strings.TrimPrefix(resume.KeepPermissionModeFlag, "--"), false, "resume in the permission mode the session was last in, not the posture's (falls back to the posture's when unknown)")
 
-	cmd.AddCommand(newResumeLsCmd(), newResumeSnapshotCmd(), newResumeMarkCmd(), newResumeRestoreCmd(deps), newResumeOutdatedCmd(deps), newResumeRestartCmd(deps), newResumeHooksCmd(deps))
+	cmd.AddCommand(newResumeLsCmd(), newResumeSnapshotCmd(), newResumeMarkCmd(), newResumeWireCmd(), newResumeRestoreCmd(deps), newResumeOutdatedCmd(deps), newResumeRestartCmd(deps), newResumeHooksCmd(deps))
 	return cmd
 }
 
