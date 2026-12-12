@@ -65,6 +65,43 @@ func TestMarkLabelsTheTerminal(t *testing.T) {
 	}
 }
 
+func TestMarkWithoutStateClearsIt(t *testing.T) {
+	for _, tc := range []struct {
+		state, want, notWant string
+	}{
+		{"", "agent.state=", ""},
+		{"ended", "agent.state=ended", "agent.state="},
+	} {
+		f := &fakeHC{coreID: "core1", terminals: map[string]string{}}
+		run := f.runner()
+		a, err := New(run, "/usr/local/bin/hc", func(string) string { return "" })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := a.Mark(context.Background(), "t2b5", AgentIdentity{Kind: "claude", Session: testUUID, State: tc.state}); err != nil {
+			t.Fatalf("Mark(state %q): %v", tc.state, err)
+		}
+		calls := run.Calls()
+		if len(calls) != 1 {
+			t.Fatalf("state %q: calls = %+v, want one hc label", tc.state, calls)
+		}
+		has := func(s string) bool {
+			for _, arg := range calls[0].Args {
+				if arg.Equal(exec.Opaque(s)) {
+					return true
+				}
+			}
+			return false
+		}
+		if !has(tc.want) {
+			t.Errorf("state %q: hc label missing %q: %+v", tc.state, tc.want, calls[0].Args)
+		}
+		if tc.notWant != "" && has(tc.notWant) {
+			t.Errorf("state %q: hc label has %q: %+v", tc.state, tc.notWant, calls[0].Args)
+		}
+	}
+}
+
 func TestMarkRefusesBeforeHcRuns(t *testing.T) {
 	good := AgentIdentity{Kind: "codex", Session: testUUID}
 	for name, tc := range map[string]struct {

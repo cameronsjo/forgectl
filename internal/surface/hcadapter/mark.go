@@ -18,6 +18,10 @@ var ErrBadMark = errors.New("hc: invalid mark")
 // It needs a kind and a session id in the harness's own shape
 // (ValidHarnessSession); a worker or role is never set this way. Everything
 // is checked before hc runs.
+//
+// A mark with no State removes agent.state: a session marked now is running,
+// so an earlier "ended" (a /clear ends one session and starts the next in the
+// same terminal) or "restored" must not hide it from a later restore.
 func (a *Adapter) Mark(ctx context.Context, addr string, id AgentIdentity) error {
 	if !ValidAddress(addr) {
 		return fmt.Errorf("%w: terminal must be a local address such as t7", ErrBadMark)
@@ -31,6 +35,9 @@ func (a *Adapter) Mark(ctx context.Context, addr string, id AgentIdentity) error
 	args := []exec.Arg{exec.MustFixed("label"), exec.EndOfOptions(), exec.Opaque(addr)}
 	for _, p := range id.pairs() {
 		args = append(args, exec.Opaque(p))
+	}
+	if id.State == "" {
+		args = append(args, exec.Opaque(LabelAgentState+"=")) // hc label: "key=" removes it
 	}
 	res, err := a.run.RunSensitive(ctx, a.command(exec.KindHcLabel, args...))
 	if err != nil {

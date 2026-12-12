@@ -14,10 +14,12 @@ func TestPlanMark(t *testing.T) {
 	base := markRequest{Harness: "codex", Session: markUUID, Terminal: "t2b5"}
 	with := func(f func(*markRequest)) markRequest { r := base; f(&r); return r }
 	fresh := markStampText("t2b5", "")
+	ended := with(func(r *markRequest) { r.HookStdin = true; r.State = "ended" })
 	for _, tc := range []struct {
 		name                 string
 		req                  markRequest
 		stdin, stamp         string
+		reason               string
 		age                  time.Duration
 		stampOK              bool
 		wantSkip, wantRefuse string
@@ -35,8 +37,16 @@ func TestPlanMark(t *testing.T) {
 		{name: "old stamp writes", req: base, stamp: fresh, age: 31 * time.Second, stampOK: true},
 		{name: "moved terminal writes", req: base, stamp: markStampText("t9", ""), age: time.Second, stampOK: true},
 		{name: "state change writes", req: with(func(r *markRequest) { r.State = "ended" }), stamp: fresh, age: time.Second, stampOK: true},
+		{name: "flag ended without a payload still ends", req: with(func(r *markRequest) { r.State = "ended" })},
+		{name: "session end: prompt_input_exit ends", req: ended, stdin: markUUID, reason: "prompt_input_exit"},
+		{name: "session end: logout ends", req: ended, stdin: markUUID, reason: "logout"},
+		{name: "session end: clear ends", req: ended, stdin: markUUID, reason: "clear"},
+		{name: "session end: other is a hangup", req: ended, stdin: markUUID, reason: "other", wantSkip: "without an explicit exit"},
+		{name: "session end: missing reason", req: ended, stdin: markUUID, wantSkip: "without an explicit exit"},
+		{name: "session end: unknown reason", req: ended, stdin: markUUID, reason: "Logout", wantSkip: "without an explicit exit"},
+		{name: "session end: bad id still refused", req: ended, stdin: "x", reason: "other", wantRefuse: "canonical"},
 	} {
-		got := planMark(tc.req, tc.stdin, tc.stamp, tc.age, tc.stampOK)
+		got := planMark(tc.req, markHookPayload{SessionID: tc.stdin, Reason: tc.reason}, tc.stamp, tc.age, tc.stampOK)
 		if !strings.Contains(got.Skip, tc.wantSkip) || (tc.wantSkip == "" && got.Skip != "") {
 			t.Errorf("%s: skip = %q, want %q", tc.name, got.Skip, tc.wantSkip)
 		}
@@ -45,6 +55,9 @@ func TestPlanMark(t *testing.T) {
 		}
 		if tc.wantSkip == "" && tc.wantRefuse == "" && got.ID.Session != markUUID {
 			t.Errorf("%s: session = %q, want %q", tc.name, got.ID.Session, markUUID)
+		}
+		if tc.wantSkip == "" && tc.wantRefuse == "" && got.ID.State != tc.req.State {
+			t.Errorf("%s: state = %q, want %q", tc.name, got.ID.State, tc.req.State)
 		}
 	}
 }

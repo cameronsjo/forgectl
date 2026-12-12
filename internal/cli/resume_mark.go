@@ -48,7 +48,13 @@ is refused and logged. A mark that changes nothing within 30 seconds skips hc,
 and the one hc call is bounded to one second.
 
 --hook-stdin reads the hook payload on stdin and takes its session_id (Claude
-Code and Codex hooks, and agy's status-line payload, all carry one).`,
+Code and Codex hooks, and agy's status-line payload, all carry one). With
+--state ended it also reads the payload's reason and marks ended only for an
+explicit exit (prompt_input_exit, logout, clear); any other or missing reason
+(a closed herdr space hangs the session up) changes nothing, so restore still
+offers the session. A mark without --state clears an earlier state.
+
+forgectl resume wire installs these hooks for Claude Code and Codex.`,
 		Args:          cobra.NoArgs,
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -72,9 +78,23 @@ type markRequest struct {
 	HookStdin                         bool
 }
 
-// markHookPayload is the one field a hook payload contributes.
+// markHookPayload is what a hook payload contributes: the session id, and
+// Claude Code's SessionEnd reason.
 type markHookPayload struct {
 	SessionID string `json:"session_id"`
+	Reason    string `json:"reason"`
+}
+
+// markExplicitExit reports a SessionEnd reason that means the operator ended
+// the session on purpose. Everything else, "other" and a missing reason
+// included, is how a hangup reads, and an ended mark then would hide exactly
+// the session a restore exists to bring back.
+func markExplicitExit(reason string) bool {
+	switch reason {
+	case "prompt_input_exit", "logout", "clear":
+		return true
+	}
+	return false
 }
 
 // markPlan is what a mark decides before it touches hc: the identity to
@@ -85,9 +105,9 @@ type markPlan struct {
 	Refuse string // non-empty: logged as a refusal
 }
 
-// planMark decides a mark from the request, the session id read from stdin
+// planMark decides a mark from the request, the hook payload read from stdin
 // (if any), the stamp file's content and age. It does no I/O.
-func planMark(req markRequest, stdinSession, stamp string, stampAge time.Duration, stampOK bool) markPlan {
+func planMark(req markRequest, stdin markHookPayload, stamp string, stampAge time.Duration, stampOK bool) markPlan {
 	if !hcadapter.ValidAddress(req.Terminal) {
 		return markPlan{Skip: "not in an hc terminal"}
 	}
@@ -99,12 +119,18 @@ func planMark(req markRequest, stdinSession, stamp string, stampAge time.Duratio
 	}
 	session := req.Session
 	if req.HookStdin {
-		session = stdinSession
+		session = stdin.SessionID
 	}
 	if !hcadapter.ValidHarnessSession(session) {
 		return markPlan{Refuse: "session id is not a canonical lowercase UUID"}
 	}
 	id := hcadapter.AgentIdentity{Kind: req.Harness, Session: session, State: req.State}
+	if req.HookStdin && req.State == "ended" && !markExplicitExit(stdin.Reason) {
+		// Skip rather than mark plainly: the SessionStart and Stop marks
+		// already labelled this session, and a hangup is the moment the core
+		// may be going away, so the safest write is none.
+		return markPlan{ID: id, Skip: "session end without an explicit exit"}
+	}
 	if stampOK && stampAge < markStampTTL && stamp == markStampText(req.Terminal, req.State) {
 		return markPlan{ID: id, Skip: "unchanged within 30s"}
 	}
@@ -118,13 +144,14 @@ func runResumeMark(ctx context.Context, stdin io.Reader, req markRequest, now ti
 	if !hcadapter.ValidAddress(req.Terminal) {
 		return // the cheapest check first: most callers outside hc stop here
 	}
-	var stdinSession string
+	var payload markHookPayload
 	if req.HookStdin {
 		var p markHookPayload
 		if err := json.NewDecoder(io.LimitReader(stdin, markStdinCap)).Decode(&p); err == nil {
-			stdinSession = strings.TrimSpace(p.SessionID)
+			payload = markHookPayload{SessionID: strings.TrimSpace(p.SessionID), Reason: strings.TrimSpace(p.Reason)}
 		}
 	}
+	stdinSession := payload.SessionID
 	stampPath := ""
 	var stamp string
 	var age time.Duration
@@ -138,7 +165,7 @@ func runResumeMark(ctx context.Context, stdin io.Reader, req markRequest, now ti
 			}
 		}
 	}
-	plan := planMark(req, stdinSession, stamp, age, stampOK)
+	plan := planMark(req, payload, stamp, age, stampOK)
 	if plan.Refuse != "" {
 		slog.Warn("Refused resume mark.", "harness", req.Harness, "hc_terminal", req.Terminal, "reason", plan.Refuse)
 		return
