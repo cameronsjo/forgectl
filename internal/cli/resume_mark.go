@@ -35,7 +35,7 @@ func newResumeMarkCmd() *cobra.Command {
 	var harness, session, state string
 	var hookStdin bool
 	cmd := &cobra.Command{
-		Use:   "mark --harness <claude|codex|pi|agy> (--session <id> | --hook-stdin)",
+		Use:   "mark --harness <claude|codex|pi|agy> ( --session <id> | --hook-stdin )",
 		Short: "Label this hc terminal with the harness session running in it",
 		Long: `mark labels the hc terminal it runs in ($HC_TERMINAL_ID) with agent.kind,
 agent.session and, with --state, agent.state, so forgectl resume restore can
