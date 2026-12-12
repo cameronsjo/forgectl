@@ -12,6 +12,7 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"runtime"
 	"reflect"
 	"slices"
 	"strings"
@@ -731,6 +732,9 @@ func TestDeskRun_NotWaitingPrintsNoEarlierOutput(t *testing.T) {
 // stub the child's PATH (/usr/bin:/bin) hid terminal-notifier, and osascript
 // posted a real Script Editor banner for every desk test.
 func TestDeskRunHarness_NotificationsGoToTheStub(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("the macOS signal posts only on darwin; elsewhere Notify spawns nothing")
+	}
 	h := newDeskRunHarness(t)
 	h.add("stub-check.sh", "#!/bin/sh\necho hi\n")
 	b, err := os.ReadFile(h.notifyLog)
