@@ -4,6 +4,7 @@ package cli
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/spf13/cobra"
 
@@ -71,8 +72,10 @@ func resolveVerb(root *cobra.Command, first string) string {
 // the config file's settings, and the loader has already warned on stderr.
 // `surface event` is wired to the Stop and UserPromptSubmit hooks of every
 // worker forgectl launches, where exit 2 blocks the stop or erases the
-// prompt; it reads no config settings either.
-var hookVerbs = map[string]string{"resume": "snapshot", "surface": "event"}
+// prompt; it reads no config settings either. `resume mark` is wired to
+// Claude Code's and Codex's SessionStart, Stop and SessionEnd hooks by
+// `resume wire` and reads no config settings.
+var hookVerbs = map[string][]string{"resume": {"snapshot", "mark"}, "surface": {"event"}}
 
 // invokesHookVerb reports whether args name a hookVerbs pair by its literal
 // names. Execute asks this before the command tree exists (see its startup
@@ -80,21 +83,21 @@ var hookVerbs = map[string]string{"resume": "snapshot", "surface": "event"}
 // documents uses the literal names.
 func invokesHookVerb(args []string) bool {
 	first, idx := firstNonFlag(args)
-	sub, ok := hookVerbs[first]
+	subs, ok := hookVerbs[first]
 	if !ok || idx < 0 {
 		return false
 	}
 	next, _ := firstNonFlag(args[idx+1:])
-	return next == sub
+	return slices.Contains(subs, next)
 }
 
 func configGateExempt(root *cobra.Command, args []string) bool {
 	first, idx := firstNonFlag(args)
 	verb := resolveVerb(root, first)
-	if sub, ok := hookVerbs[verb]; ok && idx >= 0 && root != nil {
+	if subs, ok := hookVerbs[verb]; ok && idx >= 0 && root != nil {
 		if parent := findChild(root, first); parent != nil {
 			next, _ := firstNonFlag(args[idx+1:])
-			if child := findChild(parent, next); child != nil && child.Name() == sub {
+			if child := findChild(parent, next); child != nil && slices.Contains(subs, child.Name()) {
 				return true
 			}
 		}

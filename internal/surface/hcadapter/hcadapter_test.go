@@ -78,7 +78,7 @@ func (f *fakeHC) runner() *exec.FakeSensitiveRunner {
 				return fail(cmd.Kind, `{"error":{"kind":"`+f.sendKind+`","message":"no"}}`, 1)
 			}
 			return ok(`{"started":true,"status":"working","turn":2}`), nil
-		case "kill", "rm", "keys":
+		case "kill", "rm", "keys", "label":
 			return ok(`{}`), nil
 		}
 		return exec.SensitiveResult{}, errors.New("unscripted verb " + verb)
@@ -91,6 +91,7 @@ var verbArgs = map[string]exec.Arg{
 	"server": exec.MustFixed("server"), "run": exec.MustFixed("run"), "get": exec.MustFixed("get"),
 	"ls": exec.MustFixed("ls"), "read": exec.MustFixed("read"), "send": exec.MustFixed("send"),
 	"kill": exec.MustFixed("kill"), "rm": exec.MustFixed("rm"), "keys": exec.MustFixed("keys"),
+	"label": exec.MustFixed("label"),
 }
 
 func verbOf(cmd exec.SensitiveCommand) string {

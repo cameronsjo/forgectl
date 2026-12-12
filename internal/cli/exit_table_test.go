@@ -94,6 +94,13 @@ func TestExitTable_LeafWalk(t *testing.T) {
 			want = exitFailed
 		}
 		err := execRoot(t, args...)
+		if strings.Join(p, " ") == "resume mark" {
+			// A hook-only verb: every refusal exits 0 (TestResumeMark_ExitsZero).
+			if err != nil {
+				t.Errorf("%v: err %v, want exit 0", args, err)
+			}
+			continue
+		}
 		if err == nil {
 			t.Errorf("%v: no error", args)
 			continue
@@ -143,6 +150,51 @@ func TestResumeSnapshot_NeverExitsTwo(t *testing.T) {
 		writeMalformedUserConfig(t)
 		_, err := executeCapturingStderr(t, "resume", "snapshot", "--quiet")
 		notTwo(t, err)
+	})
+}
+
+// TestResumeMark_ExitsZero: resume wire puts `resume mark` in Claude Code's
+// Stop hook, where exit 2 blocks the stop. It refuses a bad flag, a stray
+// argument, an environment failure and a config that does not parse with
+// exit 0, as it refuses everything else.
+func TestResumeMark_ExitsZero(t *testing.T) {
+	zero := func(t *testing.T, err error) {
+		t.Helper()
+		if got := ExitCode(err); err != nil {
+			t.Errorf("exit = %d (err %v), want 0", got, err)
+		}
+	}
+	t.Setenv("HC_TERMINAL_ID", "")
+	t.Run("unknown flag", func(t *testing.T) {
+		zero(t, execRoot(t, "resume", "mark", "--harness", "claude", "--zz-no-such-flag"))
+	})
+	t.Run("stray argument", func(t *testing.T) {
+		zero(t, execRoot(t, "resume", "mark", "--harness", "claude", "x"))
+	})
+	t.Run("unknown flag through Execute", func(t *testing.T) {
+		isolateJSONContractEnv(t)
+		_, err := executeCapturingStderr(t, "resume", "mark", "--zz-no-such-flag")
+		zero(t, err)
+	})
+	t.Run("environment failure", func(t *testing.T) {
+		stubEnvFailure(t)
+		stub := buildRoot
+		buildRoot = func(d module.Deps) *cobra.Command {
+			root := stub(d)
+			for _, c := range root.Commands() {
+				if c.Name() == "resume" {
+					c.AddCommand(newResumeMarkCmd())
+				}
+			}
+			return root
+		}
+		withArgs(t, "resume", "mark", "--harness", "claude", "--hook-stdin")
+		zero(t, Execute(context.Background()))
+	})
+	t.Run("config that does not parse", func(t *testing.T) {
+		writeMalformedUserConfig(t)
+		_, err := executeCapturingStderr(t, "resume", "mark", "--harness", "claude", "--hook-stdin")
+		zero(t, err)
 	})
 }
 

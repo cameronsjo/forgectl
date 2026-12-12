@@ -35,6 +35,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/projects"
 	"github.com/cameronsjo/forgectl/internal/redact"
 	"github.com/cameronsjo/forgectl/internal/resume"
+	"github.com/cameronsjo/forgectl/internal/resume/restore"
 	"github.com/cameronsjo/forgectl/internal/selfupdate"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
@@ -121,6 +122,10 @@ type Deps struct {
 	// IdentityProbe reads the worker App key and asks GitHub for the
 	// installation, minting no token. Nil uses the keychain and GitHub.
 	IdentityProbe func(context.Context, config.IdentitySettings) error
+	// RestoreWriters reads, per harness, the live sessions and how many carry
+	// a restore label (forgectl resume restore --check). An error skips the
+	// check with its text; nil skips it.
+	RestoreWriters func(context.Context) ([]restore.WriterStatus, error)
 	// GOOS is the platform the notifications check reports on; empty means
 	// runtime.GOOS. Tests set it so both platforms run on any host.
 	GOOS string
@@ -163,6 +168,7 @@ func Run(ctx context.Context, d Deps) Report {
 	checks = append(checks, benchChecks(ctx, d)...)
 	checks = append(checks, checkTrustStore(d))
 	checks = append(checks, checkResumeTasks(d))
+	checks = append(checks, checkRestoreWriters(ctx, d))
 	checks = append(checks, checkForgectlVersion(ctx, d))
 
 	return Report{Checks: checks}
@@ -552,6 +558,38 @@ func checkResumeTasks(d Deps) Check {
 	default:
 		return Check{Name: name, State: StateOK, Detail: fmt.Sprintf("restore target dialect %q is present on disk", drift.Restores)}
 	}
+}
+
+// checkRestoreWriters fails when a harness has live sessions and none carries
+// the session label `forgectl resume restore` needs: its writer is not wired,
+// so a reboot would lose those sessions.
+func checkRestoreWriters(ctx context.Context, d Deps) Check {
+	const name = "resume restore"
+	if d.RestoreWriters == nil {
+		return Check{Name: name, State: StateSkip, Detail: "not checked"}
+	}
+	ws, err := d.RestoreWriters(ctx)
+	if err != nil {
+		return Check{Name: name, State: StateSkip, Detail: err.Error()}
+	}
+	var bad, ok []string
+	for _, w := range ws {
+		switch {
+		case !w.Wired():
+			bad = append(bad, w.Harness)
+		case w.Running > 0:
+			ok = append(ok, fmt.Sprintf("%s %d/%d", w.Harness, w.Labeled, w.Running))
+		}
+	}
+	if len(bad) > 0 {
+		return Check{Name: name, State: StateFail,
+			Detail: "writer not wired: " + strings.Join(bad, ", "),
+			Hint:   "live sessions of that harness carry no session label, so `forgectl resume restore` cannot bring them back; wire its writer (forgectl resume mark) and check with `forgectl resume restore --check`"}
+	}
+	if len(ok) == 0 {
+		return Check{Name: name, State: StateOK, Detail: "no live agent sessions"}
+	}
+	return Check{Name: name, State: StateOK, Detail: "labelled/running: " + strings.Join(ok, ", ")}
 }
 
 // checkForgectlVersion reports the Homebrew tap's reachability and forgectl's

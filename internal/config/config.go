@@ -1886,6 +1886,19 @@ func ResumeStoreDir() (string, error) {
 	return filepath.Join(dir, "resume-sessions"), nil
 }
 
+// ResumeMarksDir returns the directory of `forgectl resume mark`'s rate-limit
+// stamps: <os.UserConfigDir()>/forgectl/resume-marks. A stamp holds only the
+// terminal address and state last labelled for one harness session, so a
+// writer that runs every turn (or every status-line redraw) skips hc when
+// nothing changed. The labels themselves live on the hc terminal.
+func ResumeMarksDir() (string, error) {
+	dir, err := configDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "resume-marks"), nil
+}
+
 // LegacyLaunchPath returns the legacy claunch config location, honoring
 // $XDG_CONFIG_HOME. Retained so `forgectl launch` keeps reading an existing
 // ~/.config/claunch/claunch.conf until the user migrates the profiles into the
