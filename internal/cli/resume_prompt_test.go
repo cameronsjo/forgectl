@@ -75,7 +75,9 @@ func TestResumeSession_DryRunCarriesThePrompt(t *testing.T) {
 	if !strings.HasSuffix(line, "--fork-session -- -x check the pin drift") {
 		t.Errorf("exec line = %q, want it to end with --fork-session -- <prompt>", line)
 	}
-	if line := execLine(t, "one\ntwo"); strings.Contains(line, "\n") {
+	// execLine splits the output on newlines, so a raw newline in the prompt
+	// would cut the exec line short: the second half must still be on it.
+	if line := execLine(t, "one\ntwo"); !strings.HasSuffix(line, "two") || !strings.Contains(line, "one") {
 		t.Errorf("a multi-line prompt broke the exec line: %q", line)
 	}
 }
