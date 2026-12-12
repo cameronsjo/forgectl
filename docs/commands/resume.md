@@ -15,6 +15,7 @@ forgectl resume snapshot --quiet   # same, silent — the form a Stop hook uses
 forgectl resume outdated           # list live sessions running an older claude than the one installed (read-only)
 forgectl resume outdated --json    # stable JSON array for scripts; see `resume outdated --help` for the field table
 forgectl resume restart --outdated # stop + resume those sessions in their herdr panes once each is idle (--dry-run: plan only)
+forgectl resume restore            # reopen agent sessions a reboot or a closed tab took away (--dry-run: plan only)
 forgectl resume hooks run          # fire the [[resume.on_update]] hooks if claude changed version (--dry-run: show what would fire)
 forgectl resume hooks install      # install the launchd watcher that runs the hooks when claude updates (macOS)
 forgectl resume hooks status       # watcher installed/loaded, recorded versions, last hook runs (--json)
@@ -65,6 +66,50 @@ Snapshots live one JSON file per session in forgectl's config directory — `~/L
 - **Restore never overwrites.** A task file the live session owns always wins, and `.highwatermark` is raised but never lowered, so a resumed session is never handed an id already on disk. Running it repeatedly is a no-op.
 - **The resumed session gets its own project's posture.** `[launch]` profile resolution is a pure function of the config and a directory, so resuming into another repo picks up that repo's model, effort, permission mode, and `--add-dir` set for free. With stdout not a terminal, the resume withholds `--allow-dangerously-skip-permissions` and keeps the rest, as [`launch`](launch.md) does, so `--dry-run` piped into another command shows the argv without that flag.
 - `forgectl doctor` carries a `resume tasks` check. Task rescue depends on Claude Code naming per-session task directories after the session id — verified behavior, not a guarantee — and the check warns if that ever stops being true, so rescue cannot silently degrade to writing where nothing reads.
+
+## Bring sessions back after a restart: `resume mark` and `resume restore`
+
+`resume restore` reopens the agent sessions (Claude Code, Codex, Pi, agy) that a reboot, an hc core restart, or an accidental tab or space close took away. Each comes back in its own conversation, in a space and tab named as before. It needs the herdr-app fork and `hc` on `PATH`; without them it prints `needs herdr-app and hc` and exits 0.
+
+```sh
+forgectl resume restore              # pick, then restore (or dismiss) the selection
+forgectl resume restore --dry-run    # print the plan, start nothing
+forgectl resume restore --yes        # restore the rows that start selected, no picker
+forgectl resume restore --json       # the plan as JSON; applies only with --yes
+forgectl resume restore --check      # is each harness's writer wired? exit 1 when one is not
+forgectl resume restore --history    # the audit trail (--json for scripts)
+forgectl resume mark --harness codex --hook-stdin   # a writer: label this hc terminal with its session
+```
+
+**Where the sessions come from.** hc keeps finished terminals and their labels across core restarts, so the labels are the record. `resume mark --harness <claude|codex|pi|agy> (--session <id> | --hook-stdin)` sets `agent.kind` and `agent.session` on `$HC_TERMINAL_ID` (`--state ended` marks a session that ended on purpose). It is built for hooks and status lines: it always exits 0, prints nothing, refuses a session id that is not a canonical lowercase UUID, skips hc when nothing changed in 30 seconds, and bounds its one hc call to a second. Claude Code needs no writer: herdr's `transcript_path` label names the session.
+
+**What is offered.** A terminal is a candidate when it carries a harness session and either finished with reason `killed` or `lost`, or is live but was reset to a login shell (`[shell, "-l"]`) by a core restart. A session already running in another terminal (its `transcript_path`, its `agent.session` label, or an id in its foreground argv such as `--resume <id>`, `codex resume <id>` or `--conversation=<id>`), or started by a restore under two minutes ago, shows as `skipped-live`. A session labelled `agent.state` `ended`, `restored` or `dismissed` is never offered. Several terminals with one session make one row; the newest is the one shown.
+
+**What runs.** Argv comes from a fixed table, never from a label:
+
+| Harness | Argv |
+| --- | --- |
+| claude | the argv `forgectl resume` builds (`launch.ResumeArgs`, the launch posture); `/usr/bin/env CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` in front for a Code Mode session |
+| codex | `codex resume <id>` |
+| pi | `pi --session <id>` |
+| agy | `agy --conversation=<id>` |
+
+No permission mode is carried: each session starts in its profile's posture, and the plan shows which. The recorded cwd must be absolute, `filepath.Clean`-stable, printable UTF-8, an existing directory you own, and under `[resume] restore_roots` (default `$HOME`; `~` is never expanded), with symlinks resolved too. For Claude Code it must also equal the cwd `forgectl resume` resolves for the session, and a session Claude Code still runs is refused. A row that fails a check shows the reason and never starts, even when selected.
+
+```toml
+[resume]
+restore_roots = ["/Users/me/Projects", "/Users/me/Documents"]
+```
+
+**The picker** lists each row with its harness, old space and tab, cwd, age, permission mode and exact argv. Rows older than 24 hours start unselected. After picking, choose **Restore** or **Dismiss** (labels the old terminals `agent.state=dismissed`, so they are never offered again). Without a terminal, `resume restore` prints the plan and starts nothing unless `--yes` is passed.
+
+**How they come back.** A run holds an exclusive lock (`resume-restore/restore.lock`) and writes an in-flight marker per session before starting it. Sessions that shared an old `herdr.tab` come back as one tab: the first opens it, and the rest split into it when they share its cwd (a split starts in its pane's folder), else open a tab of the same name beside it. The space is the old one when herdr-app still shows it, else an open space with the same name whose folder holds the cwd, else a new one; sessions with no recorded location go to a space named `restored`. Spaces, tabs and splits are made with `herdr-app do space.new|tab.new|pane.split` with argv as a JSON array, never typed into a shell, and without moving your view (a split still takes focus within its tab). About five seconds later each new terminal's foreground must be the harness: then the old terminals are labelled `agent.state=restored`, the new one gets the session's labels, and the marker is cleared. Otherwise the row is reported `failed`, stays selectable, and its marker keeps a second run from starting it again for two minutes.
+
+**Audit trail.** Every run that acts appends one JSON line per session to `resume-restore/audit.jsonl` in forgectl's config directory: run id, UTC time, machine, actor (`agent:<CLAUDE_CODE_SESSION_ID>` or `operator:<tty>`), harness, session, action (`resumed`, `failed`, `skipped-live`, `refused`, `dismissed`), reason, space, tab, the new terminal and the old one. `--history` prints the last 50.
+
+**`--check` and `forgectl doctor`.** For each harness, `--check` counts the live terminals running it and how many carry a usable session label, and reports `FAIL writer not wired: <harness>` (exit 1) when sessions run and none is labelled. `forgectl doctor` runs the same check as its `resume restore` row.
+
+Exit codes: 0 done or nothing to do; 1 a restore failed, another restore holds the lock, or `--check` found a writer not wired; 2 an invalid `[resume] restore_roots`; 130 the picker was cancelled.
 
 ## Update hooks: `resume hooks`
 
