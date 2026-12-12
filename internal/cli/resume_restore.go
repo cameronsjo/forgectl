@@ -599,13 +599,33 @@ func newRestoreEnv(deps module.Deps) (restoreEnv, error) {
 	}, nil
 }
 
-// restoreActor names who ran the restore: the agent session (its
-// CLAUDE_CODE_SESSION_ID) or the operator's terminal.
-func restoreActor() string {
-	if id := os.Getenv("CLAUDE_CODE_SESSION_ID"); hcadapter.ValidHarnessSession(id) {
-		return "agent:" + id
+// restoreActor names who ran the restore.
+func restoreActor() string { return restoreActorFrom(os.Getenv, stdinTTYName()) }
+
+// restoreActorAgents are the environment keys each harness sets on the
+// processes its agent runs: Claude Code's session id, Codex's thread id
+// (seen live in codex 0.169.0's shell tool; see deskRunExtraRefused), and
+// Pi's session id (its bash tool) or, failing that, its PI_CODING_AGENT
+// marker. agy sets none known, so an agy agent reads as the operator.
+var restoreActorAgents = []struct{ harness, idKey, markerKey string }{
+	{"claude", "CLAUDE_CODE_SESSION_ID", ""},
+	{"codex", "CODEX_THREAD_ID", ""},
+	{"pi", "PI_SESSION_ID", "PI_CODING_AGENT"},
+}
+
+// restoreActorFrom is "agent:<harness>[:<session>]" for an agent's run, else
+// "operator:<tty>" or "operator". A session id is kept only when it is a
+// canonical UUID.
+func restoreActorFrom(getenv func(string) string, tty string) string {
+	for _, a := range restoreActorAgents {
+		if id := getenv(a.idKey); hcadapter.ValidHarnessSession(id) {
+			return "agent:" + a.harness + ":" + id
+		}
+		if getenv(a.idKey) != "" || (a.markerKey != "" && getenv(a.markerKey) != "") {
+			return "agent:" + a.harness
+		}
 	}
-	if tty := stdinTTYName(); tty != "" {
+	if tty != "" {
 		return "operator:" + tty
 	}
 	return "operator"

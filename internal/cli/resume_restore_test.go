@@ -265,3 +265,23 @@ func TestResumeRestoreNeedsHerdrAppAndHc(t *testing.T) {
 		t.Errorf("out = %q", out.String())
 	}
 }
+
+func TestRestoreActor(t *testing.T) {
+	for _, tc := range []struct {
+		env  map[string]string
+		tty  string
+		want string
+	}{
+		{map[string]string{"CLAUDE_CODE_SESSION_ID": restoreSidA}, "", "agent:claude:" + restoreSidA},
+		{map[string]string{"CODEX_THREAD_ID": restoreSidB}, "/dev/ttys001", "agent:codex:" + restoreSidB},
+		{map[string]string{"CODEX_THREAD_ID": "not-a-uuid"}, "", "agent:codex"},
+		{map[string]string{"PI_SESSION_ID": restoreSidA}, "", "agent:pi:" + restoreSidA},
+		{map[string]string{"PI_CODING_AGENT": "true"}, "", "agent:pi"},
+		{map[string]string{}, "/dev/ttys001", "operator:/dev/ttys001"},
+		{map[string]string{}, "", "operator"},
+	} {
+		if got := restoreActorFrom(func(k string) string { return tc.env[k] }, tc.tty); got != tc.want {
+			t.Errorf("env %v: actor %q, want %q", tc.env, got, tc.want)
+		}
+	}
+}
