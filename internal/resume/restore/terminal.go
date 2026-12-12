@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cameronsjo/forgectl/internal/procstart"
 	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
 )
 
@@ -49,6 +50,13 @@ type Terminal struct {
 	CreatedMS  int64
 	FinishedMS int64
 	StatusMS   int64
+	// PID is the terminal's own process (hc get's pid).
+	PID int
+	// ProcStart is PID's start time and CoreStart the start time of the hc
+	// core that reported the terminal, both as procstart.Of reads them, and
+	// CoreStartMS the core's start in Unix milliseconds; 0 when unknown. The
+	// collector fills them for a terminal reset to a shell.
+	ProcStart, CoreStart, CoreStartMS int64
 }
 
 type listReply struct {
@@ -91,6 +99,7 @@ type getReply struct {
 	FinishedMS *int64            `json:"finished_ms"`
 	StatusMS   *int64            `json:"status_ms"`
 	Labels     map[string]string `json:"labels"`
+	PID        *int              `json:"pid"`
 	Foreground *struct {
 		Argv []string `json:"argv"`
 	} `json:"foreground"`
@@ -117,6 +126,9 @@ func DecodeGet(raw []byte) (Terminal, error) {
 	}
 	if g.Foreground != nil {
 		t.Foreground = g.Foreground.Argv
+	}
+	if g.PID != nil {
+		t.PID = *g.PID
 	}
 	return t, nil
 }
@@ -257,6 +269,23 @@ func (t Terminal) ResetToShell() bool {
 		return false
 	}
 	return shells[filepath.Base(t.Argv[0])] && t.RunningKind() == ""
+}
+
+// RestartSlack is how close to the core's start a reset shell must have
+// started for the reset to count as the core's doing.
+const RestartSlack = time.Minute
+
+// RestartedWithCore reports evidence that a core restart, not a harness that
+// exited normally, left this terminal at a login shell. A harness started
+// from a shell prompt leaves the same labelled [shell, "-l"] terminal behind
+// when it exits normally. A core that starts gives every kept terminal a new
+// login shell and keeps its creation time, so the evidence is both: the
+// terminal was made at least RestartSlack before this core started, and its
+// shell started within RestartSlack of the core.
+func (t Terminal) RestartedWithCore() bool {
+	return t.ResetToShell() && t.CreatedMS > 0 && t.CoreStartMS > 0 &&
+		t.CreatedMS+RestartSlack.Milliseconds() <= t.CoreStartMS &&
+		procstart.Near(t.ProcStart, t.CoreStart, RestartSlack)
 }
 
 // Closed reports the close signal: a finished terminal hc ended by a kill or

@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -25,6 +26,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/keymap"
 	"github.com/cameronsjo/forgectl/internal/launch"
 	"github.com/cameronsjo/forgectl/internal/module"
+	"github.com/cameronsjo/forgectl/internal/procstart"
 	"github.com/cameronsjo/forgectl/internal/resume"
 	"github.com/cameronsjo/forgectl/internal/resume/restore"
 	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
@@ -119,7 +121,9 @@ const restoreLong = "restore brings back the agent sessions (Claude Code, Codex,
 	"forgectl resume mark writes, or herdr's transcript_path label for Claude Code.\n" +
 	"A session already running in another terminal, or started by a restore under\n" +
 	"two minutes ago, is skipped. A session marked ended, restored or dismissed is\n" +
-	"never offered.\n\n" +
+	"never offered. A labelled login shell is also what Codex, Pi or agy leave when\n" +
+	"they exit normally from a shell prompt, so such a row starts unselected (\"may\n" +
+	"have exited normally\") unless its shell started with the running hc core.\n\n" +
 	"The command each session runs comes from a fixed table, never from a label:\n\n" +
 	"  claude  the argv forgectl resume builds (the launch posture's permission mode)\n" +
 	"  codex   codex resume <id>\n" +
@@ -351,6 +355,9 @@ func printRestorePlan(out io.Writer, rows []restore.Row) {
 		_, _ = fmt.Fprintln(out, safeText(fmt.Sprintf("  %-4s %-6s %s  %s  %s  (%s, %s)", restoreMark(r), r.Kind, r.Session, r.Cwd, restoreAge(r), r.Signal, r.Terminal)))
 		switch {
 		case r.Restorable():
+			if r.Note != "" {
+				_, _ = fmt.Fprintf(out, "         note %s\n", safeText(r.Note))
+			}
 			// Escaped and capped at the termsafe ceiling, which is far above any
 			// argv the table builds: this line is the review of what would run.
 			_, _ = fmt.Fprintf(out, "         argv %s\n         mode %s\n", termsafe.SafeLineMax(strings.Join(r.Argv, " "), restoreArgvMaxRunes), safeText(r.Mode))
@@ -483,9 +490,12 @@ func pickRestoreRows(rows []restore.Row, th theme.Theme) ([]restore.Row, string,
 	var chosen []int
 	for i, r := range rows {
 		label := fmt.Sprintf("%-6s %-32s %-40s %-8s", r.Kind, restoreWhere(r), r.Cwd, restoreAge(r))
-		if r.Restorable() {
+		switch {
+		case r.Restorable() && r.Note != "":
+			label += "  (" + r.Note + ")  " + r.Mode + "  " + strings.Join(r.Argv, " ")
+		case r.Restorable():
 			label += "  " + r.Mode + "  " + strings.Join(r.Argv, " ")
-		} else {
+		default:
 			label += "  REFUSED: " + r.Reason
 		}
 		opts[i] = huh.NewOption(safeText(label), i).Selected(r.Selected)
@@ -641,7 +651,39 @@ func collectTerminals(ctx context.Context, hc *hcadapter.Adapter) ([]restore.Ter
 			terms = append(terms, out[i])
 		}
 	}
+	stampRestartEvidence(ctx, hc, terms)
 	return terms, nil
+}
+
+// stampRestartEvidence fills ProcStart and CoreStart on every terminal reset
+// to a login shell, the inputs restore.Terminal.RestartedWithCore compares.
+// Any read that fails leaves them 0, and the row then starts unselected.
+func stampRestartEvidence(ctx context.Context, hc *hcadapter.Adapter, terms []restore.Terminal) {
+	var core, coreMS int64
+	for i := range terms {
+		if !terms[i].ResetToShell() {
+			continue
+		}
+		if core == 0 {
+			raw, err := hc.ServerStatusJSON(ctx)
+			if err != nil {
+				return
+			}
+			var st struct {
+				PID      int   `json:"pid"`
+				UptimeMS int64 `json:"uptime_ms"`
+			}
+			if json.Unmarshal(raw, &st) != nil || st.UptimeMS <= 0 {
+				return
+			}
+			if core, err = procstart.Of(st.PID); err != nil {
+				return
+			}
+			coreMS = time.Now().UnixMilli() - st.UptimeMS
+		}
+		terms[i].CoreStart, terms[i].CoreStartMS = core, coreMS
+		terms[i].ProcStart, _ = procstart.Of(terms[i].PID) // unreadable reads as 0: no evidence
+	}
 }
 
 // hcCore is restore.Core over the hc adapter.

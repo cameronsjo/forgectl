@@ -3,6 +3,7 @@
 package restore
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -37,6 +38,48 @@ func TestRecheck(t *testing.T) {
 			if tc.skipped[s.Row.Session] != s.Action {
 				t.Errorf("%s: %s skipped as %s", name, s.Row.Session, s.Action)
 			}
+		}
+	}
+}
+
+// A labelled login shell is what a core restart leaves, and also what a
+// harness started from a shell prompt leaves when it exits normally. Only a
+// shell that started with the core starts selected.
+func TestPlanResetShellNeedsRestartEvidence(t *testing.T) {
+	const core = int64(1_000_000_000_000)
+	coreMS := ms(10 * time.Minute)
+	shell := func(procStart, coreStart int64) Terminal {
+		return Terminal{Address: "t14", State: "live", Cwd: "/w", Argv: []string{"/bin/zsh", "-l"}, Foreground: []string{"/bin/zsh", "-l"},
+			CreatedMS: ms(3 * time.Hour), StatusMS: ms(time.Minute), Labels: labels("agent.kind", "codex", "agent.session", sidD),
+			ProcStart: procStart, CoreStart: coreStart, CoreStartMS: coreMS}
+	}
+	newer := shell(core, core)
+	newer.CreatedMS = coreMS - 1000 // opened as the core started, not kept from before
+	for name, tc := range map[string]struct {
+		term     Terminal
+		signal   string
+		selected bool
+	}{
+		"shell started with the core":     {shell(core, core), "restarted", true},
+		"shell older than the core":       {shell(core-core/2, core), "shell", false},
+		"start times unknown":             {shell(0, 0), "shell", false},
+		"core start unknown":              {shell(core, 0), "shell", false},
+		"terminal no older than the core": {newer, "shell", false},
+		"killed terminals need no proof":  {killed("t15", "/w", time.Hour, labels("agent.kind", "codex", "agent.session", sidD)), "closed", true},
+	} {
+		rows := plan([]Terminal{tc.term}, nil)
+		if len(rows) != 1 {
+			t.Fatalf("%s: %d rows", name, len(rows))
+		}
+		r := rows[0]
+		if r.Action != ActionRestore || r.Signal != tc.signal || r.Selected != tc.selected {
+			t.Errorf("%s: action %s signal %s selected %v", name, r.Action, r.Signal, r.Selected)
+		}
+		if !tc.selected && !strings.Contains(r.Note, "may have exited normally") {
+			t.Errorf("%s: note %q", name, r.Note)
+		}
+		if tc.selected && r.Note != "" {
+			t.Errorf("%s: note %q on a selected row", name, r.Note)
 		}
 	}
 }

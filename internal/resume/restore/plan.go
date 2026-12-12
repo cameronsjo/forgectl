@@ -64,12 +64,16 @@ type Row struct {
 	Location Location      `json:"-"`
 	LastSeen time.Time     `json:"last_seen"`
 	Age      time.Duration `json:"-"`
-	// Signal is why it is a candidate: "closed" (killed or lost) or
-	// "restarted" (reset to a login shell).
+	// Signal is why it is a candidate: "closed" (killed or lost),
+	// "restarted" (reset to a login shell by a core restart) or "shell" (a
+	// labelled login shell with no sign of a core restart).
 	Signal string `json:"signal"`
 	Action string `json:"action"`
 	Reason string `json:"reason,omitempty"`
-	// Selected is the picker's starting state: restorable and fresh.
+	// Note is why a restorable row starts unselected, when it is not age.
+	Note string `json:"note,omitempty"`
+	// Selected is the picker's starting state: restorable, fresh and noted
+	// with nothing.
 	Selected bool `json:"selected"`
 }
 
@@ -112,8 +116,10 @@ func Plan(in Inputs) []Row {
 		switch {
 		case t.Closed():
 			signal = "closed"
-		case t.ResetToShell():
+		case t.RestartedWithCore():
 			signal = "restarted"
+		case t.ResetToShell():
+			signal = "shell"
 		default:
 			continue
 		}
@@ -143,7 +149,10 @@ func Plan(in Inputs) []Row {
 			r.Age = in.Now.Sub(r.LastSeen)
 		}
 		r.Action, r.Reason = decide(in, live, k, &r)
-		r.Selected = r.Action == ActionRestore && r.Age <= FreshWindow
+		if r.Signal == "shell" {
+			r.Note = "may have exited normally: no sign of a core restart since its shell started"
+		}
+		r.Selected = r.Action == ActionRestore && r.Age <= FreshWindow && r.Note == ""
 		rows = append(rows, r)
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
