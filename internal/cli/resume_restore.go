@@ -171,10 +171,14 @@ func runResumeRestore(ctx context.Context, out io.Writer, env restoreEnv, f rest
 		return printWriterCheck(out, restore.CheckWriters(terms), f.asJSON)
 	}
 	markers := restore.Markers{Dir: filepath.Join(env.Dir, "inflight")}
-	rows := restore.Plan(restore.Inputs{
-		Terminals: terms, Now: env.Now(), InFlight: markers.Load(env.Now()),
-		Launch: env.Launch, CheckCwd: func(p string) error { return restore.CheckCwd(p, env.Roots) },
-	})
+	plan := func(terms []restore.Terminal) []restore.Row {
+		now := env.Now()
+		return restore.Plan(restore.Inputs{
+			Terminals: terms, Now: now, InFlight: markers.Load(now),
+			Launch: env.Launch, CheckCwd: func(p string) error { return restore.CheckCwd(p, env.Roots) },
+		})
+	}
+	rows := plan(terms)
 	// --json is one JSON value on stdout: the plan alone unless --yes applies
 	// it, then the plan and the results together.
 	switch {
@@ -225,17 +229,27 @@ func runResumeRestore(ctx context.Context, out io.Writer, env restoreEnv, f rest
 	}
 	defer unlock()
 
-	var results []restore.Result
-	if choice == restoreChoiceDismiss {
-		results = restore.Dismiss(ctx, env.Core, chosen)
-	} else {
-		results = restore.Apply(ctx, restore.ApplyEnv{Window: env.Window, Core: env.Core, Markers: markers, Now: env.Now, Sleep: env.Sleep}, chosen)
-	}
-	// Live and refused rows the operator did not pick are part of the run too.
 	picked := map[string]bool{}
 	for _, r := range chosen {
 		picked[restore.Key(r.Kind, r.Session)] = true
 	}
+	// The plan above predates the lock: the picker can wait for minutes, and
+	// another run may have restored a session meanwhile. Read hc again under
+	// the lock and act only on the chosen sessions a fresh plan still allows.
+	fresh, err := env.Collect(ctx)
+	if err != nil {
+		return WithExitCode(err, exitFailed)
+	}
+	chosen, results := restore.Recheck(chosen, plan(fresh), choice == restoreChoiceDismiss)
+
+	switch {
+	case len(chosen) == 0:
+	case choice == restoreChoiceDismiss:
+		results = append(restore.Dismiss(ctx, env.Core, chosen), results...)
+	default:
+		results = append(restore.Apply(ctx, restore.ApplyEnv{Window: env.Window, Core: env.Core, Markers: markers, Now: env.Now, Sleep: env.Sleep}, chosen), results...)
+	}
+	// Live and refused rows the operator did not pick are part of the run too.
 	for _, r := range rows {
 		if !picked[restore.Key(r.Kind, r.Session)] && (r.Action == restore.ActionSkippedLive || r.Action == restore.ActionRefused) {
 			results = append(results, restore.Result{Row: r, Action: r.Action, Reason: r.Reason})

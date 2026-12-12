@@ -163,6 +163,52 @@ func TestResumeRestoreYesAppliesTheFreshRowAndAudits(t *testing.T) {
 	}
 }
 
+// A run whose picker returns after another run restored the same session
+// must start nothing for it: the plan is read again under the lock.
+func TestResumeRestoreStalePickLaunchesNothing(t *testing.T) {
+	env, w, c := restoreFixture(t)
+	first := env.Collect
+	calls := 0
+	env.Collect = func(ctx context.Context) ([]restore.Terminal, error) {
+		calls++
+		terms, err := first(ctx)
+		if calls == 1 || err != nil {
+			return terms, err
+		}
+		// Meanwhile another run restored A: its old terminal is labelled
+		// restored and a new one runs it.
+		for i := range terms {
+			if terms[i].Address == "t1" {
+				terms[i].Labels["agent.state"] = "restored"
+			}
+		}
+		return append(terms, restore.Terminal{Address: "t50", State: "live", Cwd: terms[0].Cwd,
+			Foreground: []string{"/opt/bin/codex", "resume", restoreSidA}}), nil
+	}
+	env.Pick = func(rows []restore.Row, _ theme.Theme) ([]restore.Row, string, error) {
+		for _, r := range rows {
+			if r.Session == restoreSidA {
+				return []restore.Row{r}, restoreChoiceRestore, nil
+			}
+		}
+		t.Fatal("session A was not offered")
+		return nil, "", nil
+	}
+	old := isInteractiveTTY
+	isInteractiveTTY = func() bool { return true }
+	t.Cleanup(func() { isInteractiveTTY = old })
+	out, err := runRestoreCmd(t, env)
+	if err != nil {
+		t.Fatalf("err %v\n%s", err, out)
+	}
+	if len(w.calls)+len(c.marks) != 0 {
+		t.Errorf("a stale pick acted: calls %v marks %v", w.calls, c.marks)
+	}
+	if calls != 2 || !strings.Contains(out, "skipped-live codex  "+restoreSidA) {
+		t.Errorf("collects %d, out:\n%s", calls, out)
+	}
+}
+
 func TestResumeRestoreJSONYesIsOneJSONValue(t *testing.T) {
 	env, w, _ := restoreFixture(t)
 	out, err := runRestoreCmd(t, env, "--json", "--yes")

@@ -162,6 +162,32 @@ func Plan(in Inputs) []Row {
 	return rows
 }
 
+// Recheck keeps the chosen rows a plan made later still allows, so a run
+// whose picker waited while another run restored the same session starts
+// nothing for it. Each kept row is the fresh plan's (its sources, argv and cwd
+// as hc reports them now). A restore keeps only fresh rows that are
+// restorable; a dismiss keeps any fresh row that is not running. Every other
+// chosen row comes back as a result: the fresh row's action and reason, or
+// skipped-live when the fresh plan no longer offers the session at all.
+func Recheck(chosen, fresh []Row, dismiss bool) (keep []Row, skipped []Result) {
+	now := make(map[string]Row, len(fresh))
+	for _, r := range fresh {
+		now[Key(r.Kind, r.Session)] = r
+	}
+	for _, r := range chosen {
+		f, ok := now[Key(r.Kind, r.Session)]
+		switch {
+		case !ok:
+			skipped = append(skipped, Result{Row: r, Action: ActionSkippedLive, Reason: "no longer offered: restored, ended or dismissed since the plan"})
+		case f.Restorable() || (dismiss && f.Action != ActionSkippedLive):
+			keep = append(keep, f)
+		default:
+			skipped = append(skipped, Result{Row: f, Action: f.Action, Reason: f.Reason})
+		}
+	}
+	return keep, skipped
+}
+
 // decide is one row's action. It fills r.Argv, r.Cwd and r.Mode when the row
 // is restorable.
 func decide(in Inputs, live map[string]string, key string, r *Row) (action, reason string) {
