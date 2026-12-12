@@ -119,11 +119,14 @@ Everything after -- is handed to claude as the resumed session's first
 prompt: one argument (quote it, flags go before --), placed last in claude's
 argv behind its own --, so a prompt that starts with "-" is never read as a
 flag. A prompt needs a filter (an id is safest); an empty one is no prompt.
-It works with or without --fork. --dry-run prints it on the exec line.
+It works with or without --fork. --dry-run prints it on the exec line. With
+stdout off a terminal the prompt runs unattended, as one piped on stdin does,
+in the posture's (or carried) permission mode and never bypassPermissions.
 
 Exit codes: 0 resumed; 1 no session matched, the filter was ambiguous and there
 was no way to pick; 2 the target is still running
-(recoverable — use --fork); 130 the pick was cancelled (Esc or Ctrl+C). Note that ` + "`resume ls`" + ` exits 0 with an empty
+(recoverable — use --fork), or bad usage (a second filter, an unquoted prompt,
+a prompt with no filter); 130 the pick was cancelled (Esc or Ctrl+C). Note that ` + "`resume ls`" + ` exits 0 with an empty
 list when nothing matches, so ` + "`resume ls X && resume X`" + ` is NOT a valid
 guard; test the ls output instead.`,
 		Args: func(cmd *cobra.Command, args []string) error {
