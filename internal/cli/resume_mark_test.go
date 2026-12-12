@@ -45,6 +45,15 @@ func TestPlanMark(t *testing.T) {
 		{name: "session end: missing reason", req: ended, stdin: markUUID, wantSkip: "without an explicit exit"},
 		{name: "session end: unknown reason", req: ended, stdin: markUUID, reason: "Logout", wantSkip: "without an explicit exit"},
 		{name: "session end: bad id still refused", req: ended, stdin: "x", reason: "other", wantRefuse: "canonical"},
+		{name: "interactive claude writes", req: with(func(r *markRequest) { r.Harness = "claude"; r.Entrypoint = "cli" })},
+		{name: "claude from before the entrypoint env writes", req: with(func(r *markRequest) { r.Harness = "claude" })},
+		{name: "claude -p skips", req: with(func(r *markRequest) { r.Harness = "claude"; r.Entrypoint = "sdk-cli" }), wantSkip: "not an interactive"},
+		{name: "claude SDK skips", req: with(func(r *markRequest) { r.Harness = "claude"; r.Entrypoint = "sdk-ts" }), wantSkip: "not an interactive"},
+		{name: "entrypoint is claude's alone", req: with(func(r *markRequest) { r.Entrypoint = "sdk-cli" })},
+		{name: "foreground is this harness", req: with(func(r *markRequest) { r.Foreground = "codex" })},
+		{name: "codex nested in a claude terminal", req: with(func(r *markRequest) { r.Foreground = "claude" }), wantSkip: "nested"},
+		{name: "claude -p nested in a codex terminal", req: with(func(r *markRequest) { r.Harness = "claude"; r.Entrypoint = "sdk-cli"; r.Foreground = "codex" }), wantSkip: "not an interactive"},
+		{name: "foreground unknown writes", req: with(func(r *markRequest) { r.Foreground = "" })},
 	} {
 		got := planMark(tc.req, markHookPayload{SessionID: tc.stdin, Reason: tc.reason}, tc.stamp, tc.age, tc.stampOK)
 		if !strings.Contains(got.Skip, tc.wantSkip) || (tc.wantSkip == "" && got.Skip != "") {

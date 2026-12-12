@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/resume/restore"
 	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
 )
 
@@ -45,7 +46,11 @@ on finished and restarted terminals.
 It is built for hooks and status lines: it ALWAYS EXITS 0 and prints nothing.
 Outside hc it does nothing. A session id that is not a canonical lowercase UUID
 is refused and logged. A mark that changes nothing within 30 seconds skips hc,
-and the one hc call is bounded to one second.
+and the hc calls are bounded to one second in all.
+
+A nested session never marks: HC_TERMINAL_ID reaches every child, so a
+claude -p or SDK session (CLAUDE_CODE_ENTRYPOINT other than cli) is skipped,
+and so is any mark whose terminal's foreground program is another harness.
 
 --hook-stdin reads the hook payload on stdin and takes its session_id (Claude
 Code and Codex hooks, and agy's status-line payload, all carry one). With
@@ -61,7 +66,7 @@ forgectl resume wire installs these hooks for Claude Code and Codex.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			runResumeMark(cmd.Context(), cmd.InOrStdin(), markRequest{
 				Harness: harness, Session: session, State: state, HookStdin: hookStdin,
-				Terminal: os.Getenv("HC_TERMINAL_ID"),
+				Terminal: os.Getenv("HC_TERMINAL_ID"), Entrypoint: os.Getenv("CLAUDE_CODE_ENTRYPOINT"),
 			}, time.Now())
 			return nil
 		},
@@ -76,7 +81,18 @@ forgectl resume wire installs these hooks for Claude Code and Codex.`,
 type markRequest struct {
 	Harness, Session, State, Terminal string
 	HookStdin                         bool
+	// Entrypoint is CLAUDE_CODE_ENTRYPOINT: "cli" for an interactive Claude
+	// Code session, "sdk-cli" for claude -p (set by claude itself, over an
+	// inherited value), other values for the SDKs and IDE surfaces.
+	Entrypoint string
+	// Foreground is the harness the terminal's foreground program runs, ""
+	// when it is unknown, not yet read, or no harness.
+	Foreground string
 }
+
+// markClaudeInteractive is the CLAUDE_CODE_ENTRYPOINT of an interactive
+// Claude Code session.
+const markClaudeInteractive = "cli"
 
 // markHookPayload is what a hook payload contributes: the session id, and
 // Claude Code's SessionEnd reason.
@@ -125,6 +141,15 @@ func planMark(req markRequest, stdin markHookPayload, stamp string, stampAge tim
 		return markPlan{Refuse: "session id is not a canonical lowercase UUID"}
 	}
 	id := hcadapter.AgentIdentity{Kind: req.Harness, Session: session, State: req.State}
+	// HC_TERMINAL_ID reaches every child, so a harness run inside another
+	// one (claude -p from a Codex shell tool, say) would relabel the parent's
+	// terminal with a throwaway session.
+	if req.Harness == "claude" && req.Entrypoint != "" && req.Entrypoint != markClaudeInteractive {
+		return markPlan{ID: id, Skip: "not an interactive Claude Code session"}
+	}
+	if req.Foreground != "" && req.Foreground != req.Harness {
+		return markPlan{ID: id, Skip: "the terminal's foreground runs " + req.Foreground + ": a nested session"}
+	}
 	if req.HookStdin && req.State == "ended" && !markExplicitExit(stdin.Reason) {
 		// Skip rather than mark plainly: the SessionStart and Stop marks
 		// already labelled this session, and a hangup is the moment the core
@@ -180,6 +205,22 @@ func runResumeMark(ctx context.Context, stdin io.Reader, req markRequest, now ti
 	}
 	cctx, cancel := context.WithTimeout(ctx, markHcTimeout)
 	defer cancel()
+	// The second plan sees what the terminal runs. An unreadable terminal
+	// marks as before: the label write below fails on its own if hc is down.
+	if raw, err := a.GetJSON(cctx, req.Terminal); err == nil {
+		if t, err := restore.DecodeGet(raw); err == nil {
+			if len(t.Foreground) == 0 {
+				// hc reports no foreground while the terminal's own program
+				// holds it (a harness started as the terminal's command).
+				t.Foreground = t.Argv
+			}
+			req.Foreground = t.RunningKind()
+		}
+	}
+	if plan = planMark(req, payload, stamp, age, stampOK); plan.Skip != "" {
+		slog.Debug("Skipped resume mark.", "harness", req.Harness, "session_id", plan.ID.Session, "hc_terminal", req.Terminal, "reason", plan.Skip)
+		return
+	}
 	if err := a.Mark(cctx, req.Terminal, plan.ID); err != nil {
 		slog.Warn("Encountered an error while labelling the terminal for resume mark.", "harness", req.Harness, "session_id", plan.ID.Session, "hc_terminal", req.Terminal, "reason", err.Error())
 		return
