@@ -214,6 +214,9 @@ func SocketCandidates(getenv func(string) string) []string {
 	}
 	name := session + ".sock"
 	var out []string
+	// hc 0.1.23 keeps the socket in a per-session directory
+	// (<state>/herdr-core/<session>/<session>.sock); older cores kept it
+	// beside that directory. Both layouts are candidates.
 	add := func(p string) {
 		if p == "" {
 			return
@@ -228,16 +231,20 @@ func SocketCandidates(getenv func(string) string) []string {
 	if sock := strings.TrimSpace(getenv("HC_TERMINAL_SOCKET")); sock != "" {
 		add(sock)
 	}
+	addBoth := func(base string) {
+		add(filepath.Join(base, "herdr-core", name))
+		add(filepath.Join(base, "herdr-core", session, name))
+	}
 	if dir := getenv("XDG_RUNTIME_DIR"); dir != "" {
-		add(filepath.Join(dir, "herdr-core", name))
+		addBoth(dir)
 	}
 	if dir := getenv("XDG_STATE_HOME"); dir != "" {
-		add(filepath.Join(dir, "herdr-core", name))
+		addBoth(dir)
 	}
 	if home := getenv("HOME"); home != "" {
-		add(filepath.Join(home, ".local", "state", "herdr-core", name))
-		add(filepath.Join(home, "Library", "Application Support", "herdr-core", name))
-		add(filepath.Join(home, "Library", "Caches", "herdr-core", name))
+		addBoth(filepath.Join(home, ".local", "state"))
+		addBoth(filepath.Join(home, "Library", "Application Support"))
+		addBoth(filepath.Join(home, "Library", "Caches"))
 	}
 	return out
 }
