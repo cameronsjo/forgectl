@@ -5,6 +5,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -159,6 +160,31 @@ func TestResumeRestoreYesAppliesTheFreshRowAndAudits(t *testing.T) {
 	entries, err := restore.ReadAudit(env.Dir, 0)
 	if err != nil || len(entries) != 1 || entries[0].Action != restore.ActionResumed || entries[0].Terminal != "t99" || entries[0].From != "t1" {
 		t.Errorf("audit = %+v, %v", entries, err)
+	}
+}
+
+func TestResumeRestoreJSONYesIsOneJSONValue(t *testing.T) {
+	env, w, _ := restoreFixture(t)
+	out, err := runRestoreCmd(t, env, "--json", "--yes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Rows    []json.RawMessage `json:"rows"`
+		Results []struct {
+			Action   string `json:"action"`
+			Terminal string `json:"terminal"`
+		} `json:"results"`
+	}
+	dec := json.NewDecoder(strings.NewReader(out))
+	if err := dec.Decode(&doc); err != nil {
+		t.Fatalf("not JSON: %v\n%s", err, out)
+	}
+	if dec.More() {
+		t.Errorf("more than one JSON value on stdout:\n%s", out)
+	}
+	if len(w.calls) != 1 || len(doc.Rows) != 2 || len(doc.Results) != 1 || doc.Results[0].Action != restore.ActionResumed {
+		t.Errorf("calls %v doc %+v", w.calls, doc)
 	}
 }
 

@@ -107,6 +107,10 @@ func TestPlanCandidates(t *testing.T) {
 			terms: []Terminal{codexKilled, {Address: "t24", State: "live", Foreground: []string{"/opt/bin/codex", "resume", sidB}}},
 			want:  map[string]string{sidB: ActionSkippedLive},
 		},
+		"skipped live: an npm codex shows as node": {
+			terms: []Terminal{codexKilled, {Address: "t28", State: "live", Foreground: []string{"node", "/opt/lib/codex/bin/codex.js", "resume", sidB}}},
+			want:  map[string]string{sidB: ActionSkippedLive},
+		},
 		"skipped live: a held session is still a live terminal": {
 			terms: []Terminal{killed("t25", "/w", time.Hour, labels("agent.kind", "pi", "agent.session", sidC)), {Address: "t26", State: "live", Agent: "pi", Foreground: []string{"pi", "", "", ""}, Labels: labels("agent.kind", "pi", "agent.session", sidC)}},
 			want:  map[string]string{sidC: ActionSkippedLive},

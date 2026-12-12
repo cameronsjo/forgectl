@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
@@ -38,6 +39,9 @@ const restoreNeedsText = "needs herdr-app and hc"
 
 // restoreGetWorkers bounds the concurrent hc get calls of one collection.
 const restoreGetWorkers = 8
+
+// restoreArgvMaxRunes caps the argv line of the plan.
+const restoreArgvMaxRunes = 4096
 
 // restoreHistoryRows is how many audit lines --history prints.
 const restoreHistoryRows = 50
@@ -171,17 +175,15 @@ func runResumeRestore(ctx context.Context, out io.Writer, env restoreEnv, f rest
 		Terminals: terms, Now: env.Now(), InFlight: markers.Load(env.Now()),
 		Launch: env.Launch, CheckCwd: func(p string) error { return restore.CheckCwd(p, env.Roots) },
 	})
-	if f.asJSON {
-		if err := writeRestorePlanJSON(out, rows); err != nil {
-			return err
-		}
-	} else {
+	// --json is one JSON value on stdout: the plan alone unless --yes applies
+	// it, then the plan and the results together.
+	switch {
+	case f.asJSON && (f.dryRun || !f.yes || len(rows) == 0):
+		return writeRestorePlanJSON(out, rows, nil)
+	case !f.asJSON:
 		printRestorePlan(out, rows)
 	}
 	if f.dryRun || len(rows) == 0 {
-		return nil
-	}
-	if f.asJSON && !f.yes {
 		return nil
 	}
 
@@ -239,9 +241,21 @@ func runResumeRestore(ctx context.Context, out io.Writer, env restoreEnv, f rest
 			results = append(results, restore.Result{Row: r, Action: r.Action, Reason: r.Reason})
 		}
 	}
-	failed := printRestoreResults(out, results)
+	var failed int
+	if f.asJSON {
+		for _, r := range results {
+			if r.Action == restore.ActionFailed {
+				failed++
+			}
+		}
+		if err := writeRestorePlanJSON(out, rows, results); err != nil {
+			return err
+		}
+	} else {
+		failed = printRestoreResults(out, results)
+	}
 	if err := restore.AppendAudit(env.Dir, auditEntries(env, results)); err != nil {
-		_, _ = fmt.Fprintf(out, "note      the audit line was not written: %s\n", safeText(termsafe.Error(err).Error()))
+		slog.Warn("Encountered an error while writing the restore audit.", "reason", termsafe.Error(err).Error())
 	}
 	if failed > 0 {
 		return WithExitCode(fmt.Errorf("%d session(s) failed to restore; each is listed above and stays selectable", failed), exitFailed)
@@ -323,8 +337,9 @@ func printRestorePlan(out io.Writer, rows []restore.Row) {
 		_, _ = fmt.Fprintln(out, safeText(fmt.Sprintf("  %-4s %-6s %s  %s  %s  (%s, %s)", restoreMark(r), r.Kind, r.Session, r.Cwd, restoreAge(r), r.Signal, r.Terminal)))
 		switch {
 		case r.Restorable():
-			// Escaped, not capped: this is the review of what would run.
-			_, _ = fmt.Fprintf(out, "         argv %s\n         mode %s\n", termsafe.SafeLine(strings.Join(r.Argv, " ")), termsafe.SafeLine(r.Mode))
+			// Escaped and capped at the termsafe ceiling, which is far above any
+			// argv the table builds: this line is the review of what would run.
+			_, _ = fmt.Fprintf(out, "         argv %s\n         mode %s\n", termsafe.SafeLineMax(strings.Join(r.Argv, " "), restoreArgvMaxRunes), safeText(r.Mode))
 		default:
 			_, _ = fmt.Fprintf(out, "         %s: %s\n", r.Action, safeText(r.Reason))
 		}
@@ -340,13 +355,35 @@ type restoreRowJSON struct {
 	AgeSecond int64  `json:"age_seconds"`
 }
 
-func writeRestorePlanJSON(out io.Writer, rows []restore.Row) error {
+type restoreResultJSON struct {
+	Harness  string `json:"harness"`
+	Session  string `json:"session"`
+	Action   string `json:"action"`
+	Reason   string `json:"reason,omitempty"`
+	Space    string `json:"space_id,omitempty"`
+	Tab      string `json:"tab_id,omitempty"`
+	Terminal string `json:"terminal,omitempty"`
+	From     string `json:"from,omitempty"`
+}
+
+// writeRestorePlanJSON writes {"rows":[...]} and, after an apply,
+// "results":[...].
+func writeRestorePlanJSON(out io.Writer, rows []restore.Row, results []restore.Result) error {
 	dto := make([]restoreRowJSON, 0, len(rows))
 	for _, r := range rows {
 		dto = append(dto, restoreRowJSON{Row: r, Space: r.Location.SpaceName, Tab: r.Location.TabName,
 			SpaceID: r.Location.SpaceID, TabID: r.Location.TabID, AgeSecond: int64(r.Age.Seconds())})
 	}
-	return termsafe.JSONEncoder(out).Encode(map[string]any{"rows": dto})
+	doc := map[string]any{"rows": dto}
+	if results != nil {
+		res := make([]restoreResultJSON, 0, len(results))
+		for _, r := range results {
+			res = append(res, restoreResultJSON{Harness: r.Row.Kind, Session: r.Row.Session, Action: r.Action, Reason: r.Reason,
+				Space: r.Space, Tab: r.Tab, Terminal: r.Terminal, From: r.Row.Terminal})
+		}
+		doc["results"] = res
+	}
+	return termsafe.JSONEncoder(out).Encode(doc)
 }
 
 func printRestoreResults(out io.Writer, results []restore.Result) (failed int) {

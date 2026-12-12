@@ -3,6 +3,7 @@
 package hcadapter
 
 import (
+	"context"
 	"net"
 	"os"
 	"path/filepath"
@@ -32,7 +33,7 @@ func TestCoreSocketExistsFindsThePerSessionLayout(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	l, err := net.Listen("unix", filepath.Join(dir, "s1.sock"))
+	l, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", filepath.Join(dir, "s1.sock"))
 	if err != nil {
 		t.Fatal(err)
 	}

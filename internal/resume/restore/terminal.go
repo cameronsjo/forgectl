@@ -193,6 +193,10 @@ func (t Terminal) RunningKind() string {
 	}
 	if len(t.Foreground) > 0 {
 		base := strings.TrimPrefix(filepath.Base(t.Foreground[0]), "-")
+		// An npm-installed harness can show as "node <path>/codex[.js] ...".
+		if base == "node" && len(t.Foreground) > 1 {
+			base = strings.TrimSuffix(filepath.Base(t.Foreground[1]), ".js")
+		}
 		for _, k := range Harnesses {
 			if base == k {
 				return k
