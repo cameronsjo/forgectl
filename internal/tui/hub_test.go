@@ -98,6 +98,7 @@ func TestPickerSpec(t *testing.T) {
 		{"list [dir|file ...]", "", false, false},
 		{"launch [harness args…]", "", false, false},
 		{"resume [filter]", "[filter]", true, true},
+		{"resume [filter] [-- prompt]", "[filter]", true, true},
 		{"rename <old> <new>", "", false, false},
 		{"exec <kubectl exec args...>", "", false, false},
 		{"inspect <kind>/<name> [kubectl flags...]", "", false, false},

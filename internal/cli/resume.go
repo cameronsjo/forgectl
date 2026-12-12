@@ -116,9 +116,10 @@ otherwise. resume reads that from the session's transcript; no flag is needed,
 and --dry-run prints the variable on an env line.
 
 Everything after -- is handed to claude as the resumed session's first
-prompt: one argument (quote it), placed last in claude's argv behind its own
---, so a prompt that starts with "-" is never read as a flag. --dry-run prints
-it on the exec line.
+prompt: one argument (quote it, flags go before --), placed last in claude's
+argv behind its own --, so a prompt that starts with "-" is never read as a
+flag. A prompt needs a filter (an id is safest); an empty one is no prompt.
+It works with or without --fork. --dry-run prints it on the exec line.
 
 Exit codes: 0 resumed; 1 no session matched, the filter was ambiguous and there
 was no way to pick; 2 the target is still running
@@ -162,13 +163,18 @@ func splitResumeArgs(args []string, dash int) (filter, prompt string, err error)
 		return "", "", WithExitCode(fmt.Errorf("resume takes at most one filter, got %d; put a prompt after --", len(before)), exitUsage)
 	}
 	if len(after) > 1 {
-		return "", "", WithExitCode(fmt.Errorf("the prompt after -- must be one argument, got %d; quote it", len(after)), exitUsage)
+		return "", "", WithExitCode(fmt.Errorf("the prompt after -- must be one argument, got %d; quote it, and put flags before --", len(after)), exitUsage)
 	}
 	if len(before) == 1 {
 		filter = before[0]
 	}
 	if len(after) == 1 {
 		prompt = after[0]
+	}
+	// A prompt is an instruction to one session. Without a filter it would go
+	// to whichever session the picker or a lone recent match lands on.
+	if prompt != "" && filter == "" {
+		return "", "", WithExitCode(fmt.Errorf("a prompt after -- needs a filter naming the session (its id is safest)"), exitUsage)
 	}
 	return filter, prompt, nil
 }

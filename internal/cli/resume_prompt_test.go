@@ -1,8 +1,13 @@
 package cli
 
 import (
+	"bytes"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/cameronsjo/forgectl/internal/module"
+	"github.com/cameronsjo/forgectl/internal/resume"
 )
 
 // TestSplitResumeArgs pins the argv shape of `resume [filter] [-- prompt]`:
@@ -19,7 +24,9 @@ func TestSplitResumeArgs(t *testing.T) {
 		{name: "filter only", args: []string{"forgectl"}, dash: -1, filter: "forgectl"},
 		{name: "two filters", args: []string{"a", "b"}, dash: -1, err: "at most one filter"},
 		{name: "filter and prompt", args: []string{"abc", "say hi"}, dash: 1, filter: "abc", prompt: "say hi"},
-		{name: "prompt only", args: []string{"say hi"}, dash: 0, prompt: "say hi"},
+		{name: "prompt with no filter", args: []string{"say hi"}, dash: 0, err: "needs a filter"},
+		{name: "empty prompt is no prompt", args: []string{"abc", ""}, dash: 1, filter: "abc"},
+		{name: "a flag after the dash", args: []string{"abc", "p", "--fork"}, dash: 1, err: "put flags before --"},
 		{name: "dash with nothing after", args: []string{"abc"}, dash: 1, filter: "abc"},
 		{name: "prompt starting with a dash", args: []string{"abc", "--not-a-flag"}, dash: 1, filter: "abc", prompt: "--not-a-flag"},
 		{name: "multi-line prompt", args: []string{"abc", "line one\nline two"}, dash: 1, filter: "abc", prompt: "line one\nline two"},
@@ -79,5 +86,32 @@ func TestResumeSession_DryRunCarriesThePrompt(t *testing.T) {
 	// would cut the exec line short: the second half must still be on it.
 	if line := execLine(t, "one\ntwo"); !strings.HasSuffix(line, "two") || !strings.Contains(line, "one") {
 		t.Errorf("a multi-line prompt broke the exec line: %q", line)
+	}
+}
+
+// TestResumeCmd_WiresTheDashThroughCobra runs the real command, so Args and
+// RunE must both read cobra's ArgsLenAtDash: a literal -1 in either would put
+// the prompt in the filter slot and this test would fail.
+func TestResumeCmd_WiresTheDashThroughCobra(t *testing.T) {
+	fakeClaudeBin(t)
+	pinResumePaths(t)
+	pinCwd(t)
+	only := resume.Session{
+		ID: "aaaaaaaa-0000-0000-0000-00000000000f", Name: "lone-anvil",
+		Repo: "cc", Branch: "main", Cwd: t.TempDir(), LastActive: time.Now(),
+	}
+	pinScan(t, only)
+	pinTTY(t, false)
+
+	cmd := newResumeCmd(module.Deps{})
+	var out, errOut bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+	cmd.SetArgs([]string{"--dry-run", "--fork", "cc", "--", "-x hi there"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("resume --dry-run --fork cc -- <prompt> failed: %v (stderr %q)", err, errOut.String())
+	}
+	if !strings.Contains(out.String(), "--fork-session -- -x hi there\n") {
+		t.Errorf("stdout = %q, want the exec line to end with --fork-session -- <prompt>", out.String())
 	}
 }
