@@ -292,12 +292,23 @@ func hiddenEdits(ctx context.Context, path string, git func(...string) (string, 
 	if err != nil {
 		return fail(err)
 	}
+	// A sparse checkout flags every path outside its cone, tens of thousands
+	// in a large repository, so membership is a map lookup and each loop
+	// checks ctx: close must finish inside its timeout.
 	var flagged []string
+	seen := map[string]struct{}{}
 	for entry := range strings.SplitSeq(listing, "\x00") {
+		if err := ctx.Err(); err != nil {
+			return fail(err)
+		}
 		tag, p, ok := strings.Cut(entry, " ")
-		if !ok || len(tag) != 1 || (tag != "S" && (tag[0] < 'a' || tag[0] > 'z')) || slices.Contains(flagged, p) {
+		if !ok || len(tag) != 1 || (tag != "S" && (tag[0] < 'a' || tag[0] > 'z')) {
 			continue
 		}
+		if _, dup := seen[p]; dup {
+			continue
+		}
+		seen[p] = struct{}{}
 		flagged = append(flagged, p)
 	}
 	if len(flagged) == 0 {
@@ -313,9 +324,17 @@ func hiddenEdits(ctx context.Context, path string, git func(...string) (string, 
 	}
 	head := map[string]headEntry{}
 	for entry := range strings.SplitSeq(tree, "\x00") {
+		if err := ctx.Err(); err != nil {
+			return fail(err)
+		}
 		meta, p, ok := strings.Cut(entry, "\t")
-		fields := strings.Fields(meta)
-		if ok && len(fields) == 3 && slices.Contains(flagged, p) {
+		if !ok {
+			continue
+		}
+		if _, want := seen[p]; !want {
+			continue
+		}
+		if fields := strings.Fields(meta); len(fields) == 3 {
 			head[p] = headEntry{mode: fields[0], oid: fields[2]}
 		}
 	}

@@ -6,8 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	fexec "github.com/cameronsjo/forgectl/internal/exec"
 )
@@ -161,5 +163,102 @@ func TestMergedPRDoesNotLiftHiddenEdits(t *testing.T) {
 	f.MergedPR = 7
 	if b := RemovalBlockers(f); len(b) != 1 || !hiddenBlocker(b) {
 		t.Fatalf("blockers with a merged PR %q, want only the hidden edit", b)
+	}
+}
+
+// A sparse checkout flags every path outside its cone and leaves it off
+// disk: they keep nothing, read through real git.
+func TestInspectWorktreeIgnoresASparseCheckoutsAbsentPaths(t *testing.T) {
+	const n = 2000
+	top := gitRepo(t)
+	dir := filepath.Join(top, "out")
+	if err := os.Mkdir(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for i := range n {
+		writeFile(t, filepath.Join(dir, strconv.Itoa(i)), "x")
+	}
+	writeFile(t, filepath.Join(top, "kept"), "in the cone\n")
+	mustGit(t, top, "add", ".")
+	mustGit(t, top, "commit", "-q", "-m", "many")
+	ctx := context.Background()
+	wt, err := AddWorktree(ctx, fexec.OSRunner{}, top, "w", "feat", baseOf(t, top))
+	if err != nil {
+		t.Fatalf("AddWorktree: %v", err)
+	}
+	mustGit(t, wt.Path, "sparse-checkout", "set", "--no-cone", "/kept")
+	if _, err := os.Stat(filepath.Join(wt.Path, "out")); !os.IsNotExist(err) {
+		t.Fatalf("sparse checkout left out/ on disk: %v", err)
+	}
+	if got := strings.Count(mustGit(t, wt.Path, "ls-files", "-v"), "S out/"); got != n {
+		t.Fatalf("%d skip-worktree paths, want %d", got, n)
+	}
+	f, err := InspectWorktree(ctx, fexec.OSRunner{}, top, "w", wt.Base)
+	if err != nil {
+		t.Fatalf("InspectWorktree: %v", err)
+	}
+	if b := RemovalBlockers(f); len(b) != 0 {
+		t.Fatalf("blockers %q, want none for absent flagged paths", b)
+	}
+}
+
+// fakeFlagGit answers hiddenEdits' three git calls: listing for ls-files,
+// tree for ls-tree, and sha1 for the object format.
+func fakeFlagGit(listing, tree string) func(...string) (string, error) {
+	return func(args ...string) (string, error) {
+		switch args[0] {
+		case "ls-files":
+			return listing, nil
+		case "ls-tree":
+			return tree, nil
+		default:
+			return "sha1\n", nil
+		}
+	}
+}
+
+// Hundreds of thousands of flagged paths, as a large monorepo's sparse
+// checkout flags, must be checked well inside close's 60s timeout.
+// Mutation: look the flagged paths up with slices.Contains, as the first
+// version did (the check runs for minutes and the bound fails).
+func TestHiddenEditsScalesToALargeSparseCheckout(t *testing.T) {
+	const n = 200000
+	var listing, tree strings.Builder
+	for i := range n {
+		p := "services/some-team/some-component/src/generated/" + strconv.Itoa(i) + ".go"
+		listing.WriteString("S " + p + "\x00")
+		tree.WriteString("100644 blob 0123456789012345678901234567890123456789\t" + p + "\x00")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	start := time.Now()
+	done := make(chan error, 1)
+	go func() {
+		got, err := hiddenEdits(ctx, t.TempDir(), fakeFlagGit(listing.String(), tree.String()))
+		if err == nil && len(got) != 0 {
+			err = errors.New("absent paths reported as edits")
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("hiddenEdits: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("hiddenEdits still running after 10s with %d flagged paths", n)
+	}
+	t.Logf("%d flagged paths checked in %s", n, time.Since(start))
+}
+
+// A context that ends while the listing is parsed stops the check with an
+// error, which keeps the worktree, even when nothing in it is flagged.
+// Mutation: drop the ctx check from the listing loop (hiddenEdits returns
+// no error and no edits).
+func TestHiddenEditsStopsOnACancelledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := hiddenEdits(ctx, t.TempDir(), fakeFlagGit("H a\x00H b\x00", "")); !errors.Is(err, context.Canceled) {
+		t.Fatalf("hiddenEdits error = %v, want context.Canceled", err)
 	}
 }
