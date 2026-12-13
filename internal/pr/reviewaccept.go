@@ -27,17 +27,12 @@ const minReviewClaudeVersion = "2.1.284"
 // a hang is a refusal, not a pass. A variable only so a test can shorten it.
 var reviewAcceptanceTimeout = 60 * time.Second
 
-// doctorHeader is the first line `claude doctor` prints, doctorFooter the
-// last, and doctorInvalidHeading the heading it lists rejected settings
-// under. The footer is required as well as the header, so a doctor that
-// stopped part-way (killed, crashed after its first line) is a refusal: a
-// report is read as clean only when it is visibly whole. Measured on 2.1.285
-// and pinned by TestClaudeAcceptsReviewSettings_LiveClaude.
-const (
-	doctorHeader         = "Claude Code doctor"
-	doctorFooter         = "For a full setup checkup that can also fix issues, run /doctor in a Claude Code session."
-	doctorInvalidHeading = "Invalid settings"
-)
+// doctorInvalidHeading is the heading `claude doctor` lists rejected settings
+// under. It is the only wording of doctor's this file relies on: the negative
+// control refuses the dispatch if it is ever reworded, and the lines that
+// frame a whole report are learned from the control's own report
+// (readDoctorFrame).
+const doctorInvalidHeading = "Invalid settings"
 
 // doctorNegativeControl is a settings document every claude that validates
 // settings at all must reject: a boolean given as a string. The acceptance
@@ -54,7 +49,7 @@ const doctorNegativeControl = `{"sandbox":{"enabled":"not-a-boolean"}}`
 // internal/exec's pipeWaitDelay.
 const probeWaitDelay = 500 * time.Millisecond
 
-// claudeProbe runs bin with args in dir under env and returns its combined
+// claudeProbe runs bin with args in dir under env and returns its standard
 // output. It is the seam the dispatch-time checks run claude through; tests
 // swap it, and production runs the real binary.
 var claudeProbe = runClaudeProbe
@@ -62,7 +57,9 @@ var claudeProbe = runClaudeProbe
 // runClaudeProbe runs one bounded claude invocation. The child gets a process
 // group of its own, and the deadline kills the whole group, so a helper it
 // forked cannot outlive the check; WaitDelay stops Wait from blocking on a
-// pipe a descendant still holds.
+// pipe a descendant still holds. Stderr is left out: a warning printed there
+// on every run would otherwise count as a line of doctor's report, and one
+// carrying a pid or a time would make two whole reports look different.
 func runClaudeProbe(ctx context.Context, bin, dir string, env []string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, reviewAcceptanceTimeout)
 	defer cancel()
@@ -71,7 +68,7 @@ func runClaudeProbe(ctx context.Context, bin, dir string, env []string, args ...
 	cmd.Env = env
 	cmd.WaitDelay = probeWaitDelay
 	setProbeProcessGroup(cmd)
-	out, err := cmd.CombinedOutput()
+	out, err := cmd.Output()
 	if err == nil && ctx.Err() != nil {
 		err = ctx.Err()
 	}
@@ -151,19 +148,23 @@ func claudeAcceptsReviewSettings(ctx context.Context, claudePath, settingsJSON s
 	if err := p.meetsReviewVersion(ctx); err != nil {
 		return err
 	}
-	flagged, _, err := p.doctorRejects(ctx, doctorNegativeControl)
+	control, err := p.doctor(ctx, doctorNegativeControl)
 	if err != nil {
 		return err
 	}
-	if !flagged {
-		return errors.New("claude doctor did not flag a settings document it must reject, so it cannot confirm the reviewer's settings are accepted; " +
-			"the reviewer is not started without that confirmation")
-	}
-	flagged, detail, err := p.doctorRejects(ctx, settingsJSON)
+	frame, err := readDoctorFrame(control)
 	if err != nil {
 		return err
 	}
-	if flagged {
+	report, err := p.doctor(ctx, settingsJSON)
+	if err != nil {
+		return err
+	}
+	rejected, detail, err := frame.rejection(report)
+	if err != nil {
+		return err
+	}
+	if rejected {
 		return fmt.Errorf("the installed claude rejects the reviewer's settings document, and would run the reviewer without its sandbox and permission rules: %s", detail)
 	}
 	return nil
@@ -206,27 +207,76 @@ func (p probe) meetsReviewVersion(ctx context.Context) error {
 	return nil
 }
 
-// doctorRejects runs `claude doctor` over doc passed exactly as the reviewer
-// receives it, and reports whether doctor lists anything under "Invalid
-// settings", with the listed lines. Only managed settings load beside doc
+// doctor returns what `claude doctor` prints for doc, passed exactly as the
+// reviewer receives it. Only managed settings load beside doc
 // (--setting-sources ""), and an invalid managed file refusing the dispatch
-// is the fail-closed reading. An error means doctor's answer could not be
-// read: it failed, timed out, or did not print a whole report (header first,
-// footer last).
-func (p probe) doctorRejects(ctx context.Context, doc string) (bool, string, error) {
+// is the fail-closed reading.
+func (p probe) doctor(ctx context.Context, doc string) (string, error) {
 	out, err := p.run(ctx, "--setting-sources", reviewSettingSources, "--settings", doc, "doctor")
 	if err != nil {
-		return false, "", fmt.Errorf("`claude doctor` could not check the reviewer's settings: %w", err)
+		return "", fmt.Errorf("`claude doctor` could not check the reviewer's settings: %w", err)
 	}
-	if !strings.Contains(out, doctorHeader) || lastLine(out) != doctorFooter {
-		return false, "", errors.New("`claude doctor` did not print a complete report, so it cannot confirm the reviewer's settings are accepted")
+	return out, nil
+}
+
+// doctorFrame is the first and last line of a whole `claude doctor` report,
+// as the installed claude words them.
+type doctorFrame struct {
+	opening, closing string
+}
+
+// readDoctorFrame learns the frame from control, doctor's report on
+// doctorNegativeControl, and refuses unless that report flags the document.
+//
+// The closing line must come after control's "Invalid settings" block and
+// nowhere before it. Doctor prints its sections in a fixed order, so a later
+// report that ends with the same line ran past the point where a rejection
+// would be listed, however claude words that line, and one that stopped early
+// cannot read as clean. Never pin the line itself: claude updates reword it.
+func readDoctorFrame(control string) (doctorFrame, error) {
+	before, after, flagged := strings.Cut(control, doctorInvalidHeading)
+	if !flagged {
+		return doctorFrame{}, errors.New("claude doctor did not flag a settings document it must reject, so it cannot confirm the reviewer's settings are accepted; " +
+			"the reviewer is not started without that confirmation")
 	}
-	_, after, found := strings.Cut(out, doctorInvalidHeading)
+	_, rest, _ := strings.Cut(after, "\n\n")
+	closing := lastLine(rest)
+	if closing == "" || strings.Contains(before, closing) {
+		return doctorFrame{}, fmt.Errorf("`claude doctor` did not print a complete report on a settings document it must reject: "+
+			"expected a closing line after its %q list; it cannot confirm the reviewer's settings are accepted", doctorInvalidHeading)
+	}
+	return doctorFrame{opening: firstLine(control), closing: closing}, nil
+}
+
+// rejection reports whether report lists anything under "Invalid settings",
+// with the listed lines. An error means the report is not visibly whole: it
+// does not open and close as the control's did. The error names the end that
+// differs, not the line, which can carry the operator's environment (doctor
+// prints ANTHROPIC_BASE_URL).
+func (f doctorFrame) rejection(report string) (bool, string, error) {
+	incomplete := ""
+	switch {
+	case firstLine(report) != f.opening:
+		incomplete = "first"
+	case lastLine(report) != f.closing:
+		incomplete = "last"
+	}
+	if incomplete != "" {
+		return false, "", fmt.Errorf("`claude doctor` did not print a complete report, so it cannot confirm the reviewer's settings are accepted: "+
+			"its %s line differs from the one it printed for a known-bad settings document", incomplete)
+	}
+	_, after, found := strings.Cut(report, doctorInvalidHeading)
 	if !found {
 		return false, "", nil
 	}
 	block, _, _ := strings.Cut(after, "\n\n")
 	return true, termsafe.SafeLineMax(strings.Join(strings.Fields(block), " "), 400), nil
+}
+
+// firstLine is the first non-blank line of out, trimmed.
+func firstLine(out string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
+	return strings.TrimSpace(line)
 }
 
 // lastLine is the last non-blank line of out, trimmed.

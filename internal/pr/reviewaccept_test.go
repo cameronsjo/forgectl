@@ -60,7 +60,8 @@ func realDocAnswers(out string, err error) probeFunc {
 
 func TestClaudeAcceptsReviewSettings(t *testing.T) {
 	const doc = `{"sandbox":{"enabled":true}}`
-	whole := func(body string) string { return doctorHeader + "\n\n" + body + "\n\n" + doctorFooter + "\n" }
+	const opening = "Claude Code doctor"
+	whole := func(body string) string { return opening + "\n\n" + body + "\n\n" + doctorClosingNew + "\n" }
 	controlSays := func(out string, err error) probeFunc {
 		return func(ctx context.Context, bin, dir string, env []string, args ...string) (string, error) {
 			if settingsDocOf(args) == doctorNegativeControl {
@@ -89,7 +90,9 @@ func TestClaudeAcceptsReviewSettings(t *testing.T) {
 
 		{"control: doctor cannot see a rejection", controlSays(whole("Running: native (2.1.285)"), nil), "did not flag a settings document it must reject"},
 		{"control: doctor fails", controlSays("", errors.New("signal: killed")), "signal: killed"},
-		{"control: doctor prints no header", controlSays("Usage: claude [options]\n", nil), "did not print a complete report"},
+		{"control: doctor prints usage instead of a report", controlSays("Usage: claude [options]\n", nil), "did not flag a settings document it must reject"},
+		{"control: stopped inside the Invalid settings block", controlSays(opening+"\n\nInvalid settings\n- x: bad\n", nil), "expected a closing line after its"},
+		{"control: closing line also printed before the block", controlSays(opening+"\n\nok\n\nInvalid settings\n- x: bad\n\nok\n", nil), "expected a closing line after its"},
 
 		// The control is flagged correctly in every case below; only the
 		// doctor run over the reviewer's real document misbehaves.
@@ -97,10 +100,11 @@ func TestClaudeAcceptsReviewSettings(t *testing.T) {
 		{"real doc: Invalid settings in a whole report", realDocAnswers(whole("Invalid settings\n- /tmp/x.json › permissions.allow: Expected array"), nil), "permissions.allow: Expected array"},
 		{"real doc: doctor errors", realDocAnswers("", errors.New("fork/exec: no such file")), "no such file"},
 		{"real doc: doctor exits non-zero after a whole report", realDocAnswers(whole("Running: native (2.1.285)"), errors.New("exit status 3")), "exit status 3"},
-		{"real doc: doctor hangs past the deadline", realDocAnswers(doctorHeader+"\n", context.DeadlineExceeded), "deadline exceeded"},
-		{"real doc: no header", realDocAnswers("Usage: claude [options]\n\n"+doctorFooter+"\n", nil), "did not print a complete report"},
-		{"real doc: stopped before the footer", realDocAnswers(doctorHeader+"\n\nRunning: native (2.1.285)\n", nil), "did not print a complete report"},
-		{"real doc: footer not last", realDocAnswers(whole("x")+"Invalid settings? no: truncated\n", nil), "did not print a complete report"},
+		{"real doc: doctor hangs past the deadline", realDocAnswers(opening+"\n", context.DeadlineExceeded), "deadline exceeded"},
+		{"real doc: opens differently", realDocAnswers("Usage: claude [options]\n\n"+doctorClosingNew+"\n", nil), "did not print a complete report"},
+		{"real doc: prints nothing", realDocAnswers("", nil), "did not print a complete report"},
+		{"real doc: stopped before the closing line", realDocAnswers(opening+"\n\nRunning: native (2.1.285)\n", nil), "did not print a complete report"},
+		{"real doc: closing line not last", realDocAnswers(whole("x")+"Invalid settings? no: truncated\n", nil), "did not print a complete report"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -111,6 +115,51 @@ func TestClaudeAcceptsReviewSettings(t *testing.T) {
 				t.Errorf("unexpected refusal: %v", err)
 			case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
 				t.Errorf("err = %v, want a refusal naming %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+// TestClaudeAcceptsReviewSettings_AnyClosingWording: the closing line is
+// learned from the installed claude, so a reworded one neither refuses a
+// document claude accepts nor hides a rejection.
+func TestClaudeAcceptsReviewSettings_AnyClosingWording(t *testing.T) {
+	const doc = `{"sandbox":{"enabled":true}}`
+	for name, closing := range map[string]string{
+		"2.1.285": doctorClosingOld,
+		"2.1.346": doctorClosingNew,
+		"future":  "Run /doctor for more.",
+	} {
+		t.Run(name, func(t *testing.T) {
+			var realReport string
+			swapClaudeProbe(t, func(_ context.Context, _, _ string, _ []string, args ...string) (string, error) {
+				switch settingsDocOf(args) {
+				case "":
+					return "2.1.346 (Claude Code)", nil
+				case doctorNegativeControl:
+					return doctorReport(closing, true), nil
+				default:
+					return realReport, nil
+				}
+			})
+			check := func(report string) error {
+				realReport = report
+				return claudeAcceptsReviewSettings(t.Context(), "/usr/local/bin/claude", doc, nil, nil)
+			}
+			if err := check(doctorReport(closing, false)); err != nil {
+				t.Errorf("an accepted document was refused: %v", err)
+			}
+			if err := check(doctorReport(closing, true)); err == nil || !strings.Contains(err.Error(), "rejects the reviewer's settings document") {
+				t.Errorf("err = %v, want a refusal because claude rejects the document", err)
+			}
+			// Cut short anywhere, a report is never read as clean.
+			for _, rejects := range []bool{false, true} {
+				report := strings.TrimSpace(doctorReport(closing, rejects))
+				for n := range len(report) {
+					if err := check(report[:n]); err == nil {
+						t.Fatalf("a report (rejects=%t) cut at byte %d of %d was accepted:\n%s", rejects, n, len(report), report[:n])
+					}
+				}
 			}
 		})
 	}
@@ -193,7 +242,7 @@ func TestClaudeAcceptsReviewSettings_RealDocHangRefuses(t *testing.T) {
 	bin := writeScript(t, t.TempDir(), "claude", `
 if [ "$1" = --version ]; then echo '2.1.285 (Claude Code)'; exit 0; fi
 case "$*" in
-*not-a-boolean*) printf 'Claude Code doctor\n\nInvalid settings\n- x: bad\n\n%s\n' '`+doctorFooter+`'; exit 0;;
+*not-a-boolean*) printf 'Claude Code doctor\n\nInvalid settings\n- x: bad\n\n%s\n' '`+doctorClosingNew+`'; exit 0;;
 esac
 echo 'Claude Code doctor'
 sleep 30 &
@@ -201,6 +250,47 @@ sleep 30`)
 	err := claudeAcceptsReviewSettings(t.Context(), bin, `{"sandbox":{"enabled":true}}`, nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "could not check the reviewer's settings") {
 		t.Fatalf("err = %v, want a refusal because doctor never answered for the real document", err)
+	}
+}
+
+// TestClaudeAcceptsReviewSettings_StderrIsNotTheReport runs the production
+// probe against a claude that also warns on stderr. A line that differs per
+// run must not refuse a whole report, and one that repeats must not stand in
+// for the closing line of a report that stopped early.
+func TestClaudeAcceptsReviewSettings_StderrIsNotTheReport(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a shell-script stub")
+	}
+	for _, tc := range []struct {
+		name, realReport, wantErr string
+	}{
+		{"whole report", doctorReport(doctorClosingNew, false), ""},
+		{"stopped before the settings section", "Claude Code doctor\n\nRunning: native (2.1.346)\n", "its last line differs"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			swapClaudeProbe(t, runClaudeProbe)
+			dir := t.TempDir()
+			for name, body := range map[string]string{"control": doctorReport(doctorClosingNew, true), "real": tc.realReport} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			bin := writeScript(t, dir, "claude", `
+echo "(node:$$) Warning: before" >&2
+case "$*" in
+--version) echo '2.1.346 (Claude Code)';;
+*not-a-boolean*) cat '`+dir+`/control';;
+*) cat '`+dir+`/real';;
+esac
+echo 'Warning: after' >&2`)
+			err := claudeAcceptsReviewSettings(t.Context(), bin, `{"sandbox":{"enabled":true}}`, nil, nil)
+			switch {
+			case tc.wantErr == "" && err != nil:
+				t.Errorf("unexpected refusal: %v", err)
+			case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
+				t.Errorf("err = %v, want a refusal naming %q", err, tc.wantErr)
+			}
+		})
 	}
 }
 
@@ -316,10 +406,8 @@ func TestLaunchInline_ChecksTheExactDocumentItDispatches(t *testing.T) {
 // TestClaudeAcceptsReviewSettings_LiveClaude runs the production check
 // against the installed claude: every document forgectl emits must pass,
 // and a document with the round-2 defect (allowMachLookup as a boolean)
-// must be refused. It also pins the doctor header and footer the check
-// requires, since a reworded one refuses every dispatch. Like the doctor
-// contract test, it runs when claude is on PATH, and
-// FORGECTL_REQUIRE_CLAUDE_CONTRACT=1 makes a missing claude fail.
+// must be refused. Like the doctor contract test, it runs when claude is on
+// PATH, and FORGECTL_REQUIRE_CLAUDE_CONTRACT=1 makes a missing claude fail.
 func TestClaudeAcceptsReviewSettings_LiveClaude(t *testing.T) {
 	required := os.Getenv("FORGECTL_REQUIRE_CLAUDE_CONTRACT") == "1"
 	claude, err := osexec.LookPath("claude")
@@ -336,16 +424,6 @@ func TestClaudeAcceptsReviewSettings_LiveClaude(t *testing.T) {
 		t.Fatal(err)
 	}
 	swapClaudeProbe(t, runClaudeProbe)
-
-	tmp := t.TempDir()
-	out, err := runClaudeProbe(t.Context(), claude, t.TempDir(), probeEnv(os.Environ(), nil, tmp),
-		"--setting-sources", "", "--settings", `{"disableAllHooks":true}`, "doctor")
-	if err != nil {
-		t.Fatalf("claude doctor: %v\n%s", err, out)
-	}
-	if !strings.HasPrefix(strings.TrimSpace(out), doctorHeader) || lastLine(out) != doctorFooter {
-		t.Fatalf("claude doctor's report no longer opens with %q and closes with %q, so every dispatch would be refused:\n%s", doctorHeader, doctorFooter, out)
-	}
 
 	docs := emittedDocuments(t)
 	bad := decodeInstance(t, docs["local"])
