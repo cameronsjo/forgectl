@@ -37,7 +37,7 @@ var resumeModule = module.Manifest{
 
 // newResumeCmd builds `forgectl resume` over the registry Deps.
 func newResumeCmd(deps module.Deps) *cobra.Command {
-	var fork, dryRun, keepMode bool
+	var fork, dryRun, keepMode, noDanger bool
 	var limit int
 
 	cmd := &cobra.Command{
@@ -140,12 +140,13 @@ guard; test the ls output instead.`,
 			if err != nil {
 				return err
 			}
-			return runResume(cmd, deps.Cfg, deps.LegacyBoundary, filter, limit, resumeFlags{fork: fork, dryRun: dryRun, keepMode: keepMode, prompt: prompt}, deps.Theme)
+			return runResume(cmd, deps.Cfg, deps.LegacyBoundary, filter, limit, resumeFlags{fork: fork, dryRun: dryRun, keepMode: keepMode, noDanger: noDanger, prompt: prompt}, deps.Theme)
 		},
 	}
 	cmd.Flags().BoolVar(&fork, "fork", false, "branch a new session off the transcript instead of continuing it")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print the resolved session, cwd, and claude argv without resuming")
 	cmd.Flags().IntVar(&limit, "limit", resume.DefaultLimit, "how many recent sessions to consider (0 or negative means the default)")
+	cmd.Flags().BoolVar(&noDanger, "no-danger", false, "turn allow_danger off for this resume, and refuse one that would still reach bypassPermissions (also "+noDangerEnv+")")
 	cmd.Flags().BoolVar(&keepMode, strings.TrimPrefix(resume.KeepPermissionModeFlag, "--"), false, "resume in the permission mode the session was last in, not the posture's (falls back to the posture's when unknown)")
 
 	cmd.AddCommand(newResumeLsCmd(), newResumeSnapshotCmd(), newResumeOutdatedCmd(deps), newResumeRestartCmd(deps), newResumeHooksCmd(deps))
@@ -495,6 +496,9 @@ type resumeFlags struct {
 	// recorded permission mode instead of the posture's. A restart run's
 	// relaunch line sets it (forgectl#1332).
 	keepMode bool
+	// noDanger is --no-danger: allow_danger off for this resume (CAM-2422),
+	// OR'd with FORGECTL_LAUNCH_NO_DANGER.
+	noDanger bool
 	// prompt is everything after "--": the resumed session's first prompt,
 	// appended last to claude's argv behind its own "--". Empty means none.
 	prompt string
@@ -579,6 +583,22 @@ func resumeSessionWith(cmd *cobra.Command, cfg config.Config, boundary *config.L
 	// same stdout would get.
 	if !launchStdoutIsTerminal() {
 		profile.AllowDanger = false
+	}
+	// --no-danger, or FORGECTL_LAUNCH_NO_DANGER, turns allow_danger off and
+	// refuses a bypassPermissions posture (CAM-2422). Before the mode carry
+	// below, so --keep-permission-mode cannot carry bypass back in.
+	noDanger, noDangerWarn := noDangerFromEnv(os.LookupEnv)
+	if noDangerWarn != "" {
+		_, _ = fmt.Fprintln(errOut, "forgectl: "+noDangerWarn)
+	}
+	if noDanger || flags.noDanger {
+		var note string
+		if profile, note, err = launch.ApplyNoDanger(profile, nil); err != nil {
+			return WithExitCode(termsafe.Error(err), exitUsage)
+		}
+		if note != "" {
+			_, _ = fmt.Fprintln(errOut, "forgectl: note: "+note)
+		}
 	}
 	// One pass over the transcript serves both --keep-permission-mode and
 	// Code Mode.

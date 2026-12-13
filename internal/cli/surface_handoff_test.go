@@ -258,12 +258,12 @@ func TestSurfaceHandoffKeepsTheTrustCheck(t *testing.T) {
 func TestSurfaceHandoffPromptIsTheBriefAsWritten(t *testing.T) {
 	target := t.TempDir()
 	cfg := config.LaunchConfig{Defaults: config.LaunchDefaults{Harness: "claude", BinaryPath: stubHarness(t)}}
-	plain, err := buildSurfaceLaunchInvocation(cfg, target, nil, nil, "", true, "", false, "", &bytes.Buffer{})
+	plain, err := buildSurfaceLaunchInvocation(cfg, target, nil, nil, "", true, "", false, false, "", &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	const brief = "Pick up the release notes.\n\nThen stop."
-	built, err := buildSurfaceLaunchInvocation(cfg, target, nil, nil, "", true, "", false, brief, &bytes.Buffer{})
+	built, err := buildSurfaceLaunchInvocation(cfg, target, nil, nil, "", true, "", false, false, brief, &bytes.Buffer{})
 	if err != nil {
 		t.Fatal(err)
 	}
