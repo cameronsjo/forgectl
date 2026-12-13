@@ -6,7 +6,7 @@ Tracking: CAM-2525 (forgectl#1602).
 
 ## What Changes
 
-- The claude and codex trust checks, plain and worker, read the default account under the `HOME` the session gets when it is absolute, else forgectl's own, as the pi check already did.
+- The claude and codex trust checks, plain and worker, read the default account under the home the session gets (`HOME`, or `USERPROFILE` on Windows, where the harnesses read it) when it is absolute, else forgectl's own, as the pi check already did.
 - `shellQuote` refuses Unicode format characters (Cf) and line or paragraph separators (Zl, Zp). The printed fix commands fall back to termsafe's escaped quoting; a desk command typed into a pane with such a directory is refused.
 - The `.agents/skills` ancestor-walk tests run against a stand-in stat, so a `.agents/skills` above the host's temp dir cannot flip them.
 

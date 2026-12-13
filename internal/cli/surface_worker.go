@@ -642,14 +642,14 @@ func checkWorkerFolderTrust(ctx context.Context, run worker.GitRunner, lc config
 	}
 	switch built.Invocation.Harness {
 	case "claude":
-		return checkClaudeFolderTrust(top, envValue(built.Invocation.Env, "CLAUDE_CONFIG_DIR"), envValue(built.Invocation.Env, "HOME"))
+		return checkClaudeFolderTrust(top, envValue(built.Invocation.Env, "CLAUDE_CONFIG_DIR"), sessionHomeEnv(built.Invocation.Env))
 	case "codex":
-		return checkCodexFolderTrust(top, top, envValue(built.Invocation.Env, "CODEX_HOME"), envValue(built.Invocation.Env, "HOME"))
+		return checkCodexFolderTrust(top, top, envValue(built.Invocation.Env, "CODEX_HOME"), sessionHomeEnv(built.Invocation.Env))
 	case "pi":
 		extra := piRefsHaveResources(ctx, run, top, append(piWorkerRefs(spec.branch), baseRefs...)...)
 		// pi walks up for .agents/skills from the worktree, through
 		// .claude/worktrees and .claude, not from the root.
-		return checkPiFolderTrust(top, filepath.Dir(worker.WorktreePath(top, spec.name)), envValue(built.Invocation.Env, "PI_CODING_AGENT_DIR"), envValue(built.Invocation.Env, "HOME"), extra)
+		return checkPiFolderTrust(top, filepath.Dir(worker.WorktreePath(top, spec.name)), envValue(built.Invocation.Env, "PI_CODING_AGENT_DIR"), sessionHomeEnv(built.Invocation.Env), extra)
 	}
 	return nil
 }

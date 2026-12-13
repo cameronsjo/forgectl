@@ -41,5 +41,5 @@ A claude, codex or pi launch MUST be refused before anything is created when its
 
 
 #### Scenario: Default account under the session's HOME
-- **WHEN** a claude, codex or pi launch uses its harness's default account (no `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `PI_CODING_AGENT_DIR`) and the session gets an absolute `HOME` that differs from forgectl's own
-- **THEN** the trust store checked is the one under the session's `HOME` (`~/.claude.json`, `~/.codex/config.toml`, `~/.pi/agent/trust.json`), and an unset or relative `HOME` falls back to forgectl's own home
+- **WHEN** a claude, codex or pi launch uses its harness's default account (no `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `PI_CODING_AGENT_DIR`) and the session gets an absolute `HOME` (`USERPROFILE` on Windows) that differs from forgectl's own
+- **THEN** the trust store checked is the one under the session's `HOME` (`~/.claude.json`, `~/.codex/config.toml`, `~/.pi/agent/trust.json`), and an unset or relative one falls back to forgectl's own home

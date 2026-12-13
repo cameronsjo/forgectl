@@ -177,9 +177,9 @@ func piFolderTrust(agentDir, home, dir, skillsFrom string, extraResources bool) 
 // checkPiFolderTrust refuses a pi launch into dir when pi would stop at its
 // folder-trust dialog for the account in piDir (PI_CODING_AGENT_DIR as the
 // session gets it, "" for the default ~/.pi/agent). envHome is the HOME the
-// session gets, which pi resolves ~ and its default agent dir against; ""
-// falls back to forgectl's own home (on Windows pi reads USERPROFILE, which a
-// worker's environment does not carry). Only a definite "untrusted" refuses.
+// session gets (USERPROFILE on Windows; see sessionHomeEnv), which pi resolves
+// ~ and its default agent dir against; "" falls back to forgectl's own home.
+// Only a definite "untrusted" refuses.
 //
 // The fix it names is pi's /trust command, which saves a decision for the
 // folder whether or not pi asked at start: a worker refused for resources only

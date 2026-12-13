@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -359,5 +360,88 @@ func TestQuoteShellWord_FormCharacters(t *testing.T) {
 	}
 	if q, err := shellQuote("/repo/caf\u00e9 x"); err != nil || q != "'/repo/caf\u00e9 x'" {
 		t.Errorf("a plain accented path: %q, %v", q, err)
+	}
+}
+
+// TestHomeEnvKey: the harnesses read USERPROFILE for their home on Windows
+// and HOME elsewhere, so the session's home is taken from that key. It runs
+// on every OS.
+func TestHomeEnvKey(t *testing.T) {
+	for goos, want := range map[string]string{"windows": "USERPROFILE", "linux": "HOME", "darwin": "HOME", "freebsd": "HOME"} {
+		if got := homeEnvKey(goos); got != want {
+			t.Errorf("homeEnvKey(%q) = %q, want %q", goos, got, want)
+		}
+	}
+	key := homeEnvKey(runtime.GOOS)
+	other := "USERPROFILE"
+	if key == other {
+		other = "HOME"
+	}
+	if got := sessionHomeEnv([]string{other + "=/elsewhere", key + "=/session"}); got != "/session" {
+		t.Errorf("sessionHomeEnv = %q, want the %s value", got, key)
+	}
+	if got := sessionHomeEnv([]string{other + "=/elsewhere"}); got != "" {
+		t.Errorf("sessionHomeEnv read %s: %q", other, got)
+	}
+}
+
+// trustHomes sets forgectl's own home to a fresh dir and returns it with a
+// second dir for the session's home: claude and codex default accounts in
+// own trust top, those in session do not.
+func trustHomes(t *testing.T, top string) (own, session string) {
+	t.Helper()
+	own, session = t.TempDir(), t.TempDir()
+	t.Setenv("HOME", own)
+	t.Setenv("USERPROFILE", own)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+	writeClaudeConfig(t, own, `{"projects":{"`+filepath.ToSlash(top)+`":{"hasTrustDialogAccepted":true}}}`)
+	writeClaudeConfig(t, session, `{"projects":{}}`)
+	for _, h := range []string{own, session} {
+		if err := os.MkdirAll(filepath.Join(h, ".codex"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeCodexConfig(t, filepath.Join(own, ".codex"), "[projects.\""+filepath.ToSlash(top)+"\"]\ntrust_level = \"trusted\"\n")
+	writeCodexConfig(t, filepath.Join(session, ".codex"), "")
+	return own, session
+}
+
+// TestCheckSurfaceFolderTrust_SessionHome is CAM-2525 at the plain-launch
+// call site: the session env's home, not forgectl's own, picks the default
+// claude and codex accounts.
+func TestCheckSurfaceFolderTrust_SessionHome(t *testing.T) {
+	top := t.TempDir()
+	_, session := trustHomes(t, top)
+	env := []string{homeEnvKey(runtime.GOOS) + "=" + session}
+	for _, harness := range []string{"claude", "codex"} {
+		if err := checkSurfaceFolderTrust(t.Context(), exec.OSRunner{}, harness, top, nil); err != nil {
+			t.Errorf("%s with no session home reads forgectl's own, which trusts it: %v", harness, err)
+		}
+		if err := checkSurfaceFolderTrust(t.Context(), exec.OSRunner{}, harness, top, env); !errors.Is(err, errUntrustedFolder) {
+			t.Errorf("%s under the session's home: err = %v, want errUntrustedFolder", harness, err)
+		}
+	}
+}
+
+// TestCheckWorkerFolderTrust_SessionHome is CAM-2525 at the worker call
+// site: a profile that sets the worker's home moves the default claude and
+// codex accounts with it.
+func TestCheckWorkerFolderTrust_SessionHome(t *testing.T) {
+	top := t.TempDir()
+	_, session := trustHomes(t, top)
+	bin := stubHarnessBinary(t)
+	env := map[string]string{homeEnvKey(runtime.GOOS): session}
+	for name, lc := range map[string]config.LaunchConfig{
+		"claude": {Defaults: config.LaunchDefaults{BinaryPath: bin}},
+		"codex":  {Defaults: config.LaunchDefaults{Harness: "codex", CodexBinaryPath: bin}},
+	} {
+		if err := checkWorkerFolderTrust(t.Context(), exec.OSRunner{}, lc, top, workerSpec{name: "w"}, nil, nil); err != nil {
+			t.Errorf("%s worker on forgectl's home, which trusts it: %v", name, err)
+		}
+		lc.Defaults.Env = env
+		if err := checkWorkerFolderTrust(t.Context(), exec.OSRunner{}, lc, top, workerSpec{name: "w"}, nil, nil); !errors.Is(err, errUntrustedFolder) {
+			t.Errorf("%s worker whose profile sets its home: err = %v, want errUntrustedFolder", name, err)
+		}
 	}
 }
