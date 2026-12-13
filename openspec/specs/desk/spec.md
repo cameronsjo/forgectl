@@ -377,7 +377,7 @@ The dashboard MUST NOT report its waiting row when the herdr signal goes out (a 
 - **THEN** it reports the OSC 7501 waiting row
 
 ### Requirement: Warn on a TTY item's stdin redirect
-When a script queued as a TTY item redirects a command's stdin from `/dev/tty`, `desk add` SHALL print a `warning:` line on stderr (an entry in `warnings` with `--json`) that names the line in the caller's file, says the item already has a terminal, and says to drop the redirect. The warning MUST NOT refuse the item or change its bytes, its sha256 or the exit code. A presence check that runs no command (`: < /dev/tty`), a comment, quoted text and a script that is not a TTY item MUST NOT warn.
+When a script queued as a TTY item redirects a command's stdin from `/dev/tty`, `desk add` SHALL print a `warning:` line on stderr (an entry in `warnings` with `--json`) that names the line in the caller's file, says the item already has a terminal, and says to drop the redirect unless the script replaced stdin there (a pipe, a loop's input, `exec`). The warning MUST NOT refuse the item or change its bytes, its sha256 or the exit code. A presence check that runs no command (`: < /dev/tty`), a comment, quoted text and a script that is not a TTY item MUST NOT warn.
 
 #### Scenario: Redirect on a command
 - **WHEN** an agent runs `desk add ./login.sh --tty` and line 2 of the file is `bun login < /dev/tty`

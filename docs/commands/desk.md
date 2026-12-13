@@ -149,7 +149,7 @@ The kind comes from the extension: `.sh` is a script, `.manifest` is a batch. Th
 
 A `.manifest` is planned before it is queued: one that cannot run is refused, and its warnings are printed as `warning:` lines on stderr. A batch cannot be a TTY item.
 
-A TTY item (`--tty`, or the file's own `# TTY: yes`) already has a terminal on stdin. When a command in it redirects stdin from `/dev/tty`, `add` prints a `warning:` line (in `warnings` with `--json`) that names the line in your file, and still queues the item unchanged. Drop the redirect: it adds nothing, and on macOS a program that registers stdin with kqueue (Bun, for one) crashes on it at once. The bare presence check `: < /dev/tty` does not warn. The check does not look inside quoted text, such as `bash -c '…'`.
+A TTY item (`--tty`, or the file's own `# TTY: yes`) already has a terminal on stdin. When a command in it redirects stdin from `/dev/tty`, `add` prints a `warning:` line (in `warnings` with `--json`) that names the line in your file, and still queues the item unchanged. Drop the redirect: it adds nothing, and on macOS a program that registers stdin with kqueue (Bun, for one) crashes on it at once. Keep it only where the script itself replaced stdin, such as a `read` prompt inside `while …; done < file` or after a pipe; `add` does not track that, so it warns there too. The bare presence check `: < /dev/tty` does not warn. The check does not look inside quoted text, such as `bash -c '…'`.
 
 When `<file>` is `-`, stdin is read (at most 1 MiB) and must not be a terminal.
 
@@ -645,7 +645,7 @@ gh pr merge 1201 --squash --auto
 
 `# AFTER: 16-enable` (what `add --after` writes; several names are comma-separated) holds the item until each named item has finished with exit 0.
 
-`# TTY: yes` makes it a TTY item, which runs in the dashboard's own pane through `script(1)` so prompts work. Its stdin is already that terminal, so do not redirect a command's stdin from `/dev/tty`. Everything else runs detached, under a supervisor, with stdin from `/dev/null`, and keeps running when the dashboard quits.
+`# TTY: yes` makes it a TTY item, which runs in the dashboard's own pane through `script(1)` so prompts work. Its stdin is already that terminal, so do not redirect a command's stdin from `/dev/tty` unless a pipe, a loop's input or `exec` replaced it. Everything else runs detached, under a supervisor, with stdin from `/dev/null`, and keeps running when the dashboard quits.
 
 Every item, a TTY item and each batch step included, starts in your home directory, never the directory the desk was started from. It gets your environment minus the known variables that make bash run other code or change how the script behaves: `BASH_ENV`, `SHELLOPTS`, `BASHOPTS`, `CDPATH`, `GLOBIGNORE`, `PS4`, `POSIXLY_CORRECT`, `BASH_COMPAT`, `EXECIGNORE`, `TMOUT`, `BASH_XTRACEFD`, `FUNCNEST`, `GLOBSORT`, and every exported function (`BASH_FUNC_*`). It also gets `FORGECTL_DESK_ITEM` set to its own name (an inherited value is replaced), so `desk run` refuses any call the item makes and an approved item cannot start another. Everything else, credentials included, passes through; this is not an environment sandbox. The environment is that of whoever started the run: the dashboard's terminal under `y` and `a`, the app's under `desk run`. A script that needs another directory changes to it itself. On Linux, a TTY item also sees `SHELL=/bin/bash`: util-linux `script(1)` starts the item through `$SHELL -c`, and another shell could run its own startup files first.
 

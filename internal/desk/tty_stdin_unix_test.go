@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestTTYStdinLines(t *testing.T) {
@@ -38,7 +39,18 @@ func TestTTYStdinLines(t *testing.T) {
 		{"after a here-string", "cat <<<hi\nbun x </dev/tty", []int{2}},
 		{"after a parameter length", "echo ${#x} $#\nbun x </dev/tty", []int{2}},
 
+		{"in a quoted substitution", `x="$(bun login < /dev/tty)"`, []int{1}},
+		{"outer and inner, in order", "a </dev/tty \"$(\nb </dev/tty)\"", []int{1, 2}},
+		{"after nested quotes", "m=\"$(echo \"don't\")\"\nbun x </dev/tty", []int{2}},
+		{"after a quoted here-document", "m=\"$(cat <<'EOF'\nit's \"\nEOF\n)\"\nbun x </dev/tty", []int{5}},
+		{"after a subshell in a substitution", "m=\"$( (a); b \"'\" )\"\nbun x </dev/tty", []int{2}},
+		{"on a function call after its body", "f() { bun x; }; f </dev/tty", []int{1}},
+
 		{"presence check", ": < /dev/tty", nil},
+		{"presence check in a function", "have_tty() { </dev/tty; } 2>/dev/null", nil},
+		{"presence check after an assignment", "LC_ALL=C : </dev/tty", nil},
+		{"text in nested quotes", `echo "$(echo "run: bun login < /dev/tty now")"`, nil},
+		{"unclosed substitution", `echo "$(echo "`, nil},
 		{"presence check, quiet", "{ : </dev/tty; } 2>/dev/null || exit 1", nil},
 		{"presence check in a subshell", "( : < /dev/tty ) 2>/dev/null", nil},
 		{"presence check in a condition", "if ! : < /dev/tty; then exit 1; fi", nil},
@@ -70,10 +82,23 @@ func TestTTYStdinLines(t *testing.T) {
 	}
 }
 
+// A script at the 1 MiB cap that nests substitutions all the way down is read
+// in one pass; copying the text at each level took minutes.
+func TestTTYStdinLinesDeepNesting(t *testing.T) {
+	const unit = "\"$("
+	start := time.Now()
+	if got := ttyStdinLines(strings.Repeat(unit, maxItemBytes/len(unit))); len(got) != 0 {
+		t.Errorf("lines = %v, want none", got)
+	}
+	if took := time.Since(start); took > 20*time.Second {
+		t.Errorf("scan took %v", took)
+	}
+}
+
 // The warning never refuses the item or touches its bytes, and the line it
 // names is the caller's own, before the header lines are inserted.
 func TestAddWarnsOnTTYStdinRedirect(t *testing.T) {
-	const want = "line 2 redirects stdin from /dev/tty, but a TTY item already has a terminal on stdin; drop the redirect"
+	const want = "line 2 redirects stdin from /dev/tty, but a TTY item already has a terminal on stdin; drop the redirect unless a pipe, a loop's input or exec replaced stdin there"
 	for _, tc := range []struct {
 		name, body string
 		tty        bool
