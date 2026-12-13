@@ -1186,7 +1186,9 @@ func TestDesk_AResizeRepagesWithoutLosingTrack(t *testing.T) {
 	names := dropMany(h, 4)
 	h.m.width, h.m.height = 100, 40
 	h.press("a") // one page: all four shown
-	out, _ := h.m.Update(tea.WindowSizeMsg{Width: 100, Height: 8})
+	// 100x12 re-pages the prompt and still shows each item's focus, so y
+	// would run each of them (CAM-1130).
+	out, _ := h.m.Update(tea.WindowSizeMsg{Width: 100, Height: 12})
 	h.m = out.(deskModel)
 	h.press("y")
 	if !slices.Equal(h.backend.launched, names) {
@@ -2286,5 +2288,28 @@ func TestDesk_FocusShownForEachMeasuresEveryItem(t *testing.T) {
 	}
 	if f.focusShownForEach(nil) {
 		t.Error("an empty set passed")
+	}
+}
+
+// CAM-1130 at confirm time: a asked in a tall window, then the window
+// shrank to where y refuses. y in the prompt cancels with a's one line
+// rather than run what y would not.
+func TestDesk_AShrunkBelowTheFocusCancelsOnY(t *testing.T) {
+	h := newDeskHarness(t)
+	dropMany(h, 2)
+	h.m.width, h.m.height = 100, 40
+	h.press("a")
+	if h.m.confirm != confirmAll || !h.m.allShown() {
+		t.Fatalf("a at 100x40 should show both hashes on one page: %q", ansi.Strip(h.m.footer()))
+	}
+	out, _ := h.m.Update(tea.WindowSizeMsg{Width: 100, Height: 8})
+	h.m = out.(deskModel)
+	if allPages(h.m.styles(), h.m.targets, 100, 8) == nil {
+		t.Fatal("precondition: at 100x8 the prompt still fits, so only the focus test can refuse")
+	}
+	h.press("y")
+	footer := ansi.Strip(h.m.footer())
+	if len(h.backend.launched) != 0 || h.m.confirm != confirmNone || !strings.Contains(footer, allFocusRefusal) {
+		t.Fatalf("y after shrinking ran %v; confirm %v footer %q", h.backend.launched, h.m.confirm, footer)
 	}
 }
