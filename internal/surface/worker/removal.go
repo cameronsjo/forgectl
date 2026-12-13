@@ -40,6 +40,13 @@ type WorktreeFacts struct {
 	// upstream, beyond the base the worktree started at. -1 when the base is
 	// unknown.
 	Ahead int
+	// Tip is the commit HEAD is at, read only when Ahead is not 0. It is ""
+	// when git could not say.
+	Tip string
+	// MergedPR is the number of a merged pull request from Branch whose head
+	// commit is Tip, or 0 for none known. InspectWorktree never sets it: it
+	// reads git only, and the caller asks GitHub (NeedsMergeProof).
+	MergedPR int
 	// Stashes counts stash entries made on Branch.
 	Stashes int
 	// Submodules lists what makes git refuse to remove the worktree as one
@@ -50,6 +57,18 @@ type WorktreeFacts struct {
 
 // Present reports whether there is a worktree to remove.
 func (f WorktreeFacts) Present() bool { return f.Listed || f.OnDisk }
+
+// NeedsMergeProof reports whether commits that look unpushed are all that
+// keeps the worktree, so that a merged pull request at Tip would let it go.
+// A squash merge whose remote branch was then deleted leaves a worktree in
+// this state: no upstream, and commits beyond its base.
+func (f WorktreeFacts) NeedsMergeProof() bool {
+	if f.Ahead == 0 || f.MergedPR != 0 || !validCommitID(f.Tip) {
+		return false
+	}
+	f.Ahead = 0
+	return len(RemovalBlockers(f)) == 0
+}
 
 // RemovalBlockers lists every reason the worktree must be kept, in the order
 // the plan names them. An empty list means removal loses nothing.
@@ -70,6 +89,8 @@ func RemovalBlockers(f WorktreeFacts) []string {
 		out = append(out, "HEAD is detached, so its commits are reachable only from the worktree's own reflog")
 	}
 	switch {
+	case f.MergedPR != 0:
+		// GitHub holds every commit up to Tip as that PR's head.
 	case f.Ahead < 0:
 		out = append(out, "the branch has no upstream and the worktree's base commit is unknown, so new commits cannot be ruled out")
 	case f.Ahead > 0 && f.Upstream != "":
@@ -189,6 +210,12 @@ func InspectWorktree(ctx context.Context, run GitRunner, top, name, base string)
 		}
 		if f.Ahead, err = strconv.Atoi(strings.TrimSpace(out)); err != nil {
 			return WorktreeFacts{}, fmt.Errorf("worker: git rev-list --count printed %q", strings.TrimSpace(out))
+		}
+	}
+	if f.Ahead != 0 {
+		// An error leaves Tip empty, which no merged PR can match.
+		if tip, err := git("rev-parse", "--verify", "HEAD^{commit}"); err == nil {
+			f.Tip = strings.TrimSpace(tip)
 		}
 	}
 	if f.Branch != "" {

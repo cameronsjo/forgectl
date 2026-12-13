@@ -43,6 +43,42 @@ func TestRemovalBlockers(t *testing.T) {
 	}
 }
 
+// A merged PR at the tip lifts the unpushed-commits blocker and no other, and
+// GitHub is worth asking only when that blocker stands alone.
+func TestMergedPRLiftsOnlyTheUnpushedBlocker(t *testing.T) {
+	ahead := WorktreeFacts{Path: "/r/.claude/worktrees/w", Listed: true, OnDisk: true, Branch: "feat", Ahead: 1, Tip: strings.Repeat("a", 40)}
+	cases := map[string]struct {
+		edit  func(*WorktreeFacts)
+		needs bool
+		// kept is whether the worktree stays once a merged PR is known.
+		kept bool
+	}{
+		"ahead of base":     {func(*WorktreeFacts) {}, true, false},
+		"base unknown":      {func(f *WorktreeFacts) { f.Ahead = -1 }, true, false},
+		"ahead of upstream": {func(f *WorktreeFacts) { f.Upstream = "origin/feat" }, true, false},
+		"nothing unpushed":  {func(f *WorktreeFacts) { f.Ahead, f.Tip = 0, "" }, false, false},
+		"tip unknown":       {func(f *WorktreeFacts) { f.Tip = "" }, false, false},
+		"dirty":             {func(f *WorktreeFacts) { f.Status = "?? x\n" }, false, true},
+		"detached":          {func(f *WorktreeFacts) { f.Branch = "" }, false, true},
+		"stash":             {func(f *WorktreeFacts) { f.Stashes = 1 }, false, true},
+		"submodules":        {func(f *WorktreeFacts) { f.Submodules = []string{"sm"} }, false, true},
+		"not listed":        {func(f *WorktreeFacts) { f.Listed = false }, false, true},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := ahead
+			c.edit(&f)
+			if got := f.NeedsMergeProof(); got != c.needs {
+				t.Errorf("NeedsMergeProof = %v, want %v", got, c.needs)
+			}
+			f.MergedPR = 7
+			if b := RemovalBlockers(f); (len(b) != 0) != c.kept {
+				t.Errorf("with a merged PR: blockers %q, want kept = %v", b, c.kept)
+			}
+		})
+	}
+}
+
 func TestStashesOn(t *testing.T) {
 	list := "WIP on feat: 1a2b3c4 init\nOn feat: saved\nWIP on feat-2: 1a2b3c4 init\nOn main: other\n"
 	if n := stashesOn(list, "feat"); n != 2 {

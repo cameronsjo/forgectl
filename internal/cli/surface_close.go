@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"time"
@@ -11,8 +12,10 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/githubauth"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/surface/backend"
+	"github.com/cameronsjo/forgectl/internal/surface/merge"
 	"github.com/cameronsjo/forgectl/internal/surface/worker"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
@@ -26,6 +29,9 @@ const (
 	// deadline of the steps before it cannot kill git partway through a
 	// deletion and leave a half-removed worktree.
 	removeTimeout = 2 * time.Minute
+	// mergeProofTimeout bounds the one GitHub read close may make. Running
+	// out keeps the worktree.
+	mergeProofTimeout = 15 * time.Second
 	// launchSettleAfter is how long a launch may sit at stage pending or
 	// worktree before list calls it an orphan and close acts on it. A launch
 	// moves past both in seconds; a younger row may be one still running.
@@ -94,8 +100,13 @@ when all of these hold, and keeps it otherwise, naming each check that failed:
   - git status --porcelain --ignored is empty (ignored files count as work)
   - HEAD is on a branch
   - the branch has no commits missing from its upstream, or, with no
-    upstream, none beyond the commit the worktree started at
+    upstream, none beyond the commit the worktree started at; or a merged
+    pull request from the branch has the worktree's HEAD as its head commit
   - no stash entry was made on the branch
+
+The pull request is read with gh, and only when unpushed commits are the one
+thing keeping the worktree: a squash merge that deleted the remote branch
+leaves it that way. A gh failure keeps the worktree.
 
 The branch is never deleted. The worktree path comes from git worktree list,
 never from the ledger. close works on a worker at any stage, so it cleans up
@@ -122,8 +133,8 @@ removed. A kept worktree keeps the row at stage "closed"; run close again
 once the work is saved.
 
 --dry-run runs the checks that need no write (the launch-in-flight refusal, the
-ledger stage, and the read-only worktree inspection) and prints what close
-would do, changing nothing: herdr is not asked, so it cannot say whether herdr
+ledger stage, and the read-only worktree inspection, its gh read included) and
+prints what close would do, changing nothing: herdr is not asked, so it cannot say whether herdr
 would refuse, and a workspace that would be closed reads "would-close". It
 exits 1 where close would refuse, so close --dry-run && close stops where
 close would. git status runs without optional locks, so the preview takes no
@@ -174,7 +185,7 @@ func runSurfaceClose(cmd *cobra.Command, deps module.Deps, opts closeOptions) er
 	defer cancel()
 	if opts.DryRun {
 		return renderClosePlan(cmd.OutOrStdout(), planClose(ctx, row, opts.KeepWorktree, time.Now(), func(ctx context.Context) (worker.WorktreeFacts, error) {
-			return worker.InspectWorktree(ctx, deps.Runner, w.top, row.Name, row.Base)
+			return inspectForClose(ctx, deps.Runner, w.top, row)
 		}), opts.JSON)
 	}
 	res := closeWorker(ctx, row, opts.KeepWorktree, time.Now(), realCloseSteps(deps.Runner, w.surface, w.led, w.top, row))
@@ -195,7 +206,7 @@ func realCloseSteps(run exec.Runner, herdr backend.Closer, led *worker.Ledger, t
 			if why := ledgerRowChanged(led, row); why != "" {
 				return worker.WorktreeFacts{}, errors.New(why)
 			}
-			return worker.InspectWorktree(ctx, run, top, row.Name, row.Base)
+			return inspectForClose(ctx, run, top, row)
 		},
 		remove: func(ctx context.Context, path string) error {
 			if why := ledgerRowChanged(led, row); why != "" {
@@ -220,6 +231,30 @@ func realCloseSteps(run exec.Runner, herdr backend.Closer, led *worker.Ledger, t
 			})
 		},
 	}
+}
+
+// inspectForClose reads row's worktree from git and, when commits that look
+// unpushed are all that would keep it, asks GitHub for a merged pull request
+// at its tip. Anything short of that proof, a gh failure included, leaves the
+// facts as git gave them, which keeps the worktree.
+func inspectForClose(ctx context.Context, run exec.Runner, top string, row worker.Row) (worker.WorktreeFacts, error) {
+	facts, err := worker.InspectWorktree(ctx, run, top, row.Name, row.Base)
+	if err != nil || !facts.NeedsMergeProof() {
+		return facts, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, mergeProofTimeout)
+	defer cancel()
+	gh := merge.Reader{GH: githubauth.Runner(run, githubauth.DefaultHost)}
+	number, err := gh.MergedAtTip(ctx, mergeRow(row, nil), facts.Branch, facts.Tip)
+	switch {
+	case errors.Is(err, merge.ErrNoRecordedRepo):
+		slog.Debug("Skipping the merged pull request check; the ledger row records no GitHub repository.", "worker", row.Name)
+	case err != nil:
+		slog.Warn("Could not check GitHub for a merged pull request; keeping the worktree.", "worker", row.Name, "error", termsafe.SafeLineMax(err.Error(), maxLedgerFailureLen))
+	default:
+		facts.MergedPR = number
+	}
+	return facts, nil
 }
 
 func findRow(rows []worker.Row, name string) (worker.Row, bool) {
