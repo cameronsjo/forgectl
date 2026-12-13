@@ -25,7 +25,11 @@
 #     "blocked" only makes the coordinator wait.
 #
 # Screens marked "captured" come from Claude Code 2.1.289, Codex 0.160.0 and
-# npm on herdr 0.9.1, and Codex 0.162.1 and Pi 1.0.4 on herdr 0.9.3 (testdata/).
+# npm on herdr 0.9.1, and Codex 0.162.1 and Pi 1.0.4 on herdr 0.9.3 (testdata/);
+# the lower-case folder-trust dialog comes from Claude Code 2.1.346.
+# Claude Code 2.1.341 lower-cased the key hints in dialog footers (`Esc to
+# cancel` became `esc to cancel`), so the footer patterns accept either case of
+# each key name's first letter, and nothing else.
 # Rows marked "seen live" were read from a live worker pane and are tested by
 # splicing those rows into a captured screen. Screens marked "uncaptured" are written from
 # the 2026-09-28 trial notes and have no fixture yet.
@@ -82,13 +86,13 @@ any = ['Claude has written up a plan and is ready to execute', '(?m)^\s*Ready to
 
 [[harness.claude.blocking]]
 name = "permission prompt"
-any = ['(?m)^\s*Do you want to (proceed|make this edit|create)', '(?m)^\s*Esc to cancel · Tab to amend']  # captured
+any = ['(?m)^\s*Do you want to (proceed|make this edit|create)', '(?m)^\s*[Ee]sc to cancel · [Tt]ab to amend']  # captured; the lower-case footer is inferred from the 2.1.341 changelog
 
 [[harness.claude.blocking]]
 name = "selection menu"
 # Numbered menus (permission, plan approval), and the footer every Claude
 # dialog shares, so an unrecognized dialog is still named as one.
-any = ['(?m)^\s*❯ \d+\. ', '(?m)^\s*(?:Enter to confirm · )?Esc to cancel']  # captured
+any = ['(?m)^\s*❯ \d+\. ', '(?m)^\s*(?:[Ee]nter to confirm · )?[Ee]sc to cancel']  # captured; lower case on Claude Code 2.1.346
 
 [[harness.claude.blocking]]
 name = "session feedback survey"
@@ -104,7 +108,7 @@ name = "auto-mode setup dialog"
 # keystroke, so a typed brief vanishes (forgectl#1235). A worker's settings can
 # turn it off: "skillOverrides": {"auto-mode-setup": "off"}.
 with_prompt = true
-any = ['(?m)^\s*Teach auto mode about your environment\?\s*$(?:\n.*){1,8}\n\s*Enter to confirm · Esc to cancel\s*$']  # seen live 2026-10-12 (read from a worker pane); the test splices those rows into a captured screen
+any = ['(?m)^\s*Teach auto mode about your environment\?\s*$(?:\n.*){1,8}\n\s*[Ee]nter to confirm · [Ee]sc to cancel\s*$']  # seen live 2026-10-12 (read from a worker pane); the test splices those rows into a captured screen; the lower-case footer is inferred from the 2.1.341 changelog
 
 [harness.codex]
 agent = "codex"

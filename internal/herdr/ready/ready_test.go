@@ -13,7 +13,10 @@ import (
 // fixture loads a captured screen and the herdr status read beside it. The
 // screens were captured from live panes on herdr 0.9.1 (Claude Code 2.1.289,
 // Codex 0.160.0) and herdr 0.9.3 (Pi 1.0.4), and sanitized of paths,
-// hostnames, and session ids.
+// hostnames, and session ids. claude-trust-dialog-lowercase was drawn by Claude
+// Code 2.1.346 in a bare pty, so its status file is copied from the 2.1.289
+// capture. claude-permission-prompt-lowercase is not a capture: it is the
+// 2.1.289 screen with its footer lower-cased, as the 2.1.341 changelog describes.
 func fixture(t *testing.T, name string) Screen {
 	t.Helper()
 	text, err := os.ReadFile(filepath.Join("testdata", name+".screen")) //nolint:gosec // G304: name is a literal at every call site
@@ -64,6 +67,8 @@ func TestEvaluate_CapturedScreens(t *testing.T) {
 		{"claude-permission-prompt", "claude", StateBlocked, "permission prompt", ""},
 		{"claude-plan-approval", "claude", StateBlocked, "plan-approval dialog", ""},
 		{"claude-trust-dialog", "claude", StateBlocked, "folder-trust dialog", ""},
+		{"claude-permission-prompt-lowercase", "claude", StateBlocked, "permission prompt", ""},
+		{"claude-trust-dialog-lowercase", "claude", StateBlocked, "folder-trust dialog", ""},
 		{"npm-ok-to-proceed", "claude", StateBlocked, "npm install prompt", ""},
 		{"npm-ok-to-proceed", "codex", StateBlocked, "npm install prompt", ""},
 		{"shell-idle", "claude", StateNotReady, "", ""},
@@ -259,17 +264,70 @@ func claudeBoxStart(t *testing.T, text string) int {
 // still showing, and it takes every keystroke, so a typed brief vanishes
 // (forgectl#1235). The rows were read from a live worker pane on 2026-10-12
 // and are spliced into a captured screen.
+//
+// The lower-case footer is inferred from the Claude Code 2.1.341 changelog.
 func TestEvaluate_AutoModeSetupDialogIsBlocked(t *testing.T) {
-	s := fixture(t, "claude-after-first-auto-turn")
-	box := claudeBoxStart(t, s.Text)
-	s.Text = s.Text[:box] + "\n" + strings.Repeat("─", 119) +
-		"\n  Teach auto mode about your environment?" +
-		"\n  Auto mode works better when it knows your environment. Takes about a minute." +
-		"\n  ❯ 1. Yes\n    2. Not now\n    3. Don't show again\n  Enter to confirm · Esc to cancel" +
-		s.Text[box:]
-	v := defaultTable(t).Evaluate("claude", s)
-	if v.State != StateBlocked || v.Blocking != "auto-mode setup dialog" {
-		t.Fatalf("verdict %+v, want blocked by the auto-mode setup dialog", v)
+	for _, footer := range []string{"Enter to confirm · Esc to cancel", "enter to confirm · esc to cancel"} {
+		t.Run(footer, func(t *testing.T) {
+			s := fixture(t, "claude-after-first-auto-turn")
+			box := claudeBoxStart(t, s.Text)
+			s.Text = s.Text[:box] + "\n" + strings.Repeat("─", 119) +
+				"\n  Teach auto mode about your environment?" +
+				"\n  Auto mode works better when it knows your environment. Takes about a minute." +
+				"\n  ❯ 1. Yes\n    2. Not now\n    3. Don't show again\n  " + footer +
+				s.Text[box:]
+			v := defaultTable(t).Evaluate("claude", s)
+			if v.State != StateBlocked || v.Blocking != "auto-mode setup dialog" {
+				t.Fatalf("verdict %+v, want blocked by the auto-mode setup dialog", v)
+			}
+		})
+	}
+}
+
+// TestEvaluate_DialogFooterAloneIsBlocked: the footer row by itself names the
+// dialog, in the capitalised wording and in the lower-case wording Claude Code
+// 2.1.341 switched to. The rest of each screen is dropped because its question
+// or menu rows block on their own and would hide a footer that no longer
+// matches.
+func TestEvaluate_DialogFooterAloneIsBlocked(t *testing.T) {
+	tab := defaultTable(t)
+	for _, c := range []struct{ fixture, footer, blocking string }{
+		{"claude-permission-prompt", " Esc to cancel · Tab to amend", "permission prompt"},
+		{"claude-permission-prompt-lowercase", " esc to cancel · tab to amend", "permission prompt"},
+		{"claude-trust-dialog", " Enter to confirm · Esc to cancel", "selection menu"},
+		{"claude-trust-dialog-lowercase", " enter to confirm · esc to cancel", "selection menu"},
+	} {
+		t.Run(c.fixture, func(t *testing.T) {
+			s := fixture(t, c.fixture)
+			s.Text = s.Text[strings.LastIndex(s.Text, "\n")+1:]
+			if s.Text != c.footer {
+				t.Fatalf("fixture's last row is %q, want %q", s.Text, c.footer)
+			}
+			v := tab.Evaluate("claude", s)
+			if v.State != StateBlocked || v.Blocking != c.blocking {
+				t.Fatalf("verdict %+v, want blocked by %q", v, c.blocking)
+			}
+		})
+	}
+}
+
+// TestEvaluate_FooterWordsMidSentenceAreNotADialog: the footer patterns match
+// from the start of a row, so a sentence that mentions a key hint is not a
+// dialog. No input box is drawn, so every blocking pattern is checked.
+func TestEvaluate_FooterWordsMidSentenceAreNotADialog(t *testing.T) {
+	tab := defaultTable(t)
+	for _, line := range []string{
+		"  Press esc to cancel the running command.",
+		"  Press Esc to cancel the running command.",
+		"  Use enter to confirm · esc to cancel in that dialog.",
+		"  The row reads esc to cancel · tab to amend.",
+	} {
+		t.Run(line, func(t *testing.T) {
+			v := tab.Evaluate("claude", Screen{Text: line, Agent: "claude", Status: "idle"})
+			if v.State != StateNotReady || v.Blocking != "" {
+				t.Fatalf("verdict %+v, want not-ready with no dialog named", v)
+			}
+		})
 	}
 }
 
