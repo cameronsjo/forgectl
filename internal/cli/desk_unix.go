@@ -265,6 +265,9 @@ type deskAddJSON struct {
 	// "failed" (see warnings), or "none-enabled" (no signal can go out, so
 	// none was sent and the item is not marked signalled).
 	Signal string `json:"signal"`
+	// Watch is the desk watch command to run in the background, set only
+	// with --watch.
+	Watch string `json:"watch,omitempty"`
 }
 
 // The values of deskAddJSON.Signal.
@@ -293,6 +296,13 @@ func deskSignalState(signalNow bool, failures int, enabled bool) string {
 func runDeskAdd(cmd *cobra.Command, deps module.Deps, dirFlag, file string, o deskAddOpts) error {
 	if err := checkAddFlags(file, o); err != nil {
 		return err
+	}
+	// The watch= line must name the same desk; a --dir that cannot be
+	// written as one shell word is refused before anything is queued.
+	if o.watch {
+		if _, err := deskWatchDirWords(dirFlag); err != nil {
+			return deskUsage("desk add: --dir %w, so a watch= line could not name it", err)
+		}
 	}
 	src := file
 	if file == "-" {
@@ -373,9 +383,15 @@ func runDeskAdd(cmd *cobra.Command, deps module.Deps, dirFlag, file string, o de
 			warnings = append(warnings, "could not record that the operator was signalled: "+termsafe.SafeLineMax(err.Error(), deskWhatCols))
 		}
 	}
+	watch := ""
+	if o.watch {
+		// Checked before the add, so it cannot fail here.
+		dirWords, _ := deskWatchDirWords(dirFlag)
+		watch = "forgectl desk watch " + a.Name + " --deadline 0" + dirWords
+	}
 	out := cmd.OutOrStdout()
 	if o.asJSON {
-		return writeJSON(out, deskAddJSON{Name: a.Name, Kind: string(a.Kind), SHA256: a.SHA256, Path: a.Path, Warnings: warnings, Duplicate: duplicate, Signal: signal})
+		return writeJSON(out, deskAddJSON{Name: a.Name, Kind: string(a.Kind), SHA256: a.SHA256, Path: a.Path, Warnings: warnings, Duplicate: duplicate, Signal: signal, Watch: watch})
 	}
 	ew := &stickyWriter{w: cmd.ErrOrStderr()}
 	for _, w := range warnings {
@@ -383,6 +399,9 @@ func runDeskAdd(cmd *cobra.Command, deps module.Deps, dirFlag, file string, o de
 	}
 	w := &stickyWriter{w: out}
 	w.printf("name=%s\nkind=%s\nsha256=%s\nduplicate=%t\n", a.Name, a.Kind, a.SHA256, duplicate)
+	if watch != "" {
+		w.printf("watch=%s\n", watch)
+	}
 	if duplicate {
 		switch {
 		case !signalNow:
@@ -1095,6 +1114,7 @@ func runDeskWatch(cmd *cobra.Command, deps module.Deps, dirFlag, name string, de
 	}
 	defer d.Close() //nolint:errcheck // read side
 	name = resolveDeskName(d, name)
+	keepZero := deadline == 0
 	deadline = deskWatchDeadline(deadline)
 	ctx, watchCtx, stopWatch, release := deskFollowContexts(cmd.Context(), deadline)
 	defer release()
@@ -1128,12 +1148,12 @@ func runDeskWatch(cmd *cobra.Command, deps module.Deps, dirFlag, name string, de
 	switch {
 	case w.err != nil:
 		// stdout is gone, so the resume point goes in the error, on stderr.
-		return deskStdoutClosed("desk watch", w.err, watchResume(name, skip+printed, deadline, dirFlag))
+		return deskStdoutClosed("desk watch", w.err, watchResume(name, skip+printed, deadline, keepZero, dirFlag))
 	case stopped == deskFollowDeadline:
-		w.printf("resume=%s\n", watchResume(name, seen, deadline, dirFlag))
+		w.printf("resume=%s\n", watchResume(name, seen, deadline, keepZero, dirFlag))
 		return WithExitCode(fmt.Errorf("desk watch: %s did not finish within %ds", name, deadline), deskExitTempFail)
 	case stopped == deskFollowInterrupted:
-		w.printf("resume=%s\n", watchResume(name, seen, deadline, dirFlag))
+		w.printf("resume=%s\n", watchResume(name, seen, deadline, keepZero, dirFlag))
 		return WithExitCode(fmt.Errorf("desk watch: interrupted while watching %s", name), deskExitInterrupted)
 	case errors.Is(err, desk.ErrNotFound):
 		return deskNotFound("desk watch", "item", name, "waiting", waitingNames(d))
@@ -1298,12 +1318,40 @@ func runEndRC(line string) (int, bool) {
 	return 0, false
 }
 
-// watchResume is the command that picks a watch up after seen lines.
-func watchResume(name string, seen, deadline int, dirFlag string) string {
-	s := fmt.Sprintf("forgectl desk watch %s --skip %d", name, seen)
-	if deadline > 0 {
-		s += " --deadline " + strconv.Itoa(deadline)
+// deskWatchDirWords is " --dir <quoted>" for a watch command printed by add
+// or ask --watch, so it names the same desk, or "" with no --dir. It fails
+// when the desk dir cannot be written as one shell word.
+func deskWatchDirWords(dirFlag string) (string, error) {
+	if dirFlag == "" {
+		return "", nil
 	}
+	dir, err := resolveDeskDir(dirFlag)
+	if err != nil {
+		return "", err
+	}
+	q, err := shellQuote(dir)
+	if err != nil {
+		return "", err
+	}
+	return " --dir " + q, nil
+}
+
+// resumeDeadlineWords is the --deadline a resume= line carries: the deadline
+// when one applied, and --deadline 0 when the watch was given --deadline 0
+// (keepZero), so a resumed watch with no terminal does not fall back to the
+// default bound.
+func resumeDeadlineWords(deadline int, keepZero bool) string {
+	if deadline > 0 || (deadline == 0 && keepZero) {
+		return " --deadline " + strconv.Itoa(deadline)
+	}
+	return ""
+}
+
+// watchResume is the command that picks a watch up after seen lines.
+// keepZero: the watch was given --deadline 0, and the resumed one keeps it.
+func watchResume(name string, seen, deadline int, keepZero bool, dirFlag string) string {
+	s := fmt.Sprintf("forgectl desk watch %s --skip %d", name, seen)
+	s += resumeDeadlineWords(deadline, keepZero)
 	if dirFlag != "" {
 		// runDeskWatch refused a --dir that cannot be quoted before it
 		// started, so neither step fails here.
