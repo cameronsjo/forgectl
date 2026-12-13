@@ -108,6 +108,7 @@ then execs the configured harness with that posture — no prompts.
   forgectl launch --here [args…]   stay in this directory (see below)
   forgectl launch --role <name>    apply a [launch.roles.<name>] role profile
   forgectl launch --dry-run […]    print the resolved invocation without starting it
+  forgectl launch --no-danger […]  turn allow_danger off for this launch only
 
 Started in a subfolder of a git repository whose root has
 .claude/settings.json or .claude/settings.local.json, and with no settings of
@@ -118,6 +119,12 @@ resumes a session (-c, --continue, -r, --resume, --from-pr, --teleport) never
 moves, since Claude Code keeps sessions per directory. After a move, relative paths in arguments
 and prompts resolve against the root; --here, as the first argument, keeps the
 session (and those paths) where it was started.
+
+--no-danger, or FORGECTL_LAUNCH_NO_DANGER=1, drops
+--allow-dangerously-skip-permissions whatever allow_danger says, and refuses a
+launch that would still reach bypassPermissions (a bypassPermissions profile, or
+a bypass flag in the arguments). An unreadable value of the variable counts as
+on.
 
 To resume or fork an earlier session, use "forgectl resume" — it discovers
 sessions across repos, flags the live ones, and restores their tasks.
@@ -172,7 +179,7 @@ func launchExec(boundary *config.LegacyMigrationBoundary, cfg config.Config, arg
 	// classification included, reads the consumed args.
 	//
 	// Leading forgectl-owned flags (--here, --role, --dry-run,
-	// --allow-guarded-plugin-disable) are consumed only before `--` or the
+	// --allow-guarded-plugin-disable, --no-danger) are consumed only before `--` or the
 	// first non-forgectl token; anything after them is still the harness's.
 	args, ownFlags, err := consumeLaunchFlags(args)
 	if err != nil {
@@ -189,6 +196,14 @@ func launchExec(boundary *config.LegacyMigrationBoundary, cfg config.Config, arg
 	if err != nil {
 		return WithExitCode(termsafe.Error(err), exitUsage)
 	}
+
+	// The flag or the environment variable turns allow_danger off for this
+	// launch; neither can turn it on (CAM-2422).
+	noDanger, noDangerWarn := noDangerFromEnv(os.LookupEnv)
+	if noDangerWarn != "" {
+		fmt.Fprintln(os.Stderr, "forgectl: "+noDangerWarn)
+	}
+	noDanger = noDanger || ownFlags.noDanger
 
 	effLaunch, notice, effFrom := autoMigrateOrWarnLegacyLaunch(boundary, cfg)
 	if notice != "" {
@@ -215,6 +230,7 @@ func launchExec(boundary *config.LegacyMigrationBoundary, cfg config.Config, arg
 		StayInCWD:                ownFlags.here,
 		Role:                     ownFlags.role,
 		AllowUnsafePluginDisable: ownFlags.allowGuardedPluginDisable,
+		NoDanger:                 noDanger,
 	})
 	if err != nil {
 		return err
@@ -265,17 +281,47 @@ const (
 	roleFlag                      = "--role"
 	dryRunFlag                    = "--dry-run"
 	allowGuardedPluginDisableFlag = "--allow-guarded-plugin-disable"
+	noDangerFlag                  = "--no-danger"
 )
+
+// noDangerEnv is the environment form of --no-danger: set it to force
+// allow_danger off for every launch that sees it.
+const noDangerEnv = "FORGECTL_LAUNCH_NO_DANGER"
+
+// noDangerFromEnv reads noDangerEnv. Unset or empty leaves the config in
+// charge, and so does an explicit false (0, false, no, off). Anything else
+// turns allow_danger off: a recognized true value, and also a value it cannot
+// read, which also returns a warning. A typo in a switch whose only job is to
+// remove a flag must not leave that flag in place, so an unreadable value
+// fails closed.
+func noDangerFromEnv(lookup func(string) (string, bool)) (on bool, warning string) {
+	v, ok := lookup(noDangerEnv)
+	if !ok {
+		return false, ""
+	}
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "":
+		return false, ""
+	case "1", "true", "yes", "on":
+		return true, ""
+	case "0", "false", "no", "off":
+		return false, ""
+	default:
+		return true, fmt.Sprintf("%s=%s is not a boolean; treating it as on (allow_danger off for this launch)",
+			noDangerEnv, termsafe.QuoteArgMax(v, 40))
+	}
+}
 
 type launchOwnFlags struct {
 	here                      bool
 	role                      string
 	dryRun                    bool
 	allowGuardedPluginDisable bool
+	noDanger                  bool
 }
 
 // consumeLaunchFlags consumes leading forgectl-owned flags (--here, --role,
-// --dry-run, --allow-guarded-plugin-disable) in any order before `--` or the
+// --dry-run, --allow-guarded-plugin-disable, --no-danger) in any order before `--` or the
 // first non-forgectl token. Everything from that point onward belongs to the
 // harness untouched.
 func consumeLaunchFlags(args []string) ([]string, launchOwnFlags, error) {
@@ -291,6 +337,9 @@ func consumeLaunchFlags(args []string) ([]string, launchOwnFlags, error) {
 			args = args[1:]
 		case tok == allowGuardedPluginDisableFlag:
 			f.allowGuardedPluginDisable = true
+			args = args[1:]
+		case tok == noDangerFlag:
+			f.noDanger = true
 			args = args[1:]
 		case tok == roleFlag:
 			if len(args) < 2 || strings.TrimSpace(args[1]) == "" {

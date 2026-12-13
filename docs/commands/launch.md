@@ -113,6 +113,21 @@ An `effort` outside the five accepted levels is rejected before anything is laun
   `forgectl resume`. `allow_danger` never makes bypass reachable in an
   unattended run. A flag you type into the arguments yourself still reaches
   claude.
+- **`--no-danger` turns `allow_danger` off for one launch** — `forgectl
+  launch --no-danger [args…]`, or `FORGECTL_LAUNCH_NO_DANGER=1` in the
+  environment, drops `--allow-dangerously-skip-permissions` from every
+  posture whatever `allow_danger` says, and prints one stderr note when it
+  did. It only removes: with `allow_danger` off the argv is unchanged. It
+  fails closed: the launch is refused when it would still reach
+  `bypassPermissions`, because the profile's `permission_mode` is
+  `bypassPermissions` or the arguments carry `--allow-dangerously-skip-permissions`,
+  `--dangerously-skip-permissions`, or `--permission-mode bypassPermissions`.
+  The variable reads `1`/`true`/`yes`/`on` as on and `0`/`false`/`no`/`off`
+  or empty as off; any other value counts as on, with a warning. Like
+  `--here`, the flag is forgectl's, counts only before `--` or the first
+  harness argument, and never reaches the harness. It covers `forgectl
+  launch` only; `resume`, `surface launch`, and a `settings.json` whose
+  `defaultMode` is `bypassPermissions` are outside it.
 - **One leading `--` belongs to forgectl, for every harness** — `forgectl
   launch -- <args>` skips launch's own verbs (`which`, `doctor`, `edit`, …) and
   drops the separator, so Claude, Codex, and Pi never see it. A shell wrapper

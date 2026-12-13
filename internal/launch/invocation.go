@@ -184,6 +184,11 @@ type InvocationRequest struct {
 	// AllowUnsafePluginDisable explicitly bypasses the fail-closed guard-hook
 	// safety check for Role's disable_plugins. Default false.
 	AllowUnsafePluginDisable bool
+	// NoDanger forces allow_danger off for this one launch, whatever the
+	// config says (`forgectl launch --no-danger`, or FORGECTL_LAUNCH_NO_DANGER;
+	// CAM-2422). It only ever removes: a profile without allow_danger is
+	// unchanged. See applyNoDanger for what else it refuses.
+	NoDanger bool
 }
 
 var (
@@ -191,6 +196,9 @@ var (
 	ErrHarnessOverride = errors.New("launch: harness override must be claude, codex, or pi")
 	// ErrWorkerPosture reports a resolved posture a worker may not start with.
 	ErrWorkerPosture = errors.New("launch: this posture is not allowed for a worker")
+	// ErrNoDanger reports a launch that asked for allow_danger off (NoDanger)
+	// but would still reach bypassPermissions another way.
+	ErrNoDanger = errors.New("launch: --no-danger refuses a launch that would still reach bypassPermissions")
 	// ErrHandoffPosture reports a resolved posture a handoff may not start
 	// with: its first turn runs at once in a pane nobody is watching.
 	ErrHandoffPosture = errors.New("launch: this posture is not allowed for a handoff")
@@ -257,6 +265,44 @@ func applyWorkerFloor(p Profile) (Profile, error) {
 	// would let acceptEdits or workspace-write reach past it, so they are dropped.
 	p.AddDir = nil
 	return p, nil
+}
+
+// noDangerArgs are the passthrough tokens that reach bypassPermissions on
+// their own. A launch asked to run without allow_danger refuses them rather
+// than pass them, since the operator asked for this launch not to reach
+// bypass at all.
+var noDangerArgs = map[string]bool{
+	"--allow-dangerously-skip-permissions": true,
+	"--dangerously-skip-permissions":       true,
+	"--permission-mode=bypassPermissions":  true,
+}
+
+// applyNoDanger turns allow_danger off for one launch (CAM-2422) and fails
+// closed on the other ways the same launch could still reach bypass: a
+// profile whose permission_mode is bypassPermissions, and passthrough args
+// that name a bypass flag. It refuses rather than rewrites those, because a
+// silently edited posture is one the operator did not ask for either.
+//
+// The arg scan covers the whole argv, a prompt included, so a prompt that is
+// exactly one of those tokens is refused too; `--` is the only escape that
+// would not be, and it is not honored here on purpose.
+//
+// It never sets AllowDanger, so a profile without allow_danger is returned
+// unchanged with no note.
+func applyNoDanger(p Profile, args []string) (Profile, string, error) {
+	if p.Harness == "claude" && p.PermissionMode == "bypassPermissions" {
+		return Profile{}, "", fmt.Errorf("%w: the profile's permission_mode is bypassPermissions", ErrNoDanger)
+	}
+	for i, a := range args {
+		if noDangerArgs[a] || (a == "--permission-mode" && i+1 < len(args) && args[i+1] == "bypassPermissions") {
+			return Profile{}, "", fmt.Errorf("%w: argument %s", ErrNoDanger, termsafe.QuoteArgMax(a, 0))
+		}
+	}
+	if !p.AllowDanger {
+		return p, "", nil
+	}
+	p.AllowDanger = false
+	return p, "allow_danger is on in config; turned off for this launch (--no-danger or FORGECTL_LAUNCH_NO_DANGER)", nil
 }
 
 // checkHandoffPosture refuses a handoff whose resolved posture is looser than
@@ -548,6 +594,18 @@ func BuildInvocation(req InvocationRequest) (BuiltInvocation, error) {
 	}
 	if err := profile.Validate(); err != nil {
 		return BuiltInvocation{}, err
+	}
+	if req.NoDanger {
+		// Before selectPosture, the one place every argv builder (session,
+		// builder, agents, print, codex, pi) takes the profile from, so no
+		// posture can carry the flag back in.
+		var note string
+		if profile, note, err = applyNoDanger(profile, req.Args); err != nil {
+			return BuiltInvocation{}, err
+		}
+		if note != "" {
+			notes = append(notes, note)
+		}
 	}
 	if req.Worker && req.Handoff {
 		return BuiltInvocation{}, errors.New("launch: a launch is a worker or a handoff, not both")
