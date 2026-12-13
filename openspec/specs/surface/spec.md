@@ -63,6 +63,10 @@ A claude, codex or pi launch MUST be refused before anything is created when its
 - **WHEN** a codex launch, worker or `--dry-run`, targets a repository with no trust entry in `$CODEX_HOME/config.toml`
 - **THEN** the launch exits non-zero before creating anything, naming `cd <repo root> && codex`
 
+#### Scenario: Plain codex launch
+- **WHEN** a codex launch that is not a worker has an entry for its launch directory or for that directory's repository root
+- **THEN** it is not refused; outside a repository only the launch directory is checked
+
 #### Scenario: Codex trust does not inherit
 - **WHEN** codex trusts a parent folder but has no entry for the repository root
 - **THEN** a codex launch into the repository is refused
@@ -72,8 +76,8 @@ A claude, codex or pi launch MUST be refused before anything is created when its
 - **THEN** a codex launch into it is not refused
 
 #### Scenario: Untrusted pi repository
-- **WHEN** a pi launch, worker or `--dry-run`, targets a repository with trust-requiring project resources (under `.pi`, or a `.agents/skills` in it or a parent other than the home directory's), the account's `defaultProjectTrust` is `ask`, and `<agent dir>/trust.json` has no saved decision for its physical path or a parent (a missing `trust.json` has none)
-- **THEN** the launch exits non-zero before creating anything, naming `cd <repo root> && pi`
+- **WHEN** a pi launch, worker or `--dry-run`, targets a repository with trust-requiring project resources (under `.pi`, or a `.agents/skills` in it or a parent other than the home directory's; for a worker, in `<repo>/.claude/worktrees`, `<repo>/.claude`, or the repository or a parent), the account's `defaultProjectTrust` is `ask`, and `<agent dir>/trust.json` has no saved decision for its physical path or a parent (a missing `trust.json` has none)
+- **THEN** the launch exits non-zero before creating anything, naming `cd <repo root> && PI_CODING_AGENT_DIR=<agent dir> pi`, with the agent dir named even when it is the default
 
 #### Scenario: Pi would not ask
 - **WHEN** the repository has no trust-requiring project resources, the account's `defaultProjectTrust` is `always` or `never`, or `trust.json` saves `true` or `false` for the repository or a parent
@@ -81,7 +85,7 @@ A claude, codex or pi launch MUST be refused before anything is created when its
 
 #### Scenario: New pi worker branch whose base makes pi ask
 - **WHEN** a pi worker starts a new branch, and the base commit read from GitHub when the launch runs tracks trust-requiring resources that no ref the preflight read tracks, with no saved decision
-- **THEN** the launch is refused after reading the base and before creating the worktree, its ledger row recording the failure, naming `cd <repo root> && pi` and `/trust`
+- **THEN** the launch is refused after reading the base and before creating the worktree, its ledger row recording the failure, naming `cd <repo root> && PI_CODING_AGENT_DIR=<agent dir> pi` and `/trust`
 
 ### Requirement: Launch dry run and JSON
 `surface launch --dry-run` SHALL run the launch's pre-write checks and print what it would create, creating no worktree, branch, ledger row, or surface and calling no backend, and MUST NOT print the harness path, arguments, environment, or brief. With `--json`, a real launch prints `{"surface","name","target","harness","ref","workspace_id","tab_id","pane_id","terminal_id","worker"}`, and a worker whose ledger row cannot be completed still prints the object and exits 1.

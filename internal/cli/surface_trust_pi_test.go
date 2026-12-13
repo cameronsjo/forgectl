@@ -75,12 +75,12 @@ func TestPiFolderTrust(t *testing.T) {
 			if c.settings != "" {
 				writePiFile(t, agentDir, "settings.json", c.settings)
 			}
-			if got := piFolderTrust(agentDir, "", c.dir, false); got != c.want {
+			if got := piFolderTrust(agentDir, "", c.dir, "", false); got != c.want {
 				t.Errorf("trust = %v, want %v", got, c.want)
 			}
 		})
 	}
-	if got := piFolderTrust("", "", repo, false); got != trustUnknown {
+	if got := piFolderTrust("", "", repo, "", false); got != trustUnknown {
 		t.Errorf("no agent dir = %v, want unknown", got)
 	}
 }
@@ -98,26 +98,26 @@ func TestPiHasTrustRequiringResources(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(repo, ".pi"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if piHasTrustRequiringResources(repo, home) {
+	if piHasTrustRequiringResources(repo, "", home) {
 		t.Error("an empty .pi counts")
 	}
 	writePiFile(t, filepath.Join(repo, ".pi"), "sessions.json", "{}")
-	if piHasTrustRequiringResources(repo, home) {
+	if piHasTrustRequiringResources(repo, "", home) {
 		t.Error("an entry pi does not list counts")
 	}
 	if err := os.MkdirAll(filepath.Join(home, ".agents", "skills"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if piHasTrustRequiringResources(repo, home) {
+	if piHasTrustRequiringResources(repo, "", home) {
 		t.Error("the home directory's own .agents/skills counts")
 	}
-	if !piHasTrustRequiringResources(repo, "") {
+	if !piHasTrustRequiringResources(repo, "", "") {
 		t.Error("with no home known, a parent's .agents/skills is missed")
 	}
 	for _, entry := range piTrustRequiringResources {
 		dir := filepath.Join(base, "r-"+entry)
 		writePiFile(t, filepath.Join(dir, ".pi"), entry, "")
-		if !piHasTrustRequiringResources(dir, home) {
+		if !piHasTrustRequiringResources(dir, "", home) {
 			t.Errorf(".pi/%s does not count", entry)
 		}
 	}
@@ -138,10 +138,10 @@ func TestPiFolderTrust_NoResources(t *testing.T) {
 	if err != nil {
 		home = ""
 	}
-	if got := piFolderTrust(agentDir, home, dir, false); got != trustTrusted {
+	if got := piFolderTrust(agentDir, home, dir, "", false); got != trustTrusted {
 		t.Errorf("trust = %v, want trusted", got)
 	}
-	if got := piFolderTrust(agentDir, home, dir, true); got != trustUntrusted {
+	if got := piFolderTrust(agentDir, home, dir, "", true); got != trustUntrusted {
 		t.Errorf("with resources only the worktree's commit has: trust = %v, want untrusted", got)
 	}
 }
@@ -171,7 +171,7 @@ func TestPiAgentDir(t *testing.T) {
 func TestCheckPiFolderTrust_Message(t *testing.T) {
 	repo := piRepo(t)
 	agentDir := t.TempDir()
-	err := checkPiFolderTrust(repo, agentDir, "", false)
+	err := checkPiFolderTrust(repo, "", agentDir, "", false)
 	if !errors.Is(err, errUntrustedFolder) {
 		t.Fatalf("err = %v, want errUntrustedFolder", err)
 	}
@@ -182,7 +182,7 @@ func TestCheckPiFolderTrust_Message(t *testing.T) {
 		t.Errorf("message %q does not name /trust", err)
 	}
 	writePiFile(t, agentDir, "trust.json", `{"`+filepath.ToSlash(repo)+`":true}`)
-	if err := checkPiFolderTrust(repo, agentDir, "", false); err != nil {
+	if err := checkPiFolderTrust(repo, "", agentDir, "", false); err != nil {
 		t.Errorf("trusted: %v", err)
 	}
 }
@@ -194,7 +194,7 @@ func TestCheckPiFolderTrust_SessionHome(t *testing.T) {
 	repo := piRepo(t)
 	sessionHome := t.TempDir()
 	agentDir := filepath.Join(sessionHome, ".pi", "agent")
-	err := checkPiFolderTrust(repo, "", sessionHome, false)
+	err := checkPiFolderTrust(repo, "", "", sessionHome, false)
 	if !errors.Is(err, errUntrustedFolder) {
 		t.Fatalf("err = %v, want errUntrustedFolder", err)
 	}
@@ -202,8 +202,55 @@ func TestCheckPiFolderTrust_SessionHome(t *testing.T) {
 		t.Errorf("message %q lacks %q", err, want)
 	}
 	writePiFile(t, agentDir, "trust.json", `{"`+filepath.ToSlash(repo)+`":true}`)
-	if err := checkPiFolderTrust(repo, "", sessionHome, false); err != nil {
+	if err := checkPiFolderTrust(repo, "", "", sessionHome, false); err != nil {
 		t.Errorf("trusted under the session's HOME: %v", err)
+	}
+}
+
+// TestCheckPiFolderTrust_DefaultAgentDirNamed: a session on the default
+// agent dir still gets PI_CODING_AGENT_DIR=<agent dir> in the printed fix,
+// so a PI_CODING_AGENT_DIR the operator's shell exports cannot point the
+// bare pi at another account.
+func TestCheckPiFolderTrust_DefaultAgentDirNamed(t *testing.T) {
+	repo := piRepo(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	err := checkPiFolderTrust(repo, "", "", "", false)
+	if !errors.Is(err, errUntrustedFolder) {
+		t.Fatalf("err = %v, want errUntrustedFolder", err)
+	}
+	if want := "&& PI_CODING_AGENT_DIR=" + filepath.Join(home, ".pi", "agent") + " pi,"; !strings.Contains(err.Error(), want) {
+		t.Errorf("message %q lacks %q", err, want)
+	}
+}
+
+// TestPiHasTrustRequiringResources_SkillsFrom: the .agents/skills walk
+// starts at skillsFrom, so a worker's .claude/worktrees and .claude count,
+// and a plain launch's walk from the folder itself does not see them.
+func TestPiHasTrustRequiringResources_SkillsFrom(t *testing.T) {
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := filepath.Join(repo, ".claude", "worktrees")
+	if piHasTrustRequiringResources(repo, from, "") {
+		t.Fatal("an empty repository has resources")
+	}
+	for _, under := range []string{from, filepath.Join(repo, ".claude")} {
+		skills := filepath.Join(under, ".agents", "skills")
+		if err := os.MkdirAll(skills, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if !piHasTrustRequiringResources(repo, from, "") {
+			t.Errorf("%s is missed from the worktree root", skills)
+		}
+		if piHasTrustRequiringResources(repo, "", "") {
+			t.Errorf("%s counts for a walk from the root", skills)
+		}
+		if err := os.RemoveAll(filepath.Join(under, ".agents")); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
