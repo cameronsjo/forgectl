@@ -21,7 +21,7 @@ import (
 // rendersSeparatorEscaped. This test asserts that outcome there and then SKIPS,
 // because the empty listing it exists to check cannot be built: a green run on
 // 3.6a is a skip after those assertions, not a pass of the original check. The
-// original check runs on the ubuntu-24.04 CI leg (tmux 3.4), which sets
+// original check runs on the tmux 3.4 CI leg (an ubuntu:24.04 container), which sets
 // requireEscapedSeparatorEnv so that a skip there fails.
 //
 // Mutation that turns it red: drop the separator-survived loop from
@@ -78,7 +78,7 @@ func TestOnlyWindowWithFieldSepIsAnEmptyListingIsolated(t *testing.T) {
 // the separator raw (3.6a) the row is readable, the test asserts that and then
 // SKIPS, because the unreadable row it exists to check cannot be built there:
 // a green run on 3.6a is a skip, not a pass of the original check. The
-// ubuntu-24.04 CI leg (tmux 3.4) runs it, with requireEscapedSeparatorEnv set
+// tmux 3.4 CI leg (an ubuntu:24.04 container) runs it, with requireEscapedSeparatorEnv set
 // so that a skip there fails.
 //
 // Mutation that turns it red: move #{session_last_attached} back to the front

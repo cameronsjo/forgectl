@@ -15,7 +15,7 @@ import (
 )
 
 // requireEscapedSeparatorEnv is set by the CI leg that runs on a tmux which
-// renders the field separator escaped (ubuntu-24.04, tmux 3.4). There the
+// renders the field separator escaped (tmux 3.4, from an ubuntu:24.04 container). There the
 // unreadable-row tests (forgectl#826, #836, #815) are the only real-tmux check
 // of that path, so a skip must fail the leg instead of looking like a pass,
 // the way FORGECTL_REQUIRE_TMUX does for a missing tmux binary. On a tmux that
@@ -29,7 +29,7 @@ const requireEscapedSeparatorEnv = "FORGECTL_REQUIRE_ESCAPED_SEPARATOR"
 func skipOrRequireEscaped(t *testing.T, format string, args ...any) {
 	t.Helper()
 	if os.Getenv(requireEscapedSeparatorEnv) != "" {
-		t.Fatalf("%s=1 marks the CI leg whose tmux must render the separator escaped (ubuntu-24.04, "+
+		t.Fatalf("%s=1 marks the CI leg whose tmux must render the separator escaped (ubuntu:24.04 container, "+
 			"tmux 3.4), but this test would skip. The image's tmux may have moved to one that renders it "+
 			"raw or refuses the name, and the leg would pass without running the check: "+format,
 			append([]any{requireEscapedSeparatorEnv}, args...)...)
