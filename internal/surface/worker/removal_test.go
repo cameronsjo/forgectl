@@ -547,12 +547,12 @@ func TestInspectWorktreeReportsAStagedGitlink(t *testing.T) {
 	}
 }
 
-// The blocker names at most maxNamedSubmodules of the worker's paths, each
+// The blocker names at most maxNamedPaths of the worker's paths, each
 // quoted, and counts the rest.
 func TestSubmoduleList(t *testing.T) {
-	got := submoduleList([]string{"a", "b\x1b[2J", "c", "d", "e"})
+	got := quotedList([]string{"a", "b\x1b[2J", "c", "d", "e"})
 	if strings.ContainsRune(got, 0x1b) || !strings.HasSuffix(got, "and 2 more") {
-		t.Fatalf("submoduleList = %q", got)
+		t.Fatalf("quotedList = %q", got)
 	}
 }
 
