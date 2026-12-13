@@ -359,7 +359,7 @@ When the log tail the focus panel reads starts mid-line, that partial line MUST 
 - **THEN** the focus panel shows that line's end after a leading `…`, not only the hint
 
 ### Requirement: Dashboard waiting row
-While items wait for approval, the dashboard SHALL report `blocked` with `kind=permission` and `<N> waiting` over OSC 7501, under the record id `forgectl-desk` (a sibling of the `forgectl` id), or as the root record on a host that takes only that (herdr-core, herdr-app). It MUST clear the row when there is nothing to report and when it exits, and SHALL re-assert the row after each TTY item ends, with `clear` when there is nothing to report.
+While items wait for approval, the dashboard SHALL report `blocked` with `kind=permission` and `<N> waiting` over OSC 7501, under the record id `forgectl-desk` (a sibling of the `forgectl` id), or as the root record on a host that takes only that (herdr-core, herdr-app) outside tmux, screen and zellij. It MUST clear the row when there is nothing to report and when it exits, and SHALL re-assert the row after each TTY item ends, with `clear` when there is nothing to report.
 
 #### Scenario: Items wait
 - **WHEN** the dashboard runs outside herdr and two items wait
@@ -368,6 +368,10 @@ While items wait for approval, the dashboard SHALL report `blocked` with `kind=p
 #### Scenario: Root-record host
 - **WHEN** the dashboard runs on a host that takes only the root record and two items wait
 - **THEN** it reports `blocked` with `2 waiting` as the root record, with no id
+
+#### Scenario: Root-record host under a multiplexer
+- **WHEN** the dashboard runs in a tmux, screen or zellij pane on a host that takes only the root record and two items wait
+- **THEN** it reports `blocked` with `2 waiting` under `id=forgectl-desk`
 
 #### Scenario: A TTY item's own report
 - **WHEN** a TTY item that ran forgectl ends while items still wait
@@ -438,7 +442,7 @@ When the dashboard crashes (a panic, whether the TUI recovered it or it is still
 - **THEN** it sends `clear`
 
 ### Requirement: No program status from inside a desk item on a root-record host
-A forgectl process with `FORGECTL_DESK_ITEM` set MUST NOT write OSC 7501 on a host that takes only the terminal's root record, since that record is the dashboard's. On a host that takes id'd records it SHALL report as any other forgectl process does.
+A forgectl process with `FORGECTL_DESK_ITEM` set MUST NOT write OSC 7501 on a host that takes only the terminal's root record, since that record is the dashboard's. Under tmux, screen or zellij, where reports carry an id even on such a host, it SHALL report as any other forgectl process does. On a host that takes id'd records it SHALL report as any other forgectl process does.
 
 #### Scenario: A failing forgectl inside a TTY item on herdr-app
 - **WHEN** a TTY item runs a forgectl command that fails, in a herdr-app terminal
