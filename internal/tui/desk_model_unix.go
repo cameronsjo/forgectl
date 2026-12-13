@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	osexec "os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -56,6 +57,13 @@ type DeskOptions struct {
 	// A failed scan does not call it, so while scans keep failing the last
 	// report stands, its count possibly stale.
 	OnWaiting func(waiting int)
+	// OnItemStart is called with a TTY item's name when it takes this
+	// terminal, and OnItemEnd with its name, exit code and log path when it
+	// hands the terminal back, both from the dashboard's event loop and both
+	// before the next OnWaiting. They must return quickly. nil reports
+	// nothing.
+	OnItemStart func(name string)
+	OnItemEnd   func(name string, rc int, log string)
 	// Poll is how often the desk re-reads the queue; 0 means deskPollEvery.
 	Poll time.Duration
 	// Runs is where the run view (r) reads runs from; RunDesk sets the
@@ -130,6 +138,10 @@ func RunDesk(ctx context.Context, d *desk.Desk, opts DeskOptions) error {
 	_, err := tea.NewProgram(newDeskModel(ctx, d, opts), keymap.ProgramOptions(ctx)...).Run()
 	return err
 }
+
+// DeskCrashed reports whether err from RunDesk is the dashboard crashing: a
+// panic the TUI recovered.
+func DeskCrashed(err error) bool { return errors.Is(err, tea.ErrProgramPanic) }
 
 // target is an item as it was on screen: its name and the hash shown. lost
 // marks a lost run: skipping it is final, so u never re-arms it.
@@ -455,11 +467,17 @@ func (m deskModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.resolve(watched{t.name, t.sha}) // claimed and begun: the item is handled
 		run := t.run
+		if m.opts.OnItemStart != nil {
+			m.opts.OnItemStart(run.claimed.Name)
+		}
 		return m, tea.Exec(run, func(err error) tea.Msg { return deskTTYDoneMsg{run: run, err: err} })
 	case deskTTYDoneMsg:
 		m.busy = false
 		m.haveReported = false // the item shared this terminal: re-send the count
 		rc, err := t.run.finish(t.err)
+		if m.opts.OnItemEnd != nil {
+			m.opts.OnItemEnd(t.run.claimed.Name, rc, t.run.logPath)
+		}
 		text := fmt.Sprintf("%s ended: exit %d", itemLabel(t.run.claimed.Name), rc)
 		if rc == 0 {
 			text = itemLabel(t.run.claimed.Name) + " ended: ok"
@@ -1488,6 +1506,8 @@ type ttyRun struct {
 	// and handed to script(1) as fd 4 (ttyLogFD): script never resolves a
 	// path into the desk, so a symlink or a renamed desk cannot redirect it.
 	log *os.File
+	// logPath is where log is, for the dashboard's report of the run.
+	logPath string
 }
 
 // ttyLogFD is the log operand script(1) gets: the log the desk created, on
@@ -1534,7 +1554,7 @@ func newTTYRun(d deskBackend, c *desk.Claimed, rcPath string, argv func(rcPath s
 	a := argv(rcPath)
 	cmd := osexec.CommandContext(context.Background(), a[0], a[1:]...) //nolint:gosec // G204: script(1) and bash at fixed paths; the item arrives on fd 3
 	cmd.Dir, cmd.Env = itemEnv.Dir, ttyEnv(itemEnv.Env)
-	return &ttyRun{claimed: c, run: run, cmd: cmd, rcPath: rcPath, log: logF}, nil
+	return &ttyRun{claimed: c, run: run, cmd: cmd, rcPath: rcPath, log: logF, logPath: filepath.Join(d.Path(), desk.DirDone, c.Name+".log")}, nil
 }
 
 // Run starts the command with the verified bytes on fd 3 and waits for it.

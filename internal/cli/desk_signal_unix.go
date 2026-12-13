@@ -16,6 +16,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/notify"
 	"github.com/cameronsjo/forgectl/internal/progstatus"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
+	"github.com/cameronsjo/forgectl/internal/tui"
 )
 
 // An item queued by `desk add` raises a signal the operator sees without the
@@ -304,10 +305,27 @@ func (s deskSignal) clearBanner(m desk.Meta) {
 // record ids, not measured on a host.
 const deskStatusID = "forgectl-desk"
 
-// waitingRow reports the waiting count over OSC 7501 for a host that has no
-// herdr 0.9 CLI (cmux, plain herdr without the fork, anything that reads the
-// Program Status Protocol). It returns the hook for tui.DeskOptions.OnWaiting
-// and a release to defer.
+// deskRow is the dashboard's OSC 7501 record, for a host that has no herdr
+// 0.9 CLI (cmux, herdr-app, plain herdr without the fork, anything that reads
+// the Program Status Protocol). statusRow builds it; tui.DeskOptions takes its
+// methods as hooks.
+//
+// What it reports, from the latest of these:
+//
+//   - items waiting: blocked, kind=permission, "N waiting";
+//   - a TTY item in this terminal: working, "<item> running";
+//   - the last TTY item failed: blocked with no kind, "<item>: exit N · log
+//     <path>". It is the item's outcome, never state=error: a host renders an
+//     error from app=forgectl as forgectl itself having stopped, and offers to
+//     restart it, while the dashboard is healthy and runs the next item
+//     (CAM-2783). It stays until the next TTY item starts or the dashboard
+//     exits, appended to the waiting count while items wait;
+//   - nothing of the above: clear, when the record was raised, and always
+//     once a TTY item hands the terminal back, since a program the item ran
+//     may have written its own record there.
+//
+// The dashboard's own death is the one state=error it sends: "desk stopped
+// unexpectedly", on a panic (exit). Every other return clears the record.
 //
 // Row lifetime: the dashboard process holds the row while it is open. The
 // signals above are raised by short-lived processes (desk add, and the verbs
@@ -315,13 +333,12 @@ const deskStatusID = "forgectl-desk"
 // reporting process exits, so a row set there would vanish at once, and one
 // left behind by a crashed process would stay stale. The dashboard is the one
 // long-lived process that watches the queue, so it sets the row when items are
-// waiting, clears it when none are, and release clears it on
-// every return from the dashboard, a panic included. A killed dashboard leaves
-// its row only where the host does not drop it (docs/commands/workflow.md).
-// The row carries its own record id (deskStatusID). On a host that takes the
-// root record there is no id, so a child's clear still removes the row; the
-// dashboard re-sends the count after each TTY item (tui.DeskOptions.OnWaiting),
-// which puts it back.
+// waiting and clears it when none are. A killed dashboard leaves its row only
+// where the host does not drop it (docs/commands/workflow.md). The row carries
+// its own record id (deskStatusID). On a host that takes the root record there
+// is no id, so the item's programs and the dashboard share one record; a
+// forgectl inside a desk item writes none there (progstatus.New), and the
+// dashboard re-asserts the record when the item ends.
 //
 // It reports nothing exactly when the herdr signal goes out (herdrLive): that
 // path already has the herdr notification and the pane's blocked state, and a
@@ -329,31 +346,101 @@ const deskStatusID = "forgectl-desk"
 // (the herdr CLI is not found, or notify_herdr is false), the row reports, so
 // the session is not left with no signal at all. Opting out
 // (FORGECTL_NO_PROGRAM_STATUS) and the worker-pane guard live in the Reporter.
+// statusRow returns nil then, and every method of a nil *deskRow does nothing.
 //
-// raised is shared by both closures with no lock. That is safe because the
-// hook runs only on the TUI's update loop and release runs only after the
-// dashboard's Run has returned, so the two never run at once.
-func (s deskSignal) waitingRow(r *progstatus.Reporter) (onWaiting func(int), release func()) {
+// The fields are not locked. That is safe because the hooks run only on the
+// TUI's update loop and exit runs only after the dashboard's Run has
+// returned, so they never run at once.
+type deskRow struct {
+	r       *progstatus.Reporter
+	home    string
+	raised  bool
+	waiting int
+	running string // the TTY item in this terminal, if any
+	failed  string // the last failed TTY item's report, if any
+}
+
+// statusRow builds the dashboard's row over r, or nil when nothing reports.
+// home turns a log path's home prefix into "~".
+func (s deskSignal) statusRow(r *progstatus.Reporter, home string) *deskRow {
 	if !r.Enabled() || s.herdrLive() {
-		return nil, func() {}
+		return nil
 	}
-	r = r.WithID(deskStatusID)
-	raised := false
-	onWaiting = func(n int) {
-		switch {
-		case n > 0:
-			r.Blocked(progstatus.KindPermission, fmt.Sprintf("%d waiting", n))
-			raised = true
-		case raised:
-			r.Clear()
-			raised = false
-		}
+	return &deskRow{r: r.WithID(deskStatusID), home: home}
+}
+
+// Waiting is tui.DeskOptions.OnWaiting.
+func (d *deskRow) Waiting(n int) {
+	if d == nil {
+		return
 	}
-	release = func() {
-		if raised {
-			r.Clear()
-			raised = false
-		}
+	d.waiting = n
+	d.show(false)
+}
+
+// ItemStarted is tui.DeskOptions.OnItemStart: a TTY item takes the terminal.
+func (d *deskRow) ItemStarted(name string) {
+	if d == nil {
+		return
 	}
-	return onWaiting, release
+	d.running, d.failed = name, ""
+	d.show(false)
+}
+
+// ItemEnded is tui.DeskOptions.OnItemEnd: the TTY item handed the terminal
+// back with rc; log is where its typescript is.
+func (d *deskRow) ItemEnded(name string, rc int, log string) {
+	if d == nil {
+		return
+	}
+	d.running, d.failed = "", ""
+	if rc != 0 {
+		d.failed = deskItemFailure(name, rc, tui.TildePath(log, d.home))
+	}
+	d.show(true)
+}
+
+// deskItemFailure is a failed item's report: its name, exit code and log.
+func deskItemFailure(name string, rc int, log string) string {
+	return fmt.Sprintf("%s: exit %d · log %s", name, rc, log)
+}
+
+// show reports the row's state. force sends a clear even when the row was
+// not raised: something else may have written the record.
+func (d *deskRow) show(force bool) {
+	switch {
+	case d.running != "":
+		d.r.Working(d.running+" running", -1)
+	case d.waiting > 0 && d.failed != "":
+		d.r.Blocked(progstatus.KindPermission, fmt.Sprintf("%d waiting · %s", d.waiting, d.failed))
+	case d.waiting > 0:
+		d.r.Blocked(progstatus.KindPermission, fmt.Sprintf("%d waiting", d.waiting))
+	case d.failed != "":
+		d.r.Blocked(progstatus.KindNone, d.failed)
+	case d.raised || force:
+		d.r.Clear()
+		d.raised = false
+		return
+	default:
+		return
+	}
+	d.raised = true
+}
+
+// exit ends the row when the dashboard returns: crashed (a panic, recovered
+// by the TUI or still unwinding) reports the dashboard's own death, the one
+// state=error the row sends; anything else clears a raised row.
+func (d *deskRow) exit(crashed bool) {
+	if d == nil {
+		return
+	}
+	if crashed {
+		d.r.Error("desk stopped unexpectedly")
+		d.raised = true
+		return
+	}
+	if d.raised {
+		d.r.Clear()
+		d.raised = false
+	}
 }
