@@ -359,7 +359,7 @@ When the log tail the focus panel reads starts mid-line, that partial line MUST 
 - **THEN** the focus panel shows that line's end after a leading `…`, not only the hint
 
 ### Requirement: Dashboard waiting row
-While items wait for approval, the dashboard SHALL report `blocked` with `kind=permission` and `<N> waiting` over OSC 7501, under the record id `forgectl-desk` (a sibling of the `forgectl` id), or as the root record on a host that takes only that (herdr-core, herdr-app). It MUST clear the row when there is nothing to report and when it exits, and SHALL re-assert the row after each TTY item ends, with `clear` when there is nothing to report.
+While items wait for approval, the dashboard SHALL report `blocked` with `kind=permission` and `<N> waiting` over OSC 7501, under the record id `forgectl-desk` (a sibling of the `forgectl` id), or as the root record on a host that takes only that (herdr-core, herdr-app) outside tmux, screen and zellij. It MUST clear the row when there is nothing to report and when it exits, and SHALL re-assert the row after each TTY item ends, with `clear` when there is nothing to report.
 
 #### Scenario: Items wait
 - **WHEN** the dashboard runs outside herdr and two items wait
@@ -368,6 +368,10 @@ While items wait for approval, the dashboard SHALL report `blocked` with `kind=p
 #### Scenario: Root-record host
 - **WHEN** the dashboard runs on a host that takes only the root record and two items wait
 - **THEN** it reports `blocked` with `2 waiting` as the root record, with no id
+
+#### Scenario: Root-record host under a multiplexer
+- **WHEN** the dashboard runs in a tmux, screen or zellij pane on a host that takes only the root record and two items wait
+- **THEN** it reports `blocked` with `2 waiting` under `id=forgectl-desk`
 
 #### Scenario: A TTY item's own report
 - **WHEN** a TTY item that ran forgectl ends while items still wait
@@ -438,7 +442,7 @@ When the dashboard crashes (a panic, whether the TUI recovered it or it is still
 - **THEN** it sends `clear`
 
 ### Requirement: No program status from inside a desk item on a root-record host
-A forgectl process with `FORGECTL_DESK_ITEM` set MUST NOT write OSC 7501 on a host that takes only the terminal's root record, since that record is the dashboard's. On a host that takes id'd records it SHALL report as any other forgectl process does.
+A forgectl process with `FORGECTL_DESK_ITEM` set MUST NOT write OSC 7501 on a host that takes only the terminal's root record, since that record is the dashboard's. Under tmux, screen or zellij, where reports carry an id even on such a host, it SHALL report as any other forgectl process does. On a host that takes id'd records it SHALL report as any other forgectl process does.
 
 #### Scenario: A failing forgectl inside a TTY item on herdr-app
 - **WHEN** a TTY item runs a forgectl command that fails, in a herdr-app terminal
@@ -462,6 +466,25 @@ A forgectl process with `FORGECTL_DESK_ITEM` set MUST NOT write OSC 7501 on a ho
 - **WHEN** an agent runs `forgectl desk ask --title T --watch` and the ask is recorded as `ask-1a2b3c4d`
 - **THEN** the `watch=` line is `forgectl desk watch --responses ask-1a2b3c4d --deadline 0`
 - **AND** that watch, with no terminal on stdin, exits 0 once the ask is answered, however long that takes, or 79 when it is withdrawn
+
+### Requirement: Desk ui marks every cut
+`forgectl desk ui` MUST NOT clip a line silently: a line too wide for the window SHALL end in `…`. A script's sha256 SHALL wrap onto further lines and MUST never be cut silently; a details pane too short for its lines SHALL end its last shown line in `…`. The snooze and mark-done prompts SHALL wrap their choices onto further lines so every choice stays on screen.
+
+#### Scenario: Full hash at 66 columns
+- **WHEN** `desk ui` shows a script's details in a window 66 columns wide
+- **THEN** all 64 hex characters of its sha256 appear across consecutive lines, none followed by `…`
+
+#### Scenario: Snooze prompt at 66 columns
+- **WHEN** the operator presses `s` on an open ask in a window 66 columns wide
+- **THEN** the prompt lists `1 one hour`, `2 four hours`, `3 until 9:00 tomorrow` and `4 one week`, wrapping onto a second line
+
+#### Scenario: Long ask title
+- **WHEN** an ask's title is wider than the list column
+- **THEN** its row ends the title in `…`
+
+#### Scenario: Details pane too short for the hash
+- **WHEN** `desk ui` shows a script's details in a window 66 columns wide and so few rows that only the hash's first line fits
+- **THEN** that line ends in `…`
 
 ### Requirement: Run all refuses where y would
 `a` MUST NOT open its prompt, and `y` in that prompt MUST NOT run, while `y` would refuse any item `a` would run because the window is too small to show that item's short sha256, WHAT and WHY, measured with the cursor on that item. It SHALL say so in one line instead, and the footer MUST NOT offer `a` while this holds.

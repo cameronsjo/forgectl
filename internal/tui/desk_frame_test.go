@@ -1073,14 +1073,32 @@ func TestDeskFrame_LogHintFollowsTheSelection(t *testing.T) {
 	}
 }
 
-// rowHasLog is the timeline's hasRun for every row kind (#1584).
-func TestRowHasLogMatchesHasRun(t *testing.T) {
-	for k := rowWaiting; k <= rowHeld+1; k++ {
-		for _, reason := range []string{"", desk.SkipLost, desk.SkipChanged} {
-			r := queueRow{kind: k, item: desk.Item{Meta: desk.Meta{SkipReason: reason}}}
-			if got, want := rowHasLog(r), (tlEntry{row: r}).hasRun(); got != want {
-				t.Errorf("kind %d reason %q: rowHasLog %v, hasRun %v", k, reason, got, want)
-			}
+// l opens a row's own log only for a row that ran: a running, lost, done
+// or failed row, or a skip that was a lost run. Each kind is listed, so the
+// test fails if a kind gains or loses its log (CAM-2520).
+func TestRowHasLogByKind(t *testing.T) {
+	cases := []struct {
+		kind   rowKind
+		reason string
+		want   bool
+	}{
+		{rowWaiting, "", false},
+		{rowRefused, "", false},
+		{rowRunning, "", true},
+		{rowLost, "", true},
+		{rowDone, "", true},
+		{rowFailed, "", true},
+		{rowChanged, "", false},
+		{rowChanged, desk.SkipChanged, false},
+		{rowSkipped, "", false},
+		{rowSkipped, desk.SkipChanged, false},
+		{rowSkipped, desk.SkipLost, true},
+		{rowHeld, "", false},
+	}
+	for _, c := range cases {
+		r := queueRow{kind: c.kind, item: desk.Item{Meta: desk.Meta{SkipReason: c.reason}}}
+		if got := rowHasLog(r); got != c.want {
+			t.Errorf("kind %d reason %q: rowHasLog = %v, want %v", c.kind, c.reason, got, c.want)
 		}
 	}
 }

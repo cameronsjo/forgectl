@@ -1377,18 +1377,28 @@ func (f deskFrame) failLines(st theme.Styles, width int, it desk.Item, body int)
 }
 
 // failCutMark leads a line whose start was cut off: the panel shows such a
-// line's end, where its error is, rather than its start.
-const failCutMark = "…"
+// line's end, where its error is, rather than its start. It is a NUL byte,
+// which no real tail line can hold (pagerLines escapes control bytes), so a
+// log line that itself starts with failCutGlyph is not taken for a cut one.
+const failCutMark = "\x00"
+
+// failCutGlyph is what the panel draws in place of failCutMark.
+const failCutGlyph = "…"
 
 // failCut cuts a log line to w cells. A line marked with failCutMark lost
-// its start already, so it keeps its end, where the error is, instead.
+// its start already, so it keeps its end, where the error is, instead, after
+// failCutGlyph.
 func failCut(l string, w int) string {
 	rest, marked := strings.CutPrefix(l, failCutMark)
-	if !marked || ansi.StringWidth(l) <= w {
+	if !marked {
 		return cut(l, w)
 	}
-	keep := max(w-ansi.StringWidth(failCutMark), 0)
-	return failCutMark + ansi.TruncateLeft(rest, ansi.StringWidth(rest)-keep, "")
+	l = failCutGlyph + rest
+	if ansi.StringWidth(l) <= w {
+		return cut(l, w)
+	}
+	keep := max(w-ansi.StringWidth(failCutGlyph), 0)
+	return failCutGlyph + ansi.TruncateLeft(rest, ansi.StringWidth(rest)-keep, "")
 }
 
 // failedStep is the batch's first failed step, else its first cancelled
