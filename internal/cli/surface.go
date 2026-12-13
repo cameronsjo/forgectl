@@ -199,6 +199,18 @@ brief from a file of at most 64 KiB. The brief stays in the harness's
 process arguments, where any local process can list it, so it must not hold
 a secret; point the worker at a file in the worktree instead.
 
+--brief @<file> without --worktree is a handoff launch (--surface hc,
+--name required): an interactive session in the existing folder whose first
+prompt is the file's text as written. It is the plain launch with a prompt,
+with the same target, posture, environment and folder-trust check, and no
+worker contract: no worktree, branch, ledger row, REPORT marker or envelope.
+hc starts it in the background (hc run --bg), so it never takes focus from
+the operator's pane. --parent and --herdr-space place it as they place an
+hc worker. A handoff is refused when its interactive profile is looser than
+a worker's cap (claude above auto; codex above workspace-write or
+on-request), because the brief runs at once with nobody watching. A handoff
+that fails exits non-zero and prints the brief file's path on stderr. --dry-run and --json add {"handoff":{"brief"}}.
+
 --inherit-mode <mode> passes the launching Claude Code session's permission
 mode (plan, default, acceptEdits, auto, ...) to a claude worker as a ceiling:
 the worker is never looser than it, so a launcher in plan starts plan workers
@@ -276,7 +288,8 @@ row whose terminal hc proves gone, such as one on a core whose state was wiped.
   forgectl surface launch . --surface herdr --worktree fix/login --name fix-login --brief @brief.md
   forgectl surface launch . --surface herdr --worktree fix/y --name y --profile work --model sonnet
   forgectl surface launch . --surface herdr --worktree feat/x --name x --dry-run --json
-  forgectl surface launch . --surface hc --worktree fix/login --name fix-login --brief @brief.md`,
+  forgectl surface launch . --surface hc --worktree fix/login --name fix-login --brief @brief.md
+  forgectl surface launch ~/Projects/notes --surface hc --name notes --brief @handoff.md`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runSurfaceLaunch(cmd, deps, surfaceLaunchOptions{
@@ -321,7 +334,7 @@ row whose terminal hc proves gone, such as one on a core whose state was wiped.
 	cmd.Flags().BoolVar(&here, "here", false,
 		"start claude in the target itself, not at its repository root when the .claude settings live there (claude only; no effect on workers or codex)")
 	cmd.Flags().StringVar(&brief, "brief", "",
-		"a worker's first brief, text or @file, passed as the harness's prompt argument (--worktree only)")
+		"a worker's first brief, text or @file, passed as the harness's prompt argument; without --worktree, @file only, a handoff launch's first prompt (--surface hc, --name required)")
 	cmd.Flags().StringVar(&profile, "profile", "",
 		"run the worker under this [surface.profiles] entry's config_dir as CLAUDE_CONFIG_DIR; main is the launcher's own (--worktree only, claude)")
 	cmd.Flags().StringVar(&model, "model", "",
@@ -329,13 +342,13 @@ row whose terminal hc proves gone, such as one on a core whose state was wiped.
 	cmd.Flags().StringVar(&inheritMode, "inherit-mode", "",
 		"the launching Claude Code session's permission mode: a ceiling on a claude worker's mode, and with [launch.worker] inherit_launcher_mode the worker's mode, capped at auto (--worktree only)")
 	cmd.Flags().StringVar(&herdrSpace, "herdr-space", "",
-		"show the hc worker in this herdr-app space (an id from herdr-app ls) by labeling its terminal herdr.space=<id>; without it the worker stays out of the window (--worktree --surface hc only)")
+		"show the hc worker in this herdr-app space (an id from herdr-app ls) by labeling its terminal herdr.space=<id>; without it the worker stays out of the window (--surface hc, with --worktree or a handoff --brief)")
 	cmd.Flags().StringVar(&parent, "parent", "",
-		"nest the hc worker under this hc terminal (an address such as t7; pass $HC_TERMINAL_ID for the launcher's own), shown as its child in herdr-app; the worker still outlives it; an empty value is refused (--worktree --surface hc only)")
+		"nest the hc worker under this hc terminal (an address such as t7; pass $HC_TERMINAL_ID for the launcher's own), shown as its child in herdr-app; the worker still outlives it; an empty value is refused (--surface hc, with --worktree or a handoff --brief)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false,
 		"run the launch's checks and print what it would create, creating nothing")
 	cmd.Flags().BoolVar(&asJSON, "json", false,
-		`print what the launch created as {"surface","name","target","harness","ref","workspace_id","tab_id","pane_id","terminal_id","worker"} JSON, or with --dry-run the preview as {"dry_run","surface","name","target","harness","run_directory","worker"}`)
+		`print what the launch created as {"surface","name","target","harness","ref","workspace_id","tab_id","pane_id","terminal_id","worker","handoff"} JSON, or with --dry-run the preview as {"dry_run","surface","name","target","harness","run_directory","worker","handoff"}`)
 	cmd.Flags().StringVar(&role, "role", "",
 		"apply a declarative [launch.roles.<name>] role profile (charter, plugin disables, posture env)")
 	cmd.Flags().BoolVar(&allowGuardedPluginDisable, "allow-guarded-plugin-disable", false,
@@ -386,6 +399,29 @@ func firstArg(args []string) string {
 // another local user can perturb is actionable at launch time and is routed to
 // this command's stderr explicitly rather than depending on optional logging.
 func runSurfaceLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOptions) error {
+	// A handoff runs these same checks inside its wrapper, so every refusal
+	// of one names its brief.
+	if opts.Worktree == "" && opts.Brief != "" {
+		return runHandoffLaunch(cmd, deps, opts)
+	}
+	if err := checkSurfaceLaunchCommon(opts); err != nil {
+		return err
+	}
+	if opts.Worktree != "" {
+		return runWorkerLaunch(cmd, deps, opts)
+	}
+	if err := refuseWorkerOnlyFlags(opts); err != nil {
+		return err
+	}
+	if opts.HerdrSpace != "" || opts.Parent != "" {
+		return WithExitCode(errors.New("--herdr-space and --parent need --worktree or a handoff --brief; a plain launch takes neither"), exitUsage)
+	}
+	return runInteractiveLaunch(cmd, deps, opts, nil)
+}
+
+// checkSurfaceLaunchCommon is what every launch checks first: not inside a
+// drain worker, an explicit backend, and no explicitly empty --parent.
+func checkSurfaceLaunchCommon(opts surfaceLaunchOptions) error {
 	if err := refuseInDrainWorker(os.Getenv, "surface launch"); err != nil {
 		return err
 	}
@@ -396,19 +432,30 @@ func runSurfaceLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOp
 	if opts.ParentGiven && opts.Parent == "" {
 		return WithExitCode(errors.New("--parent is empty; pass an hc terminal address such as t7 ($HC_TERMINAL_ID is set only inside an hc terminal), or leave --parent off"), exitUsage)
 	}
-	if opts.Worktree != "" {
-		return runWorkerLaunch(cmd, deps, opts)
-	}
-	if opts.Brief != "" {
-		return WithExitCode(errors.New("--brief needs --worktree; only a worker launch takes a brief"), exitUsage)
-	}
-	if opts.Profile != "" || opts.Model != "" || opts.InheritMode != "" || opts.HerdrSpace != "" || opts.Parent != "" {
-		return WithExitCode(errors.New("--profile, --model, --inherit-mode, --herdr-space and --parent need --worktree; only a worker launch takes them"), exitUsage)
-	}
+	return nil
+}
 
+// refuseWorkerOnlyFlags refuses, on a launch without --worktree, the flags
+// only a worker takes.
+func refuseWorkerOnlyFlags(opts surfaceLaunchOptions) error {
+	if opts.Profile != "" || opts.Model != "" || opts.InheritMode != "" {
+		return WithExitCode(errors.New("--profile, --model and --inherit-mode need --worktree; only a worker launch takes them"), exitUsage)
+	}
+	return nil
+}
+
+// runInteractiveLaunch is a non-worker launch: a plain one (h nil), or a
+// handoff whose first prompt is h's brief. Every check below applies to both;
+// a handoff adds the prompt and, under hc, its --herdr-space and --parent.
+func runInteractiveLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOptions, h *handoffBrief) error {
 	adapter, err := surfaceAdapterForWithWarnings(cmd.Context(), opts.Backend, cmd.ErrOrStderr())
 	if err != nil {
 		return WithExitCode(err, exitUsage)
+	}
+	if h != nil {
+		if err := placeHandoff(adapter, opts); err != nil {
+			return err
+		}
 	}
 
 	// New resolves the root from PROJECTS_DIR or ~/Projects; the surface has no
@@ -440,7 +487,7 @@ func runSurfaceLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOp
 		return WithExitCode(termsafe.Error(err), exitUsage)
 	}
 
-	built, err := buildSurfaceLaunchInvocation(deps.Cfg.Launch, target, injected, unset, opts.Harness, opts.Here, opts.Role, opts.AllowUnsafePluginDisable, cmd.ErrOrStderr())
+	built, err := buildSurfaceLaunchInvocation(deps.Cfg.Launch, target, injected, unset, opts.Harness, opts.Here, opts.Role, opts.AllowUnsafePluginDisable, h.prompt(), cmd.ErrOrStderr())
 	if err != nil {
 		return err
 	}
@@ -465,6 +512,7 @@ func runSurfaceLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOp
 			Target:  target,
 			Harness: built.Invocation.Harness,
 			Role:    opts.Role,
+			Handoff: h.plan(),
 		}
 		if built.Invocation.Harness == "claude" {
 			plan.RunDirectory = built.Invocation.CWD
@@ -489,13 +537,17 @@ func runSurfaceLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOp
 
 	result, err := service.Launch(cmd.Context(), req)
 	if err != nil {
+		h.launchFailed(err)
 		return err
 	}
+	// From here the session is running: a failure below is output only.
+	h.launched()
 
 	if opts.JSON {
 		res := newLaunchResult(cmd.Context(), adapter, result.Ref(), opts.Backend,
 			displayNameFor(opts.DisplayName, target), target, built.Invocation.Harness)
 		res.Role = opts.Role
+		res.Handoff = h.plan()
 		return writeJSON(cmd.OutOrStdout(), res)
 	}
 	// One line, to stdout, naming only what the manager already knows. The ref
@@ -752,9 +804,14 @@ func displayNameFor(explicit, target string) string {
 // (cadence-ecosystem#608); here keeps it in the target. The move is said on
 // stderr, like the backend warnings: the manager shows the root, not the
 // directory that was named.
-func buildSurfaceLaunchInvocation(cfg config.LaunchConfig, target string, injected map[string]string, unset []string, harness string, here bool, role string, allowUnsafePluginDisable bool, stderr io.Writer) (launch.BuiltInvocation, error) {
+//
+// A non-empty prompt makes it a handoff launch (launch.InvocationRequest
+// Handoff): the same interactive invocation with the prompt as its first turn.
+func buildSurfaceLaunchInvocation(cfg config.LaunchConfig, target string, injected map[string]string, unset []string, harness string, here bool, role string, allowUnsafePluginDisable bool, prompt string, stderr io.Writer) (launch.BuiltInvocation, error) {
 	req := surfaceInvocationRequest(cfg, target, injected, unset, harness)
 	req.StayInCWD = here
+	req.Prompt = prompt
+	req.Handoff = prompt != ""
 	req.Role = role
 	req.AllowUnsafePluginDisable = allowUnsafePluginDisable
 	built, err := launch.BuildInvocation(req)
