@@ -1798,6 +1798,46 @@ func TestDesk_OnWaitingResendsAfterATTYItem(t *testing.T) {
 	}
 }
 
+// TestDesk_TTYItemHooksCarryTheItemsOutcome: the dashboard tells its status
+// row when a TTY item takes the terminal and when it hands it back, with the
+// item's name, exit code and log, so a failed item is reported as the item's
+// outcome and not as the dashboard stopping (CAM-2783).
+func TestDesk_TTYItemHooksCarryTheItemsOutcome(t *testing.T) {
+	h := newDeskHarness(t)
+	var calls []string
+	h.m.opts.OnItemStart = func(name string) { calls = append(calls, "start "+name) }
+	h.m.opts.OnItemEnd = func(name string, rc int, log string) {
+		calls = append(calls, fmt.Sprintf("end %s rc=%d log=%s", name, rc, log))
+	}
+	h.drop("01-fails.sh", "#!/bin/bash\n# WHAT: fails\n# WHY: a test\n# TTY: yes\nexit 3\n")
+	h.scan()
+	h.selectItem("01-fails")
+	ready, ok := h.startY()().(deskTTYReadyMsg)
+	if !ok || ready.err != nil {
+		t.Fatalf("y on a TTY item: %+v", ready)
+	}
+	out, _ := h.m.Update(ready)
+	h.m = out.(deskModel)
+	devnull, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer devnull.Close() //nolint:errcheck // read-only
+	var term bytes.Buffer
+	ready.run.SetStdin(devnull)
+	ready.run.SetStdout(&term)
+	ready.run.SetStderr(&term)
+	out, _ = h.m.Update(deskTTYDoneMsg{run: ready.run, err: ready.run.Run()})
+	h.m = out.(deskModel)
+	log := filepath.Join(h.d.Path(), desk.DirDone, "01-fails.log")
+	if want := []string{"start 01-fails", "end 01-fails rc=3 log=" + log}; !slices.Equal(calls, want) {
+		t.Fatalf("hook calls = %q, want %q", calls, want)
+	}
+	if _, err := os.Stat(log); err != nil {
+		t.Errorf("the reported log is not there: %v", err)
+	}
+}
+
 func TestDesk_OnWaitingReportsTheCountWhenItChanges(t *testing.T) {
 	h := newDeskHarness(t)
 	var got []int

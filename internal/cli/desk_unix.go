@@ -165,9 +165,27 @@ func runDeskDashboard(cmd *cobra.Command, deps module.Deps, dirFlag string, fram
 	d.SetRunBy(desk.RunByDashboard)
 	home, _ := deskUserHome() // display only: no home shows the full path
 	ascii := deskNoIcons(cmd, deps)
-	onWaiting, release := newDeskSignal(deps).waitingRow(newProgramStatus())
-	defer release() // the row must not outlive the dashboard
-	return tui.RunDesk(cmd.Context(), d, tui.DeskOptions{Version: meta.Version, Home: home, Theme: deps.Theme, ASCII: ascii, OnWaiting: onWaiting})
+	row := newDeskSignal(deps).statusRow(newProgramStatus(), home)
+	opts := tui.DeskOptions{Version: meta.Version, Home: home, Theme: deps.Theme, ASCII: ascii}
+	if row != nil {
+		opts.OnWaiting, opts.OnItemStart, opts.OnItemEnd = row.Waiting, row.ItemStarted, row.ItemEnded
+	}
+	return runDeskWithRow(row, func() error { return deskRunTUI(cmd.Context(), d, opts) })
+}
+
+// deskRunTUI is the dashboard's event loop; a seam for tests.
+var deskRunTUI = tui.RunDesk
+
+// runDeskWithRow runs the dashboard and ends its row however it returns: a
+// crash (a panic the TUI recovered, or one still unwinding) reports the
+// dashboard's own death, and every other return clears the row, so it never
+// outlives the dashboard.
+func runDeskWithRow(row *deskRow, run func() error) (err error) {
+	returned := false
+	defer func() { row.exit(!returned || tui.DeskCrashed(err)) }()
+	err = run()
+	returned = true
+	return err
 }
 
 // runDeskFrame is `desk --frame`: one frame, read through a read-only open, so
