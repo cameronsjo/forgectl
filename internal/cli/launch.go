@@ -506,6 +506,14 @@ func resolveLaunchConfigSource(boundary *config.LegacyMigrationBoundary, cfg con
 // otherwise tell a legacy-sourced profile from a real [launch] section and
 // would credit config.toml for it (#418).
 func autoMigrateOrWarnLegacyLaunch(boundary *config.LegacyMigrationBoundary, cfg config.Config) (config.LaunchConfig, string, string) {
+	return autoMigrateOrWarnLegacyLaunchWithOps(boundary, cfg, nativeMigrationTxnOps())
+}
+
+// autoMigrateOrWarnLegacyLaunchWithOps is autoMigrateOrWarnLegacyLaunch with
+// the transaction's filesystem operations injected, so a test can stage a
+// race (a peer retiring the source while this process waits for the lock)
+// and still assert what the launch receives after the verdict funnel below.
+func autoMigrateOrWarnLegacyLaunchWithOps(boundary *config.LegacyMigrationBoundary, cfg config.Config, ops migrationTxnOps) (config.LaunchConfig, string, string) {
 	if os.Getenv(skipLegacyMigrateEnv) != "" {
 		if !cfg.HasLaunchSection() && boundary != nil {
 			if fallback, err := boundary.LoadReadOnlyLegacy(); err == nil {
@@ -514,7 +522,7 @@ func autoMigrateOrWarnLegacyLaunch(boundary *config.LegacyMigrationBoundary, cfg
 		}
 		return cfg.Launch, legacyShadowWarning(boundary, cfg), ""
 	}
-	result := migrateLegacyAutomatically(boundary, cfg, nativeMigrationTxnOps())
+	result := migrateLegacyAutomatically(boundary, cfg, ops)
 	switch {
 	case errors.Is(result.Err, config.ErrLegacyUnsupportedFields):
 		// #417: a deliberate refusal, not a partial transaction. Nothing was

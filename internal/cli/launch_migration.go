@@ -313,18 +313,22 @@ func authoritativePeerWinner(raw []byte, locked config.Config, source config.Lau
 	return added == 0
 }
 
-// peerWinnerResult is the waiter's result when a peer migrated the source
-// first. The peer left the legacy binary paths out of config.toml, so this
-// launch takes them from the captured source, marked legacy and refused, the
-// same as the launch that migrated: without them it would quietly resolve
-// that binary from PATH. The notice names the keys, as the peer's did.
+// peerWinnerResult is the waiter's result when authoritativePeerWinner holds:
+// the legacy source is gone and config.toml already sets every key it would
+// have migrated, though not necessarily to the legacy value. That is all it
+// proves — not who removed the file, where a backup went, or that the values
+// match — so the notice claims no more. A peer running this code
+// left the legacy binary paths out of config.toml, so this launch takes them
+// from the captured source, marked legacy and refused, the same as the launch
+// that migrated: without them it would quietly resolve that binary from PATH.
+// The notice names the keys, as the peer's did.
 func peerWinnerResult(boundary *config.LegacyMigrationBoundary, locked config.Config) MigrationResult {
 	effective, _ := config.MergeLegacyIntoLaunch(locked, boundary.Source.Launch)
 	result := MigrationResult{Effective: effective, Action: configUnchanged, Backup: backupNotAllocated, Retirement: retirementRemoved}
 	_, legacyBinaryKeys := boundary.Source.Launch.WithoutLegacyBinaryPaths()
 	if dropped := binaryKeysNotUsed(legacyBinaryKeys, locked.Launch.Defaults); len(dropped) > 0 {
 		result.DroppedBinaryKeys = dropped
-		result.Notice = "claunch.conf was migrated by another forgectl process; " + droppedBinaryNotice(dropped, "migrated")
+		result.Notice = "claunch.conf is gone and config.toml already sets every key it held; " + droppedBinaryNotice(dropped, "migrated")
 	}
 	return result
 }
@@ -614,7 +618,12 @@ func migrateLegacyExplicit(boundary *config.LegacyMigrationBoundary, ops migrati
 		if readErr != nil {
 			return readErr
 		}
-		if hasLaunchSection(raw) {
+		// The parsed check as well as the line scan, as migrateLocked gates its
+		// shadow branch: hasLaunchSection sees only table headers, so a dotted
+		// launch.* key or an inline launch = {...} table passes it, and
+		// renderImportedLaunch would then append a second [launch] table —
+		// a duplicate key that leaves config.toml unparseable.
+		if locked.HasLaunchSection() || hasLaunchSection(raw) {
 			return fmt.Errorf("config already has a [launch] section; refusing to overwrite an existing launch profile")
 		}
 		if recheckErr := ops.sourceRevalidate(boundary.Source); recheckErr != nil {
@@ -631,11 +640,6 @@ func migrateLegacyExplicit(boundary *config.LegacyMigrationBoundary, ops migrati
 		if renderErr != nil {
 			return renderErr
 		}
-		// The legacy profile as captured: its binary paths carry the legacy
-		// verdict from the boundary's decode, so a consumer that resolves a
-		// binary from it is refused rather than sent to PATH. A refusal above
-		// hands back no profile at all rather than one decoded with no verdict.
-		result.Effective = boundary.Source.Launch
 		result.Action = configWritten
 		result.Commit, renderErr = ops.writeConfig(boundary.ConfigPath, rendered, ops.atomic)
 		return renderErr
@@ -648,6 +652,13 @@ func migrateLegacyExplicit(boundary *config.LegacyMigrationBoundary, ops migrati
 		result.Err = fmt.Errorf("explicit migration config commit did not become durable")
 		return result
 	}
+	// The legacy profile as captured, set only once the commit is durable: its
+	// binary paths carry the legacy verdict from the boundary's decode, so a
+	// consumer that resolves a binary from it is refused rather than sent to
+	// PATH. Every result with Err set — a refusal, a failed write, a commit
+	// that did not become durable — hands back no profile at all rather than
+	// one decoded with no verdict.
+	result.Effective = boundary.Source.Launch
 	result.Notice = fmt.Sprintf("Imported %d launch profile(s)", len(boundary.Source.Launch.Projects))
 	if len(droppedBinaryKeys) > 0 {
 		result.DroppedBinaryKeys = droppedBinaryKeys
