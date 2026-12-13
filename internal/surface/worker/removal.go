@@ -40,6 +40,13 @@ type WorktreeFacts struct {
 	// upstream, beyond the base the worktree started at. -1 when the base is
 	// unknown.
 	Ahead int
+	// Tip is the commit HEAD is at, read only when Ahead is not 0. It is ""
+	// when git could not say.
+	Tip string
+	// MergedPR is the number of a merged pull request from Branch whose head
+	// commit is Tip, or 0 for none known. InspectWorktree never sets it: it
+	// reads git only, and the caller asks GitHub (NeedsMergeProof).
+	MergedPR int
 	// Stashes counts stash entries made on Branch.
 	Stashes int
 	// Submodules lists what makes git refuse to remove the worktree as one
@@ -50,6 +57,19 @@ type WorktreeFacts struct {
 
 // Present reports whether there is a worktree to remove.
 func (f WorktreeFacts) Present() bool { return f.Listed || f.OnDisk }
+
+// NeedsMergeProof reports whether commits that look unpushed are all that
+// keeps the worktree, so that a merged pull request at Tip would let it go.
+// A squash merge whose remote branch was then deleted leaves a worktree in
+// this state: no upstream, and commits beyond its base. A branch that still
+// has an upstream is judged against that alone.
+func (f WorktreeFacts) NeedsMergeProof() bool {
+	if f.Ahead == 0 || f.Upstream != "" || f.MergedPR != 0 || !validCommitID(f.Tip) {
+		return false
+	}
+	f.Ahead = 0
+	return len(RemovalBlockers(f)) == 0
+}
 
 // RemovalBlockers lists every reason the worktree must be kept, in the order
 // the plan names them. An empty list means removal loses nothing.
@@ -70,6 +90,8 @@ func RemovalBlockers(f WorktreeFacts) []string {
 		out = append(out, "HEAD is detached, so its commits are reachable only from the worktree's own reflog")
 	}
 	switch {
+	case f.MergedPR != 0 && f.Upstream == "":
+		// GitHub holds every commit up to Tip as that PR's head.
 	case f.Ahead < 0:
 		out = append(out, "the branch has no upstream and the worktree's base commit is unknown, so new commits cannot be ruled out")
 	case f.Ahead > 0 && f.Upstream != "":
@@ -161,8 +183,11 @@ func InspectWorktree(ctx context.Context, run GitRunner, top, name, base string)
 	// nobody blanked (#1338). It still reports a gitlink whose commit moved or
 	// is staged, which =all hides (measured on git 2.43: none and untracked
 	// run the child, dirty and all do not).
+	//
+	// --untracked-files=all overrides status.showUntrackedFiles: set to no, it
+	// hides untracked and ignored files alike, and the remove deletes them.
 	if len(f.Submodules) == 0 {
-		if f.Status, err = gitenv.RunUnfilteredPinned(ctx, run, gitenv.Bin, path, gitDir, "--no-optional-locks", "status", "--porcelain", "--ignored", "--ignore-submodules=dirty"); err != nil {
+		if f.Status, err = gitenv.RunUnfilteredPinned(ctx, run, gitenv.Bin, path, gitDir, "--no-optional-locks", "status", "--porcelain", "--ignored", "--untracked-files=all", "--ignore-submodules=dirty"); err != nil {
 			return WorktreeFacts{}, fmt.Errorf("worker: git status in %s: %w", path, err)
 		}
 	}
@@ -191,6 +216,12 @@ func InspectWorktree(ctx context.Context, run GitRunner, top, name, base string)
 			return WorktreeFacts{}, fmt.Errorf("worker: git rev-list --count printed %q", strings.TrimSpace(out))
 		}
 	}
+	if f.Ahead != 0 {
+		// An error leaves Tip empty, which no merged PR can match.
+		if tip, err := git("rev-parse", "--verify", "HEAD^{commit}"); err == nil {
+			f.Tip = strings.TrimSpace(tip)
+		}
+	}
 	if f.Branch != "" {
 		// The stash is shared by every worktree of the repo, and an entry's
 		// subject names the branch it was made on.
@@ -214,7 +245,9 @@ func RemoveWorktree(ctx context.Context, run GitRunner, top, path string) error 
 	// for path stays unpinned on purpose: git's own check runs with
 	// GIT_DIR=<path>/.git after validating that gitfile itself, and a pinned
 	// listing could read a different repository than that check does (#1304).
-	if _, err := gitenv.RunUnfilteredAlso(ctx, run, gitenv.Bin, top, []string{path}, "worktree", "remove", "--", path); err != nil {
+	// That check also obeys status.showUntrackedFiles, so it is pinned here as
+	// InspectWorktree's status pins it: no would let git delete untracked files.
+	if _, err := gitenv.RunUnfilteredAlso(ctx, run, gitenv.Bin, top, []string{path}, "-c", "status.showUntrackedFiles=all", "worktree", "remove", "--", path); err != nil {
 		return fmt.Errorf("worker: git worktree remove %s: %w", path, err)
 	}
 	return nil

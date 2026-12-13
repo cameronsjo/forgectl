@@ -43,6 +43,86 @@ func TestRemovalBlockers(t *testing.T) {
 	}
 }
 
+// status.showUntrackedFiles=no hides untracked and ignored files from git
+// status, and git worktree remove then deletes them. Neither the inspection
+// nor git's own check at the remove may obey it.
+func TestHiddenUntrackedFilesKeepTheWorktree(t *testing.T) {
+	for name, file := range map[string]string{"untracked": "notes", "ignored": ".env"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, run := context.Background(), fexec.OSRunner{}
+			top := gitRepo(t)
+			wt, err := AddWorktree(ctx, run, top, "w", "feat", baseOf(t, top))
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(wt.Path, ".gitignore"), ".env\n")
+			mustGit(t, wt.Path, "add", ".gitignore")
+			mustGit(t, wt.Path, "commit", "-q", "-m", "ignore")
+			mustGit(t, wt.Path, "config", "status.showUntrackedFiles", "no")
+			kept := filepath.Join(wt.Path, file)
+			writeFile(t, kept, "x\n")
+
+			f, err := InspectWorktree(ctx, run, top, "w", wt.Base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(f.Status, file) {
+				t.Errorf("status %q does not name %s", f.Status, file)
+			}
+			f.MergedPR = 7
+			if b := RemovalBlockers(f); len(b) != 1 || !strings.Contains(b[0], "git status") {
+				t.Errorf("blockers %q, want the git status one alone", b)
+			}
+			if file == ".env" {
+				// git's own check never refuses an ignored file.
+				return
+			}
+			if err := RemoveWorktree(ctx, run, top, wt.Path); err == nil {
+				t.Error("git removed a worktree holding an untracked file")
+			}
+			if _, err := os.Stat(kept); err != nil {
+				t.Errorf("the file is gone: %v", err)
+			}
+		})
+	}
+}
+
+// A merged PR at the tip lifts the unpushed-commits blocker and no other, and
+// GitHub is worth asking only when that blocker stands alone.
+func TestMergedPRLiftsOnlyTheUnpushedBlocker(t *testing.T) {
+	ahead := WorktreeFacts{Path: "/r/.claude/worktrees/w", Listed: true, OnDisk: true, Branch: "feat", Ahead: 1, Tip: strings.Repeat("a", 40)}
+	cases := map[string]struct {
+		edit  func(*WorktreeFacts)
+		needs bool
+		// kept is whether the worktree stays once a merged PR is known.
+		kept bool
+	}{
+		"ahead of base":     {func(*WorktreeFacts) {}, true, false},
+		"base unknown":      {func(f *WorktreeFacts) { f.Ahead = -1 }, true, false},
+		"ahead of upstream": {func(f *WorktreeFacts) { f.Upstream = "origin/feat" }, false, true},
+		"nothing unpushed":  {func(f *WorktreeFacts) { f.Ahead, f.Tip = 0, "" }, false, false},
+		"tip unknown":       {func(f *WorktreeFacts) { f.Tip = "" }, false, false},
+		"dirty":             {func(f *WorktreeFacts) { f.Status = "?? x\n" }, false, true},
+		"detached":          {func(f *WorktreeFacts) { f.Branch = "" }, false, true},
+		"stash":             {func(f *WorktreeFacts) { f.Stashes = 1 }, false, true},
+		"submodules":        {func(f *WorktreeFacts) { f.Submodules = []string{"sm"} }, false, true},
+		"not listed":        {func(f *WorktreeFacts) { f.Listed = false }, false, true},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := ahead
+			c.edit(&f)
+			if got := f.NeedsMergeProof(); got != c.needs {
+				t.Errorf("NeedsMergeProof = %v, want %v", got, c.needs)
+			}
+			f.MergedPR = 7
+			if b := RemovalBlockers(f); (len(b) != 0) != c.kept {
+				t.Errorf("with a merged PR: blockers %q, want kept = %v", b, c.kept)
+			}
+		})
+	}
+}
+
 func TestStashesOn(t *testing.T) {
 	list := "WIP on feat: 1a2b3c4 init\nOn feat: saved\nWIP on feat-2: 1a2b3c4 init\nOn main: other\n"
 	if n := stashesOn(list, "feat"); n != 2 {
