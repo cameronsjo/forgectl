@@ -693,6 +693,26 @@ func TestDeskFrame_FocusShownNeedsAValidHash(t *testing.T) {
 	}
 }
 
+// focusShownForEach measures each name on its own row: the item under the
+// cursor passing does not carry another item whose own focus fails
+// (CAM-1130).
+func TestDeskFrame_FocusShownForEachMeasuresEachRow(t *testing.T) {
+	snap, opts := twoWaitingSnapshot()
+	snap.Pending[1].Meta.SHA256 = "not-a-hash"
+	f := deskFrame{snap: snap, width: 100, height: 30, now: deskNow, opts: opts}
+	rows := deskRows(snap, deskNow)
+	first, second := rows[0].item.Name, rows[1].item.Name
+	if !f.focusShownFor(first) {
+		t.Fatal("precondition: the row under the cursor reads as shown")
+	}
+	if !f.focusShownForEach([]string{first}) {
+		t.Error("the first row alone reads as not shown")
+	}
+	if f.focusShownForEach([]string{first, second}) {
+		t.Error("the second row, with no valid hash, passed on the cursor row's test")
+	}
+}
+
 // TestGoldenDeskShort pins the short-window frames from #1098.
 func TestGoldenDeskShort(t *testing.T) {
 	forceTrueColor(t)

@@ -961,12 +961,7 @@ func (m deskModel) askAll() (tea.Model, tea.Cmd) {
 	if m.busy {
 		return m, nil
 	}
-	var ts []target
-	for _, r := range m.rows {
-		if r.runnable() && !r.item.TTY {
-			ts = append(ts, target{name: r.item.Name, sha: r.item.Meta.SHA256})
-		}
-	}
+	ts := m.allTargets()
 	if len(ts) == 0 {
 		m.message = m.styles().Warn.Render("nothing to run: a TTY item runs with y, one at a time")
 		return m, nil
@@ -975,10 +970,60 @@ func (m deskModel) askAll() (tea.Model, tea.Cmd) {
 		m.message = m.styles().Warn.Render("not run: the window is too small to show a full sha256 · enlarge it, or run items one at a time with y")
 		return m, nil
 	}
+	if !m.dashboard().focusShownForEach(targetNames(ts)) {
+		// y's test for every item a would run (CAM-1130): where y would
+		// refuse an item because the frame cannot show its short sha256,
+		// what and why, a refuses the whole set rather than run it.
+		m.message = m.styles().Warn.Render(allFocusRefusal)
+		return m, nil
+	}
 	m.confirm, m.targets, m.page, m.anchor, m.refused = confirmAll, ts, 0, 0, false
 	m.shown = make([]bool, len(ts))
 	m.markShown()
 	return m, nil
+}
+
+// allFocusRefusal is a's one line when y would refuse an item it would run.
+const allFocusRefusal = "not run: enlarge the window to see each item's sha256, what and why"
+
+// allFocusShownWithoutPrompt is askAll's test, re-run on y for each of the
+// a prompt's targets that is still a waiting row: the dashboard as it is
+// drawn with no prompt in the footer, at the window's size now. A target a
+// rescan has taken off the queue is left to Claim, which refuses it at the
+// hash captured (changed, or no longer waiting), as runAll reports.
+func (m deskModel) allFocusShownWithoutPrompt() bool {
+	var names []string
+	for _, t := range m.targets {
+		if slices.ContainsFunc(m.rows, func(r queueRow) bool { return r.runnable() && r.item.Name == t.name }) {
+			names = append(names, t.name)
+		}
+	}
+	if len(names) == 0 {
+		return true
+	}
+	g := m
+	g.confirm, g.message = confirmNone, ""
+	return g.dashboard().focusShownForEach(names)
+}
+
+// allTargets is what a would run now: every waiting item on screen but the
+// TTY ones, at the hash shown.
+func (m deskModel) allTargets() []target {
+	var ts []target
+	for _, r := range m.rows {
+		if r.runnable() && !r.item.TTY {
+			ts = append(ts, target{name: r.item.Name, sha: r.item.Meta.SHA256})
+		}
+	}
+	return ts
+}
+
+func targetNames(ts []target) []string {
+	names := make([]string, len(ts))
+	for i, t := range ts {
+		names[i] = t.name
+	}
+	return names
 }
 
 // allPages splits the a prompt's items into pages that fit under its
@@ -1093,6 +1138,13 @@ func (m deskModel) confirmKey(key string) (tea.Model, tea.Cmd) {
 			key = "cancel"
 		}
 		if m.allPageKey(key) {
+			return m, nil
+		}
+		if key == "y" && !m.allFocusShownWithoutPrompt() {
+			// The window shrank since a asked: y would now refuse one of
+			// these items, so a does too, whatever was shown (CAM-1130).
+			m.confirm, m.targets, m.shown, m.page, m.anchor, m.refused = confirmNone, nil, nil, 0, 0, false
+			m.message = m.styles().Warn.Render(allFocusRefusal)
 			return m, nil
 		}
 		if key == "y" && !m.allShown() {
@@ -1364,11 +1416,20 @@ func (m deskModel) dashboard() deskFrame {
 	th := m.theme
 	opts := m.frame
 	opts.Theme = &th
-	return deskFrame{
+	f := deskFrame{
 		snap: m.snap, width: m.screenWidth(), height: m.screenHeight(), now: m.now(), opts: opts,
 		cursor: m.cursor, footer: m.footer(), confirming: m.confirm != confirmNone, canUndo: len(m.skips) > 0,
 		tlNew: m.tlNewCount(), history: m.history,
 	}
+	if f.footer == "" {
+		// The hints are drawn: offer a only where askAll would open its
+		// prompt (CAM-1130). The hints are one line either way, so the
+		// layout measured here is the one drawn.
+		if ts := m.allTargets(); len(ts) > 0 {
+			f.allHidden = !f.focusShownForEach(targetNames(ts))
+		}
+	}
+	return f
 }
 
 // hashLines renders a full sha256 for the a prompt: "sha256 <64 hex>" on
