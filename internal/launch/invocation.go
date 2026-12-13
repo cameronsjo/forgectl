@@ -124,6 +124,11 @@ type InvocationRequest struct {
 	// Worker marks a coordinator's worker launch. It applies a floor under
 	// the resolved posture; see applyWorkerFloor.
 	Worker bool
+	// WorkerEnv is what the launcher tells a worker about itself (its mail
+	// name and ledger). It is set after the worker allowlist and the
+	// profile's env, so neither can drop or change it, and it cannot replace
+	// DrainWorkerEnv. Ignored unless Worker is set.
+	WorkerEnv map[string]string
 	// Prompt is a worker's first brief. It goes last in the argv, after a
 	// `--`, so the harness starts its first turn with it and no keystroke is
 	// typed into its TUI. Only a worker takes one; the caller validates its
@@ -659,7 +664,7 @@ func buildEnv(req InvocationRequest, profile Profile) []string {
 		if profile.Harness == "claude" {
 			workerEnv[QuestionAutoOpenEnv] = "0"
 		}
-		env = MergeEnv(env, workerEnv)
+		env = MergeEnv(env, MergeMaps(req.WorkerEnv, workerEnv))
 	}
 	return env
 }
