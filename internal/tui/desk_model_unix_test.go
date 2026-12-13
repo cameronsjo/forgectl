@@ -2230,3 +2230,61 @@ func TestDesk_UMovesPastASkipThatCannotComeBack(t *testing.T) {
 		t.Fatalf("after the failed u, the next u left 01-a in %s", got)
 	}
 }
+
+// CAM-1130: a runs an item only where y would. At 100x8 the hashes fit
+// under the a prompt (allPages pages them) but the frame cannot show the
+// selected item's short sha256, what and why, so y refuses; a must refuse
+// too, with one line and no prompt, and the footer must not offer a. At
+// 100x40 a still asks.
+func TestDesk_ARefusesWhereYRefuses(t *testing.T) {
+	h := newDeskHarness(t)
+	dropMany(h, 2)
+	h.m.width, h.m.height = 100, 8
+	if allPages(h.m.styles(), h.m.allTargets(), 100, 8) == nil {
+		t.Fatal("precondition: at 100x8 the a prompt's pages should fit, so only the focus test can refuse")
+	}
+	if strings.Contains(ansi.Strip(h.m.View().Content), "a all") {
+		t.Errorf("footer offers a where it refuses:\n%s", ansi.Strip(h.m.View().Content))
+	}
+	h.press("y")
+	if len(h.backend.launched) != 0 || !strings.Contains(ansi.Strip(h.m.footer()), "not run: enlarge the window") {
+		t.Fatalf("precondition: y should refuse at 100x8; launched %v footer %q", h.backend.launched, ansi.Strip(h.m.footer()))
+	}
+	h.press("a")
+	footer := ansi.Strip(h.m.footer())
+	if h.m.confirm != confirmNone || strings.Contains(footer, "\n") || !strings.Contains(footer, "not run: enlarge the window to see each item's sha256, what and why") {
+		t.Fatalf("a where y refuses: confirm %v footer %q", h.m.confirm, footer)
+	}
+	h.press("y")
+	if len(h.backend.launched) != 0 {
+		t.Fatalf("y after a's refusal ran %v", h.backend.launched)
+	}
+
+	h.m.width, h.m.height = 100, 40
+	h.press("j") // clears the last result, so the hints are drawn
+	if !strings.Contains(ansi.Strip(h.m.View().Content), "a all") {
+		t.Errorf("footer at 100x40 does not offer a:\n%s", ansi.Strip(h.m.View().Content))
+	}
+	h.press("a")
+	if h.m.confirm != confirmAll {
+		t.Fatalf("a at 100x40 did not ask: %q", ansi.Strip(h.m.footer()))
+	}
+}
+
+// Each item a would run is measured with the cursor on its own row: the one
+// the operator is on passing does not let the others through.
+func TestDesk_FocusShownForEachMeasuresEveryItem(t *testing.T) {
+	h := newDeskHarness(t)
+	names := dropMany(h, 2)
+	h.m.width, h.m.height = 100, 40
+	f := h.m.dashboard()
+	if !f.focusShownForEach(names) {
+		t.Fatal("at 100x40 every item's focus should show")
+	}
+	if f.focusShownForEach(append(slices.Clone(names), "99-not-on-screen")) {
+		t.Error("a name with no row passed")
+	}
+	if f.focusShownForEach(nil) {
+		t.Error("an empty set passed")
+	}
+}

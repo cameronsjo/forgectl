@@ -244,6 +244,10 @@ type deskFrame struct {
 	// history puts the finished-runs panel (h) where the timeline panel sits
 	// by default.
 	history bool
+	// allHidden marks a frame in which some item a would run fails y's test
+	// (focusShownFor): a refuses there, so the footer does not offer it
+	// (CAM-1130).
+	allHidden bool
 	// roomy is set by layout for a frame with room to spare: the header
 	// splits, panels stack with a blank line between and the timeline spaces
 	// its entries. It is never an input.
@@ -286,6 +290,29 @@ func (f deskFrame) focusShownFor(name string) bool {
 	rows := deskRows(f.snap, f.now)
 	c := min(max(f.cursor, 0), max(len(rows)-1, 0))
 	return len(rows) > 0 && rows[c].item.Name == name && f.focusShown()
+}
+
+// focusShownForEach is focusShownFor for every name, each measured with the
+// cursor on that item's row: y's test, applied to each item a would run
+// (CAM-1130). A name with no row, or no name at all, fails, so a caller
+// that got the set wrong refuses rather than runs.
+func (f deskFrame) focusShownForEach(names []string) bool {
+	if len(names) == 0 {
+		return false
+	}
+	rows := deskRows(f.snap, f.now)
+	for _, name := range names {
+		i := slices.IndexFunc(rows, func(r queueRow) bool { return r.item.Name == name })
+		if i < 0 {
+			return false
+		}
+		g := f
+		g.cursor = i
+		if !g.focusShownFor(name) {
+			return false
+		}
+	}
+	return true
 }
 
 // layout builds the frame's lines and reports whether the selected row's
@@ -474,7 +501,8 @@ func (f deskFrame) essentialShown(lines []string, start int, focusMin []string, 
 // header, a line saying which dimension is short, as much of the queue as
 // fits, and the footer. A narrow window asks for the minimum width; past it,
 // the rows asked for are measured at the current width, where what and why
-// wrap as drawn. The key hints leave out y and a, which cannot run here.
+// wrap as drawn. The key hints leave out y, and a whenever any item it
+// would run fails the same test (CAM-1130).
 //
 // A window narrower than deskMinWidth gets no queue panel: its borders are
 // drawn deskMinWidth wide, so the terminal would cut or wrap every row into
@@ -1581,7 +1609,7 @@ func (f deskFrame) hints(st theme.Styles, width int, canRun bool) string {
 		rows:    len(rows) > 0,
 		run:     canRun && len(rows) > 0 && sel.kind == rowWaiting,
 		skip:    len(rows) > 0 && (sel.kind == rowWaiting || sel.kind == rowHeld || sel.kind == rowRefused || sel.kind == rowLost),
-		waiting: n > 0,
+		waiting: n > 0 && !f.allHidden,
 		undo:    f.canUndo,
 		logs:    f.snap != nil && len(f.snap.Done)+len(f.snap.Running) > 0 && (len(rows) == 0 || rowHasLog(sel)),
 		runs:    f.snap != nil && len(f.snap.Done)+len(f.snap.Running)+len(f.snap.Skipped) > 0,

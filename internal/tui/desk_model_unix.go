@@ -961,12 +961,7 @@ func (m deskModel) askAll() (tea.Model, tea.Cmd) {
 	if m.busy {
 		return m, nil
 	}
-	var ts []target
-	for _, r := range m.rows {
-		if r.runnable() && !r.item.TTY {
-			ts = append(ts, target{name: r.item.Name, sha: r.item.Meta.SHA256})
-		}
-	}
+	ts := m.allTargets()
 	if len(ts) == 0 {
 		m.message = m.styles().Warn.Render("nothing to run: a TTY item runs with y, one at a time")
 		return m, nil
@@ -975,10 +970,37 @@ func (m deskModel) askAll() (tea.Model, tea.Cmd) {
 		m.message = m.styles().Warn.Render("not run: the window is too small to show a full sha256 · enlarge it, or run items one at a time with y")
 		return m, nil
 	}
+	if !m.dashboard().focusShownForEach(targetNames(ts)) {
+		// y's test for every item a would run (CAM-1130): where y would
+		// refuse an item because the frame cannot show its short sha256,
+		// what and why, a refuses the whole set rather than run it.
+		m.message = m.styles().Warn.Render("not run: enlarge the window to see each item's sha256, what and why")
+		return m, nil
+	}
 	m.confirm, m.targets, m.page, m.anchor, m.refused = confirmAll, ts, 0, 0, false
 	m.shown = make([]bool, len(ts))
 	m.markShown()
 	return m, nil
+}
+
+// allTargets is what a would run now: every waiting item on screen but the
+// TTY ones, at the hash shown.
+func (m deskModel) allTargets() []target {
+	var ts []target
+	for _, r := range m.rows {
+		if r.runnable() && !r.item.TTY {
+			ts = append(ts, target{name: r.item.Name, sha: r.item.Meta.SHA256})
+		}
+	}
+	return ts
+}
+
+func targetNames(ts []target) []string {
+	names := make([]string, len(ts))
+	for i, t := range ts {
+		names[i] = t.name
+	}
+	return names
 }
 
 // allPages splits the a prompt's items into pages that fit under its
@@ -1364,11 +1386,20 @@ func (m deskModel) dashboard() deskFrame {
 	th := m.theme
 	opts := m.frame
 	opts.Theme = &th
-	return deskFrame{
+	f := deskFrame{
 		snap: m.snap, width: m.screenWidth(), height: m.screenHeight(), now: m.now(), opts: opts,
 		cursor: m.cursor, footer: m.footer(), confirming: m.confirm != confirmNone, canUndo: len(m.skips) > 0,
 		tlNew: m.tlNewCount(), history: m.history,
 	}
+	if f.footer == "" {
+		// The hints are drawn: offer a only where askAll would open its
+		// prompt (CAM-1130). The hints are one line either way, so the
+		// layout measured here is the one drawn.
+		if ts := m.allTargets(); len(ts) > 0 {
+			f.allHidden = !f.focusShownForEach(targetNames(ts))
+		}
+	}
+	return f
 }
 
 // hashLines renders a full sha256 for the a prompt: "sha256 <64 hex>" on

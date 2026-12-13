@@ -462,3 +462,10 @@ A forgectl process with `FORGECTL_DESK_ITEM` set MUST NOT write OSC 7501 on a ho
 - **WHEN** an agent runs `forgectl desk ask --title T --watch` and the ask is recorded as `ask-1a2b3c4d`
 - **THEN** the `watch=` line is `forgectl desk watch --responses ask-1a2b3c4d --deadline 0`
 - **AND** that watch, with no terminal on stdin, exits 0 once the ask is answered, however long that takes, or 79 when it is withdrawn
+
+### Requirement: Run all refuses where y would
+`a` MUST NOT open its prompt while `y` would refuse any item `a` would run because the window is too small to show that item's short sha256, WHAT and WHY, measured with the cursor on that item. It SHALL say so in one line instead, and the footer MUST NOT offer `a` while this holds.
+
+#### Scenario: Window too short for the focus panel
+- **WHEN** two waiting items' full hashes fit under the `a` prompt but the window is too short to show the selected item's short sha256, WHAT and WHY
+- **THEN** `y` and `a` both refuse, `a` opens no prompt, and the footer does not offer `a`
