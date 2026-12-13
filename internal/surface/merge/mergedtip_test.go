@@ -9,6 +9,30 @@ import (
 	"github.com/cameronsjo/forgectl/internal/exec"
 )
 
+// The canned replies below hold whatever the query asks for, so this pins what
+// it does ask. Without headRepository every PR reads as a deleted fork's, and
+// close would keep every squash-merged worktree.
+func TestMergedAtTipAsksForWhatItChecks(t *testing.T) {
+	gh := &exec.FakeRunner{}
+	row := Row{Name: "x", GitHubRepo: "o/r", GitHubRepoID: 42}
+	if _, err := (Reader{GH: gh}).MergedAtTip(context.Background(), row, "worker/x", strings.Repeat("a", 40)); !errors.Is(err, ErrRead) {
+		t.Fatalf("an empty reply gave %v, want ErrRead", err)
+	}
+	if len(gh.Calls) != 1 {
+		t.Fatalf("gh ran %d times, want 1", len(gh.Calls))
+	}
+	args := strings.Join(gh.Calls[0].Args, " ")
+	for _, want := range []string{
+		"headRefName: $head", "states: [MERGED]", "hasNextPage",
+		"number state headRefName headRefOid headRepository { databaseId }",
+		"owner=o", "name=r", "head=worker/x",
+	} {
+		if !strings.Contains(args, want) {
+			t.Errorf("the gh call lacks %q", want)
+		}
+	}
+}
+
 func TestMergedAtTip(t *testing.T) {
 	const branch = "worker/x"
 	tip, other := strings.Repeat("a", 40), strings.Repeat("b", 40)
