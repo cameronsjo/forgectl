@@ -24,7 +24,7 @@ operator in the same user account. There is no shared server and no
 multi-tenant mode, and everything runs as the operator's uid. Other local
 accounts on the same machine are still in scope where forgectl hands
 something over through a socket or a file: there it refuses another uid
-(see trust boundaries 8 and 11).
+(see trust boundaries 8 and 11, and the actors table).
 
 ## Overall posture
 
@@ -63,12 +63,12 @@ something over through a socket or a file: there it refuses another uid
 | --- | --- | --- |
 | Operator at a terminal | Cooperative | Everything. The final approver for desk items, merges, intake and PR review posts. |
 | Agent session (Claude Code, Codex, Pi) driven by the operator | Cooperative, error-prone | Runs forgectl with the operator's uid and environment. Expected to make honest mistakes, not to attack. |
-| Worker session started by `surface`/drain | Cooperative, error-prone | Runs unattended at `auto` permission mode at most, with the operator's `gh` login and SSH agent. Reads hostile repo and issue text. |
+| Worker session started by `surface`/drain | Cooperative, error-prone | Runs unattended as a full harness: the operator's settings, allow rules, hooks, MCP servers and plugins, plus the branch's own `.claude/` and `.mcp.json`, with the operator's `gh` login and SSH agent (ADR-0010). A Claude worker's permission mode is capped at `auto`; a Pi worker has no mode cap. Reads hostile repo and issue text. |
 | PR author or reviewer comment author on GitHub | Adversarial | Controls diff, PR body and comments that the reviewer agent reads. |
 | Issue author | Adversarial | Controls issue text that `surface intake` may turn into a worker brief. |
 | A cloned or reviewed repository | Adversarial | Controls `CLAUDE.md`, `AGENTS.md`, `.claude/`, `.mcp.json`, git config inside the tree, and file contents. |
 | Network peer of `docs serve` or `desk serve` | Adversarial | Sends HTTP requests, including from a browser page on another origin. |
-| Another local account (different uid) | Adversarial | May reach sockets and files in shared or temp directories. Refused by owner, mode and peer-uid checks. |
+| Another local account (different uid) | Adversarial | May reach sockets and files in shared or temp directories, and, as an admin-group account, rename app bundles in `/Applications`. Refused by owner, mode and peer-uid checks; see boundary 11 for what remains. |
 | GitHub API and Homebrew | Trusted third parties | Answers forgectl's reads; supplies forgectl's own updates. |
 | Another process as the same uid | Out of scope | Can already read and write anything forgectl can. See below. |
 
@@ -97,12 +97,16 @@ something over through a socket or a file: there it refuses another uid
 - `audit secrets` runs gitleaks with `--redact` and keeps no match text
   (`internal/audit/gitleaks/scan.go`).
 
-### 2. Hostile repository content is kept from steering agents
+### 2. Hostile repository content: what is filtered, and where
+
+Only PR-review checkouts are quarantined. Workers load their branch's
+`.claude/` and approved `.mcp.json` servers (ADR-0010).
+
 
 - Workflows load only from the operator's config directory or the embedded
   builtins, never from the current directory or a cloned repo
   (`internal/workflow/builtins.go:Load`).
-- Before an agent reviews a PR checkout, instruction carriers (`CLAUDE.md`,
+- Before the reviewer agent works in a PR checkout, instruction carriers (`CLAUDE.md`,
   `AGENTS.md`, `.claude/`, `.mcp.json`, `.cursor/` and others, nested copies
   included) are renamed out of the way (`internal/quarantine/quarantine.go:Hide`).
 - Gitea clones refuse the `ext` and `fd` git transports and put `--` before
@@ -129,14 +133,21 @@ something over through a socket or a file: there it refuses another uid
 - Posting a review needs a person at an approval form
   (`internal/pr/launch.go:confirmReview`, `PostReview`).
 
-### 4. Workers are capped
+### 4. Worker posture has a ceiling, not a sandbox
 
-- A worker's permission mode is capped at `auto`; `dontAsk`,
+Workers are full harnesses (ADR-0010, 2026-10-08 amendment): they load the
+operator's user settings, allow rules, hooks, MCP servers and plugins, and the
+branch's own `.claude/settings.json` and `.mcp.json`. The operator's allow
+rules, not forgectl, decide whether a worker can merge or call `gh api`. What
+forgectl does set:
+
+- A Claude worker's permission mode is capped at `auto`; `dontAsk`,
   `bypassPermissions` and unknown modes are refused
   (`internal/launch/invocation.go:applyWorkerFloor`). The same function caps
   a Codex worker's sandbox at `workspace-write` and approval at `on-request`,
   refuses any harness other than claude, codex or pi, and clears
-  `allow_danger` and extra directories (`add_dir`) for every worker.
+  `allow_danger` and extra directories (`add_dir`) for every worker. Pi has
+  no posture flag, so a Pi worker gets only those last two.
 - The operator's worker settings file can only narrow a worker
   (`internal/launch/workersettings.go:parseWorkerSettings`).
 - The worker environment is an allowlist of variables
@@ -223,9 +234,18 @@ forgectl does not trust with the harness's command line.
   (`internal/surface/handoff.go:VerifyPeer`).
 - A harness binary found only through `PATH` is refused unless the operator
   passes `--allow-path-binary`
-  (`internal/surface/policy.go:Policy.AcceptBinary`).
-- A same-uid process can learn the nonce from argv; the code says so and
-  leaves that out of scope.
+  (`internal/surface/policy.go:Policy.AcceptBinary`). A binary named by
+  config or env is taken as operator intent; a recorded residual there is
+  that nothing refuses one under a group- or world-writable directory.
+- The `rex` client found in an app bundle must pass, before it runs, a chain
+  of non-symlink components owned by this user or root and not group or other
+  writable, and on macOS a Developer ID `codesign` check against a fixed team
+  (`internal/rexbin/rexbin.go:trustedChain`, `verifySignature`). The file's
+  identity is re-checked afterwards (`unchanged`). The package documents a
+  residual race: an admin-group account that swaps the bundle between check
+  and exec can still win (`internal/rexbin/doc.go`).
+- The nonce guards against accidents only. A same-uid process can learn it
+  from argv; the code says so and leaves that out of scope.
 
 ## Out of scope
 
