@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -619,7 +620,9 @@ func runWorkerLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOpt
 // the worktree under <repo>/.claude/worktrees/ does not exist yet, and it
 // inherits the root's trust. pi also asks only when the folder holds project
 // resources, so for a pi worker the commits the worktree may be checked out
-// from count as well as the root's working tree. baseRefs adds the commit a
+// from count as well as the root's working tree, and a .agents/skills in
+// <repo>/.claude/worktrees or <repo>/.claude counts, since pi walks up from
+// the worktree through both. baseRefs adds the commit a
 // new branch starts from, known only once workerBase has read it from GitHub:
 // the launch calls this again with it, after that read and before the
 // worktree is created.
@@ -644,7 +647,9 @@ func checkWorkerFolderTrust(ctx context.Context, run worker.GitRunner, lc config
 		return checkCodexFolderTrust(top, top, envValue(built.Invocation.Env, "CODEX_HOME"))
 	case "pi":
 		extra := piRefsHaveResources(ctx, run, top, append(piWorkerRefs(spec.branch), baseRefs...)...)
-		return checkPiFolderTrust(top, envValue(built.Invocation.Env, "PI_CODING_AGENT_DIR"), envValue(built.Invocation.Env, "HOME"), extra)
+		// pi walks up for .agents/skills from the worktree, through
+		// .claude/worktrees and .claude, not from the root.
+		return checkPiFolderTrust(top, filepath.Dir(worker.WorktreePath(top, spec.name)), envValue(built.Invocation.Env, "PI_CODING_AGENT_DIR"), envValue(built.Invocation.Env, "HOME"), extra)
 	}
 	return nil
 }

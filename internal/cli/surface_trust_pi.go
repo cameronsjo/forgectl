@@ -58,21 +58,27 @@ func piAgentDir(envDir, home string) string {
 }
 
 // piHasTrustRequiringResources mirrors pi's hasTrustRequiringProjectResources:
-// a trust-requiring entry under dir/.pi, or a .agents/skills folder in dir or
-// any parent of it other than the home directory's own. home is "" when it is
-// unknown.
-func piHasTrustRequiringResources(dir, home string) bool {
+// a trust-requiring entry under dir/.pi, or a .agents/skills folder in
+// skillsFrom or any parent of it other than the home directory's own.
+// skillsFrom is "" for dir itself; a worker passes its worktree root
+// (<repo>/.claude/worktrees), since pi walks up from the worktree and so
+// passes .claude/worktrees and .claude before it reaches the repository
+// root. home is "" when it is unknown.
+func piHasTrustRequiringResources(dir, skillsFrom, home string) bool {
 	physical := physicalPath(dir)
 	for _, entry := range piTrustRequiringResources {
 		if pathExists(filepath.Join(physical, ".pi", entry)) {
 			return true
 		}
 	}
+	if skillsFrom == "" {
+		skillsFrom = dir
+	}
 	userSkills := ""
 	if home != "" {
 		userSkills = filepath.Join(physicalPath(home), ".agents", "skills")
 	}
-	for d := physical; ; d = filepath.Dir(d) {
+	for d := physicalPath(skillsFrom); ; d = filepath.Dir(d) {
 		skills := filepath.Join(d, ".agents", "skills")
 		if skills != userSkills && pathExists(skills) {
 			return true
@@ -119,9 +125,10 @@ func piDefaultProjectTrust(agentDir string) string {
 //
 // extraResources says the folder pi will run in has trust-requiring resources
 // that dir's own working tree may lack (a worker's worktree, checked out from
-// another commit); see piRefsHaveResources.
-func piFolderTrust(agentDir, home, dir string, extraResources bool) claudeTrustState {
-	if !extraResources && !piHasTrustRequiringResources(dir, home) {
+// another commit); see piRefsHaveResources. skillsFrom is where the
+// .agents/skills walk starts; see piHasTrustRequiringResources.
+func piFolderTrust(agentDir, home, dir, skillsFrom string, extraResources bool) claudeTrustState {
+	if !extraResources && !piHasTrustRequiringResources(dir, skillsFrom, home) {
 		return trustTrusted
 	}
 	if agentDir == "" {
@@ -170,7 +177,10 @@ func piFolderTrust(agentDir, home, dir string, extraResources bool) claudeTrustS
 // The fix it names is pi's /trust command, which saves a decision for the
 // folder whether or not pi asked at start: a worker refused for resources only
 // its branch tracks gets no start-up dialog at the repository root.
-func checkPiFolderTrust(dir, piDir, envHome string, extraResources bool) error {
+//
+// skillsFrom and extraResources are as for piFolderTrust; a plain launch
+// passes "" and false.
+func checkPiFolderTrust(dir, skillsFrom, piDir, envHome string, extraResources bool) error {
 	ownHome, err := os.UserHomeDir()
 	if err != nil {
 		ownHome = ""
@@ -181,15 +191,13 @@ func checkPiFolderTrust(dir, piDir, envHome string, extraResources bool) error {
 		home = ownHome
 	}
 	agentDir := piAgentDir(piDir, home)
-	if piFolderTrust(agentDir, home, dir, extraResources) != trustUntrusted {
+	if piFolderTrust(agentDir, home, dir, skillsFrom, extraResources) != trustUntrusted {
 		return nil
 	}
-	// The command runs in the operator's shell, whose HOME may not be the session's: name the
-	// resolved agent dir whenever it is not the one a bare `pi` there would use.
-	run := "pi"
-	if agentDir != piAgentDir("", ownHome) {
-		run = "PI_CODING_AGENT_DIR=" + quoteShellWord(agentDir) + " pi"
-	}
+	// The command runs in the operator's shell, whose HOME or exported
+	// PI_CODING_AGENT_DIR may not be the session's, so it always names the
+	// resolved agent dir: a bare `pi` there could trust another account.
+	run := "PI_CODING_AGENT_DIR=" + quoteShellWord(agentDir) + " pi"
 	return fmt.Errorf("%w: %s has project resources pi asks about and no trust decision, for it or a parent, in %s; trust it once by hand: cd %s && %s, type /trust and choose \"Trust\" (answer \"Trust\" if pi asks first), then /quit",
 		errUntrustedFolder, termsafe.QuotePath(dir), termsafe.QuotePath(filepath.Join(agentDir, "trust.json")), quoteShellWord(dir), run)
 }
