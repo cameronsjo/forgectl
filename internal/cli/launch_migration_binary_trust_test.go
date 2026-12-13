@@ -112,73 +112,120 @@ func TestExplicitMigration_DoesNotCopyALegacyBinaryPathIntoConfig(t *testing.T) 
 	}
 }
 
-// TestMigrationConcurrent_WaiterRecognizesAPeerThatDroppedBinaryKeys: a peer
-// running this code writes config.toml without the legacy binary paths, so the
-// winner proof must compare against the source the same way.
-func TestMigrationConcurrent_WaiterRecognizesAPeerThatDroppedBinaryKeys(t *testing.T) {
-	base := t.TempDir()
-	b := transactionBoundary(t, base, []byte("[defaults]\nmodel = \"sonnet\"\nbinary_path = \"/legacy/claude\"\n"))
-	if err := os.MkdirAll(filepath.Dir(b.ConfigPath), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(b.ConfigPath, []byte("[launch.defaults]\nmodel = \"winner\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+// peerRetiresSourceWhileWaiting stages the waiter's race: the legacy source
+// is still there for every check before the writer lock, and gone for every
+// check made while holding it — as if a peer migrated it while this process
+// waited. It keys on the lock rather than on a call count, so it does not
+// depend on how many revalidations run before the lock is taken.
+func peerRetiresSourceWhileWaiting(t *testing.T) migrationTxnOps {
+	t.Helper()
 	ops := nativeMigrationTxnOps()
-	native := ops.sourceRevalidate
-	calls := 0
+	native, nativeLock := ops.sourceRevalidate, ops.withLock
+	locked, sawLockedCheck := false, false
+	ops.withLock = func(path string, fn func() error) error {
+		return nativeLock(path, func() error {
+			locked = true
+			defer func() { locked = false }()
+			return fn()
+		})
+	}
 	ops.sourceRevalidate = func(source *config.LegacySnapshot) error {
-		calls++
-		if calls == 3 {
+		if locked {
+			sawLockedCheck = true
 			return config.ErrLegacySourceMissing
 		}
 		return native(source)
 	}
-	result := migrateLegacyAutomatically(b, config.LoadPath(b.ConfigPath), ops)
-	if result.Err != nil || result.Effective.Defaults.Model != "winner" || result.Retirement != retirementRemoved {
-		t.Fatalf("waiter result=%+v", result)
+	t.Cleanup(func() {
+		if !sawLockedCheck {
+			t.Error("the source was never revalidated under the writer lock; the staged race did not run")
+		}
+	})
+	return ops
+}
+
+// writeConfigTOML writes body as config.toml for the boundary, owner-only.
+func writeConfigTOML(t *testing.T, b *config.LegacyMigrationBoundary, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(b.ConfigPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(b.ConfigPath, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestMigrationConcurrent_WaiterRecognizesAPeerThatDroppedBinaryKeys: a peer
+// running this code writes config.toml without the legacy binary paths, so the
+// winner proof must compare against the source the same way. Asserted through
+// the launch's own entry point, so the legacy refusal is checked after the
+// verdict funnel, not only on the transaction's result.
+func TestMigrationConcurrent_WaiterRecognizesAPeerThatDroppedBinaryKeys(t *testing.T) {
+	base := t.TempDir()
+	b := transactionBoundary(t, base, []byte("[defaults]\nmodel = \"sonnet\"\nbinary_path = \"/legacy/claude\"\n"))
+	writeConfigTOML(t, b, "[launch.defaults]\nmodel = \"winner\"\n")
+	eff, notice, from := autoMigrateOrWarnLegacyLaunchWithOps(b, config.LoadPath(b.ConfigPath), peerRetiresSourceWhileWaiting(t))
+	if eff.Defaults.Model != "winner" || from != "" {
+		t.Fatalf("waiter effective model = %q from %q, want config.toml's winner", eff.Defaults.Model, from)
 	}
 	// The peer left binary_path out of config.toml; this launch must still be
 	// refused it, not sent to PATH, and told why.
-	if result.Effective.Defaults.BinaryPath != "/legacy/claude" || !errors.Is(result.Effective.Defaults.BinaryFileError("claude"), config.ErrLegacyBinaryPath) {
-		t.Errorf("waiter effective binary_path = %q (%v), want the legacy path refused", result.Effective.Defaults.BinaryPath, result.Effective.Defaults.BinaryFileError("claude"))
+	if eff.Defaults.BinaryPath != "/legacy/claude" || !errors.Is(eff.Defaults.BinaryFileError("claude"), config.ErrLegacyBinaryPath) {
+		t.Errorf("waiter effective binary_path = %q (%v), want the legacy path refused", eff.Defaults.BinaryPath, eff.Defaults.BinaryFileError("claude"))
 	}
-	if want := "claunch.conf was migrated by another forgectl process; binary_path from claunch.conf was not migrated because nothing judged who could write that file: set it in [launch.defaults] in config.toml"; result.Notice != want {
-		t.Errorf("waiter notice = %q, want %q", result.Notice, want)
+	// The proof is that the source is gone and config.toml holds its
+	// settings; the notice claims that and nothing about who removed it.
+	if want := "claunch.conf is gone and config.toml already holds its settings; binary_path from claunch.conf was not migrated because nothing judged who could write that file: set it in [launch.defaults] in config.toml"; notice != want {
+		t.Errorf("waiter notice = %q, want %q", notice, want)
 	}
-	if len(result.DroppedBinaryKeys) != 1 || result.DroppedBinaryKeys[0] != "binary_path" {
-		t.Errorf("waiter dropped = %v, want [binary_path]", result.DroppedBinaryKeys)
+}
+
+// TestMigrationConcurrent_WaiterNamesSeveralDroppedKeysInThePlural: the
+// waiter's notice with more than one legacy binary key left out.
+func TestMigrationConcurrent_WaiterNamesSeveralDroppedKeysInThePlural(t *testing.T) {
+	base := t.TempDir()
+	b := transactionBoundary(t, base, []byte("[defaults]\nmodel = \"sonnet\"\nbinary_path = \"/legacy/claude\"\npi_binary_path = \"/legacy/pi\"\n"))
+	writeConfigTOML(t, b, "[launch.defaults]\nmodel = \"winner\"\n")
+	eff, notice, _ := autoMigrateOrWarnLegacyLaunchWithOps(b, config.LoadPath(b.ConfigPath), peerRetiresSourceWhileWaiting(t))
+	if want := "claunch.conf is gone and config.toml already holds its settings; binary_path, pi_binary_path from claunch.conf were not migrated because nothing judged who could write that file: set them in [launch.defaults] in config.toml"; notice != want {
+		t.Errorf("waiter notice = %q, want %q", notice, want)
+	}
+	if !errors.Is(eff.Defaults.BinaryFileError("pi"), config.ErrLegacyBinaryPath) {
+		t.Errorf("waiter pi_binary_path verdict = %v, want the legacy refusal", eff.Defaults.BinaryFileError("pi"))
 	}
 }
 
 // TestMigrationConcurrent_WaiterSaysNothingWhenConfigSetsTheKey: a key
 // config.toml already sets was never going to come from the legacy file, so
-// the waiter keeps config.toml's value and has nothing to report.
+// the waiter keeps config.toml's value, with config.toml's own verdict (none,
+// for an owner-only file), and has nothing to report.
 func TestMigrationConcurrent_WaiterSaysNothingWhenConfigSetsTheKey(t *testing.T) {
 	base := t.TempDir()
 	b := transactionBoundary(t, base, []byte("[defaults]\nmodel = \"sonnet\"\nbinary_path = \"/legacy/claude\"\n"))
-	if err := os.MkdirAll(filepath.Dir(b.ConfigPath), 0o700); err != nil {
-		t.Fatal(err)
+	writeConfigTOML(t, b, "[launch.defaults]\nmodel = \"winner\"\nbinary_path = \"/own/claude\"\n")
+	eff, notice, _ := autoMigrateOrWarnLegacyLaunchWithOps(b, config.LoadPath(b.ConfigPath), peerRetiresSourceWhileWaiting(t))
+	if eff.Defaults.BinaryPath != "/own/claude" || notice != "" {
+		t.Errorf("waiter binary_path=%q notice=%q, want config.toml's path and no notice", eff.Defaults.BinaryPath, notice)
 	}
-	if err := os.WriteFile(b.ConfigPath, []byte("[launch.defaults]\nmodel = \"winner\"\nbinary_path = \"/own/claude\"\n"), 0o600); err != nil {
-		t.Fatal(err)
+	if err := eff.Defaults.BinaryFileError("claude"); err != nil {
+		t.Errorf("waiter binary_path verdict = %v, want none for an owner-only config.toml", err)
 	}
-	ops := nativeMigrationTxnOps()
-	native := ops.sourceRevalidate
-	calls := 0
-	ops.sourceRevalidate = func(source *config.LegacySnapshot) error {
-		calls++
-		if calls == 3 {
-			return config.ErrLegacySourceMissing
-		}
-		return native(source)
+}
+
+// TestMigrationConcurrent_WaiterReadsADottedKeyConfig: config.toml holds its
+// launch settings as dotted keys, with no [launch] table header for the line
+// scan to find. The parsed check still sees them, so the waiter proves the
+// peer won rather than reporting an unproved disappearance.
+func TestMigrationConcurrent_WaiterReadsADottedKeyConfig(t *testing.T) {
+	base := t.TempDir()
+	b := transactionBoundary(t, base, []byte("[defaults]\nmodel = \"sonnet\"\n"))
+	writeConfigTOML(t, b, "launch.defaults.model = \"winner\"\n")
+	if hasLaunchSection([]byte("launch.defaults.model = \"winner\"\n")) {
+		t.Fatal("the line scan sees the dotted key; the test proves nothing about the parsed check")
 	}
-	result := migrateLegacyAutomatically(b, config.LoadPath(b.ConfigPath), ops)
-	if result.Err != nil || result.Retirement != retirementRemoved {
-		t.Fatalf("waiter result=%+v", result)
-	}
-	if result.Effective.Defaults.BinaryPath != "/own/claude" || result.Notice != "" || len(result.DroppedBinaryKeys) != 0 {
-		t.Errorf("waiter binary_path=%q notice=%q dropped=%v, want config.toml's path and no notice", result.Effective.Defaults.BinaryPath, result.Notice, result.DroppedBinaryKeys)
+	eff, notice, from := autoMigrateOrWarnLegacyLaunchWithOps(b, config.LoadPath(b.ConfigPath), peerRetiresSourceWhileWaiting(t))
+	if eff.Defaults.Model != "winner" || from != "" || notice != "" {
+		t.Errorf("waiter model=%q from=%q notice=%q, want config.toml's winner and no notice", eff.Defaults.Model, from, notice)
 	}
 }
 
@@ -210,6 +257,55 @@ func TestExplicitMigration_EffectiveCarriesTheLegacyVerdict(t *testing.T) {
 	}
 	if !result.Effective.IsZero() {
 		t.Errorf("refused explicit migration effective = %+v, want none (it was decoded with no verdict)", result.Effective)
+	}
+}
+
+// TestExplicitMigration_RefusesALaunchSectionTheLineScanMisses: a dotted
+// launch.* key or an inline launch table has no [launch] header for the line
+// scan to find. The route refuses on the parsed check too, rather than append
+// a second [launch] table that leaves config.toml unparseable.
+func TestExplicitMigration_RefusesALaunchSectionTheLineScanMisses(t *testing.T) {
+	for name, body := range map[string]string{
+		"dotted key":   "launch.defaults.model = \"opus\"\n",
+		"inline table": "launch = { defaults = { model = \"opus\" } }\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := transactionBoundary(t, t.TempDir(), []byte("[defaults]\nmodel = \"sonnet\"\n"))
+			writeConfigTOML(t, b, body)
+			if hasLaunchSection([]byte(body)) {
+				t.Fatal("the line scan sees this launch section; the test proves nothing about the parsed check")
+			}
+			result := migrateLegacyExplicit(b, nativeMigrationTxnOps())
+			if result.Err == nil || !strings.Contains(result.Err.Error(), "already has a [launch] section") {
+				t.Fatalf("explicit migration err = %v, want the existing-section refusal", result.Err)
+			}
+			if !result.Effective.IsZero() || result.Action != configUnchanged {
+				t.Errorf("refused explicit migration effective=%+v action=%v, want none and unchanged", result.Effective, result.Action)
+			}
+			if got, err := os.ReadFile(b.ConfigPath); err != nil || string(got) != body {
+				t.Errorf("config.toml = %q, %v; want it untouched", got, err)
+			}
+			if _, err := os.Stat(b.LegacyPath); err != nil {
+				t.Errorf("legacy source: %v; want it left in place", err)
+			}
+		})
+	}
+}
+
+// TestExplicitMigration_FailedCommitHandsBackNoProfile: Effective is set only
+// once the commit is durable, so a failed write returns no profile either.
+func TestExplicitMigration_FailedCommitHandsBackNoProfile(t *testing.T) {
+	b := transactionBoundary(t, t.TempDir(), []byte("[defaults]\nmodel = \"sonnet\"\n"))
+	ops := nativeMigrationTxnOps()
+	ops.writeConfig = func(string, []byte, atomicWriteOps) (commitState, error) {
+		return commitNone, errors.New("injected write failure")
+	}
+	result := migrateLegacyExplicit(b, ops)
+	if result.Err == nil {
+		t.Fatal("explicit migration with a failed write reported no error")
+	}
+	if !result.Effective.IsZero() {
+		t.Errorf("failed explicit migration effective = %+v, want none", result.Effective)
 	}
 }
 
