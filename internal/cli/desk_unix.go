@@ -1114,6 +1114,7 @@ func runDeskWatch(cmd *cobra.Command, deps module.Deps, dirFlag, name string, de
 	}
 	defer d.Close() //nolint:errcheck // read side
 	name = resolveDeskName(d, name)
+	keepZero := deadline == 0
 	deadline = deskWatchDeadline(deadline)
 	ctx, watchCtx, stopWatch, release := deskFollowContexts(cmd.Context(), deadline)
 	defer release()
@@ -1147,12 +1148,12 @@ func runDeskWatch(cmd *cobra.Command, deps module.Deps, dirFlag, name string, de
 	switch {
 	case w.err != nil:
 		// stdout is gone, so the resume point goes in the error, on stderr.
-		return deskStdoutClosed("desk watch", w.err, watchResume(name, skip+printed, deadline, dirFlag))
+		return deskStdoutClosed("desk watch", w.err, watchResume(name, skip+printed, deadline, keepZero, dirFlag))
 	case stopped == deskFollowDeadline:
-		w.printf("resume=%s\n", watchResume(name, seen, deadline, dirFlag))
+		w.printf("resume=%s\n", watchResume(name, seen, deadline, keepZero, dirFlag))
 		return WithExitCode(fmt.Errorf("desk watch: %s did not finish within %ds", name, deadline), deskExitTempFail)
 	case stopped == deskFollowInterrupted:
-		w.printf("resume=%s\n", watchResume(name, seen, deadline, dirFlag))
+		w.printf("resume=%s\n", watchResume(name, seen, deadline, keepZero, dirFlag))
 		return WithExitCode(fmt.Errorf("desk watch: interrupted while watching %s", name), deskExitInterrupted)
 	case errors.Is(err, desk.ErrNotFound):
 		return deskNotFound("desk watch", "item", name, "waiting", waitingNames(d))
@@ -1335,12 +1336,22 @@ func deskWatchDirWords(dirFlag string) (string, error) {
 	return " --dir " + q, nil
 }
 
-// watchResume is the command that picks a watch up after seen lines.
-func watchResume(name string, seen, deadline int, dirFlag string) string {
-	s := fmt.Sprintf("forgectl desk watch %s --skip %d", name, seen)
-	if deadline > 0 {
-		s += " --deadline " + strconv.Itoa(deadline)
+// resumeDeadlineWords is the --deadline a resume= line carries: the deadline
+// when one applied, and --deadline 0 when the watch was given --deadline 0
+// (keepZero), so a resumed watch with no terminal does not fall back to the
+// default bound.
+func resumeDeadlineWords(deadline int, keepZero bool) string {
+	if deadline > 0 || (deadline == 0 && keepZero) {
+		return " --deadline " + strconv.Itoa(deadline)
 	}
+	return ""
+}
+
+// watchResume is the command that picks a watch up after seen lines.
+// keepZero: the watch was given --deadline 0, and the resumed one keeps it.
+func watchResume(name string, seen, deadline int, keepZero bool, dirFlag string) string {
+	s := fmt.Sprintf("forgectl desk watch %s --skip %d", name, seen)
+	s += resumeDeadlineWords(deadline, keepZero)
 	if dirFlag != "" {
 		// runDeskWatch refused a --dir that cannot be quoted before it
 		// started, so neither step fails here.

@@ -252,7 +252,7 @@ Prints the item's event lines as they arrive and exits when the run does. It rea
 | 0 | `RUN-END` with `rc=0` |
 | 1 | `RUN-END` with another rc; `RUN-LOST`; the item was skipped; or no such item |
 | 2 | a usage error |
-| 75 | the deadline passed first; the last line is `resume=forgectl desk watch NAME --skip N` (plus `--deadline` when one applied, and `--dir` when given) |
+| 75 | the deadline passed first; the last line is `resume=forgectl desk watch NAME --skip N` (plus `--deadline` when one applied, `--deadline 0` when the watch was given it, and `--dir` when given) |
 | 130 | interrupted by `SIGINT` or `SIGTERM`; the last line is the same `resume=` line |
 | 141 | stdout closed (a write failed, as when the monitor reading it went away); the watch stops at once, and the error on stderr names the `resume` command |
 

@@ -460,7 +460,8 @@ Exit codes:
   75  --deadline passed first; the last line is
       resume=forgectl desk watch NAME --skip N ...
       which picks up after the N lines already printed
- 130  interrupted (SIGINT or SIGTERM); the last line is resume=...
+ 130  interrupted (SIGINT or SIGTERM); the last line is resume=...,
+      which keeps --deadline 0 when the watch was given it
  141  stdout closed (a write failed); the watch stops at once and the
       resume= command is in the error on stderr
 

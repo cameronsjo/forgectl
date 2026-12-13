@@ -216,3 +216,56 @@ func TestDeskAskWatch_WaitsForTheAnswerPastTheDefaultDeadline(t *testing.T) {
 	wantExit(t, err, 0)
 	wantExit(t, waitWatch(t, done), 0)
 }
+
+// runInterrupted runs `desk ARGS` until ctx's one-second timeout interrupts it
+// and returns its stdout and error. The HERDR_* variables must already be
+// blank (deskRun blanks them).
+func runInterrupted(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	cmd := newDeskCmd(module.Deps{Theme: theme.Default(), Runner: &exec.FakeRunner{}, SensitiveRunner: &exec.FakeSensitiveRunner{}})
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs(args)
+	err := cmd.ExecuteContext(ctx)
+	return out.String(), err
+}
+
+// A --deadline 0 watch that is interrupted prints a resume= line that keeps
+// --deadline 0, so the resumed watch, with no terminal, does not fall back to
+// the default bound. A watch at a terminal with no --deadline still prints
+// none.
+func TestDeskWatch_ResumeKeepsDeadlineZero(t *testing.T) {
+	fastWatch(t)
+	newDeskDir(t)
+	noTerminalShortDefault(t)
+	name, _ := queueItem(t, "wait.sh", "true\n")
+	out, _, err := deskRun(t, deskDeps(), "ask", "--title", "Wait")
+	wantExit(t, err, 0)
+	id := askID(t, out)
+
+	out, err = runInterrupted(t, "watch", name, "--deadline", "0")
+	wantExit(t, err, deskExitInterrupted)
+	if want := "resume=forgectl desk watch " + name + " --skip 0 --deadline 0\n"; out != want {
+		t.Errorf("run watch: output = %q, want %q", out, want)
+	}
+	out, err = runInterrupted(t, "watch", "--responses", id, "--deadline", "0")
+	wantExit(t, err, deskExitInterrupted)
+	if !strings.HasPrefix(out, "resume=forgectl desk watch --responses "+id+" --since ") || !strings.HasSuffix(out, " --deadline 0\n") {
+		t.Errorf("responses watch: output = %q, want a resume= line ending in --deadline 0", out)
+	}
+
+	deskStdinIsTerminal = func() bool { return true }
+	out, err = runInterrupted(t, "watch", name)
+	wantExit(t, err, deskExitInterrupted)
+	if want := "resume=forgectl desk watch " + name + " --skip 0\n"; out != want {
+		t.Errorf("terminal watch: output = %q, want %q", out, want)
+	}
+	out, err = runInterrupted(t, "watch", "--responses", id)
+	wantExit(t, err, deskExitInterrupted)
+	if strings.Contains(out, "--deadline") {
+		t.Errorf("terminal responses watch: output = %q, want no --deadline", out)
+	}
+}

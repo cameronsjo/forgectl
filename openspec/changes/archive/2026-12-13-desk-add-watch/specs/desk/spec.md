@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Watch with no deadline
-`forgectl desk watch <name> --deadline 0` and `forgectl desk watch --responses <id> --deadline 0` MUST wait with no deadline, with or without a terminal on stdin. A run watch SHALL end only with the run, a skip, a lost run or a signal; a responses watch only when the ask is answered, is withdrawn, or on a signal.
+`forgectl desk watch <name> --deadline 0` and `forgectl desk watch --responses <id> --deadline 0` MUST wait with no deadline, with or without a terminal on stdin. A run watch SHALL end only with the run, a skip, a lost run or a signal; a responses watch only when the ask is answered, is withdrawn, or on a signal. A `resume=` line such a watch prints MUST carry `--deadline 0`.
 
 #### Scenario: No deadline
 - **WHEN** an agent with no terminal on stdin runs `forgectl desk watch 17-fix --deadline 0` and the operator approves the item after more than 540 seconds

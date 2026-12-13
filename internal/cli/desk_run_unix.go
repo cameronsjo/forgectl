@@ -331,7 +331,7 @@ func followDeskRun(cmd *cobra.Command, dirFlag, name string, deadline int, relea
 	defer rd.Close() //nolint:errcheck // read side
 
 	if interruptedEarly {
-		return deskRunInterrupted(cmd, name, watchResume(name, 0, deadline, dirFlag), asJSON)
+		return deskRunInterrupted(cmd, name, watchResume(name, 0, deadline, false, dirFlag), asJSON)
 	}
 	var rc *int
 	emit := func(line string) {
@@ -340,7 +340,7 @@ func followDeskRun(cmd *cobra.Command, dirFlag, name string, deadline int, relea
 		}
 	}
 	state, seen, err := rd.WatchNotify(watchCtx, name, 0, deskWatchInterval, emit, nil)
-	resume := watchResume(name, seen, deadline, dirFlag)
+	resume := watchResume(name, seen, deadline, false, dirFlag)
 	switch deskFollowStopped(ctx, err) {
 	case deskFollowDeadline:
 		return reportDeskRun(cmd, dirFlag, name, deskRunResult{
@@ -470,7 +470,7 @@ func reportDeskRun(cmd *cobra.Command, dirFlag, name string, v deskRunResult, as
 		}
 		resume := v.resume
 		if resume == "" {
-			resume = watchResume(name, 0, 0, dirFlag)
+			resume = watchResume(name, 0, 0, false, dirFlag)
 		}
 		if asJSON {
 			return writeDeskRunFailure(cmd, deskRunFailureJSON{

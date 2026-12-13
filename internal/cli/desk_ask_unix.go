@@ -588,6 +588,7 @@ func runDeskWatchResponses(cmd *cobra.Command, _ module.Deps, dirFlag, id string
 	if err != nil {
 		return err
 	}
+	keepZero := deadline == 0
 	if deadline == deskWatchDeadlineUnset {
 		deadline = 0
 		if !deskStdinIsTerminal() {
@@ -660,7 +661,7 @@ func runDeskWatchResponses(cmd *cobra.Command, _ module.Deps, dirFlag, id string
 			}
 			w.printf("%s", buf.String())
 			if w.err != nil {
-				return WithExitCode(fmt.Errorf("desk watch: stdout closed; resume with %s", responsesResume(id, rec.Offset, deadline, dirFlag)), deskExitBrokenPipe)
+				return WithExitCode(fmt.Errorf("desk watch: stdout closed; resume with %s", responsesResume(id, rec.Offset, deadline, keepZero, dirFlag)), deskExitBrokenPipe)
 			}
 		}
 		off = next
@@ -676,7 +677,7 @@ func runDeskWatchResponses(cmd *cobra.Command, _ module.Deps, dirFlag, id string
 		}
 		select {
 		case <-watchCtx.Done():
-			w.printf("resume=%s\n", responsesResume(id, off, deadline, dirFlag))
+			w.printf("resume=%s\n", responsesResume(id, off, deadline, keepZero, dirFlag))
 			if ctx.Err() != nil {
 				return WithExitCode(errors.New("desk watch: interrupted"), deskExitInterrupted)
 			}
@@ -691,15 +692,14 @@ func runDeskWatchResponses(cmd *cobra.Command, _ module.Deps, dirFlag, id string
 }
 
 // responsesResume is the command that continues a --responses watch.
-func responsesResume(id string, off int64, deadline int, dirFlag string) string {
+// keepZero: the watch was given --deadline 0, and the resumed one keeps it.
+func responsesResume(id string, off int64, deadline int, keepZero bool, dirFlag string) string {
 	s := "forgectl desk watch --responses"
 	if id != "" {
 		s += " " + id
 	}
 	s += " --since " + strconv.FormatInt(off, 10)
-	if deadline > 0 {
-		s += " --deadline " + strconv.Itoa(deadline)
-	}
+	s += resumeDeadlineWords(deadline, keepZero)
 	if dirFlag != "" {
 		if dir, err := resolveDeskDir(dirFlag); err == nil {
 			if q, err := shellQuote(dir); err == nil {
