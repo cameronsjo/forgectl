@@ -116,7 +116,7 @@ func TestNameRulesMatchTmuxIsolated(t *testing.T) {
 // stored name is the text `\037`, so the row splits. A tmux that renders it raw
 // (3.6a) leaves both windows readable, so the test asserts that and then SKIPS
 // (a green run there is a skip, not a pass of the original check); see
-// rendersSeparatorEscaped. The ubuntu-24.04 CI leg (tmux 3.4) runs it with
+// rendersSeparatorEscaped. The tmux 3.4 CI leg (an ubuntu:24.04 container) runs it with
 // requireEscapedSeparatorEnv set, so a skip there fails.
 // TestParseWindowRowsCountsDroppedRows covers the counting on every version.
 //

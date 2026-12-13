@@ -168,13 +168,19 @@ jobs:
     # it raw and macos-test's (3.8) refuses the name, so on both the three
     # tests assert the readable outcome and skip.
     #
-    # debt: this leg exists only while GitHub offers an ubuntu-24.04 runner
-    # (tmux 3.4). When that image is retired the job can no longer be scheduled,
-    # which most likely shows as a check that stays pending or errors on an
-    # unsupported label (not verified), and the coverage is gone with it.
-    # cameronsjo/forgectl#1591 tracks replacing it with a pinned tmux 3.4: build
-    # tmux 3.4 from source in the job, or run it in a `container:` on the
-    # `ubuntu:24.04` image tag. A current tmux offers no other known route
+    # tmux 3.4 comes from Ubuntu 24.04 (noble), run as a container pinned by
+    # digest on a current runner (CAM-2480, cameronsjo/forgectl#1591), so the
+    # leg no longer depends on GitHub keeping the ubuntu-24.04 runner image.
+    # The image is the multi-arch index digest of ubuntu:24.04 as published
+    # 2026-12-03. noble's tmux package stays on upstream 3.4 for the release's
+    # life (security fixes are patch revisions), and the "Assert tmux 3.4" step
+    # fails the leg if apt ever hands over anything else.
+    #
+    # debt: the apt archive itself is not pinned, only the image. If noble's
+    # tmux ever moves off 3.4, or the archive stops serving noble, the assert
+    # step fails loudly and the fallback is building tmux 3.4 from its release
+    # tarball with a checked sha256. Bumping the digest is safe while the
+    # assert holds. A current tmux offers no other known route
     # (cameronsjo/forgectl#1461): a hand-set window or session name carrying
     # 0x1F is stored as the text `\037` on 3.4 to 3.6a and refused on 3.7 and
     # later. A window named by automatic-rename after `exec -a` was measured
@@ -186,11 +192,38 @@ jobs:
     # It reruns every *Isolated test, not only the three, on purpose: the other
     # tmux grammar tests then also run on a second tmux version. The cost is
     # about a minute.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
+    container:
+      # ubuntu:24.04, pinned by digest (see the comment above).
+      image: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
     timeout-minutes: 15
     permissions:
       contents: read
     steps:
+      - name: Install tmux
+        # Runs before checkout and setup-go: the base image has no CA bundle,
+        # which Go needs to fetch modules. The container runs as root, so no
+        # sudo (the image has none). Bounded for the same reason as the
+        # build-test tmux step (forgectl#358): an unreachable apt mirror stops
+        # progress rather than failing.
+        timeout-minutes: 3
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends tmux ca-certificates
+
+      - name: Assert tmux 3.4
+        # The whole point of the leg: a different tmux renders the separator
+        # differently and the three tests would assert something else.
+        run: |
+          version="$(tmux -V)"
+          echo "$version"
+          if [ "$version" != "tmux 3.4" ]; then
+            echo "::error::this leg needs tmux 3.4, got: $version"
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -203,13 +236,6 @@ jobs:
           # Same reason as build-test: go.mod requires go1.26.8 and setup-go
           # exports GOTOOLCHAIN=local.
           check-latest: true
-
-      - name: Install tmux
-        # Bounded for the same reason as the build-test tmux step
-        # (forgectl#358): an unreachable apt mirror stops progress rather than
-        # failing.
-        timeout-minutes: 3
-        run: sudo apt-get update && sudo apt-get install -y tmux
 
       - name: Real-tmux unreadable-row tests (tmux 3.4)
         # FORGECTL_REQUIRE_ESCAPED_SEPARATOR makes a skip in the three
@@ -227,6 +253,7 @@ jobs:
         env:
           FORGECTL_REQUIRE_TMUX: '1'
           FORGECTL_REQUIRE_ESCAPED_SEPARATOR: '1'
+        shell: bash
         run: |
           set -euo pipefail
           tmux -V
