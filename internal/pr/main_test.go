@@ -101,11 +101,28 @@ func fakeClaudeAnswer(version string, rejectAll bool, args []string) string {
 			doc = args[i+1]
 		}
 	}
-	report := "Claude Code doctor\n\nRunning: native (2.1.285)\n\n"
-	if doc == doctorNegativeControl || (rejectAll && doc != "") {
-		report += "Invalid settings\n- /tmp/claude-settings-x.json \u203a sandbox.enabled: Expected boolean, but received string\n\n"
+	return doctorReport(doctorClosingNew, doc == doctorNegativeControl || (rejectAll && doc != ""))
+}
+
+// The closing line of `claude doctor`'s report, as 2.1.285 and as 2.1.337 to
+// 2.1.346 print it.
+const (
+	doctorClosingOld = "For a full setup checkup that can also fix issues, run /doctor in a Claude Code session."
+	doctorClosingNew = "For a full setup checkup that can also fix issues, run /doctor in a Claude Code session on this machine."
+)
+
+// doctorReport is a whole `claude doctor` report ending in closing, with an
+// "Invalid settings" block when rejects. The layout, including the sections
+// that follow the block, was captured from 2.1.346 and shortened.
+func doctorReport(closing string, rejects bool) string {
+	report := "Claude Code doctor\n\nRunning: native (2.1.346)\nPlatform: darwin-arm64\n\n" +
+		"API connectivity\n- API (api.anthropic.com): answered HTTP 200 in 131 ms\n\n"
+	if rejects {
+		report += "Invalid settings\n- /tmp/claude-settings-x.json \u203a sandbox.enabled: Expected boolean, but received string\n" +
+			"  Suggested fix: Use true or false without quotes.\n\n"
 	}
-	return report + doctorFooter + "\n"
+	return report + "Remote Control\nControl this session from claude.ai/code or the Claude mobile app\n\n" +
+		"No installation issues found.\n\n" + closing + "\n"
 }
 
 // unsealTestTree makes every dir under root writable again, best effort, so
