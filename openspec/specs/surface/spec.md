@@ -244,7 +244,7 @@ A reference to an hc terminal SHALL record its address, its creation time, and a
 - **THEN** `surface close` refuses with an identity mismatch and kills nothing
 
 ### Requirement: hc worker verbs
-`list`, `read`, `ready`, `wait`, `brief`, and `close` SHALL take `--surface herdr|hc`, defaulting to `herdr`, and read that backend's ledger. Under hc, a ready verdict MUST need both hc's reported status (`idle` or `done`; `blocked` is blocked) and a screen showing the harness's input prompt with no dialog; an honest dialog on screen MUST read as blocked whatever the status says. `surface tag` MUST refuse an hc worker.
+The worker verbs (`list`, `read`, `ready`, `wait`, `brief`, `close`, `forget`, `tag`) SHALL take `--surface`, defaulting to `hc`, the only worker surface, and read hc's ledger; any other value MUST exit 2. Under hc, a ready verdict MUST need both hc's reported status (`idle` or `done`; `blocked` is blocked) and a screen showing the harness's input prompt with no dialog; an honest dialog on screen MUST read as blocked whatever the status says. `surface tag` MUST refuse an hc worker.
 
 #### Scenario: Blocked hc worker
 - **WHEN** an hc worker reports status `blocked`
@@ -253,6 +253,14 @@ A reference to an hc terminal SHALL record its address, its creation time, and a
 #### Scenario: Ready is not proof
 - **WHEN** an hc worker reports `idle` and its screen shows an empty prompt
 - **THEN** `surface ready` reports ready, and the docs do not call that proof that no dialog is open, since both signals come from the worker's own terminal output
+
+#### Scenario: No surface flag
+- **WHEN** `surface read fix-login` runs with no `--surface` for a worker launched with `--surface hc`
+- **THEN** it reads that worker from hc's ledger
+
+#### Scenario: Legacy surface named
+- **WHEN** a worker verb runs with `--surface herdr`
+- **THEN** it exits 2 saying legacy herdr, cmux, and tmux adapters moved to plugins, and opens no ledger
 
 ### Requirement: hc briefs and close
 Under hc, `surface brief` MUST refuse unless the worker's status is `idle` or `done` and its screen shows the harness's empty input prompt with no dialog, MUST NOT pass `--force` to `hc send`, and SHALL record the brief's marker after the Escape and before sending. `surface close` SHALL run `hc kill` and then `hc rm`, subject to the identity re-check (hc close re-checks identity).
