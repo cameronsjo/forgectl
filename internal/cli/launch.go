@@ -285,7 +285,8 @@ const (
 )
 
 // noDangerEnv is the environment form of --no-danger: set it to force
-// allow_danger off for every launch that sees it.
+// allow_danger off for every `forgectl launch`, `forgectl resume` and
+// `forgectl surface launch` that sees it.
 const noDangerEnv = "FORGECTL_LAUNCH_NO_DANGER"
 
 // noDangerFromEnv reads noDangerEnv. Unset or empty leaves the config in

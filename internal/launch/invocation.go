@@ -277,6 +277,13 @@ var noDangerArgs = map[string]bool{
 	"--permission-mode=bypassPermissions":  true,
 }
 
+// ApplyNoDanger is applyNoDanger for a caller that builds its argv without
+// BuildInvocation (`forgectl resume`). args are passthrough args to scan; pass
+// nil when the caller takes none.
+func ApplyNoDanger(p Profile, args []string) (Profile, string, error) {
+	return applyNoDanger(p, args)
+}
+
 // applyNoDanger turns allow_danger off for one launch (CAM-2422) and fails
 // closed on the other ways the same launch could still reach bypass: a
 // profile whose permission_mode is bypassPermissions, and passthrough args

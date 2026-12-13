@@ -157,6 +157,7 @@ func newSurfaceLaunchCmd(deps module.Deps) *cobra.Command {
 		asJSON                    bool
 		role                      string
 		allowGuardedPluginDisable bool
+		noDanger                  bool
 	)
 
 	cmd := &cobra.Command{
@@ -311,6 +312,7 @@ row whose terminal hc proves gone, such as one on a core whose state was wiped.
 				JSON:                     asJSON,
 				Role:                     role,
 				AllowUnsafePluginDisable: allowGuardedPluginDisable,
+				NoDanger:                 noDanger,
 			})
 		},
 	}
@@ -353,6 +355,8 @@ row whose terminal hc proves gone, such as one on a core whose state was wiped.
 		"apply a declarative [launch.roles.<name>] role profile (charter, plugin disables, posture env)")
 	cmd.Flags().BoolVar(&allowGuardedPluginDisable, "allow-guarded-plugin-disable", false,
 		"bypass the fail-closed guard-hook safety check for --role disable_plugins")
+	cmd.Flags().BoolVar(&noDanger, "no-danger", false,
+		"turn allow_danger off for this launch, and refuse one that would still reach bypassPermissions (also "+noDangerEnv+")")
 
 	return cmd
 }
@@ -383,6 +387,7 @@ type surfaceLaunchOptions struct {
 	JSON                     bool
 	Role                     string
 	AllowUnsafePluginDisable bool
+	NoDanger                 bool
 }
 
 func firstArg(args []string) string {
@@ -487,7 +492,7 @@ func runInteractiveLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaun
 		return WithExitCode(termsafe.Error(err), exitUsage)
 	}
 
-	built, err := buildSurfaceLaunchInvocation(deps.Cfg.Launch, target, injected, unset, opts.Harness, opts.Here, opts.Role, opts.AllowUnsafePluginDisable, h.prompt(), cmd.ErrOrStderr())
+	built, err := buildSurfaceLaunchInvocation(deps.Cfg.Launch, target, injected, unset, opts.Harness, opts.Here, opts.Role, opts.AllowUnsafePluginDisable, opts.NoDanger, h.prompt(), cmd.ErrOrStderr())
 	if err != nil {
 		return err
 	}
@@ -807,8 +812,16 @@ func displayNameFor(explicit, target string) string {
 //
 // A non-empty prompt makes it a handoff launch (launch.InvocationRequest
 // Handoff): the same interactive invocation with the prompt as its first turn.
-func buildSurfaceLaunchInvocation(cfg config.LaunchConfig, target string, injected map[string]string, unset []string, harness string, here bool, role string, allowUnsafePluginDisable bool, prompt string, stderr io.Writer) (launch.BuiltInvocation, error) {
+func buildSurfaceLaunchInvocation(cfg config.LaunchConfig, target string, injected map[string]string, unset []string, harness string, here bool, role string, allowUnsafePluginDisable, noDanger bool, prompt string, stderr io.Writer) (launch.BuiltInvocation, error) {
 	req := surfaceInvocationRequest(cfg, target, injected, unset, harness)
+	// --no-danger, or FORGECTL_LAUNCH_NO_DANGER, as for `forgectl launch`
+	// (CAM-2422). A worker launch needs neither: its floor already clears
+	// allow_danger and caps the mode at auto.
+	envNoDanger, warn := noDangerFromEnv(os.LookupEnv)
+	if warn != "" {
+		_, _ = fmt.Fprintln(stderr, "forgectl: "+warn)
+	}
+	req.NoDanger = noDanger || envNoDanger
 	req.StayInCWD = here
 	req.Prompt = prompt
 	req.Handoff = prompt != ""

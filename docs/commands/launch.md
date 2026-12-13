@@ -125,9 +125,11 @@ An `effort` outside the five accepted levels is rejected before anything is laun
   The variable reads `1`/`true`/`yes`/`on` as on and `0`/`false`/`no`/`off`
   or empty as off; any other value counts as on, with a warning. Like
   `--here`, the flag is forgectl's, counts only before `--` or the first
-  harness argument, and never reaches the harness. It covers `forgectl
-  launch` only; `resume`, `surface launch`, and a `settings.json` whose
-  `defaultMode` is `bypassPermissions` are outside it.
+  harness argument, and never reaches the harness. `forgectl resume
+  --no-danger` and `forgectl surface launch --no-danger` take the same switch
+  and read the same variable; a `resume --keep-permission-mode` under it never
+  carries `bypassPermissions`. A `settings.json` whose `defaultMode` is
+  `bypassPermissions` is outside it.
 - **One leading `--` belongs to forgectl, for every harness** — `forgectl
   launch -- <args>` skips launch's own verbs (`which`, `doctor`, `edit`, …) and
   drops the separator, so Claude, Codex, and Pi never see it. A shell wrapper
