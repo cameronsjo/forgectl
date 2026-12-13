@@ -173,8 +173,8 @@ jobs:
     # which most likely shows as a check that stays pending or errors on an
     # unsupported label (not verified), and the coverage is gone with it.
     # cameronsjo/forgectl#1591 tracks replacing it with a pinned tmux 3.4: build
-    # tmux 3.4 from source in the job, or run it in a pinned
-    # `container: ubuntu:24.04`. A current tmux offers no other route
+    # tmux 3.4 from source in the job, or run it in a `container:` on the
+    # `ubuntu:24.04` image tag. A current tmux offers no other known route
     # (cameronsjo/forgectl#1461): a hand-set window or session name carrying
     # 0x1F is stored as the text `\037` on 3.4 to 3.6a and refused on 3.7 and
     # later. A window named by automatic-rename after `exec -a` was measured
