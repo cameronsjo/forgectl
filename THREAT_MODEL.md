@@ -20,8 +20,11 @@ reviews pull requests in a locked-down agent, queues scripts for a person to
 approve (`desk`), edits `.env` and sops files, and cleans up disk.
 
 It is run by the operator and, very often, by AI agents acting for the
-operator in the same user account. There are no other users, no shared server
-and no multi-tenant mode. Everything runs as the operator's uid.
+operator in the same user account. There is no shared server and no
+multi-tenant mode, and everything runs as the operator's uid. Other local
+accounts on the same machine are still in scope where forgectl hands
+something over through a socket or a file: there it refuses another uid
+(see trust boundaries 8 and 11).
 
 ## Overall posture
 
@@ -65,6 +68,7 @@ and no multi-tenant mode. Everything runs as the operator's uid.
 | Issue author | Adversarial | Controls issue text that `surface intake` may turn into a worker brief. |
 | A cloned or reviewed repository | Adversarial | Controls `CLAUDE.md`, `AGENTS.md`, `.claude/`, `.mcp.json`, git config inside the tree, and file contents. |
 | Network peer of `docs serve` or `desk serve` | Adversarial | Sends HTTP requests, including from a browser page on another origin. |
+| Another local account (different uid) | Adversarial | May reach sockets and files in shared or temp directories. Refused by owner, mode and peer-uid checks. |
 | GitHub API and Homebrew | Trusted third parties | Answers forgectl's reads; supplies forgectl's own updates. |
 | Another process as the same uid | Out of scope | Can already read and write anything forgectl can. See below. |
 
@@ -101,9 +105,13 @@ and no multi-tenant mode. Everything runs as the operator's uid.
 - Before an agent reviews a PR checkout, instruction carriers (`CLAUDE.md`,
   `AGENTS.md`, `.claude/`, `.mcp.json`, `.cursor/` and others, nested copies
   included) are renamed out of the way (`internal/quarantine/quarantine.go:Hide`).
-- Clones refuse the `ext` and `fd` git transports and put `--` before the URL
-  (`internal/gitenv:RunRefusing`, `internal/projects/gitea.go`); worktree adds
-  and status reads run with hooks and filters off (`internal/gitenv:RunNoHooks`,
+- Gitea clones refuse the `ext` and `fd` git transports and put `--` before
+  the URL (`internal/gitenv:RunRefusing`,
+  `internal/projects/gitea.go:cloneFromGitea`). GitHub clones run
+  `gh repo clone`, which resolves the URL itself, with git's transport
+  variables removed from the environment and no protocol refusal of forgectl's
+  own (`internal/projects/github.go:cloneRepo`). Worktree adds and status
+  reads run with hooks and filters off (`internal/gitenv:RunNoHooks`,
   `RunUnfiltered`).
 - Headless workers get project `.mcp.json` servers the operator has not
   approved turned off (`internal/launch/workermcp.go:pendingProjectMCPServers`).
@@ -125,7 +133,10 @@ and no multi-tenant mode. Everything runs as the operator's uid.
 
 - A worker's permission mode is capped at `auto`; `dontAsk`,
   `bypassPermissions` and unknown modes are refused
-  (`internal/launch/invocation.go:applyWorkerFloor`).
+  (`internal/launch/invocation.go:applyWorkerFloor`). The same function caps
+  a Codex worker's sandbox at `workspace-write` and approval at `on-request`,
+  refuses any harness other than claude, codex or pi, and clears
+  `allow_danger` and extra directories (`add_dir`) for every worker.
 - The operator's worker settings file can only narrow a worker
   (`internal/launch/workersettings.go:parseWorkerSettings`).
 - The worker environment is an allowlist of variables
@@ -196,6 +207,26 @@ control and bidi characters before reaching the terminal
   (`internal/branch/branch.go:Prune`).
 - `desk prune` is the only command that deletes desk items.
 
+### 11. Surface launch hands an invocation to a terminal manager
+
+`surface` starts a harness inside a terminal manager (`hc`, `rex`) that
+forgectl does not trust with the harness's command line.
+
+- The manager is given only a bootstrap that calls back into forgectl
+  (`internal/surface/service.go:Service.Launch`, `bootstrapCommand`). The real
+  invocation crosses a unix socket in a per-launch `0700` directory owned by
+  this user (`internal/surface/rundir.go:NewRunDir`).
+- The socket accepts one connection, which must present a single-use nonce
+  (`internal/surface/service.go:handshake`,
+  `internal/surface/handshake.go:Accept`) and come from this uid, checked
+  with the kernel's peer credentials and failing closed
+  (`internal/surface/handoff.go:VerifyPeer`).
+- A harness binary found only through `PATH` is refused unless the operator
+  passes `--allow-path-binary`
+  (`internal/surface/policy.go:Policy.AcceptBinary`).
+- A same-uid process can learn the nonce from argv; the code says so and
+  leaves that out of scope.
+
 ## Out of scope
 
 - **A hostile process as the same uid.** It can already read the env files
@@ -240,7 +271,7 @@ Found while reading for this file. One line each; no exploit detail.
 - `helper/forgectl-bless-helper/Sources/BlessHelperCore/Enclave.swift` (sign) shows only the key label in the Touch ID prompt, not the file or digest being blessed.
 - `internal/workflow/exec.go:runStep` gives blessed steps the full environment and resolves commands through `PATH`.
 - `internal/resume/hooks.go:runHook` runs `[[resume.on_update]]` commands from unsigned config unattended from a LaunchAgent; `internal/cli/resume_hooks.go:warnWritable` only warns.
-- `internal/cli/clean.go` `--apply` has no confirmation, and `internal/clean/docker.go` volume prune has no age filter.
+- `internal/clean/docker.go:dockerPruneArgs` prunes unused docker volumes with no age filter, unlike the other categories (docker offers none; the code documents it, and the run sits behind a confirmation).
 - `internal/sandbox/sandbox.go:checkTeardownTarget` checks the directory's name prefix, not that its parent is the temp root.
 - `internal/quarantine` deliberately leaves some instruction files (for example `GEMINI.md`, `.github/copilot-instructions.md`) in place.
 - `internal/cli/desk_run_unix.go:deskRunRefusedKeys` is a denylist of agent environment markers.
