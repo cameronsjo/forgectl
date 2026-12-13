@@ -42,6 +42,14 @@ const doctorInvalidHeading = "Invalid settings"
 // document unread.
 const doctorNegativeControl = `{"sandbox":{"enabled":"not-a-boolean"}}`
 
+// errReviewSettingsRejected is wrapped by claudeAcceptsReviewSettings's
+// error when the installed claude ran, printed a whole doctor report, and
+// listed the document under "Invalid settings". Every other refusal (claude
+// would not run, is too old, or printed a report the check cannot read)
+// does not wrap it, so a caller can tell "claude rejects this document" from
+// "the check could not be made" without reading claude's wording.
+var errReviewSettingsRejected = errors.New("the installed claude rejects the reviewer's settings document")
+
 // probeWaitDelay bounds how long a probe waits for claude's output pipe after
 // claude exits or its deadline kills it. Without it, a descendant that
 // inherited stdout holds the pipe open and the deadline stops bounding the
@@ -165,7 +173,7 @@ func claudeAcceptsReviewSettings(ctx context.Context, claudePath, settingsJSON s
 		return err
 	}
 	if rejected {
-		return fmt.Errorf("the installed claude rejects the reviewer's settings document, and would run the reviewer without its sandbox and permission rules: %s", detail)
+		return fmt.Errorf("%w, and would run the reviewer without its sandbox and permission rules: %s", errReviewSettingsRejected, detail)
 	}
 	return nil
 }

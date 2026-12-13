@@ -106,6 +106,13 @@ func TestClaudeAcceptsReviewSettings(t *testing.T) {
 		{"real doc: stopped before the closing line", realDocAnswers(opening+"\n\nRunning: native (2.1.285)\n", nil), "did not print a complete report"},
 		{"real doc: closing line not last", realDocAnswers(whole("x")+"Invalid settings? no: truncated\n", nil), "did not print a complete report"},
 	}
+	// Only a whole report listing the document under "Invalid settings" is
+	// claude rejecting it; the live contract test tells that apart from
+	// every other refusal by errReviewSettingsRejected alone (CAM-2493).
+	rejections := map[string]bool{
+		"real doc: claude rejects it":                  true,
+		"real doc: Invalid settings in a whole report": true,
+	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			swapClaudeProbe(t, tc.probe)
@@ -115,6 +122,9 @@ func TestClaudeAcceptsReviewSettings(t *testing.T) {
 				t.Errorf("unexpected refusal: %v", err)
 			case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
 				t.Errorf("err = %v, want a refusal naming %q", err, tc.wantErr)
+			}
+			if got, want := errors.Is(err, errReviewSettingsRejected), rejections[tc.name]; got != want {
+				t.Errorf("errors.Is(err, errReviewSettingsRejected) = %v, want %v (err = %v)", got, want, err)
 			}
 		})
 	}
@@ -408,6 +418,13 @@ func TestLaunchInline_ChecksTheExactDocumentItDispatches(t *testing.T) {
 // and a document with the round-2 defect (allowMachLookup as a boolean)
 // must be refused. Like the doctor contract test, it runs when claude is on
 // PATH, and FORGECTL_REQUIRE_CLAUDE_CONTRACT=1 makes a missing claude fail.
+//
+// It asserts on outcomes, never on claude's wording (CAM-2493): the bad
+// document must be refused with errReviewSettingsRejected, which only a
+// whole doctor report listing it under "Invalid settings" produces, so a
+// claude that cannot run or prints an unreadable report fails here rather
+// than passing as a rejection. What doctor says about the key is not
+// checked; a reworded doctor message would otherwise fail every branch.
 func TestClaudeAcceptsReviewSettings_LiveClaude(t *testing.T) {
 	required := os.Getenv("FORGECTL_REQUIRE_CLAUDE_CONTRACT") == "1"
 	claude, err := osexec.LookPath("claude")
@@ -432,8 +449,8 @@ func TestClaudeAcceptsReviewSettings_LiveClaude(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := claudeAcceptsReviewSettings(t.Context(), claude, string(badDoc), nil, nil); err == nil || !strings.Contains(err.Error(), "allowMachLookup") {
-		t.Fatalf("a document the installed claude must reject was not refused (err = %v)", err)
+	if err := claudeAcceptsReviewSettings(t.Context(), claude, string(badDoc), nil, nil); !errors.Is(err, errReviewSettingsRejected) {
+		t.Fatalf("the installed claude did not reject a document with allowMachLookup as a boolean; want an error wrapping errReviewSettingsRejected, got %v", err)
 	}
 	for name, doc := range docs {
 		if err := claudeAcceptsReviewSettings(t.Context(), claude, doc, nil, nil); err != nil {
