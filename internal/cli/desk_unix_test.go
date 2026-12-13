@@ -299,6 +299,19 @@ func TestDeskAdd_ManifestIsPlannedFirst(t *testing.T) {
 	}
 }
 
+func TestDeskAdd_TTYStdinRedirectIsAWarning(t *testing.T) {
+	newDeskDir(t)
+	src := writeTemp(t, "login.sh", "#!/bin/bash\nbun login < /dev/tty\n")
+	out, errOut, err := deskRun(t, deskDeps(), "add", src, "--what", "w", "--why", "y", "--tty")
+	wantExit(t, err, 0)
+	if !strings.HasPrefix(out, "name=01-login\n") {
+		t.Errorf("stdout = %q, want the item queued", out)
+	}
+	if want := "warning: line 2 redirects stdin from /dev/tty"; strings.Count(errOut, want) != 1 {
+		t.Errorf("stderr = %q, want %q once", errOut, want)
+	}
+}
+
 func TestDeskPlan(t *testing.T) {
 	newDeskDir(t)
 	src := writeTemp(t, "demo.manifest", "a -- echo k=v >> \"$STEP_OUT\"\nb -- true\nc after=a -- echo $OUT_a_k $OUT_b_x\n")

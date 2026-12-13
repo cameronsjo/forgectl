@@ -32,8 +32,9 @@ type Added struct {
 	Kind   Kind
 	SHA256 string
 	Path   string
-	// Warnings are a batch manifest's planner warnings (see Manifest.Lint),
-	// which do not stop it from being queued. nil for a script.
+	// Warnings do not stop the item from being queued: a batch manifest's
+	// planner warnings (see Manifest.Lint), or a TTY item's stdin redirects
+	// from /dev/tty (see ttyStdinWarnings). nil when there are none.
 	Warnings []string
 	// After is the item's AFTER names, from --after or the file's own line.
 	After []string
@@ -147,6 +148,9 @@ func (d *Desk) AddWith(src string, h Headers, unique bool) (Added, bool, error) 
 		return Added{}, false, err
 	}
 	var warnings []string
+	if HeadersFor(kind, body).TTY {
+		warnings = ttyStdinWarnings(data)
+	}
 	if kind == KindBatch {
 		m, err := LoadManifest(body, base)
 		if err != nil {
