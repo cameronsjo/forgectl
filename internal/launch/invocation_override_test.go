@@ -707,7 +707,16 @@ func TestWorkerEnvTurnsOffQuestionAutoOpen(t *testing.T) {
 	if got := entries(build(false, "", []string{"PATH=/usr/bin"}, nil, nil)); len(got) > 0 {
 		t.Fatalf("a person-facing launch carries %q", got)
 	}
-	if got := entries(build(true, "codex", []string{"PATH=/usr/bin"}, nil, nil)); len(got) > 0 {
-		t.Fatalf("a codex worker carries %q", got)
+	// The launch spec excludes codex and pi workers by name: the familiar mod
+	// runs only in Claude Code, so neither gets the variable, and the worker
+	// env allowlist drops one the launcher inherited.
+	for _, harness := range []string{"codex", "pi"} {
+		worker := build(true, harness, []string{"PATH=/usr/bin", QuestionAutoOpenEnv + "=1"}, nil, nil)
+		if !slices.Contains(worker, DrainWorkerEnv+"=1") {
+			t.Errorf("the %s launch did not build as a worker: %q", harness, worker)
+		}
+		if got := entries(worker); len(got) > 0 {
+			t.Errorf("a %s worker carries %q, want no %s", harness, got, QuestionAutoOpenEnv)
+		}
 	}
 }
