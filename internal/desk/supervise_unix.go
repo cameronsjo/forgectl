@@ -354,6 +354,8 @@ func (d *Desk) superviseBatch(name string, data []byte, sigs <-chan os.Signal) (
 		ID:  name,
 		Dir: d.abs(dir),
 		Log: logF,
+		// A step's orphans come here, not to a PID 1 that may never reap.
+		ReapOrphans: d.reapsOrphans && adoptOrphans(),
 		Event: func(line string) {
 			_ = run.Events.Emit(line) // the combined log carries the same line
 		},
