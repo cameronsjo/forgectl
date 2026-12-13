@@ -382,6 +382,13 @@ A worker launch run outside a Claude session MUST add neither `FORGECTL_WORKER` 
 - **WHEN** a worker launched from a plain shell runs `forgectl surface send coordinator "DONE"`
 - **THEN** the send exits 2 and says the worker has no coordinator to message
 
+### Requirement: Relaunched name starts with no mail
+A worker launch from a Claude session MUST mark messages still queued for an earlier worker of the same name as failed, so the new worker never receives them.
+
+#### Scenario: Name reused
+- **WHEN** a message to worker `x` is still queued and a new worker `x` launches
+- **THEN** the message is marked failed and is not delivered to the new worker
+
 ### Requirement: Reserved worker names
 A worker launch MUST refuse the names `coordinator` and `forgectl`, which the mail roster reserves.
 

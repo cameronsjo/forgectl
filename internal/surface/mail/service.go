@@ -177,6 +177,32 @@ func (s *Service) Flush(ctx context.Context) (FlushReport, error) {
 	return rep, err
 }
 
+// RegisterLaunch records a launch in the roster (FileRoster.Register). It
+// first fails whatever is still queued for w's name: that mail was written
+// for an earlier worker, and messages are addressed by name alone, so the new
+// worker would take an old instruction as a current one.
+func RegisterLaunch(ledger string, coordinator, w Worker, now time.Time) error {
+	err := Mailbox{Dir: ledger}.Locked(func(tx *Tx) error {
+		entries, err := tx.Load()
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			if !e.Pending() || e.Msg.To != w.Name {
+				continue
+			}
+			if err := tx.Mark(e.Msg.ID, StatusFailed, "the recipient's name was relaunched before this was delivered", false, now); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("mailbox: %w", err)
+	}
+	return FileRoster{Dir: ledger}.Register(coordinator, w)
+}
+
 // noticeLocked queues a forgectl notice to a worker inside a held mailbox lock.
 // The next flush delivers it. Notices to forgectl itself are dropped.
 func (s *Service) noticeLocked(tx *Tx, to, body string, now time.Time) error {

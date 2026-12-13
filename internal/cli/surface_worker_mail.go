@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/launch"
@@ -90,7 +91,7 @@ func (m *workerMail) register(inv launch.Invocation, warn io.Writer) {
 		return
 	}
 	w := mail.Worker{Name: m.name, Harness: mail.Harness(inv.Harness), Worktree: inv.CWD}
-	if err := (mail.FileRoster{Dir: m.ledger}).Register(m.coordinator, w); err != nil {
+	if err := mail.RegisterLaunch(m.ledger, m.coordinator, w, time.Now()); err != nil {
 		noteWorkerMail(warn, err)
 	}
 }
