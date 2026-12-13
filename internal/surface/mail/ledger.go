@@ -76,7 +76,7 @@ func SelfName(r Roster, getenv func(string) string) (string, error) {
 	}
 	for _, key := range []string{EnvLedger, EnvDrainWorker} {
 		if getenv(key) != "" {
-			return "", fmt.Errorf("%w: %s is set but %s is not; a worker forgectl launched carries both", ErrNoSelf, key, EnvWorker)
+			return "", fmt.Errorf("%w: %s is set but %s is not, so this worker has no coordinator to message; a launch names one only when it runs from a Claude session", ErrNoSelf, key, EnvWorker)
 		}
 	}
 	workers, err := r.List()
@@ -90,6 +90,11 @@ func SelfName(r Roster, getenv func(string) string) (string, error) {
 	}
 	return "", fmt.Errorf("%w: the roster has no coordinator entry yet; surface launch writes it", ErrNoSelf)
 }
+
+// CoordinatorName is the roster name a launch gives the Claude session it runs
+// in, so `forgectl surface send coordinator` is the same command in every
+// worker.
+const CoordinatorName = "coordinator"
 
 // CoordinatorSelf is the roster entry `surface launch` writes for the calling
 // coordinator the first time it runs: the coordinator's own inbox socket is

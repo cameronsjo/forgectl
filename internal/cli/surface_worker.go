@@ -276,6 +276,8 @@ type workerSetup struct {
 	self     string
 	injected map[string]string
 	unset    []string
+	// mail ties the worker to the Claude session launching it, or is nil.
+	mail *workerMail
 }
 
 // prepareWorker validates the name and resolves the herdr or hc adapter, the repo
@@ -284,6 +286,9 @@ type workerSetup struct {
 func prepareWorker(ctx context.Context, warn io.Writer, deps module.Deps, spec workerSpec) (workerSetup, error) {
 	if err := worker.ValidName(spec.name); err != nil {
 		return workerSetup{}, WithExitCode(fmt.Errorf("--name: %w", err), exitUsage)
+	}
+	if err := checkWorkerMailName(spec.name); err != nil {
+		return workerSetup{}, err
 	}
 
 	var adapter backend.Adapter
@@ -360,7 +365,8 @@ func prepareWorker(ctx context.Context, warn io.Writer, deps module.Deps, spec w
 	if err := checkWorkerFolderTrust(ctx, deps.Runner, deps.Cfg.Launch, top, spec, injected, unset); err != nil {
 		return workerSetup{}, err
 	}
-	return workerSetup{adapter: adapter, top: top, led: led, self: self, injected: injected, unset: unset}, nil
+	return workerSetup{adapter: adapter, top: top, led: led, self: self, injected: injected, unset: unset,
+		mail: resolveWorkerMail(spec.name, warn)}, nil
 }
 
 // steps wires the real launch steps. The build step always goes through
@@ -389,7 +395,9 @@ func (s workerSetup) steps(deps module.Deps, spec workerSpec, prompt string, bri
 			})
 		},
 		build: func(cwd string) (launch.BuiltInvocation, error) {
-			built, err := buildWorkerInvocation(spec.request(deps.Cfg.Launch, cwd, s.injected, s.unset), prompt, worker.NewSessionID, warn)
+			req := spec.request(deps.Cfg.Launch, cwd, s.injected, s.unset)
+			req.WorkerEnv = s.mail.env()
+			built, err := buildWorkerInvocation(req, prompt, worker.NewSessionID, warn)
 			if err == nil {
 				builtSessionID = built.SessionID
 			}
@@ -405,6 +413,8 @@ func (s workerSetup) steps(deps module.Deps, spec workerSpec, prompt string, bri
 					return backend.Ref{}, err
 				}
 			}
+			// Before the start, so the worker's first command can already send.
+			s.mail.register(inv, warn)
 			inv.Env = markPane(inv.Env, spec.surfaceName())
 			req := surface.NewLaunchRequest(spec.name, inv)
 			req.Self = s.self

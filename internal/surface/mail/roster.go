@@ -139,6 +139,38 @@ func (r FileRoster) Put(w Worker) error {
 	})
 }
 
+// Register records a launch: w replaces any entry of its name, since a
+// relaunch is a new session with no thread, state or watchers yet, and
+// coordinator is added only when its name is absent, so what workers recorded
+// on it (a --watch) survives the next launch. One lock covers both, so
+// launches side by side cannot drop each other's entries.
+func (r FileRoster) Register(coordinator, w Worker) error {
+	for _, name := range []string{coordinator.Name, w.Name} {
+		if err := ValidateName(name); err != nil {
+			return err
+		}
+	}
+	if w.Name == coordinator.Name {
+		return fmt.Errorf("%w %s is the coordinator's", ErrBadName, quoteTrunc(w.Name))
+	}
+	return r.locked(func(f *rosterFile) error {
+		kept := make([]Worker, 0, len(f.Workers)+2)
+		known := false
+		for _, e := range f.Workers {
+			if e.Name == w.Name {
+				continue
+			}
+			known = known || e.Name == coordinator.Name
+			kept = append(kept, e)
+		}
+		if !known {
+			kept = append(kept, coordinator)
+		}
+		f.Workers = append(kept, w)
+		return nil
+	})
+}
+
 // Update applies fn to the named worker under the roster lock.
 func (r FileRoster) Update(name string, fn func(*Worker) error) error {
 	return r.locked(func(f *rosterFile) error {
