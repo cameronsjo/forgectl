@@ -574,7 +574,8 @@ func (m deskAsksModel) View() tea.View {
 	default:
 		lines = m.mainLines(width, height)
 	}
-	content := lipgloss.NewStyle().MaxWidth(width).Render(strings.Join(lines, "\n"))
+	// fitWidth has already cut each line to width; MaxWidth only pads.
+	content := lipgloss.NewStyle().MaxWidth(width).Render(strings.Join(fitWidth(lines, width), "\n"))
 	v := tea.NewView(content)
 	v.AltScreen = true
 	return v
@@ -646,6 +647,18 @@ func (m deskAsksModel) mainLines(width, height int) []string {
 		body = append(body, "")
 	}
 	return clipLines(append(append(top, body...), footer...), height)
+}
+
+// fitWidth cuts every line wider than width so it ends in "…". The view never
+// clips silently: a line that lost its end says so (CAM-1140).
+func fitWidth(lines []string, width int) []string {
+	out := make([]string, 0, len(lines))
+	for _, l := range lines {
+		for _, part := range strings.Split(l, "\n") {
+			out = append(out, cut(part, width))
+		}
+	}
+	return out
 }
 
 // cursorLine is the index in listLines of the selected row.
@@ -752,14 +765,19 @@ func (m deskAsksModel) detailLines(width int) []string {
 	s := m.styles
 	if r.script != nil {
 		sc := *r.script
-		return []string{
+		lines := []string{
 			s.Header.Render(capSafe(sc.Name, width)),
 			capSafe(sc.What, width),
-			s.Muted.Render("sha256 ") + termsafe.SafeLineMax(sc.SHA256, 64),
-			s.Muted.Render("state  ") + termsafe.SafeLineMax(sc.State, 20),
-			"",
-			s.Muted.Render("Read only here: run or skip it from the desk dashboard (forgectl desk)."),
 		}
+		lines = append(lines, askHashLines(s, termsafe.SafeLineMax(sc.SHA256, 64), width)...)
+		lines = append(lines,
+			s.Muted.Render("state  ")+termsafe.SafeLineMax(sc.State, 20),
+			"",
+		)
+		for _, l := range wrapSafe("Read only here: run or skip it from the desk dashboard (forgectl desk).", width) {
+			lines = append(lines, s.Muted.Render(l))
+		}
+		return lines
 	}
 	if r.item == nil {
 		return nil
@@ -830,6 +848,52 @@ func (m deskAsksModel) detailLines(width int) []string {
 	return lines
 }
 
+// askHashLines draws "sha256 <hash>", wrapping the hash under itself onto as
+// many lines as width needs, in equal chunks. A hash is never cut: a cut one reads as whole.
+// The dashboard's hashLines is unix-only and indents for its run prompt.
+func askHashLines(s theme.Styles, sha string, width int) []string {
+	const label = "sha256 "
+	w := 8 // equal chunks, as the dashboard draws a hash
+	for _, c := range []int{64, 32, 16} {
+		if len(label)+c <= width {
+			w = c
+			break
+		}
+	}
+	var out []string
+	for i := 0; i == 0 || i < len(sha); i += w {
+		lead := strings.Repeat(" ", len(label))
+		if i == 0 {
+			lead = s.Muted.Render(label)
+		}
+		out = append(out, lead+sha[i:min(i+w, len(sha))])
+	}
+	return out
+}
+
+// promptLines draws a prompt and its choices, wrapping between choices so
+// every choice stays on screen; continuation lines are indented two cells.
+func promptLines(style lipgloss.Style, lead string, choices []string, width int) []string {
+	var out []string
+	line := lead
+	for i, c := range choices {
+		sep := " · "
+		if i == 0 {
+			sep = " "
+		}
+		if line != "  " && ansi.StringWidth(line+sep+c) > width {
+			out = append(out, line)
+			line, sep = "  ", ""
+		}
+		line += sep + c
+	}
+	out = append(out, line)
+	for i, l := range out {
+		out[i] = style.Render(l)
+	}
+	return out
+}
+
 func answerText(r ask.Response) string {
 	switch r.Kind {
 	case ask.KindReply:
@@ -860,9 +924,9 @@ func (m deskAsksModel) footerLines(width int) []string {
 	var lines []string
 	switch m.mode {
 	case deskAsksConfirmDone:
-		lines = append(lines, s.Warn.Render("mark done? d or y confirms, any other key cancels"))
+		lines = append(lines, promptLines(s.Warn, "mark done?", []string{"d or y confirms,", "any other key cancels"}, width)...)
 	case deskAsksSnooze:
-		lines = append(lines, s.Warn.Render("snooze for: 1 one hour · 2 four hours · 3 until 9:00 tomorrow · 4 one week · other key cancels"))
+		lines = append(lines, promptLines(s.Warn, "snooze for:", []string{"1 one hour", "2 four hours", "3 until 9:00 tomorrow", "4 one week", "other key cancels"}, width)...)
 	case deskAsksReply, deskAsksLink:
 		if m.inputErr != "" {
 			lines = append(lines, s.Danger.Render(m.inputErr))
