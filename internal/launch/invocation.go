@@ -129,12 +129,20 @@ type InvocationRequest struct {
 	// profile's env, so neither can drop or change it, and it cannot replace
 	// DrainWorkerEnv. Ignored unless Worker is set.
 	WorkerEnv map[string]string
-	// Prompt is a worker's first brief. It goes last in the argv, after a
-	// `--`, so the harness starts its first turn with it and no keystroke is
-	// typed into its TUI. Only a worker takes one; the caller validates its
-	// text (worker.CheckBrief). A pi prompt may not start with '@': pi reads
-	// an '@' argument as a file to attach, even after `--`.
+	// Prompt is a worker's first brief, or a handoff launch's. It goes last
+	// in the argv, after a `--`, so the harness starts its first turn with it
+	// and no keystroke is typed into its TUI. Only a worker or a handoff takes
+	// one; the caller validates its text (worker.CheckBrief). A pi prompt may
+	// not start with '@': pi reads an '@' argument as a file to attach, even
+	// after `--`.
 	Prompt string
+	// Handoff marks an interactive, non-worker launch whose first prompt is
+	// Prompt (`surface launch --brief` without `--worktree`, CAM-2556). It
+	// changes nothing but letting a non-worker launch take a prompt: the
+	// posture, environment and settings are the interactive launch's own, and
+	// none of the worker's floor, allowlist, session id or name applies. A
+	// request may not be both a worker and a handoff.
+	Handoff bool
 	// SessionID, when set, is passed to a claude worker as --session-id, so
 	// the coordinator knows which transcript the worker writes. Only a claude
 	// worker takes one; it must be a lowercase UUID.
@@ -505,8 +513,11 @@ func BuildInvocation(req InvocationRequest) (BuiltInvocation, error) {
 	if err := profile.Validate(); err != nil {
 		return BuiltInvocation{}, err
 	}
-	if req.Prompt != "" && !req.Worker {
-		return BuiltInvocation{}, errors.New("launch: only a worker launch takes a prompt")
+	if req.Worker && req.Handoff {
+		return BuiltInvocation{}, errors.New("launch: a launch is a worker or a handoff, not both")
+	}
+	if req.Prompt != "" && !req.Worker && !req.Handoff {
+		return BuiltInvocation{}, errors.New("launch: only a worker or handoff launch takes a prompt")
 	}
 	if profile.Harness == "pi" && strings.HasPrefix(strings.TrimLeft(req.Prompt, " \t\n"), "@") {
 		// Measured on Pi 1.0.4: `pi -- '@README.md say OK'` exits "File not

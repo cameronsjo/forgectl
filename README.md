@@ -200,6 +200,7 @@ forgectl surface launch . --surface herdr --worktree feat/x --name x   # coordin
 forgectl surface launch . --surface herdr --worktree feat/x --name x --brief @brief.md   # first brief as the harness's prompt argument, nothing typed
 forgectl surface launch . --surface hc --worktree feat/x --name x --brief @brief.md      # the same worker in a herdr-core (hc) terminal; pass --surface hc to list/read/ready/wait/brief/close/forget
 forgectl surface launch . --surface hc --worktree feat/x --name x --parent "$HC_TERMINAL_ID"   # nest the hc worker under your own terminal in herdr-app (it still outlives it)
+forgectl surface launch ~/Projects/notes --surface hc --name notes --brief @handoff.md   # handoff: an interactive session in that folder whose first prompt is the file; no worktree, branch or ledger row, never takes focus
 forgectl surface ready x --json    # wait until worker x is at its input prompt; exit 1 naming any blocking dialog (never answers one)
 forgectl surface brief x "Now run the tests."   # type a one-line follow-up, read it back, then Enter; exit 1 if anything disagrees
 forgectl surface wait x --json     # wait until worker x's turn settles at its prompt

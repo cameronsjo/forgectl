@@ -39,6 +39,8 @@ type launchPlan struct {
 	Role string `json:"role,omitempty"`
 	// Worker is set for a --worktree launch.
 	Worker *workerLaunchPlan `json:"worker,omitempty"`
+	// Handoff is set for a handoff launch (--brief without --worktree).
+	Handoff *handoffPlan `json:"handoff,omitempty"`
 }
 
 // workerLaunchPlan is the worker half of a launch preview.
@@ -102,6 +104,9 @@ func renderLaunchPlan(out io.Writer, p launchPlan, asJSON bool) error {
 	}
 	if p.Role != "" {
 		w.printf("role=%s\n", termsafe.SafeLineMax(p.Role, 64))
+	}
+	if hp := p.Handoff; hp != nil {
+		w.printf("handoff_brief=%s\n", safeColumnPath(hp.Brief))
 	}
 	if wp := p.Worker; wp != nil {
 		w.printf("worktree=%s\nbranch=%s\nbranch_from=%s\nledger_row=%s\nbrief=%t\n",

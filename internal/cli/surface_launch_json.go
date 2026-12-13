@@ -34,6 +34,8 @@ type launchResult struct {
 	TerminalID  string `json:"terminal_id,omitempty"`
 	// Worker is set for a --worktree launch.
 	Worker *launchedWorkerResult `json:"worker,omitempty"`
+	// Handoff is set for a handoff launch (--brief without --worktree).
+	Handoff *handoffPlan `json:"handoff,omitempty"`
 }
 
 // launchedWorkerResult is the worker half of launchResult, from the ledger

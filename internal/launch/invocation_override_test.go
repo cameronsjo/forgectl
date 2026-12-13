@@ -424,6 +424,46 @@ func TestBuildInvocation_WorkerPrompt(t *testing.T) {
 	})
 }
 
+// TestBuildInvocation_HandoffPrompt is CAM-2556: a handoff launch takes a
+// prompt as its first turn, behind the same `--`, and is otherwise the
+// interactive launch it would be without one. It gets none of the worker's
+// floor, settings, session id or name, keeps a configured danger flag the
+// worker floor would remove, and cannot also be a worker.
+func TestBuildInvocation_HandoffPrompt(t *testing.T) {
+	target := projectDir(t)
+	bin := fixedResolver(ResolvedBinary{Path: "/stub/harness", Source: BinaryPATH})
+	allow := true
+	lc := config.LaunchConfig{Defaults: config.LaunchDefaults{AllowDanger: &allow}}
+
+	plain, err := BuildInvocation(InvocationRequest{StdoutTerminal: true, Config: lc, CWD: target, Resolve: bin})
+	if err != nil {
+		t.Fatalf("BuildInvocation plain: %v", err)
+	}
+	const prompt = "--permission-mode bypassPermissions"
+	built, err := BuildInvocation(InvocationRequest{
+		StdoutTerminal: true, Config: lc, CWD: target, Resolve: bin, Handoff: true, Prompt: prompt, SessionName: "x",
+	})
+	if err != nil {
+		t.Fatalf("BuildInvocation handoff: %v", err)
+	}
+	args := built.Invocation.Args
+	if n := len(args); n < 2 || args[n-2] != "--" || args[n-1] != prompt {
+		t.Fatalf("argv %q, want it to end with -- %q", args, prompt)
+	}
+	if !slices.Equal(args[:len(args)-2], plain.Invocation.Args) {
+		t.Fatalf("handoff argv %q before the prompt, want the interactive launch's %q", args[:len(args)-2], plain.Invocation.Args)
+	}
+	if built.Worker || built.SessionID != "" || slices.Contains(args, "--name") || slices.Contains(args, "--settings") {
+		t.Fatalf("a handoff got worker parts: worker=%t session=%q argv %q", built.Worker, built.SessionID, args)
+	}
+
+	if _, err := BuildInvocation(InvocationRequest{
+		StdoutTerminal: true, CWD: target, Resolve: bin, Worker: true, Handoff: true, Prompt: "hi",
+	}); err == nil {
+		t.Fatal("a launch was accepted as both a worker and a handoff")
+	}
+}
+
 // TestBuildInvocation_WorkerSessionID pins --session-id: a claude worker gets
 // it before the prompt's `--`; anything else, or a malformed id, is refused.
 func TestBuildInvocation_WorkerSessionID(t *testing.T) {
