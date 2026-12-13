@@ -73,6 +73,29 @@ func TestEnvelopeUnknownTerminalHasNoFrom(t *testing.T) {
 	}
 }
 
+// TestSender reads the hc terminal first, then the herdr pane, else names
+// none; a value of the wrong shape, or forgectl's reserved name, is skipped
+// and the next source is tried.
+//
+// Mutation that turns it red: read HERDR_PANE_ID before HC_TERMINAL_ID, or
+// return at the first id that fails validation.
+func TestSender(t *testing.T) {
+	for _, c := range []struct {
+		env  map[string]string
+		want string
+	}{
+		{map[string]string{"HC_TERMINAL_ID": "t1k", "HERDR_PANE_ID": "w1-p2"}, "t1k"},
+		{map[string]string{"HERDR_PANE_ID": "w1-p2"}, "w1-p2"},
+		{map[string]string{"HC_TERMINAL_ID": `t1"x`, "HERDR_PANE_ID": "w1-p2"}, "w1-p2"},
+		{map[string]string{"HC_TERMINAL_ID": "forgectl", "HERDR_PANE_ID": "w1-p2"}, "w1-p2"},
+		{map[string]string{}, ""},
+	} {
+		if got := Sender(func(k string) string { return c.env[k] }); got != c.want {
+			t.Errorf("env %v: sender %q, want %q", c.env, got, c.want)
+		}
+	}
+}
+
 // TestEnvelopeKnownTerminalUnchanged: a known launching terminal is named
 // exactly as before CAM-1027.
 func TestEnvelopeKnownTerminalUnchanged(t *testing.T) {
