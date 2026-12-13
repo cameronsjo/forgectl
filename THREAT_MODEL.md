@@ -22,9 +22,11 @@ approve (`desk`), edits `.env` and sops files, and cleans up disk.
 It is run by the operator and, very often, by AI agents acting for the
 operator in the same user account. There is no shared server and no
 multi-tenant mode, and everything runs as the operator's uid. Other local
-accounts on the same machine are still in scope where forgectl hands
-something over through a socket or a file: there it refuses another uid
-(see trust boundaries 8 and 11, and the actors table).
+accounts on the same machine are in scope at the surface launch socket
+(trust boundary 11), which refuses another uid, and at `desk serve`, whose key
+sits in an owner-only file (boundary 8). `docs serve` on its default loopback
+bind has no authentication, so another local account can read it (see Known
+gaps).
 
 ## Overall posture
 
@@ -68,7 +70,7 @@ something over through a socket or a file: there it refuses another uid
 | Issue author | Adversarial | Controls issue text that `surface intake` may turn into a worker brief. |
 | A cloned or reviewed repository | Adversarial | Controls `CLAUDE.md`, `AGENTS.md`, `.claude/`, `.mcp.json`, git config inside the tree, and file contents. |
 | Network peer of `docs serve` or `desk serve` | Adversarial | Sends HTTP requests, including from a browser page on another origin. |
-| Another local account (different uid) | Adversarial | May reach sockets and files in shared or temp directories, and, as an admin-group account, rename app bundles in `/Applications`. Refused by owner, mode and peer-uid checks; see boundary 11 for what remains. |
+| Another local account (different uid) | Adversarial | May reach sockets and files in shared or temp directories, and, as an admin-group account, rename app bundles in `/Applications`. Refused at the surface launch socket (peer-uid check) and at `desk serve` (owner-only key file); not refused by `docs serve` on loopback. See boundary 11 for what remains. |
 | GitHub API and Homebrew | Trusted third parties | Answers forgectl's reads; supplies forgectl's own updates. |
 | Another process as the same uid | Out of scope | Can already read and write anything forgectl can. See below. |
 
@@ -280,6 +282,7 @@ Found while reading for this file. One line each; no exploit detail.
 - `internal/docscli/docs_serve.go:docsAuthStartupLine` prints a generated bearer token to stderr, and `docs_open.go` prints a curl line with it, so it can land in transcripts.
 - `internal/cli/desk_serve_unix.go:runDeskServe` prints the web key in the banner URL.
 - `internal/cli/desk_asks_remote.go:deskRemoteArgv` puts the asker token in ssh argv.
+- `internal/docscli/docs_serve.go:resolveDocsToken` requires no token on a loopback bind, so any local account can read the served docs.
 - `docs serve` off loopback is plain HTTP, so its bearer token crosses the network in clear.
 - `internal/docs/server.go:handleLocate` resolves symlinks on any client-supplied path before the index lookup.
 - `internal/docs/server.go:handleEvents` has no cap on SSE subscribers.
@@ -299,7 +302,7 @@ Found while reading for this file. One line each; no exploit detail.
 - `internal/surface/mail/ledger.go:SelfName` takes sender identity from environment variables.
 - `internal/cli/surface_trust.go:checkClaudeFolderTrust` lets a launch proceed when the trust record cannot be read.
 - `internal/pr/allowlist.go` allowed git commands can run helpers set in git config; only the sandbox bounds them.
-- `internal/projects/github.go:cloneRepo` runs `gh repo clone` with no `ext`/`fd` protocol refusal of its own; only the Gitea clone and bare-worktree fetches carry one (`internal/gitenv:RunRefusing`).
+- `internal/projects/github.go:cloneRepo` runs `gh repo clone` with no `ext`/`fd` protocol refusal of its own; among clone paths only the Gitea clone carries one (`internal/gitenv:RunRefusing`).
 - `internal/launch/invocation.go:applyWorkerFloor` puts no permission-mode cap on a Pi worker; Pi has no posture flag to cap.
 - `internal/surface/policy.go:Policy.AcceptBinary` does not refuse a config- or env-named harness binary under a group- or world-writable directory, where another uid could swap it (recorded residual in the code).
 - `internal/rexbin` gates narrow but do not close a check-to-exec race: an admin-group account that swaps a Rex bundle in `/Applications` and swaps it back can run its code as the operator (`internal/rexbin/doc.go`, Residual race).
