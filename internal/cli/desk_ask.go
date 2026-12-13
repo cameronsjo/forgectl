@@ -13,6 +13,8 @@ type deskAskOpts struct {
 	title, stepsFile, bucket, from, notify, allow string
 	links                                         []string
 	asJSON                                        bool
+	// watch makes the watch= line wait with no deadline (--deadline 0).
+	watch bool
 }
 
 func newDeskAskCmd(dir *string, deps module.Deps) *cobra.Command {
@@ -37,7 +39,12 @@ Titles are one line (at most 200 characters); steps are markdown (at most
 link as URL or LABEL=URL.
 
 ask prints id=, bucket= and watch= lines (or one JSON object with --json) and
-exits 0 only when the ask is recorded.`,
+exits 0 only when the ask is recorded. The watch= line carries --deadline 540.
+With --watch it carries --deadline 0 instead, and --json adds a "watch"
+field: run that command in the background to hear the answer however long the
+operator takes. --deadline 0 turns off the 540-second bound a watch without a
+terminal otherwise gets, so it ends only when the ask is answered (exit 0) or
+withdrawn (79).`,
 		Example: `  forgectl desk ask --title "Approve the new deploy key" --steps-file steps.md \
     --bucket now --link "Settings=https://example.com/keys" --notify self`,
 		Args: cobra.NoArgs,
@@ -54,6 +61,7 @@ exits 0 only when the ask is recorded.`,
 	f.StringVar(&o.notify, "notify", "", "tell your own hc terminal about each response: self, or the value of $HC_TERMINAL_ID; other addresses are refused")
 	f.StringVar(&o.allow, "allow", "done,reply,link,snooze", "the responses the operator may give")
 	f.BoolVar(&o.asJSON, "json", false, "print the recorded ask as JSON")
+	f.BoolVar(&o.watch, "watch", false, "make the watch= line wait with no deadline (--deadline 0), to run in the background until the ask is answered")
 	return cmd
 }
 

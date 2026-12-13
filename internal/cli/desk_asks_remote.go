@@ -196,6 +196,9 @@ func askRemoteWords(o deskAskOpts, from string, withSteps bool) []string {
 	if withSteps {
 		w = append(w, "--steps-file=-")
 	}
+	if o.watch {
+		w = append(w, "--watch")
+	}
 	if o.asJSON {
 		w = append(w, "--json")
 	}

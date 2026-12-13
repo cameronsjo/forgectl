@@ -201,6 +201,9 @@ type deskAddOpts struct {
 	after []string
 	// allowDuplicate queues the item even when an identical one is waiting.
 	allowDuplicate bool
+	// watch prints the watch= line: the desk watch command, with --deadline
+	// 0, that follows the item until its run ends.
+	watch bool
 }
 
 func newDeskAddCmd(dir *string, deps module.Deps) *cobra.Command {
@@ -210,8 +213,8 @@ func newDeskAddCmd(dir *string, deps module.Deps) *cobra.Command {
 		Short: "Queue a script (.sh) or batch manifest (.manifest) for the operator",
 		Long: `add copies FILE into pending/ as the next NN-<name>, with "# WHAT:" and
 "# WHY:" header lines inserted (after a shebang), and fixes its sha256. It
-prints name=, kind= and sha256= lines. Report the name and the sha256 to the
-operator: the dashboard's focus panel shows the selected item's first 12 hex
+prints name=, kind=, sha256= and duplicate= lines, and watch= with --watch.
+Report the name and the sha256 to the operator: the dashboard's focus panel shows the selected item's first 12 hex
 characters ("17 merge-1201 · sha256 3f1a9c0d2b7e · unchanged since queued
 12m ago") for the operator to match before pressing y; a, which runs several
 items, asks first and lists each with its full hash.
@@ -269,10 +272,18 @@ A retry after a timeout therefore finds the first attempt and does not leave
 it unannounced. An item that is running, done or skipped does not count: it is
 queued again. --allow-duplicate queues another anyway.
 
+--watch adds a last line, watch=forgectl desk watch NAME --deadline 0 (with
+--dir when one was given), and a "watch" field under --json. Run that command
+in the background to hear when the run ends: --deadline 0 turns off the
+` + strconv.Itoa(deskWatchDefaultDeadline) + `-second bound a watch without a terminal otherwise gets, so
+it waits however long the operator takes to approve, and exits 0 when the
+run ends with rc=0, or 1 when it ends with another rc, is lost or is skipped.
+
 Exit codes: 0 queued, or already waiting (duplicate); 1 refused (unreadable or
 non-regular file, bad manifest, no free number); 2 usage (missing, empty or
 unsafe --what/--why, a bad --name).`,
 		Example: `  forgectl desk add ./merge-1201.sh --what "Merge PR 1201 once green" --why "You own merges"
+  forgectl desk add ./merge-1201.sh --what "Merge PR 1201 once green" --why "You own merges" --watch
   printf 'echo hi\n' | forgectl desk add - --name hi.sh --what "Say hi" --why "A test"`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -286,6 +297,7 @@ unsafe --what/--why, a bad --name).`,
 	cmd.Flags().StringSliceVar(&o.after, "after", nil, "run only after this item (NN-name) has finished with exit 0; repeatable")
 	cmd.Flags().BoolVar(&o.asJSON, "json", false, `print the queued item as {"name","kind","sha256","path","warnings","duplicate","signal"} JSON; duplicate is true when an identical item was already waiting; signal is sent, already-sent, failed or none-enabled; signal warnings go in warnings[]`)
 	cmd.Flags().BoolVar(&o.allowDuplicate, "allow-duplicate", false, "queue the item even when an identical one is already waiting")
+	cmd.Flags().BoolVar(&o.watch, "watch", false, "also print watch=forgectl desk watch NAME --deadline 0, to run in the background until the run ends")
 	return cmd
 }
 
@@ -434,8 +446,11 @@ operator takes to approve it, and reads no input.
 
 From a script or an agent, pass --deadline S: the watch stops after S seconds
 with exit 75 and a resume= line. With no terminal on stdin and no
---deadline, it stops after ` + strconv.Itoa(deskWatchDefaultDeadline) + ` seconds the same way; --deadline 0 waits
-for the run with no limit.
+--deadline, it stops after ` + strconv.Itoa(deskWatchDefaultDeadline) + ` seconds the same way. --deadline 0 means
+no deadline: the watch waits for the run however long approval takes, and
+ends only with the run (0 or 1), a skip (1), or a signal (130). desk add
+--watch and desk ask --watch print such a command for an agent to run in the
+background.
 
 Exit codes:
    0  RUN-END with rc=0

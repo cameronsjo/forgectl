@@ -265,6 +265,9 @@ type deskAddJSON struct {
 	// "failed" (see warnings), or "none-enabled" (no signal can go out, so
 	// none was sent and the item is not marked signalled).
 	Signal string `json:"signal"`
+	// Watch is the desk watch command to run in the background, set only
+	// with --watch.
+	Watch string `json:"watch,omitempty"`
 }
 
 // The values of deskAddJSON.Signal.
@@ -293,6 +296,13 @@ func deskSignalState(signalNow bool, failures int, enabled bool) string {
 func runDeskAdd(cmd *cobra.Command, deps module.Deps, dirFlag, file string, o deskAddOpts) error {
 	if err := checkAddFlags(file, o); err != nil {
 		return err
+	}
+	// The watch= line must name the same desk; a --dir that cannot be
+	// written as one shell word is refused before anything is queued.
+	if o.watch {
+		if _, err := deskWatchDirWords(dirFlag); err != nil {
+			return deskUsage("desk add: --dir %w, so a watch= line could not name it", err)
+		}
 	}
 	src := file
 	if file == "-" {
@@ -373,9 +383,15 @@ func runDeskAdd(cmd *cobra.Command, deps module.Deps, dirFlag, file string, o de
 			warnings = append(warnings, "could not record that the operator was signalled: "+termsafe.SafeLineMax(err.Error(), deskWhatCols))
 		}
 	}
+	watch := ""
+	if o.watch {
+		// Checked before the add, so it cannot fail here.
+		dirWords, _ := deskWatchDirWords(dirFlag)
+		watch = "forgectl desk watch " + a.Name + " --deadline 0" + dirWords
+	}
 	out := cmd.OutOrStdout()
 	if o.asJSON {
-		return writeJSON(out, deskAddJSON{Name: a.Name, Kind: string(a.Kind), SHA256: a.SHA256, Path: a.Path, Warnings: warnings, Duplicate: duplicate, Signal: signal})
+		return writeJSON(out, deskAddJSON{Name: a.Name, Kind: string(a.Kind), SHA256: a.SHA256, Path: a.Path, Warnings: warnings, Duplicate: duplicate, Signal: signal, Watch: watch})
 	}
 	ew := &stickyWriter{w: cmd.ErrOrStderr()}
 	for _, w := range warnings {
@@ -383,6 +399,9 @@ func runDeskAdd(cmd *cobra.Command, deps module.Deps, dirFlag, file string, o de
 	}
 	w := &stickyWriter{w: out}
 	w.printf("name=%s\nkind=%s\nsha256=%s\nduplicate=%t\n", a.Name, a.Kind, a.SHA256, duplicate)
+	if watch != "" {
+		w.printf("watch=%s\n", watch)
+	}
 	if duplicate {
 		switch {
 		case !signalNow:
@@ -1296,6 +1315,24 @@ func runEndRC(line string) (int, bool) {
 		}
 	}
 	return 0, false
+}
+
+// deskWatchDirWords is " --dir <quoted>" for a watch command printed by add
+// or ask --watch, so it names the same desk, or "" with no --dir. It fails
+// when the desk dir cannot be written as one shell word.
+func deskWatchDirWords(dirFlag string) (string, error) {
+	if dirFlag == "" {
+		return "", nil
+	}
+	dir, err := resolveDeskDir(dirFlag)
+	if err != nil {
+		return "", err
+	}
+	q, err := shellQuote(dir)
+	if err != nil {
+		return "", err
+	}
+	return " --dir " + q, nil
 }
 
 // watchResume is the command that picks a watch up after seen lines.

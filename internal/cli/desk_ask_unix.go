@@ -79,6 +79,12 @@ func runDeskAsk(cmd *cobra.Command, _ module.Deps, dirFlag string, o deskAskOpts
 	if err != nil {
 		return err
 	}
+	// The watch= line names the same desk; a --dir that cannot be written as
+	// one shell word is refused before the ask is recorded.
+	dirWords, err := deskWatchDirWords(dirFlag)
+	if err != nil {
+		return deskUsage("desk ask: --dir %w, so the watch= line could not name it", err)
+	}
 	s, _, err := openAskStore(dirFlag)
 	if err != nil {
 		return err
@@ -93,11 +99,30 @@ func runDeskAsk(cmd *cobra.Command, _ module.Deps, dirFlag string, o deskAskOpts
 	out := cmd.OutOrStdout()
 	if o.asJSON {
 		a.Asker = shownToken(a.Asker)
+		if o.watch {
+			return termsafe.JSONEncoder(out).Encode(deskAskJSON{Ask: a, Watch: askWatchCommand(a.ID, 0, dirWords)})
+		}
 		return termsafe.JSONEncoder(out).Encode(a)
 	}
+	deadline := deskWatchDefaultDeadline
+	if o.watch {
+		deadline = 0
+	}
 	w := &stickyWriter{w: out}
-	w.printf("id=%s\nbucket=%s\nwatch=forgectl desk watch --responses %s --deadline %d\n", a.ID, a.Bucket, a.ID, deskWatchDefaultDeadline)
+	w.printf("id=%s\nbucket=%s\nwatch=%s\n", a.ID, a.Bucket, askWatchCommand(a.ID, deadline, dirWords))
 	return w.err
+}
+
+// deskAskJSON is desk ask --json --watch: the ask's fields and the watch
+// command.
+type deskAskJSON struct {
+	ask.Ask
+	Watch string `json:"watch"`
+}
+
+// askWatchCommand is the watch= line's command for ask id.
+func askWatchCommand(id string, deadline int, dirWords string) string {
+	return "forgectl desk watch --responses " + id + " --deadline " + strconv.Itoa(deadline) + dirWords
 }
 
 // resolveAskNotify turns --notify into the address to record: the asker's
