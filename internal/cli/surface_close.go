@@ -235,26 +235,35 @@ func realCloseSteps(run exec.Runner, herdr backend.Closer, led *worker.Ledger, t
 
 // inspectForClose reads row's worktree from git and, when commits that look
 // unpushed are all that would keep it, asks GitHub for a merged pull request
-// at its tip. Anything short of that proof, a gh failure included, leaves the
-// facts as git gave them, which keeps the worktree.
+// at its tip, then reads the worktree again. Anything short of that proof, a
+// gh failure included, leaves the facts as git gave them, which keeps the
+// worktree.
 func inspectForClose(ctx context.Context, run exec.Runner, top string, row worker.Row) (worker.WorktreeFacts, error) {
 	facts, err := worker.InspectWorktree(ctx, run, top, row.Name, row.Base)
 	if err != nil || !facts.NeedsMergeProof() {
 		return facts, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, mergeProofTimeout)
+	ghCtx, cancel := context.WithTimeout(ctx, mergeProofTimeout)
 	defer cancel()
 	gh := merge.Reader{GH: githubauth.Runner(run, githubauth.DefaultHost)}
-	number, err := gh.MergedAtTip(ctx, mergeRow(row, nil), facts.Branch, facts.Tip)
+	number, err := gh.MergedAtTip(ghCtx, mergeRow(row, nil), facts.Branch, facts.Tip)
 	switch {
 	case errors.Is(err, merge.ErrNoRecordedRepo):
 		slog.Debug("Skipping the merged pull request check; the ledger row records no GitHub repository.", "worker", row.Name)
 	case err != nil:
 		slog.Warn("Could not check GitHub for a merged pull request; keeping the worktree.", "worker", row.Name, "error", termsafe.SafeLineMax(err.Error(), maxLedgerFailureLen))
-	default:
-		facts.MergedPR = number
 	}
-	return facts, nil
+	if number == 0 {
+		return facts, nil
+	}
+	// The read can take seconds, and git worktree remove deletes ignored files
+	// and drops a detached HEAD without refusing. Judge the worktree as it is
+	// now, and count the proof only for the branch and commit it was read for.
+	now, err := worker.InspectWorktree(ctx, run, top, row.Name, row.Base)
+	if err == nil && now.Branch == facts.Branch && now.Tip == facts.Tip {
+		now.MergedPR = number
+	}
+	return now, err
 }
 
 func findRow(rows []worker.Row, name string) (worker.Row, bool) {

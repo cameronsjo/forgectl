@@ -52,6 +52,69 @@ func prAnswer(repoID int, state, branch, oid string) func() (string, error) {
 	}
 }
 
+// mergedWorktree makes a repo with worker w1's worktree on feat/w1, one commit
+// past its base and with no upstream, as a squash merge with branch deletion
+// leaves it.
+func mergedWorktree(t *testing.T) (top, path, base, tip string) {
+	t.Helper()
+	top = dryRunRepo(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	base = strings.TrimSpace(gitIn(t, top, "rev-parse", "HEAD"))
+	path = worker.WorktreePath(top, "w1")
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, top, "worktree", "add", "-q", "-b", "feat/w1", path)
+	if err := os.WriteFile(filepath.Join(path, ".gitignore"), []byte(".env\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, path, "add", ".gitignore")
+	gitIn(t, path, "commit", "-q", "-m", "work")
+	return top, path, base, strings.TrimSpace(gitIn(t, path, "rev-parse", "HEAD"))
+}
+
+// The GitHub read can take seconds. Work that appears in the worktree while it
+// runs is judged too, though git worktree remove would not refuse it.
+func TestCloseJudgesTheWorktreeAgainAfterTheGitHubRead(t *testing.T) {
+	cases := map[string]struct {
+		during func(t *testing.T, path string)
+		want   string
+	}{
+		"an ignored file": {func(t *testing.T, path string) {
+			if err := os.WriteFile(filepath.Join(path, ".env"), []byte("x"), 0o600); err != nil {
+				t.Error(err)
+			}
+		}, "git status"},
+		"a commit on a detached HEAD": {func(t *testing.T, path string) {
+			gitIn(t, path, "checkout", "-q", "--detach")
+			gitIn(t, path, "commit", "-q", "--allow-empty", "-m", "late")
+		}, "detached"},
+		"a commit on the branch": {func(t *testing.T, path string) {
+			gitIn(t, path, "commit", "-q", "--allow-empty", "-m", "late")
+		}, "beyond the worktree's base"},
+		"another branch": {func(t *testing.T, path string) {
+			gitIn(t, path, "checkout", "-q", "-b", "other")
+		}, "beyond the worktree's base"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			top, path, base, tip := mergedWorktree(t)
+			row := worker.Row{Name: "w1", Branch: "feat/w1", Base: base, GitHubRepo: "o/r", GitHubRepoID: mergedTestRepoID}
+			run, calls := stubGH(func() (string, error) {
+				c.during(t, path)
+				return prAnswer(mergedTestRepoID, "MERGED", "feat/w1", tip)()
+			})
+			facts, err := inspectForClose(t.Context(), run, top, row)
+			if err != nil || calls() != 1 {
+				t.Fatalf("inspectForClose: %v after %d gh call(s)", err, calls())
+			}
+			if b := strings.Join(worker.RemovalBlockers(facts), "; "); !strings.Contains(b, c.want) {
+				t.Fatalf("blockers %q, want one naming %q", b, c.want)
+			}
+		})
+	}
+}
+
 // TestCloseRemovesASquashMergedWorktree is CAM-2946: the PR was squash-merged
 // and its remote branch deleted, so the tip is on no branch but the worker's
 // own. Only a merged PR from that branch at exactly that tip lets close (and
@@ -120,16 +183,7 @@ func TestCloseRemovesASquashMergedWorktree(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			top := dryRunRepo(t)
-			t.Setenv("XDG_STATE_HOME", t.TempDir())
-			base := strings.TrimSpace(gitIn(t, top, "rev-parse", "HEAD"))
-			path := worker.WorktreePath(top, "w1")
-			if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-				t.Fatal(err)
-			}
-			gitIn(t, top, "worktree", "add", "-q", "-b", "feat/w1", path)
-			gitIn(t, path, "commit", "-q", "--allow-empty", "-m", "work")
-			tip := strings.TrimSpace(gitIn(t, path, "rev-parse", "HEAD"))
+			top, path, base, tip := mergedWorktree(t)
 
 			encoded, err := testHerdrRef(t).MarshalJSON()
 			if err != nil {
