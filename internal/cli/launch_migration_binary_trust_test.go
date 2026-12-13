@@ -173,9 +173,10 @@ func TestMigrationConcurrent_WaiterRecognizesAPeerThatDroppedBinaryKeys(t *testi
 	if eff.Defaults.BinaryPath != "/legacy/claude" || !errors.Is(eff.Defaults.BinaryFileError("claude"), config.ErrLegacyBinaryPath) {
 		t.Errorf("waiter effective binary_path = %q (%v), want the legacy path refused", eff.Defaults.BinaryPath, eff.Defaults.BinaryFileError("claude"))
 	}
-	// The proof is that the source is gone and config.toml holds its
-	// settings; the notice claims that and nothing about who removed it.
-	if want := "claunch.conf is gone and config.toml already holds its settings; binary_path from claunch.conf was not migrated because nothing judged who could write that file: set it in [launch.defaults] in config.toml"; notice != want {
+	// The proof is that the source is gone and config.toml sets every key it
+	// held (model here, to a different value); the notice claims that and
+	// nothing about who removed it or whether the values match.
+	if want := "claunch.conf is gone and config.toml already sets every key it held; binary_path from claunch.conf was not migrated because nothing judged who could write that file: set it in [launch.defaults] in config.toml"; notice != want {
 		t.Errorf("waiter notice = %q, want %q", notice, want)
 	}
 }
@@ -187,7 +188,7 @@ func TestMigrationConcurrent_WaiterNamesSeveralDroppedKeysInThePlural(t *testing
 	b := transactionBoundary(t, base, []byte("[defaults]\nmodel = \"sonnet\"\nbinary_path = \"/legacy/claude\"\npi_binary_path = \"/legacy/pi\"\n"))
 	writeConfigTOML(t, b, "[launch.defaults]\nmodel = \"winner\"\n")
 	eff, notice, _ := autoMigrateOrWarnLegacyLaunchWithOps(b, config.LoadPath(b.ConfigPath), peerRetiresSourceWhileWaiting(t))
-	if want := "claunch.conf is gone and config.toml already holds its settings; binary_path, pi_binary_path from claunch.conf were not migrated because nothing judged who could write that file: set them in [launch.defaults] in config.toml"; notice != want {
+	if want := "claunch.conf is gone and config.toml already sets every key it held; binary_path, pi_binary_path from claunch.conf were not migrated because nothing judged who could write that file: set them in [launch.defaults] in config.toml"; notice != want {
 		t.Errorf("waiter notice = %q, want %q", notice, want)
 	}
 	if !errors.Is(eff.Defaults.BinaryFileError("pi"), config.ErrLegacyBinaryPath) {

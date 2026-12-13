@@ -314,9 +314,10 @@ func authoritativePeerWinner(raw []byte, locked config.Config, source config.Lau
 }
 
 // peerWinnerResult is the waiter's result when authoritativePeerWinner holds:
-// the legacy source is gone and config.toml already holds every setting it
-// would have migrated. That is all it proves — not who removed the file, nor
-// where a backup went — so the notice claims no more. A peer running this code
+// the legacy source is gone and config.toml already sets every key it would
+// have migrated, though not necessarily to the legacy value. That is all it
+// proves — not who removed the file, where a backup went, or that the values
+// match — so the notice claims no more. A peer running this code
 // left the legacy binary paths out of config.toml, so this launch takes them
 // from the captured source, marked legacy and refused, the same as the launch
 // that migrated: without them it would quietly resolve that binary from PATH.
@@ -327,7 +328,7 @@ func peerWinnerResult(boundary *config.LegacyMigrationBoundary, locked config.Co
 	_, legacyBinaryKeys := boundary.Source.Launch.WithoutLegacyBinaryPaths()
 	if dropped := binaryKeysNotUsed(legacyBinaryKeys, locked.Launch.Defaults); len(dropped) > 0 {
 		result.DroppedBinaryKeys = dropped
-		result.Notice = "claunch.conf is gone and config.toml already holds its settings; " + droppedBinaryNotice(dropped, "migrated")
+		result.Notice = "claunch.conf is gone and config.toml already sets every key it held; " + droppedBinaryNotice(dropped, "migrated")
 	}
 	return result
 }
