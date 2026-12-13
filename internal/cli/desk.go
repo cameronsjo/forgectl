@@ -242,7 +242,10 @@ cannot run is refused, and its warnings are printed as warning: lines on
 stderr.
 
 --tty marks a script that needs the terminal (a password prompt, sudo); it runs
-in the dashboard's own pane. A batch cannot be a TTY item.
+in the dashboard's own pane. A batch cannot be a TTY item. The item already has
+a terminal on stdin, so add warns, and still queues it, when a command in the
+script redirects stdin from /dev/tty: drop the redirect, which on macOS can
+crash the command at once. A bare check, ": < /dev/tty", does not warn.
 
 --after NAME (repeatable, or comma-separated; at most 16) orders items: it
 adds an "# AFTER:" line, and the item shows as held ("waits on NAME") and
