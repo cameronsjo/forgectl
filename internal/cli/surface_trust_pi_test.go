@@ -21,6 +21,45 @@ func writePiFile(t *testing.T, dir, name, body string) {
 	}
 }
 
+// hermeticResources is piHasTrustRequiringResources with every path outside
+// base reading as absent, so the walk up through base's real ancestors does
+// not see a .agents/skills the host happens to have above the temp dir.
+func hermeticResources(base string) func(dir, skillsFrom, home string) bool {
+	return func(dir, skillsFrom, home string) bool {
+		return piHasTrustRequiringResourcesIn(dir, skillsFrom, home, func(p string) bool {
+			rel, err := filepath.Rel(base, p)
+			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return false
+			}
+			return pathExists(p)
+		})
+	}
+}
+
+// TestHermeticResources_IgnoresHostAncestors pins that the stand-in stat
+// hides a .agents/skills above base, as one above TMPDIR on a host would be:
+// the real walk sees it, the hermetic one does not.
+func TestHermeticResources_IgnoresHostAncestors(t *testing.T) {
+	outer, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(outer, ".agents", "skills"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(outer, "base")
+	repo := filepath.Join(base, "repo")
+	if err := os.MkdirAll(repo, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if !piHasTrustRequiringResources(repo, "", "") {
+		t.Fatal("the real walk misses an ancestor's .agents/skills")
+	}
+	if hermeticResources(base)(repo, "", "") {
+		t.Error("the hermetic walk sees a .agents/skills above its base")
+	}
+}
+
 // piRepo makes a folder holding .pi/extensions, a resource pi asks about,
 // and returns its physical path.
 func piRepo(t *testing.T) string {
@@ -93,31 +132,32 @@ func TestPiHasTrustRequiringResources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	has := hermeticResources(base)
 	home := filepath.Join(base, "home")
 	repo := filepath.Join(home, "repo")
 	if err := os.MkdirAll(filepath.Join(repo, ".pi"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if piHasTrustRequiringResources(repo, "", home) {
+	if has(repo, "", home) {
 		t.Error("an empty .pi counts")
 	}
 	writePiFile(t, filepath.Join(repo, ".pi"), "sessions.json", "{}")
-	if piHasTrustRequiringResources(repo, "", home) {
+	if has(repo, "", home) {
 		t.Error("an entry pi does not list counts")
 	}
 	if err := os.MkdirAll(filepath.Join(home, ".agents", "skills"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if piHasTrustRequiringResources(repo, "", home) {
+	if has(repo, "", home) {
 		t.Error("the home directory's own .agents/skills counts")
 	}
-	if !piHasTrustRequiringResources(repo, "", "") {
+	if !has(repo, "", "") {
 		t.Error("with no home known, a parent's .agents/skills is missed")
 	}
 	for _, entry := range piTrustRequiringResources {
 		dir := filepath.Join(base, "r-"+entry)
 		writePiFile(t, filepath.Join(dir, ".pi"), entry, "")
-		if !piHasTrustRequiringResources(dir, "", home) {
+		if !has(dir, "", home) {
 			t.Errorf(".pi/%s does not count", entry)
 		}
 	}
@@ -233,8 +273,9 @@ func TestPiHasTrustRequiringResources_SkillsFrom(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	has := hermeticResources(repo)
 	from := filepath.Join(repo, ".claude", "worktrees")
-	if piHasTrustRequiringResources(repo, from, "") {
+	if has(repo, from, "") {
 		t.Fatal("an empty repository has resources")
 	}
 	for _, under := range []string{from, filepath.Join(repo, ".claude")} {
@@ -242,10 +283,10 @@ func TestPiHasTrustRequiringResources_SkillsFrom(t *testing.T) {
 		if err := os.MkdirAll(skills, 0o750); err != nil {
 			t.Fatal(err)
 		}
-		if !piHasTrustRequiringResources(repo, from, "") {
+		if !has(repo, from, "") {
 			t.Errorf("%s is missed from the worktree root", skills)
 		}
-		if piHasTrustRequiringResources(repo, "", "") {
+		if has(repo, "", "") {
 			t.Errorf("%s counts for a walk from the root", skills)
 		}
 		if err := os.RemoveAll(filepath.Join(under, ".agents")); err != nil {

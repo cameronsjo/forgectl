@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
@@ -288,7 +289,11 @@ var shellWordRe = regexp.MustCompile(`^[A-Za-z0-9_./][A-Za-z0-9_./:=+-]*$`)
 // shellQuote renders s as one POSIX shell word for a command line typed into
 // a pane: as it is when it needs no quoting, else single-quoted. Text that
 // would break that line (a newline, a control character, invalid UTF-8) is
-// refused rather than quoted.
+// refused rather than quoted, and so is a Unicode format character (Cf: the
+// bidi controls, zero-width joiners and the like) or a line or paragraph
+// separator (Zl, Zp), which can make the printed line read differently from
+// what the shell runs. A caller that prints rather than types falls back to
+// termsafe's quoting, which shows those runes escaped (quoteShellWord).
 func shellQuote(s string) (string, error) {
 	if !utf8.ValidString(s) {
 		return "", errors.New("is not valid UTF-8")
@@ -296,6 +301,9 @@ func shellQuote(s string) (string, error) {
 	for _, r := range s {
 		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
 			return "", errors.New("contains a control character")
+		}
+		if unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
+			return "", errors.New("contains an invisible format character")
 		}
 	}
 	if shellWordRe.MatchString(s) {

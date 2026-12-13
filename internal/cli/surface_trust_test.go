@@ -107,7 +107,7 @@ func TestCheckClaudeFolderTrust_Message(t *testing.T) {
 	cfgDir := t.TempDir()
 	writeClaudeConfig(t, cfgDir, `{"projects":{}}`)
 	repo := t.TempDir()
-	err := checkClaudeFolderTrust(repo, cfgDir)
+	err := checkClaudeFolderTrust(repo, cfgDir, "")
 	if !errors.Is(err, errUntrustedFolder) {
 		t.Fatalf("err = %v, want errUntrustedFolder", err)
 	}
@@ -266,14 +266,98 @@ func TestCheckCodexFolderTrust_Message(t *testing.T) {
 	writeCodexConfig(t, codexHome, "")
 	root := t.TempDir()
 	sub := filepath.Join(root, "sub")
-	err := checkCodexFolderTrust(sub, root, codexHome)
+	err := checkCodexFolderTrust(sub, root, codexHome, "")
 	if !errors.Is(err, errUntrustedFolder) {
 		t.Fatalf("err = %v, want errUntrustedFolder", err)
 	}
 	if want := "cd " + root + " && CODEX_HOME=" + codexHome + " codex"; !strings.Contains(err.Error(), want) {
 		t.Errorf("message %q lacks %q", err, want)
 	}
-	if err := checkCodexFolderTrust(sub, "", codexHome); err == nil || !strings.Contains(err.Error(), "cd "+sub+" ") {
+	if err := checkCodexFolderTrust(sub, "", codexHome, ""); err == nil || !strings.Contains(err.Error(), "cd "+sub+" ") {
 		t.Errorf("outside a repository the fix names the folder: %v", err)
+	}
+}
+
+// TestSessionHome: the HOME the session gets wins when it is absolute; unset
+// or relative falls back to forgectl's own home.
+func TestSessionHome(t *testing.T) {
+	own, session := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", own)
+	t.Setenv("USERPROFILE", own)
+	for env, want := range map[string]string{session: session, "": own, "rel/home": own} {
+		if got := sessionHome(env); got != want {
+			t.Errorf("sessionHome(%q) = %q, want %q", env, got, want)
+		}
+	}
+}
+
+// TestCheckClaudeFolderTrust_SessionHome is CAM-2525: the default account's
+// ~/.claude.json is read under the HOME the session gets, not forgectl's own,
+// in both directions.
+func TestCheckClaudeFolderTrust_SessionHome(t *testing.T) {
+	repo := t.TempDir()
+	own, session := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", own)
+	t.Setenv("USERPROFILE", own)
+	trusted := `{"projects":{"` + filepath.ToSlash(repo) + `":{"hasTrustDialogAccepted":true}}}`
+	writeClaudeConfig(t, own, trusted)
+	writeClaudeConfig(t, session, `{"projects":{}}`)
+	err := checkClaudeFolderTrust(repo, "", session)
+	if !errors.Is(err, errUntrustedFolder) {
+		t.Fatalf("forgectl's own home trusted it, the session's did not: err = %v, want errUntrustedFolder", err)
+	}
+	if want := filepath.Join(session, ".claude.json"); !strings.Contains(err.Error(), want) {
+		t.Errorf("message %q does not name %s", err, want)
+	}
+	writeClaudeConfig(t, own, `{"projects":{}}`)
+	writeClaudeConfig(t, session, trusted)
+	if err := checkClaudeFolderTrust(repo, "", session); err != nil {
+		t.Errorf("the session's home trusts it: %v", err)
+	}
+	if err := checkClaudeFolderTrust(repo, "", ""); !errors.Is(err, errUntrustedFolder) {
+		t.Errorf("no session HOME reads forgectl's own: err = %v", err)
+	}
+}
+
+// TestCheckCodexFolderTrust_SessionHome is CAM-2525 for codex: the default
+// ~/.codex/config.toml is read under the HOME the session gets.
+func TestCheckCodexFolderTrust_SessionHome(t *testing.T) {
+	root := t.TempDir()
+	own, session := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", own)
+	t.Setenv("USERPROFILE", own)
+	for _, h := range []string{own, session} {
+		if err := os.MkdirAll(filepath.Join(h, ".codex"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	trusted := "[projects.\"" + filepath.ToSlash(root) + "\"]\ntrust_level = \"trusted\"\n"
+	writeCodexConfig(t, filepath.Join(own, ".codex"), trusted)
+	writeCodexConfig(t, filepath.Join(session, ".codex"), "")
+	if err := checkCodexFolderTrust(root, root, "", session); !errors.Is(err, errUntrustedFolder) {
+		t.Fatalf("forgectl's own home trusted it, the session's did not: err = %v, want errUntrustedFolder", err)
+	}
+	writeCodexConfig(t, filepath.Join(own, ".codex"), "")
+	writeCodexConfig(t, filepath.Join(session, ".codex"), trusted)
+	if err := checkCodexFolderTrust(root, root, "", session); err != nil {
+		t.Errorf("the session's home trusts it: %v", err)
+	}
+}
+
+// TestQuoteShellWord_FormCharacters is CAM-2525: a bidi control or other
+// invisible format character is not passed into a printed fix command as a
+// shell word; it falls back to termsafe's quoting, which shows it escaped.
+func TestQuoteShellWord_FormCharacters(t *testing.T) {
+	for _, r := range []rune{'\u202e', '\u2066', '\u2069', '\u200b', '\u200d', '\ufeff', '\u2028', '\u2029', '\U000E0041'} {
+		in := "/repo/a" + string(r) + "b"
+		if q, err := shellQuote(in); err == nil {
+			t.Errorf("shellQuote(%q) = %q, want a refusal", in, q)
+		}
+		if got := quoteShellWord(in); strings.ContainsRune(got, r) {
+			t.Errorf("quoteShellWord(%q) = %q, keeps U+%04X raw", in, got, r)
+		}
+	}
+	if q, err := shellQuote("/repo/caf\u00e9 x"); err != nil || q != "'/repo/caf\u00e9 x'" {
+		t.Errorf("a plain accented path: %q, %v", q, err)
 	}
 }

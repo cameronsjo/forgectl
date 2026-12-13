@@ -113,17 +113,32 @@ func claudeFolderTrust(configFile, dir string) claudeTrustState {
 	return trustUntrusted
 }
 
-// checkClaudeFolderTrust refuses a claude launch into dir when the account
-// whose config dir is configDir ("" for the default account) has not trusted
-// it. It refuses only on a definite "untrusted": an unreadable config lets the
-// launch go ahead as before.
-func checkClaudeFolderTrust(dir, configDir string) error {
+// sessionHome is the home directory the harness session resolves ~ and its
+// default account files against: envHome, the HOME the session gets, when it
+// is absolute, else forgectl's own home. An unset HOME means the session
+// inherits forgectl's; a relative one would resolve against a working
+// directory the check does not model. "" when neither is known, which makes
+// the default account's trust unknown, so nothing is refused. On Windows the
+// harnesses read USERPROFILE, which the session environment does not carry,
+// so there this is forgectl's own home unless HOME is set.
+func sessionHome(envHome string) string {
+	if filepath.IsAbs(envHome) {
+		return envHome
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		// No home: the default account's file cannot be found, so its trust is
-		// unknown and nothing is refused. A config dir account needs no home.
-		home = ""
+		return ""
 	}
+	return home
+}
+
+// checkClaudeFolderTrust refuses a claude launch into dir when the account
+// whose config dir is configDir ("" for the default account) has not trusted
+// it. envHome is the HOME the session gets (see sessionHome). It refuses only
+// on a definite "untrusted": an unreadable config lets the launch go ahead as
+// before.
+func checkClaudeFolderTrust(dir, configDir, envHome string) error {
+	home := sessionHome(envHome)
 	file := claudeGlobalConfigFile(configDir, home)
 	if claudeFolderTrust(file, dir) != trustUntrusted {
 		return nil
@@ -203,11 +218,9 @@ func codexFolderTrust(configFile string, dirs ...string) claudeTrustState {
 // root, its repository root ("" outside a repository). The fix names root
 // when there is one: codex applies trust to the repository root. Only a
 // definite "untrusted" refuses; an unreadable config lets the launch go ahead.
-func checkCodexFolderTrust(dir, root, codexHome string) error {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		home = ""
-	}
+// envHome is the HOME the session gets (see sessionHome).
+func checkCodexFolderTrust(dir, root, codexHome, envHome string) error {
+	home := sessionHome(envHome)
 	file := codexConfigFile(codexHome, home)
 	if codexFolderTrust(file, dir, root) != trustUntrusted {
 		return nil
@@ -231,13 +244,13 @@ func checkCodexFolderTrust(dir, root, codexHome string) error {
 func checkSurfaceFolderTrust(ctx context.Context, run worker.GitRunner, harness, dir string, env []string) error {
 	switch harness {
 	case "claude":
-		return checkClaudeFolderTrust(dir, envValue(env, "CLAUDE_CONFIG_DIR"))
+		return checkClaudeFolderTrust(dir, envValue(env, "CLAUDE_CONFIG_DIR"), envValue(env, "HOME"))
 	case "codex":
 		root, err := worker.RepoTop(ctx, run, dir)
 		if err != nil {
 			root = "" // not a repository: codex trusts the folder itself
 		}
-		return checkCodexFolderTrust(dir, root, envValue(env, "CODEX_HOME"))
+		return checkCodexFolderTrust(dir, root, envValue(env, "CODEX_HOME"), envValue(env, "HOME"))
 	case "pi":
 		return checkPiFolderTrust(dir, "", envValue(env, "PI_CODING_AGENT_DIR"), envValue(env, "HOME"), false)
 	}

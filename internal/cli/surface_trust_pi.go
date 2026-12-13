@@ -65,9 +65,16 @@ func piAgentDir(envDir, home string) string {
 // passes .claude/worktrees and .claude before it reaches the repository
 // root. home is "" when it is unknown.
 func piHasTrustRequiringResources(dir, skillsFrom, home string) bool {
+	return piHasTrustRequiringResourcesIn(dir, skillsFrom, home, pathExists)
+}
+
+// piHasTrustRequiringResourcesIn is piHasTrustRequiringResources with exists
+// standing in for the file system's stat, so a test can keep the walk up
+// through dir's real ancestors from depending on the host.
+func piHasTrustRequiringResourcesIn(dir, skillsFrom, home string, exists func(string) bool) bool {
 	physical := physicalPath(dir)
 	for _, entry := range piTrustRequiringResources {
-		if pathExists(filepath.Join(physical, ".pi", entry)) {
+		if exists(filepath.Join(physical, ".pi", entry)) {
 			return true
 		}
 	}
@@ -80,7 +87,7 @@ func piHasTrustRequiringResources(dir, skillsFrom, home string) bool {
 	}
 	for d := physicalPath(skillsFrom); ; d = filepath.Dir(d) {
 		skills := filepath.Join(d, ".agents", "skills")
-		if skills != userSkills && pathExists(skills) {
+		if skills != userSkills && exists(skills) {
 			return true
 		}
 		if filepath.Dir(d) == d {
@@ -181,15 +188,7 @@ func piFolderTrust(agentDir, home, dir, skillsFrom string, extraResources bool) 
 // skillsFrom and extraResources are as for piFolderTrust; a plain launch
 // passes "" and false.
 func checkPiFolderTrust(dir, skillsFrom, piDir, envHome string, extraResources bool) error {
-	ownHome, err := os.UserHomeDir()
-	if err != nil {
-		ownHome = ""
-	}
-	home := envHome
-	if !filepath.IsAbs(home) {
-		// Unset, or relative and so resolved against a working directory forgectl does not model.
-		home = ownHome
-	}
+	home := sessionHome(envHome)
 	agentDir := piAgentDir(piDir, home)
 	if piFolderTrust(agentDir, home, dir, skillsFrom, extraResources) != trustUntrusted {
 		return nil
