@@ -102,7 +102,6 @@ something over through a socket or a file: there it refuses another uid
 Only PR-review checkouts are quarantined. Workers load their branch's
 `.claude/` and approved `.mcp.json` servers (ADR-0010).
 
-
 - Workflows load only from the operator's config directory or the embedded
   builtins, never from the current directory or a cloned repo
   (`internal/workflow/builtins.go:Load`).
@@ -300,6 +299,10 @@ Found while reading for this file. One line each; no exploit detail.
 - `internal/surface/mail/ledger.go:SelfName` takes sender identity from environment variables.
 - `internal/cli/surface_trust.go:checkClaudeFolderTrust` lets a launch proceed when the trust record cannot be read.
 - `internal/pr/allowlist.go` allowed git commands can run helpers set in git config; only the sandbox bounds them.
+- `internal/projects/github.go:cloneRepo` runs `gh repo clone` with no `ext`/`fd` protocol refusal of its own; only the Gitea clone and bare-worktree fetches carry one (`internal/gitenv:RunRefusing`).
+- `internal/launch/invocation.go:applyWorkerFloor` puts no permission-mode cap on a Pi worker; Pi has no posture flag to cap.
+- `internal/surface/policy.go:Policy.AcceptBinary` does not refuse a config- or env-named harness binary under a group- or world-writable directory, where another uid could swap it (recorded residual in the code).
+- `internal/rexbin` gates narrow but do not close a check-to-exec race: an admin-group account that swaps a Rex bundle in `/Applications` and swaps it back can run its code as the operator (`internal/rexbin/doc.go`, Residual race).
 - `internal/projects/github.go:cloneRepo` non-bare clones do not run with hooks and filters off (**unverified** whether global hooks fire).
 - `internal/surface/drain/autopilot.go` `mode = "auto"` merges without a person; ADR-0011 makes it wait on a security review, but no code enforces that.
 
