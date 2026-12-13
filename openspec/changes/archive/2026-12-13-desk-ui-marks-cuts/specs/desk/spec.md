@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Desk ui marks every cut
-`forgectl desk ui` MUST NOT clip a line silently: a line too wide for the window SHALL end in `…`. A script's sha256 SHALL wrap onto further lines and MUST never be cut. The snooze and mark-done prompts SHALL wrap their choices onto further lines so every choice stays on screen.
+`forgectl desk ui` MUST NOT clip a line silently: a line too wide for the window SHALL end in `…`. A script's sha256 SHALL wrap onto further lines and MUST never be cut silently; a details pane too short for its lines SHALL end its last shown line in `…`. The snooze and mark-done prompts SHALL wrap their choices onto further lines so every choice stays on screen.
 
 #### Scenario: Full hash at 66 columns
 - **WHEN** `desk ui` shows a script's details in a window 66 columns wide
@@ -14,3 +14,7 @@
 #### Scenario: Long ask title
 - **WHEN** an ask's title is wider than the list column
 - **THEN** its row ends the title in `…`
+
+#### Scenario: Details pane too short for the hash
+- **WHEN** `desk ui` shows a script's details in a window 66 columns wide and so few rows that only the hash's first line fits
+- **THEN** that line ends in `…`

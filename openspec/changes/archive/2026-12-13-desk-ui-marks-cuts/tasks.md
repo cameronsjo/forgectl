@@ -8,3 +8,4 @@
 
 - [x] 2.1 Tests at 66 and 120 columns: full hash across lines, four snooze choices, long title ends in `…`; each with a staged break
 - [x] 2.2 `docs/commands/desk.md` describes the cut marker and the wraps
+- [x] 2.3 A details pane cut at the bottom ends its last shown line in `…`; render tests for the header cut and a short window

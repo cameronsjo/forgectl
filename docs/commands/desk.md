@@ -585,7 +585,7 @@ A value of another shape is refused with exit 2; nothing falls back to the local
 
 ### `forgectl desk ui`
 
-A live TUI over the asks log and the queue. Asks are grouped Now, When you have 10 minutes, Optional, Coming, then Snoozed and recently answered or withdrawn; queued scripts are listed read-only with their sha256 (run them from the dashboard). When `desk ui` opens with open asks, the cursor starts on the first one; asks that arrive later do not move it. Keys: `j`/`k` move, `enter` details, `d` done, `r` reply, `l` link, `s` snooze, `?` help, `q` quit. Only the responses the ask allows are offered. Nothing is clipped silently: a line too wide for the window ends in `…`, a script's sha256 wraps onto further lines and is never cut, and the snooze and confirm prompts wrap their choices onto a second line. `--frame` prints one frame sized by `$COLUMNS` and `$LINES`.
+A live TUI over the asks log and the queue. Asks are grouped Now, When you have 10 minutes, Optional, Coming, then Snoozed and recently answered or withdrawn; queued scripts are listed read-only with their sha256 (run them from the dashboard). When `desk ui` opens with open asks, the cursor starts on the first one; asks that arrive later do not move it. Keys: `j`/`k` move, `enter` details, `d` done, `r` reply, `l` link, `s` snooze, `?` help, `q` quit. Only the responses the ask allows are offered. Nothing is clipped silently: a line too wide for the window ends in `…`, a script's sha256 wraps onto further lines and is never cut (a details pane too short for it ends its last shown line in `…`), and the snooze and confirm prompts wrap their choices onto a second line. `--frame` prints one frame sized by `$COLUMNS` and `$LINES`.
 
 ### `forgectl desk serve`
 

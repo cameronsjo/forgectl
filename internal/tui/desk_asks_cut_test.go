@@ -128,3 +128,47 @@ func TestDeskAskEveryCutLineEndsWithMarker(t *testing.T) {
 		t.Fatalf("a line that fits is unchanged, got %q", got[1])
 	}
 }
+
+// TestDeskAskFrameMarksCutHeader renders a header longer than 66 columns: only
+// View's fitWidth can mark it, since the header itself cuts nothing at 66.
+func TestDeskAskFrameMarksCutHeader(t *testing.T) {
+	s := deskAskFixture(ask.Ask{Title: "short"})
+	m := newDeskAskTestModel(t, s, nil)
+	m.opts.Dir = "~/" + strings.Repeat("d", 50)
+	m.width, m.height = 66, 20
+	header := strings.Split(ansi.Strip(m.View().Content), "\n")[0]
+	if !strings.HasSuffix(strings.TrimRight(header, " "), "…") {
+		t.Fatalf("cut header %q does not end in …", header)
+	}
+}
+
+// TestDeskAskShortWindowNeverCutsHashSilently: at every short height, a hash
+// that does not show whole ends its last shown line in "…".
+func TestDeskAskShortWindowNeverCutsHashSilently(t *testing.T) {
+	sawCut := false
+	for height := deskAsksMinRows; height <= 24; height++ {
+		s := deskAskFixture(ask.Ask{Title: "short"})
+		m := newDeskAskTestModel(t, s, []DeskAskScript{{Name: "01-merge", State: "waiting", What: "merge", SHA256: deskAskCutSHA}})
+		m.width, m.height = 66, height
+		for i, r := range m.rows {
+			if rowKey(r) == "script:01-merge" {
+				m.cursor = i
+			}
+		}
+		lines := strings.Split(ansi.Strip(m.View().Content), "\n")
+		frame := strings.Join(lines, "\n")
+		first, second := deskAskCutSHA[:32], deskAskCutSHA[32:]
+		if !strings.Contains(frame, first) || strings.Contains(frame, second) {
+			continue
+		}
+		sawCut = true
+		for _, l := range lines {
+			if strings.Contains(l, first) && !strings.HasSuffix(strings.TrimRight(l, " "), "…") {
+				t.Errorf("height %d: hash cut after %q with no …\n%s", height, first, frame)
+			}
+		}
+	}
+	if !sawCut {
+		t.Fatal("no height cut the hash; the test no longer exercises the short window")
+	}
+}

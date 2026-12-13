@@ -632,7 +632,7 @@ func (m deskAsksModel) mainLines(width, height int) []string {
 		body = window(list, m.cursorLine(), room)
 	case side:
 		left := window(list, m.cursorLine(), room)
-		right := clipLines(m.detailLines(width-listWidth-3), room)
+		right := clipMarked(m.detailLines(width-listWidth-3), room)
 		body = joinColumns(left, right, listWidth, room)
 	default:
 		listRoom := min(len(list), max(room/2, min(4, room)))
@@ -640,7 +640,7 @@ func (m deskAsksModel) mainLines(width, height int) []string {
 		det := m.detailLines(width - 2)
 		if len(det) > 0 && room-len(body) > 1 {
 			body = append(body, m.styles.Dim.Render(strings.Repeat("─", min(width, 80))))
-			body = append(body, clipLines(det, room-len(body))...)
+			body = append(body, clipMarked(det, room-len(body))...)
 		}
 	}
 	for len(body) < room {
@@ -658,6 +658,18 @@ func fitWidth(lines []string, width int) []string {
 			out = append(out, cut(part, width))
 		}
 	}
+	return out
+}
+
+// clipMarked keeps at most n lines, like clipLines, but when it drops some
+// the last kept line ends in "…", so a hash or step list cut at the bottom of
+// the details pane says so (fitWidth keeps the mark if the line is full).
+func clipMarked(lines []string, n int) []string {
+	if n <= 0 || len(lines) <= n {
+		return clipLines(lines, max(n, 0))
+	}
+	out := append([]string(nil), lines[:n]...)
+	out[n-1] += "…"
 	return out
 }
 
