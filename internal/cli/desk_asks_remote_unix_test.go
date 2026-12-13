@@ -291,6 +291,8 @@ func TestDeskAsksVerbs_RemoteWords(t *testing.T) {
 		{[]string{"respond", "--json", "ask-1a2b3c4d", "snooze", "4h"}, []string{"respond", "--json", "--", "ask-1a2b3c4d", "snooze", "4h"}},
 		{[]string{"watch", "--responses", "ask-1a2b3c4d"}, []string{"watch", "--responses", "--deadline=540", "--", "ask-1a2b3c4d"}},
 		{[]string{"watch", "--responses", "--deadline", "0", "--since", "12"}, []string{"watch", "--responses", "--deadline=0", "--since=12"}},
+		// The host prints the watch= line, so --watch goes to it.
+		{[]string{"ask", "--title", "x", "--watch"}, []string{"ask", "--title=x", "--bucket=soon", "--allow=done,reply,link,snooze", "--watch"}},
 	}
 	for _, tc := range cases {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {

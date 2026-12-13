@@ -68,6 +68,13 @@ type BatchOptions struct {
 	Event func(line string)
 	// Grace overrides DefaultGrace.
 	Grace time.Duration
+	// ReapOrphans: this process is the steps' subreaper (adoptOrphans), so a
+	// step's orphans are reparented here when its shell dies, and only here
+	// can their zombies be reaped. The runner then waits on the zombies in a
+	// finished step's group, by pid, so the group probes after a timeout or
+	// an interrupt do not wait out the grace for processes already dead. Set
+	// it only in a supervisor process that adopted the steps' orphans.
+	ReapOrphans bool
 }
 
 // BatchResult is how a batch ended. RC is 0 when every step is ok, 1 when any
@@ -104,6 +111,9 @@ type Batch struct {
 	redact   Redactor
 	stopping bool // fail-fast: launch nothing new
 	finished int
+	// reapGroups holds the process groups of steps whose shell has been
+	// waited on (ReapOrphans only): their zombies are this process's to reap.
+	reapGroups map[int]bool
 
 	msgs chan stepMsg
 	done chan struct{}
@@ -153,8 +163,8 @@ func NewBatch(m *Manifest, opts BatchOptions) *Batch {
 		state: map[string]string{}, rc: map[string]int{}, reason: map[string]string{},
 		t0: map[string]time.Time{}, t1: map[string]time.Time{},
 		outputs: map[string]map[string]string{}, outKeys: map[string][]string{},
-		running: map[string]*stepRun{},
-		msgs:    make(chan stepMsg, 256), done: make(chan struct{}),
+		running: map[string]*stepRun{}, reapGroups: map[int]bool{},
+		msgs: make(chan stepMsg, 256), done: make(chan struct{}),
 	}
 	for _, s := range m.Steps {
 		b.state[s.ID] = stepPending
@@ -378,6 +388,9 @@ func (b *Batch) handle(m stepMsg) {
 	switch {
 	case m.exited:
 		r.exited, r.exitedAt = true, time.Now()
+		if b.opts.ReapOrphans {
+			b.reapGroups[r.pgid] = true
+		}
 	case m.eof:
 		if !r.eof {
 			r.eof = true
@@ -419,7 +432,33 @@ func signalGroup(pgid int, sig syscall.Signal) bool {
 	return !errors.Is(err, unix.ESRCH)
 }
 
+// reap waits on the zombies in finished steps' groups (ReapOrphans), so the
+// signal-0 probes that follow see only live members.
+//
+// A step's shell is waited on by its own cmd.Wait, so a running step's leader
+// is never reaped here, even should its pid name a group in reapGroups. A
+// group is dropped once a probe finds it empty: its pgid may then be reused.
+func (b *Batch) reap() {
+	if len(b.reapGroups) == 0 {
+		return
+	}
+	reapGroupOrphans(b.reapGroups, func(pid int) bool {
+		for _, r := range b.running {
+			if !r.exited && r.cmd.Process.Pid == pid {
+				return true
+			}
+		}
+		return false
+	})
+	for pgid := range b.reapGroups {
+		if !signalGroup(pgid, 0) {
+			delete(b.reapGroups, pgid)
+		}
+	}
+}
+
 func (b *Batch) check(now time.Time) error {
+	b.reap()
 	for _, r := range b.runningInOrder() {
 		// A deadline only applies to a step still running; one that already
 		// exited keeps its own rc even if a leftover child holds the pipe.
@@ -717,6 +756,7 @@ func (b *Batch) internalError(cause error) BatchResult {
 	deadline := time.Now().Add(b.opts.Grace)
 	for time.Now().Before(deadline) && slices.ContainsFunc(b.runningInOrder(), live) {
 		time.Sleep(batchTick)
+		b.reap()
 	}
 	for _, r := range b.running {
 		if live(r) {
