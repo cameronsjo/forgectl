@@ -635,3 +635,32 @@ func TestLastTypedBrief(t *testing.T) {
 		}
 	}
 }
+
+// TestWorkerVerbsDefaultToHc pins CAM-812's finding: every worker verb's
+// --surface defaults to hc, the one worker surface, so a worker launched on
+// hc is found without the flag; and a legacy herdr --surface is a usage error,
+// not a lookup in some other ledger.
+func TestWorkerVerbsDefaultToHc(t *testing.T) {
+	deps := module.Deps{}
+	for name, build := range map[string]func(module.Deps) *cobra.Command{
+		"read": newSurfaceReadCmd, "ready": newSurfaceReadyCmd, "wait": newSurfaceWaitCmd,
+		"brief": newSurfaceBriefCmd, "close": newSurfaceCloseCmd, "forget": newSurfaceForgetCmd,
+		"list": newSurfaceListCmd, "tag": newSurfaceTagCmd,
+	} {
+		f := build(deps).Flags().Lookup("surface")
+		if f == nil {
+			t.Errorf("surface %s: no --surface flag", name)
+			continue
+		}
+		if f.DefValue != workerSurfaceHc {
+			t.Errorf("surface %s: --surface defaults to %q, want %q", name, f.DefValue, workerSurfaceHc)
+		}
+	}
+	if err := checkWorkerSurface(workerSurfaceHc); err != nil {
+		t.Fatalf("checkWorkerSurface(hc) = %v", err)
+	}
+	err := checkWorkerSurface(workerSurfaceHerdr)
+	if !errors.Is(err, errLegacyBackend) || ExitCode(err) != exitUsage {
+		t.Fatalf("checkWorkerSurface(herdr) = %v (exit %d), want errLegacyBackend, exit %d", err, ExitCode(err), exitUsage)
+	}
+}

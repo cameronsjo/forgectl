@@ -26,9 +26,11 @@ import (
 
 // herdr-core (hc) workers.
 //
-// hc is its own backend: `--surface hc` names it, and the worker verbs that
-// support it take `--surface herdr|hc`, defaulting to herdr so every existing
-// command keeps its meaning. See openspec/changes/archive/2026-10-31-add-hc-surface/design.md.
+// hc is its own backend: `--surface hc` names it. The worker verbs take
+// `--surface`, defaulting to hc, the only worker surface since herdr moved to
+// a plugin (#1523); `--surface herdr` is a usage error. There is one worker
+// ledger per repo and hc session, so a worker launched on hc is found without
+// the flag (CAM-812). See openspec/changes/archive/2026-10-31-add-hc-surface/design.md.
 
 // Worker surfaces, as the --surface flag spells them.
 const (

@@ -92,7 +92,7 @@ type tagResult struct {
 
 type tagOptions struct {
 	Repo string
-	// Surface is the worker surface: herdr (the default) or hc.
+	// Surface is the worker surface: hc, the default and the only one accepted.
 	Surface string
 	Name    string
 	Tokens  []string
