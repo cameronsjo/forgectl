@@ -25,7 +25,8 @@
 #     "blocked" only makes the coordinator wait.
 #
 # Screens marked "captured" come from Claude Code 2.1.289, Codex 0.160.0 and
-# npm on herdr 0.9.1, and Codex 0.162.1 and Pi 1.0.4 on herdr 0.9.3 (testdata/).
+# npm on herdr 0.9.1, and Codex 0.162.1 and Pi 1.0.4 on herdr 0.9.3 (testdata/);
+# the lower-case folder-trust dialog comes from Claude Code 2.1.346.
 # Claude Code 2.1.341 lower-cased the key hints in dialog footers (`Esc to
 # cancel` became `esc to cancel`), so the footer patterns accept either case of
 # each key name's first letter, and nothing else.
