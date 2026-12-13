@@ -2,8 +2,12 @@ package worker
 
 import (
 	"context"
+	"crypto/sha1" //nolint:gosec // G505: git's object id, not a security hash
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"path/filepath"
@@ -49,6 +53,10 @@ type WorktreeFacts struct {
 	MergedPR int
 	// Stashes counts stash entries made on Branch.
 	Stashes int
+	// HiddenEdits lists tracked files marked skip-worktree or
+	// assume-unchanged whose worktree content differs from HEAD. git status
+	// does not look at either kind, and git worktree remove deletes them.
+	HiddenEdits []string
 	// Submodules lists what makes git refuse to remove the worktree as one
 	// holding submodules: each populated gitlink's path, and the worktree's
 	// own modules directory when it has one.
@@ -83,8 +91,11 @@ func RemovalBlockers(f WorktreeFacts) []string {
 	if strings.TrimSpace(f.Status) != "" {
 		out = append(out, "it has uncommitted, untracked, or ignored files (git status --porcelain --ignored is not empty)")
 	}
+	if len(f.HiddenEdits) > 0 {
+		out = append(out, fmt.Sprintf("it has edits to tracked files marked skip-worktree or assume-unchanged (%s), which git status does not show", quotedList(f.HiddenEdits)))
+	}
 	if len(f.Submodules) > 0 {
-		out = append(out, fmt.Sprintf("it holds submodules (%s), and git worktree remove refuses a worktree that does", submoduleList(f.Submodules)))
+		out = append(out, fmt.Sprintf("it holds submodules (%s), and git worktree remove refuses a worktree that does", quotedList(f.Submodules)))
 	}
 	if f.Branch == "" {
 		out = append(out, "HEAD is detached, so its commits are reachable only from the worktree's own reflog")
@@ -105,13 +116,13 @@ func RemovalBlockers(f WorktreeFacts) []string {
 	return out
 }
 
-// maxNamedSubmodules caps how many submodules a blocker names. The paths are
-// the worker's to choose, so each is quoted and cut short as well.
-const maxNamedSubmodules = 3
+// maxNamedPaths caps how many paths a blocker names. The paths are the
+// worker's to choose, so each is quoted and cut short as well.
+const maxNamedPaths = 3
 
-func submoduleList(subs []string) string {
+func quotedList(subs []string) string {
 	var named []string
-	for _, p := range subs[:min(len(subs), maxNamedSubmodules)] {
+	for _, p := range subs[:min(len(subs), maxNamedPaths)] {
 		named = append(named, termsafe.QuotePathMax(p, 80))
 	}
 	if more := len(subs) - len(named); more > 0 {
@@ -163,6 +174,11 @@ func InspectWorktree(ctx context.Context, run GitRunner, top, name, base string)
 		return gitenv.Run(ctx, run, gitenv.Local, append(gitenv.PinnedArgs(path, gitDir), args...)...)
 	}
 	if f.Submodules, err = submodulesIn(path, gitDir, git); err != nil {
+		return WorktreeFacts{}, err
+	}
+	// Errors here keep the worktree: a file git status skips cannot be
+	// ruled out when the listing that names it failed.
+	if f.HiddenEdits, err = hiddenEdits(ctx, path, git); err != nil {
 		return WorktreeFacts{}, err
 	}
 	// status re-hashes stat-dirty files through any filter driver the
@@ -235,7 +251,9 @@ func InspectWorktree(ctx context.Context, run GitRunner, top, name, base string)
 }
 
 // RemoveWorktree runs `git worktree remove` without --force, so git refuses
-// on its own if the worktree changed since it was inspected.
+// on its own if the worktree changed since it was inspected. Its check is git
+// status's, so it does not see an edit to a skip-worktree or assume-unchanged
+// file; InspectWorktree's HiddenEdits is the only check that does.
 func RemoveWorktree(ctx context.Context, run GitRunner, top, path string) error {
 	if filepath.Dir(path) != filepath.Join(append([]string{top}, worktreeDirs...)...) {
 		return fmt.Errorf("%w: %s is not directly under %s", ErrUnsafeWorktreeRoot, path, filepath.Join(append([]string{top}, worktreeDirs...)...))
@@ -251,6 +269,165 @@ func RemoveWorktree(ctx context.Context, run GitRunner, top, path string) error 
 		return fmt.Errorf("worker: git worktree remove %s: %w", path, err)
 	}
 	return nil
+}
+
+// hiddenEdits returns each tracked file in the worktree at path marked
+// skip-worktree or assume-unchanged (`git ls-files -v`: S, or a lowercase
+// tag) whose content on disk is not HEAD's. git status, and with it git
+// worktree remove's own check, skips both kinds, so an edit to one is lost
+// with the worktree (CAM-2965).
+//
+// The content is hashed here, as git would hash it with no filter or
+// end-of-line conversion, so no driver the worktree names runs. A file that
+// would hash differently through one reads as edited, which keeps the
+// worktree. A flagged path with nothing on disk, as sparse checkout leaves
+// most of them, holds nothing HEAD does not. Any error is returned, and the
+// caller keeps the worktree. git runs a git call pinned to the worktree's
+// checked git dir.
+func hiddenEdits(ctx context.Context, path string, git func(...string) (string, error)) ([]string, error) {
+	fail := func(err error) ([]string, error) {
+		return nil, fmt.Errorf("worker: list the skip-worktree and assume-unchanged files of %s: %w", path, err)
+	}
+	listing, err := git("ls-files", "-z", "-v")
+	if err != nil {
+		return fail(err)
+	}
+	// A sparse checkout flags every path outside its cone, tens of thousands
+	// in a large repository, so membership is a map lookup and each loop
+	// checks ctx: close must finish inside its timeout.
+	var flagged []string
+	seen := map[string]struct{}{}
+	for entry := range strings.SplitSeq(listing, "\x00") {
+		if err := ctx.Err(); err != nil {
+			return fail(err)
+		}
+		tag, p, ok := strings.Cut(entry, " ")
+		if !ok || len(tag) != 1 || (tag != "S" && (tag[0] < 'a' || tag[0] > 'z')) {
+			continue
+		}
+		if _, dup := seen[p]; dup {
+			continue
+		}
+		seen[p] = struct{}{}
+		flagged = append(flagged, p)
+	}
+	if len(flagged) == 0 {
+		return nil, nil
+	}
+	format, err := git("rev-parse", "--show-object-format")
+	if err != nil {
+		return fail(err)
+	}
+	tree, err := git("ls-tree", "-r", "-z", "--full-tree", "HEAD")
+	if err != nil {
+		return fail(err)
+	}
+	head := map[string]headEntry{}
+	for entry := range strings.SplitSeq(tree, "\x00") {
+		if err := ctx.Err(); err != nil {
+			return fail(err)
+		}
+		meta, p, ok := strings.Cut(entry, "\t")
+		if !ok {
+			continue
+		}
+		if _, want := seen[p]; !want {
+			continue
+		}
+		if fields := strings.Fields(meta); len(fields) == 3 {
+			head[p] = headEntry{mode: fields[0], oid: fields[2]}
+		}
+	}
+	var out []string
+	for _, p := range flagged {
+		if err := ctx.Err(); err != nil {
+			return fail(err)
+		}
+		same, err := matchesHead(filepath.Join(path, filepath.FromSlash(p)), strings.TrimSpace(format), head[p])
+		if err != nil {
+			return fail(err)
+		}
+		if !same {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+// headEntry is a path's mode and object id in HEAD's tree.
+type headEntry struct{ mode, oid string }
+
+// matchesHead reports whether removing what is at file loses nothing HEAD's
+// entry e does not hold: nothing is there, or a file or symbolic link whose
+// blob id, in object format format, is e's. A zero e is a path HEAD lacks.
+func matchesHead(file, format string, e headEntry) (bool, error) {
+	info, err := os.Lstat(file)
+	switch {
+	case errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR):
+		return true, nil
+	case err != nil:
+		return false, err
+	case e.oid == "":
+		return false, nil
+	}
+	var content io.Reader
+	switch {
+	case info.Mode()&os.ModeSymlink != 0 && e.mode == "120000":
+		target, err := os.Readlink(file)
+		if err != nil {
+			return false, err
+		}
+		content = strings.NewReader(target)
+	case info.Mode().IsRegular() && (e.mode == "100644" || e.mode == "100755"):
+		// Opened without following a link and without blocking, and checked
+		// again on the handle: a FIFO swapped in after the Lstat must not
+		// hang close.
+		f, err := gitenv.OpenGitfile(file)
+		if err != nil {
+			return false, err
+		}
+		defer f.Close() //nolint:errcheck // read-only
+		if info, err = f.Stat(); err != nil {
+			return false, err
+		}
+		if !info.Mode().IsRegular() {
+			return false, nil
+		}
+		content = f
+	default:
+		// A directory, device, FIFO, or a change of kind: not HEAD's blob.
+		return false, nil
+	}
+	oid, err := blobID(format, info.Size(), content)
+	if err != nil {
+		return false, err
+	}
+	return oid == e.oid, nil
+}
+
+// blobID is git's object id for a blob of size bytes read from r, in the
+// repository's object format (sha1 or sha256).
+func blobID(format string, size int64, r io.Reader) (string, error) {
+	var h hash.Hash
+	switch format {
+	case "sha1":
+		h = sha1.New() //nolint:gosec // G401: git's object id, not a security hash
+	case "sha256":
+		h = sha256.New()
+	default:
+		return "", fmt.Errorf("unknown object format %q", format)
+	}
+	_, _ = fmt.Fprintf(h, "blob %d\x00", size) // a hash.Hash write never fails
+	n, err := io.Copy(h, r)
+	if err != nil {
+		return "", err
+	}
+	if n != size {
+		// The file changed size while it was read: whatever it holds now,
+		// it is not provably HEAD's.
+		return "", nil
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // submodulesIn returns what git worktree remove counts as submodules in the
