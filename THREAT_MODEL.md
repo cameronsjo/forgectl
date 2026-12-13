@@ -302,7 +302,7 @@ Found while reading for this file. One line each; no exploit detail.
 - `internal/surface/mail/ledger.go:SelfName` takes sender identity from environment variables.
 - `internal/cli/surface_trust.go:checkClaudeFolderTrust` lets a launch proceed when the trust record cannot be read.
 - `internal/pr/allowlist.go` allowed git commands can run helpers set in git config; only the sandbox bounds them.
-- `internal/projects/github.go:cloneRepo` runs `gh repo clone` with no `ext`/`fd` protocol refusal of its own; among clone paths only the Gitea clone carries one (`internal/gitenv:RunRefusing`).
+- `internal/projects/github.go:cloneRepo` runs `gh repo clone` with no `ext`/`fd` protocol refusal of its own; the Gitea clone (`internal/projects/gitea.go:cloneFromGitea`) and the workflow sandbox clone (`internal/sandbox/sandbox.go:SandboxIn`) carry one (`internal/gitenv:RunRefusing`).
 - `internal/launch/invocation.go:applyWorkerFloor` puts no permission-mode cap on a Pi worker; Pi has no posture flag to cap.
 - `internal/surface/policy.go:Policy.AcceptBinary` does not refuse a config- or env-named harness binary under a group- or world-writable directory, where another uid could swap it (recorded residual in the code).
 - `internal/rexbin` gates narrow but do not close a check-to-exec race: an admin-group account that swaps a Rex bundle in `/Applications` and swaps it back can run its code as the operator (`internal/rexbin/doc.go`, Residual race).
