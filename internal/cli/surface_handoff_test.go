@@ -14,7 +14,10 @@ import (
 	"testing"
 
 	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/launch"
 	"github.com/cameronsjo/forgectl/internal/module"
+	"github.com/cameronsjo/forgectl/internal/surface"
+	"github.com/cameronsjo/forgectl/internal/surface/backend"
 )
 
 // handoffEnv puts an hc stub on PATH that logs its argv to the returned file
@@ -125,8 +128,8 @@ exit 1
 	if err == nil {
 		t.Fatal("a refused create reported success")
 	}
-	if !strings.Contains(stderr, "its brief is "+safePath(brief)) {
-		t.Errorf("stderr does not name the brief:\n%s", stderr)
+	if !strings.Contains(stderr, "the handoff did not launch; its brief is "+safePath(brief)) {
+		t.Errorf("stderr does not say hc refused and name the brief:\n%s", stderr)
 	}
 	logged, rerr := os.ReadFile(hcLog) //nolint:gosec // G304: the test's own log
 	if rerr != nil {
@@ -189,7 +192,11 @@ func TestSurfaceHandoffRefusals(t *testing.T) {
 		"parent not address": {[]string{"--surface", "hc", "--name", "n", "--brief", "@" + brief, "--parent", "me"}, "--parent", brief},
 		"missing file":       {[]string{"--surface", "hc", "--name", "n", "--brief", "@" + missing}, "brief file", missing},
 		"control character":  {[]string{"--surface", "hc", "--name", "n", "--brief", "@" + bad}, "control or invisible", bad},
-		"worker-only flag":   {[]string{"--surface", "hc", "--name", "n", "--brief", "@" + brief, "--model", "sonnet"}, "need --worktree", ""},
+		"model":              {[]string{"--surface", "hc", "--name", "n", "--brief", "@" + brief, "--model", "sonnet"}, "need --worktree", brief},
+		"profile":            {[]string{"--surface", "hc", "--name", "n", "--brief", "@" + brief, "--profile", "work"}, "need --worktree", brief},
+		"inherit-mode":       {[]string{"--surface", "hc", "--name", "n", "--brief", "@" + brief, "--inherit-mode", "plan"}, "need --worktree", brief},
+		"empty parent":       {[]string{"--surface", "hc", "--name", "n", "--brief", "@" + brief, "--parent", ""}, "--parent is empty", brief},
+		"no surface":         {[]string{"--name", "n", "--brief", "@" + brief}, "--surface is required", brief},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, stderr, err := runLaunchCmd(t, deps, append([]string{target}, c.args...)...)
@@ -279,5 +286,98 @@ func TestSurfacePlainLaunchRefusesPlacement(t *testing.T) {
 		if ExitCode(err) != exitUsage || !strings.Contains(err.Error(), "need --worktree or a handoff --brief") {
 			t.Fatalf("%s: exit %d (%v)", flag, ExitCode(err), err)
 		}
+	}
+}
+
+// TestSurfaceHandoffUnknownOutcomeSaysSo: when hc's create may have landed
+// (a reply without an address, and a reconcile listing that fails), the
+// failure line says the handoff may have launched rather than that it did
+// not, and still names the brief.
+func TestSurfaceHandoffUnknownOutcomeSaysSo(t *testing.T) {
+	target, brief, _, _ := handoffEnv(t, `case "$1" in
+server) echo '{"core":{"id":"c1"}}'; exit 0;;
+run) echo '{}'; exit 0;;
+esac
+exit 1
+`)
+	_, stderr, err := runLaunchCmd(t, dryRunDeps(t), target, "--surface", "hc", "--name", "notes", "--brief", "@"+brief)
+	if err == nil {
+		t.Fatal("an unknown outcome reported success")
+	}
+	if !strings.Contains(stderr, "the handoff may have launched") || !strings.Contains(stderr, "its brief is "+safePath(brief)) ||
+		strings.Contains(stderr, "did not launch") {
+		t.Errorf("stderr:\n%s", stderr)
+	}
+}
+
+// TestHandoffFailureLine pins what each launch outcome lets a failed handoff
+// say.
+func TestHandoffFailureLine(t *testing.T) {
+	for name, c := range map[string]struct {
+		err  error
+		want string
+	}{
+		"refused":          {&surface.LaunchError{Outcome: backend.NotMutated}, "did not launch"},
+		"created, closed":  {&surface.LaunchError{Outcome: backend.RefKnown, Cleanup: backend.CleanupClosed}, "did not launch"},
+		"created, gone":    {&surface.LaunchError{Outcome: backend.RefKnown, Cleanup: backend.CleanupAlreadyGone}, "did not launch"},
+		"created, failed":  {&surface.LaunchError{Outcome: backend.RefKnown, Cleanup: backend.CleanupFailed}, "may have launched"},
+		"unknown":          {&surface.LaunchError{Outcome: backend.OutcomeUnknown}, "may have launched"},
+		"not a launch err": {errors.New("boom"), "may have launched"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := &handoffBrief{path: "/b.md"}
+			h.launchFailed(c.err)
+			if got := h.failureLine(); !strings.Contains(got, c.want) || !strings.Contains(got, "/b.md") {
+				t.Errorf("line %q, want %q and the path", got, c.want)
+			}
+		})
+	}
+	h := &handoffBrief{path: "/b.md"}
+	h.launched()
+	if got := h.failureLine(); !strings.Contains(got, "launched, but its result could not be printed") {
+		t.Errorf("after launch: %q", got)
+	}
+}
+
+// TestSurfaceHandoffPostureCeiling: a handoff whose interactive profile is
+// looser than auto (claude) or workspace-write/on-request (codex) is refused
+// before hc is called, naming the brief; the same profile still launches
+// plainly, and a profile at the ceiling still hands off.
+func TestSurfaceHandoffPostureCeiling(t *testing.T) {
+	target, brief, hcLog, _ := handoffEnv(t, "exit 1\n")
+	claude := stubHarness(t)
+	codex := stubHarness(t)
+	for name, c := range map[string]struct {
+		defaults config.LaunchDefaults
+		refused  bool
+	}{
+		"claude bypassPermissions": {config.LaunchDefaults{Harness: "claude", BinaryPath: claude, PermissionMode: "bypassPermissions"}, true},
+		"claude auto":              {config.LaunchDefaults{Harness: "claude", BinaryPath: claude, PermissionMode: "auto"}, false},
+		"claude unset":             {config.LaunchDefaults{Harness: "claude", BinaryPath: claude}, false},
+		"codex never":              {config.LaunchDefaults{Harness: "codex", CodexBinaryPath: codex, Sandbox: "workspace-write", ApprovalPolicy: "never"}, true},
+		"codex full access":        {config.LaunchDefaults{Harness: "codex", CodexBinaryPath: codex, Sandbox: "danger-full-access", ApprovalPolicy: "on-request"}, true},
+		"codex at the ceiling":     {config.LaunchDefaults{Harness: "codex", CodexBinaryPath: codex, Sandbox: "workspace-write", ApprovalPolicy: "on-request"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			deps := dryRunDeps(t)
+			deps.Cfg.Launch.Defaults = c.defaults
+			_, stderr, err := runLaunchCmd(t, deps, target, "--surface", "hc", "--name", "notes", "--brief", "@"+brief, "--here", "--dry-run")
+			if c.refused {
+				if !errors.Is(err, launch.ErrHandoffPosture) || !strings.Contains(stderr, "its brief is "+safePath(brief)) {
+					t.Fatalf("err = %v, stderr %q; want ErrHandoffPosture naming the brief", err, stderr)
+				}
+				// The plain launch's posture checks are unchanged.
+				if _, _, err := runLaunchCmd(t, deps, target, "--surface", "hc", "--name", "notes", "--here", "--dry-run"); err != nil {
+					t.Fatalf("plain launch: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("handoff: %v", err)
+			}
+		})
+	}
+	if _, err := os.Stat(hcLog); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a dry run called hc: %v", err)
 	}
 }

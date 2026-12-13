@@ -138,10 +138,12 @@ type InvocationRequest struct {
 	Prompt string
 	// Handoff marks an interactive, non-worker launch whose first prompt is
 	// Prompt (`surface launch --brief` without `--worktree`, CAM-2556). It
-	// changes nothing but letting a non-worker launch take a prompt: the
-	// posture, environment and settings are the interactive launch's own, and
-	// none of the worker's floor, allowlist, session id or name applies. A
-	// request may not be both a worker and a handoff.
+	// lets a non-worker launch take a prompt, and refuses a resolved posture
+	// looser than the worker caps (checkHandoffPosture), because that prompt
+	// runs at once with nobody watching. Otherwise the posture, environment
+	// and settings are the interactive launch's own, and none of the worker's
+	// floor, allowlist, session id or name applies. A request may not be both
+	// a worker and a handoff.
 	Handoff bool
 	// SessionID, when set, is passed to a claude worker as --session-id, so
 	// the coordinator knows which transcript the worker writes. Only a claude
@@ -189,6 +191,9 @@ var (
 	ErrHarnessOverride = errors.New("launch: harness override must be claude, codex, or pi")
 	// ErrWorkerPosture reports a resolved posture a worker may not start with.
 	ErrWorkerPosture = errors.New("launch: this posture is not allowed for a worker")
+	// ErrHandoffPosture reports a resolved posture a handoff may not start
+	// with: its first turn runs at once in a pane nobody is watching.
+	ErrHandoffPosture = errors.New("launch: this posture is not allowed for a handoff")
 )
 
 // Worker posture caps. A worker may take each cap or anything stricter (the
@@ -252,6 +257,37 @@ func applyWorkerFloor(p Profile) (Profile, error) {
 	// would let acceptEdits or workspace-write reach past it, so they are dropped.
 	p.AddDir = nil
 	return p, nil
+}
+
+// checkHandoffPosture refuses a handoff whose resolved posture is looser than
+// the worker caps: its brief starts a turn at once, in a background pane
+// nobody watches, so a launch from a plan-mode agent must not reach
+// bypassPermissions or a never-ask codex that way. It refuses rather than
+// caps, so the session never runs under a posture the profile did not name.
+// A field the profile leaves empty is the harness's own default and is not
+// judged; allow_danger only lets a person switch modes, so it stays. Pi has
+// no posture flag to judge.
+func checkHandoffPosture(p Profile) error {
+	switch p.Harness {
+	case "claude":
+		if p.PermissionMode != "" && !claudePermissionRank.atMost(p.PermissionMode, workerMaxPermissionMode) {
+			return fmt.Errorf("%w: permission_mode %q (a handoff allows %s)",
+				ErrHandoffPosture, p.PermissionMode, allowedUpTo(claudePermissionRank, workerMaxPermissionMode))
+		}
+	case "codex":
+		if p.Sandbox != "" && !codexSandboxRank.atMost(p.Sandbox, workerMaxSandbox) {
+			return fmt.Errorf("%w: sandbox %q (a handoff allows %s)",
+				ErrHandoffPosture, p.Sandbox, allowedUpTo(codexSandboxRank, workerMaxSandbox))
+		}
+		if p.ApprovalPolicy != "" && !codexApprovalRank.atMost(p.ApprovalPolicy, workerMaxApproval) {
+			return fmt.Errorf("%w: approval_policy %q (a handoff allows %s)",
+				ErrHandoffPosture, p.ApprovalPolicy, allowedUpTo(codexApprovalRank, workerMaxApproval))
+		}
+	case "pi":
+	default:
+		return fmt.Errorf("%w: harness %q has no handoff posture (a handoff runs claude, codex, or pi)", ErrHandoffPosture, p.Harness)
+	}
+	return nil
 }
 
 // workerClaudeSettings is the inline settings JSON every claude worker gets.
@@ -518,6 +554,11 @@ func BuildInvocation(req InvocationRequest) (BuiltInvocation, error) {
 	}
 	if req.Prompt != "" && !req.Worker && !req.Handoff {
 		return BuiltInvocation{}, errors.New("launch: only a worker or handoff launch takes a prompt")
+	}
+	if req.Handoff {
+		if err := checkHandoffPosture(profile); err != nil {
+			return BuiltInvocation{}, err
+		}
 	}
 	if profile.Harness == "pi" && strings.HasPrefix(strings.TrimLeft(req.Prompt, " \t\n"), "@") {
 		// Measured on Pi 1.0.4: `pi -- '@README.md say OK'` exits "File not

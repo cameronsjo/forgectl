@@ -410,6 +410,10 @@ A worker launch MUST refuse the names `coordinator` and `forgectl`, which the ma
 ### Requirement: Handoff checks
 A handoff MUST run every check the plain interactive launch runs (target, name rules, binary policy, settings root, folder trust), unchanged. `--parent` and `--herdr-space` SHALL place its hc terminal as they place an hc worker. Inline brief text, any surface but hc, a missing `--name`, and `--profile`, `--model` or `--inherit-mode` MUST be refused.
 
+#### Scenario: Handoff above the posture ceiling
+- **WHEN** a handoff's interactive profile sets claude `permission_mode` above `auto`, or codex `sandbox` above `workspace-write` or `approval_policy` above `on-request`
+- **THEN** the handoff is refused before hc is called, and the same profile still launches without `--brief`
+
 #### Scenario: Handoff into an untrusted folder
 - **WHEN** a claude handoff targets a folder the account has not trusted
 - **THEN** the launch exits non-zero before hc is called
@@ -419,7 +423,7 @@ A handoff MUST run every check the plain interactive launch runs (target, name r
 - **THEN** the launch exits 2
 
 ### Requirement: Handoff failure names the brief
-A handoff that does not launch MUST exit non-zero and print the brief file's absolute path on stderr, so the operator can start the session by hand.
+A handoff that fails MUST exit non-zero and print the brief file's absolute path on stderr, so the operator can start the session by hand, and MUST NOT say it did not launch when hc's create may have landed.
 
 #### Scenario: hc refuses the create
 - **WHEN** hc refuses a handoff's `hc run`

@@ -206,8 +206,10 @@ with the same target, posture, environment and folder-trust check, and no
 worker contract: no worktree, branch, ledger row, REPORT marker or envelope.
 hc starts it in the background (hc run --bg), so it never takes focus from
 the operator's pane. --parent and --herdr-space place it as they place an
-hc worker. A handoff that cannot launch exits non-zero and prints the brief
-file's path on stderr. --dry-run and --json add {"handoff":{"brief"}}.
+hc worker. A handoff is refused when its interactive profile is looser than
+a worker's cap (claude above auto; codex above workspace-write or
+on-request), because the brief runs at once with nobody watching. A handoff
+that fails exits non-zero and prints the brief file's path on stderr. --dry-run and --json add {"handoff":{"brief"}}.
 
 --inherit-mode <mode> passes the launching Claude Code session's permission
 mode (plan, default, acceptEdits, auto, ...) to a claude worker as a ceiling:
@@ -397,6 +399,29 @@ func firstArg(args []string) string {
 // another local user can perturb is actionable at launch time and is routed to
 // this command's stderr explicitly rather than depending on optional logging.
 func runSurfaceLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOptions) error {
+	// A handoff runs these same checks inside its wrapper, so every refusal
+	// of one names its brief.
+	if opts.Worktree == "" && opts.Brief != "" {
+		return runHandoffLaunch(cmd, deps, opts)
+	}
+	if err := checkSurfaceLaunchCommon(opts); err != nil {
+		return err
+	}
+	if opts.Worktree != "" {
+		return runWorkerLaunch(cmd, deps, opts)
+	}
+	if err := refuseWorkerOnlyFlags(opts); err != nil {
+		return err
+	}
+	if opts.HerdrSpace != "" || opts.Parent != "" {
+		return WithExitCode(errors.New("--herdr-space and --parent need --worktree or a handoff --brief; a plain launch takes neither"), exitUsage)
+	}
+	return runInteractiveLaunch(cmd, deps, opts, nil)
+}
+
+// checkSurfaceLaunchCommon is what every launch checks first: not inside a
+// drain worker, an explicit backend, and no explicitly empty --parent.
+func checkSurfaceLaunchCommon(opts surfaceLaunchOptions) error {
 	if err := refuseInDrainWorker(os.Getenv, "surface launch"); err != nil {
 		return err
 	}
@@ -407,19 +432,16 @@ func runSurfaceLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOp
 	if opts.ParentGiven && opts.Parent == "" {
 		return WithExitCode(errors.New("--parent is empty; pass an hc terminal address such as t7 ($HC_TERMINAL_ID is set only inside an hc terminal), or leave --parent off"), exitUsage)
 	}
-	if opts.Worktree != "" {
-		return runWorkerLaunch(cmd, deps, opts)
-	}
+	return nil
+}
+
+// refuseWorkerOnlyFlags refuses, on a launch without --worktree, the flags
+// only a worker takes.
+func refuseWorkerOnlyFlags(opts surfaceLaunchOptions) error {
 	if opts.Profile != "" || opts.Model != "" || opts.InheritMode != "" {
 		return WithExitCode(errors.New("--profile, --model and --inherit-mode need --worktree; only a worker launch takes them"), exitUsage)
 	}
-	if opts.Brief != "" {
-		return runHandoffLaunch(cmd, deps, opts)
-	}
-	if opts.HerdrSpace != "" || opts.Parent != "" {
-		return WithExitCode(errors.New("--herdr-space and --parent need --worktree or a handoff --brief; a plain launch takes neither"), exitUsage)
-	}
-	return runInteractiveLaunch(cmd, deps, opts, nil)
+	return nil
 }
 
 // runInteractiveLaunch is a non-worker launch: a plain one (h nil), or a
@@ -515,8 +537,11 @@ func runInteractiveLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaun
 
 	result, err := service.Launch(cmd.Context(), req)
 	if err != nil {
+		h.launchFailed(err)
 		return err
 	}
+	// From here the session is running: a failure below is output only.
+	h.launched()
 
 	if opts.JSON {
 		res := newLaunchResult(cmd.Context(), adapter, result.Ref(), opts.Backend,

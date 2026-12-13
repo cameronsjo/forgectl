@@ -462,6 +462,33 @@ func TestBuildInvocation_HandoffPrompt(t *testing.T) {
 	}); err == nil {
 		t.Fatal("a launch was accepted as both a worker and a handoff")
 	}
+
+	// The handoff ceiling: refused above auto (claude) or above
+	// workspace-write/on-request (codex); a plain launch of the same profile
+	// is not.
+	for name, c := range map[string]struct {
+		d       config.LaunchDefaults
+		refused bool
+	}{
+		"claude bypassPermissions": {config.LaunchDefaults{PermissionMode: "bypassPermissions"}, true},
+		"claude dontAsk":           {config.LaunchDefaults{PermissionMode: "dontAsk"}, true},
+		"claude auto":              {config.LaunchDefaults{PermissionMode: "auto"}, false},
+		"claude plan":              {config.LaunchDefaults{PermissionMode: "plan"}, false},
+		"codex never":              {config.LaunchDefaults{Harness: "codex", Sandbox: "workspace-write", ApprovalPolicy: "never"}, true},
+		"codex danger-full-access": {config.LaunchDefaults{Harness: "codex", Sandbox: "danger-full-access", ApprovalPolicy: "untrusted"}, true},
+		"codex read-only":          {config.LaunchDefaults{Harness: "codex", Sandbox: "read-only", ApprovalPolicy: "untrusted"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			lc := config.LaunchConfig{Defaults: c.d}
+			_, err := BuildInvocation(InvocationRequest{StdoutTerminal: true, Config: lc, CWD: target, Resolve: bin, Handoff: true, Prompt: "go"})
+			if c.refused != errors.Is(err, ErrHandoffPosture) {
+				t.Fatalf("handoff err = %v, refused want %t", err, c.refused)
+			}
+			if _, err := BuildInvocation(InvocationRequest{StdoutTerminal: true, Config: lc, CWD: target, Resolve: bin}); err != nil {
+				t.Fatalf("plain launch: %v", err)
+			}
+		})
+	}
 }
 
 // TestBuildInvocation_WorkerSessionID pins --session-id: a claude worker gets

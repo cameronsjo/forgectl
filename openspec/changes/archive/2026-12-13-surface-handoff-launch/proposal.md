@@ -8,12 +8,13 @@ Tracking: Linear CAM-2556 (the forgectl part).
 
 - `surface launch <dir> --surface hc --name <slug> --brief @<file> [--parent <terminal>] [--herdr-space <id>]`, with no `--worktree`, is a handoff launch: the plain interactive launch with the brief file's text, as written, as the harness's first prompt.
 - A handoff has no worker contract: no worktree, branch, ledger row, mail registration, REPORT marker, launch envelope, provenance note, worker posture floor or worker settings.
-- Every check a plain interactive launch runs applies unchanged: target resolution, hc's name rules, the binary policy, the settings root and `--here`, and the folder-trust preflight. None is loosened and no worker-only check is added.
+- Every check a plain interactive launch runs applies unchanged: target resolution, hc's name rules, the binary policy, the settings root and `--here`, and the folder-trust preflight. None is loosened.
 - A handoff runs under hc only (`hc run --bg`), so it never takes focus from the operator's pane. `--surface herdr`, `cmux` and `tmux` keep their legacy-surface refusal; `--surface rex` is refused for a handoff.
-- A handoff that cannot launch exits non-zero and prints the brief file's absolute path on stderr.
+- A handoff is refused when its interactive profile is looser than a worker's cap (claude above `auto`, codex above `workspace-write` / `on-request`): its first turn runs at once with nobody watching (review of #1639).
+- A handoff that fails exits non-zero and prints the brief file's absolute path on stderr, saying whether hc's create may have landed.
 - `--parent` and `--herdr-space` place a handoff's hc terminal as they place an hc worker; a plain launch still refuses them.
 - `--dry-run` prints `handoff_brief=<path>`, and `--json` (preview and result) carries `handoff: {brief}`.
-- `launch.InvocationRequest` gains `Handoff`, which lets a non-worker build take a prompt and changes nothing else.
+- `launch.InvocationRequest` gains `Handoff`, which lets a non-worker build take a prompt and applies the handoff posture ceiling.
 
 ## Capabilities
 
