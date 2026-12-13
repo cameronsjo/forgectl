@@ -43,6 +43,50 @@ func TestRemovalBlockers(t *testing.T) {
 	}
 }
 
+// status.showUntrackedFiles=no hides untracked and ignored files from git
+// status, and git worktree remove then deletes them. Neither the inspection
+// nor git's own check at the remove may obey it.
+func TestHiddenUntrackedFilesKeepTheWorktree(t *testing.T) {
+	for name, file := range map[string]string{"untracked": "notes", "ignored": ".env"} {
+		t.Run(name, func(t *testing.T) {
+			ctx, run := context.Background(), fexec.OSRunner{}
+			top := gitRepo(t)
+			wt, err := AddWorktree(ctx, run, top, "w", "feat", baseOf(t, top))
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(wt.Path, ".gitignore"), ".env\n")
+			mustGit(t, wt.Path, "add", ".gitignore")
+			mustGit(t, wt.Path, "commit", "-q", "-m", "ignore")
+			mustGit(t, wt.Path, "config", "status.showUntrackedFiles", "no")
+			kept := filepath.Join(wt.Path, file)
+			writeFile(t, kept, "x\n")
+
+			f, err := InspectWorktree(ctx, run, top, "w", wt.Base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(f.Status, file) {
+				t.Errorf("status %q does not name %s", f.Status, file)
+			}
+			f.MergedPR = 7
+			if b := RemovalBlockers(f); len(b) != 1 || !strings.Contains(b[0], "git status") {
+				t.Errorf("blockers %q, want the git status one alone", b)
+			}
+			if file == ".env" {
+				// git's own check never refuses an ignored file.
+				return
+			}
+			if err := RemoveWorktree(ctx, run, top, wt.Path); err == nil {
+				t.Error("git removed a worktree holding an untracked file")
+			}
+			if _, err := os.Stat(kept); err != nil {
+				t.Errorf("the file is gone: %v", err)
+			}
+		})
+	}
+}
+
 // A merged PR at the tip lifts the unpushed-commits blocker and no other, and
 // GitHub is worth asking only when that blocker stands alone.
 func TestMergedPRLiftsOnlyTheUnpushedBlocker(t *testing.T) {
@@ -55,7 +99,7 @@ func TestMergedPRLiftsOnlyTheUnpushedBlocker(t *testing.T) {
 	}{
 		"ahead of base":     {func(*WorktreeFacts) {}, true, false},
 		"base unknown":      {func(f *WorktreeFacts) { f.Ahead = -1 }, true, false},
-		"ahead of upstream": {func(f *WorktreeFacts) { f.Upstream = "origin/feat" }, true, false},
+		"ahead of upstream": {func(f *WorktreeFacts) { f.Upstream = "origin/feat" }, false, true},
 		"nothing unpushed":  {func(f *WorktreeFacts) { f.Ahead, f.Tip = 0, "" }, false, false},
 		"tip unknown":       {func(f *WorktreeFacts) { f.Tip = "" }, false, false},
 		"dirty":             {func(f *WorktreeFacts) { f.Status = "?? x\n" }, false, true},

@@ -100,8 +100,8 @@ when all of these hold, and keeps it otherwise, naming each check that failed:
   - git status --porcelain --ignored is empty (ignored files count as work)
   - HEAD is on a branch
   - the branch has no commits missing from its upstream, or, with no
-    upstream, none beyond the commit the worktree started at; or a merged
-    pull request from the branch has the worktree's HEAD as its head commit
+    upstream, none beyond the commit the worktree started at or a merged
+    pull request from the branch (not a fork's) whose head commit is HEAD
   - no stash entry was made on the branch
 
 The pull request is read with gh, and only when unpushed commits are the one

@@ -47,8 +47,13 @@ func stubGH(answer func() (string, error)) (*exec.FakeRunner, func() int) {
 }
 
 func prAnswer(repoID int, state, branch, oid string) func() (string, error) {
+	return prAnswerFrom(repoID, repoID, state, branch, oid)
+}
+
+// prAnswerFrom is prAnswer for a PR whose head branch is in repository headID.
+func prAnswerFrom(repoID, headID int, state, branch, oid string) func() (string, error) {
 	return func() (string, error) {
-		return fmt.Sprintf(`{"data":{"repository":{"databaseId":%d,"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[{"number":7,"state":%q,"headRefName":%q,"headRefOid":%q}]}}}}`, repoID, state, branch, oid), nil
+		return fmt.Sprintf(`{"data":{"repository":{"databaseId":%d,"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[{"number":7,"state":%q,"headRefName":%q,"headRefOid":%q,"headRepository":{"databaseId":%d}}]}}}}`, repoID, state, branch, oid, headID), nil
 	}
 }
 
@@ -145,6 +150,23 @@ func TestCloseRemovesASquashMergedWorktree(t *testing.T) {
 				return prAnswer(mergedTestRepoID, "MERGED", "feat/w2", tip)
 			},
 			ghCalls: 1,
+		},
+		"merged at the tip from a fork": {
+			answer: func(tip, _ string) func() (string, error) {
+				return prAnswerFrom(mergedTestRepoID, 99, "MERGED", "feat/w1", tip)
+			},
+			ghCalls: 1,
+		},
+		"merged at the tip, but git hides an untracked file": {
+			answer: func(tip, _ string) func() (string, error) {
+				return prAnswer(mergedTestRepoID, "MERGED", "feat/w1", tip)
+			},
+			edit: func(t *testing.T, path string, _ *worker.Row) {
+				gitIn(t, path, "config", "status.showUntrackedFiles", "no")
+				if err := os.WriteFile(filepath.Join(path, "notes"), []byte("x"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
 		},
 		"open": {
 			answer:  func(tip, _ string) func() (string, error) { return prAnswer(mergedTestRepoID, "OPEN", "feat/w1", tip) },
