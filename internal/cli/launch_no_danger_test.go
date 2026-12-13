@@ -252,7 +252,7 @@ func TestSurfaceLaunch_NoDanger(t *testing.T) {
 			t.Setenv(noDangerEnv, tc.env)
 			allow := tc.allow
 			cfg := config.LaunchConfig{Defaults: config.LaunchDefaults{
-				Harness: "claude", BinaryPath: stubHarness(t), PermissionMode: "plan", AllowDanger: &allow,
+				Harness: "claude", BinaryPath: stubHarnessBinary(t), PermissionMode: "plan", AllowDanger: &allow,
 			}}
 			target := t.TempDir()
 			var stderr bytes.Buffer
