@@ -63,6 +63,10 @@ A claude, codex or pi launch MUST be refused before anything is created when its
 - **WHEN** a codex launch, worker or `--dry-run`, targets a repository with no trust entry in `$CODEX_HOME/config.toml`
 - **THEN** the launch exits non-zero before creating anything, naming `cd <repo root> && codex`
 
+#### Scenario: Plain codex launch
+- **WHEN** a codex launch that is not a worker has an entry for its launch directory or for that directory's repository root
+- **THEN** it is not refused; outside a repository only the launch directory is checked
+
 #### Scenario: Codex trust does not inherit
 - **WHEN** codex trusts a parent folder but has no entry for the repository root
 - **THEN** a codex launch into the repository is refused
@@ -72,8 +76,8 @@ A claude, codex or pi launch MUST be refused before anything is created when its
 - **THEN** a codex launch into it is not refused
 
 #### Scenario: Untrusted pi repository
-- **WHEN** a pi launch, worker or `--dry-run`, targets a repository with trust-requiring project resources (under `.pi`, or a `.agents/skills` in it or a parent other than the home directory's), the account's `defaultProjectTrust` is `ask`, and `<agent dir>/trust.json` has no saved decision for its physical path or a parent (a missing `trust.json` has none)
-- **THEN** the launch exits non-zero before creating anything, naming `cd <repo root> && pi`
+- **WHEN** a pi launch, worker or `--dry-run`, targets a repository with trust-requiring project resources (under `.pi`, or a `.agents/skills` in it or a parent other than the home directory's; for a worker, in `<repo>/.claude/worktrees`, `<repo>/.claude`, or the repository or a parent), the account's `defaultProjectTrust` is `ask`, and `<agent dir>/trust.json` has no saved decision for its physical path or a parent (a missing `trust.json` has none)
+- **THEN** the launch exits non-zero before creating anything, naming `cd <repo root> && PI_CODING_AGENT_DIR=<agent dir> pi`, with the agent dir named even when it is the default
 
 #### Scenario: Pi would not ask
 - **WHEN** the repository has no trust-requiring project resources, the account's `defaultProjectTrust` is `always` or `never`, or `trust.json` saves `true` or `false` for the repository or a parent
@@ -81,7 +85,7 @@ A claude, codex or pi launch MUST be refused before anything is created when its
 
 #### Scenario: New pi worker branch whose base makes pi ask
 - **WHEN** a pi worker starts a new branch, and the base commit read from GitHub when the launch runs tracks trust-requiring resources that no ref the preflight read tracks, with no saved decision
-- **THEN** the launch is refused after reading the base and before creating the worktree, its ledger row recording the failure, naming `cd <repo root> && pi` and `/trust`
+- **THEN** the launch is refused after reading the base and before creating the worktree, its ledger row recording the failure, naming `cd <repo root> && PI_CODING_AGENT_DIR=<agent dir> pi` and `/trust`
 
 ### Requirement: Launch dry run and JSON
 `surface launch --dry-run` SHALL run the launch's pre-write checks and print what it would create, creating no worktree, branch, ledger row, or surface and calling no backend, and MUST NOT print the harness path, arguments, environment, or brief. With `--json`, a real launch prints `{"surface","name","target","harness","ref","workspace_id","tab_id","pane_id","terminal_id","worker","handoff"}`, and a worker whose ledger row cannot be completed still prints the object and exits 1.
@@ -141,11 +145,34 @@ A claude, codex or pi launch MUST be refused before anything is created when its
 - **THEN** `surface list --orphans` does not list it
 
 ### Requirement: Safe close
-`surface close <name>` SHALL close the worker's workspace first, then remove its worktree only when `git status --porcelain --ignored` is empty, HEAD is on a branch, the branch has nothing beyond its upstream (or start commit), and no stash names the branch, using `git worktree remove` without `--force`. It MUST NOT delete the branch.
+`surface close <name>` SHALL close the worker's workspace first, then remove its worktree only when `git status --porcelain --ignored` is empty, HEAD is on a branch, the branch has nothing beyond its upstream (or start commit) or is proven merged (Merged pull request proof), and no stash names the branch, using `git worktree remove` without `--force`. It MUST NOT delete the branch.
 
 #### Scenario: Unpushed commits
-- **WHEN** the worker branch has commits not on its upstream
+- **WHEN** the worker branch has commits not on its upstream, and no merged pull request from it has HEAD as its head commit
 - **THEN** the workspace closes, the worktree is kept with the failed check named, and the row stays at stage `closed`
+
+#### Scenario: Git configured to hide untracked files
+- **WHEN** `status.showUntrackedFiles` is `no` and the worktree holds an untracked or ignored file
+- **THEN** the worktree is kept
+
+### Requirement: Merged pull request proof
+`surface close` SHALL count the commits of a branch with no upstream as saved when a merged pull request from that branch, in the repository recorded at launch and not a fork, has the worktree's HEAD as its head commit. It SHALL read GitHub only when those commits are the one failed check, in `--dry-run` too. A failed read, or a row with no recorded repository, MUST keep the worktree.
+
+#### Scenario: Squash-merged and the remote branch deleted
+- **WHEN** the worktree is clean, its branch has no upstream, and a merged pull request from that branch has HEAD as its head commit
+- **THEN** the worktree and the ledger row are removed and the local branch stays
+
+#### Scenario: Commits after the merge
+- **WHEN** the branch's pull request merged at an earlier commit than HEAD
+- **THEN** the worktree is kept with the unpushed commits named
+
+#### Scenario: A fork's pull request
+- **WHEN** the only merged pull request at HEAD comes from a fork's branch of the same name
+- **THEN** the worktree is kept with the unpushed commits named
+
+#### Scenario: GitHub cannot be read
+- **WHEN** the pull request read fails
+- **THEN** the worktree is kept with the unpushed commits named
 
 ### Requirement: Close refusals and preview
 `surface close` MUST refuse, touching nothing and exiting 1, when herdr cannot be read, the workspace cannot be proven forgectl's, or the row is a launch at `pending` or `worktree` under ten minutes old. `--dry-run` SHALL run only the checks that need no write, ask nothing of herdr, change nothing, and exit 1 where close would refuse.
@@ -305,7 +332,7 @@ Under hc, `surface brief` MUST send one Escape to the worker after the brief's c
 - **THEN** GitHub is called once per worker
 
 ### Requirement: Worker text envelope
-Every launch prompt and typed brief forgectl gives a worker MUST arrive inside forgectl's envelope naming its sender: `<forgectl from="<terminal>" kind="launch|brief">…</forgectl>`, on every surface. On hc the text MAY also carry hc's own `<hc from="…">` tag around it. The envelope is a convention, not authentication.
+Every launch prompt and typed brief forgectl gives a worker MUST arrive inside forgectl's envelope, naming its sender when forgectl knows it: `<forgectl from="<terminal>" kind="launch|brief">…</forgectl>`, on every surface. On hc the text MAY also carry hc's own `<hc from="…">` tag around it. The envelope is a convention, not authentication.
 
 #### Scenario: Launch from a herdr pane
 - **WHEN** a worker launches from a herdr pane with `HERDR_PANE_ID` `w1-p2`
@@ -399,6 +426,17 @@ A worker launch MUST refuse the names `coordinator` and `forgectl`, which the ma
 #### Scenario: Reserved name
 - **WHEN** a worker launch is given `--name coordinator`
 - **THEN** it exits 2 and creates nothing
+
+### Requirement: Envelope sender is never guessed
+When forgectl does not know the launching terminal, or the terminal id fails validation, the envelope MUST carry no `from` attribute. forgectl MUST NOT write its reserved name `forgectl`, in any case, into `from` as a launcher identity.
+
+#### Scenario: Launch from a plain shell
+- **WHEN** a worker launches from a shell where neither `HC_TERMINAL_ID` nor `HERDR_PANE_ID` is set
+- **THEN** its prompt opens with `<forgectl kind="launch">`, with no `from` attribute
+
+#### Scenario: Terminal id fails validation
+- **WHEN** `surface brief` runs where `HC_TERMINAL_ID` is `forgectl` or holds a quote, and no herdr pane id is set
+- **THEN** the typed line opens with `<forgectl kind="brief">`, with no `from` attribute
 
 ### Requirement: Handoff launch
 `surface launch <dir> --surface hc --name <slug> --brief @<file>` without `--worktree` SHALL open an interactive session in `<dir>` whose first prompt is the file's text as written, after `--`. It MUST NOT create a worktree, branch, ledger row or mail registration, nor add a REPORT marker, launch envelope, provenance note, or the worker posture floor, settings or allowlist. The hc terminal MUST start with `hc run --bg`, so it never takes focus.
