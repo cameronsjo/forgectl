@@ -10,7 +10,9 @@ Tracking: CAM-2525 (forgectl#1602).
 - `shellQuote` refuses Unicode format characters (Cf) and line or paragraph separators (Zl, Zp). The printed fix commands fall back to termsafe's escaped quoting; a desk command typed into a pane with such a directory is refused.
 - The `.agents/skills` ancestor-walk tests run against a stand-in stat, so a `.agents/skills` above the host's temp dir cannot flip them.
 
-Not changed: pi's Windows key matching and a relative `PI_CODING_AGENT_DIR`. pi's own rule for either is not in this repository, so the check keeps its current reading.
+- pi's `trust.json` keys match as pi 1.7.0's `pathsEqual` (`utils/paths.js`) matches them: on Windows after `path.win32.resolve` and lower-casing, so a key with forward slashes, a trailing separator or another letter case names the same folder; elsewhere after cleaning, case kept.
+
+Not changed: a relative `PI_CODING_AGENT_DIR` still reads as unknown and refuses nothing.
 
 ## Capabilities
 

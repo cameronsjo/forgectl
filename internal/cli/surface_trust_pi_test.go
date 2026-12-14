@@ -326,3 +326,44 @@ func TestCheckWorkerFolderTrust_Pi(t *testing.T) {
 		t.Errorf("trusted pi worker: %v", err)
 	}
 }
+
+// pi 1.7.0 matches trust.json keys with pathsEqual (utils/paths.js): on
+// Windows both sides go through path.win32.resolve and toLowerCase, so a
+// key's slashes, trailing separator and letter case do not matter there. On
+// every other OS the cleaned path is compared case-sensitively. These run on
+// every OS: the matching takes the OS to mirror as an argument.
+func TestPiTrustDecisionCovers_KeyForms(t *testing.T) {
+	yes, no := true, false
+	cases := []struct {
+		name  string
+		goos  string
+		store map[string]*bool
+		dir   string
+		want  bool
+	}{
+		{"windows forward slashes, other case", "windows", map[string]*bool{"C:/Users/X/Repo": &yes}, `c:\users\x\repo`, true},
+		{"windows trailing separator", "windows", map[string]*bool{`C:\Users\X\Repo\`: &yes}, `C:\Users\X\Repo`, true},
+		{"windows parent in another form", "windows", map[string]*bool{"c:/USERS/x": &yes}, `C:\Users\X\Repo\sub`, true},
+		{"windows dot-dot in key", "windows", map[string]*bool{`C:\Users\X\Other\..\Repo`: &yes}, `C:\Users\X\Repo`, true},
+		{"windows saved distrust counts", "windows", map[string]*bool{"C:/Users/X/Repo": &no}, `C:\Users\X\Repo`, true},
+		{"windows null is no decision", "windows", map[string]*bool{"C:/Users/X/Repo": nil}, `C:\Users\X\Repo`, false},
+		{"windows other drive", "windows", map[string]*bool{"D:/Users/X/Repo": &yes}, `C:\Users\X\Repo`, false},
+		{"windows sibling", "windows", map[string]*bool{"C:/Users/X/Rep": &yes}, `C:\Users\X\Repo`, false},
+		{"windows drive root", "windows", map[string]*bool{"c:/": &yes}, `C:\Users\X\Repo`, true},
+		{"windows UNC share", "windows", map[string]*bool{"//Server/Share/": &yes}, `\\server\share\repo`, true},
+		{"windows UNC other share", "windows", map[string]*bool{`\\server\other`: &yes}, `\\server\share\repo`, false},
+		{"windows relative key", "windows", map[string]*bool{"Users/X/Repo": &yes}, `C:\Users\X\Repo`, false},
+		{"linux is case-sensitive", "linux", map[string]*bool{"/Users/X/Repo": &yes}, "/users/x/repo", false},
+		{"linux backslash is a name byte", "linux", map[string]*bool{`/home/x\repo`: &yes}, "/home/x/repo", false},
+		{"linux trailing slash", "linux", map[string]*bool{"/home/x/repo/": &yes}, "/home/x/repo", true},
+		{"linux parent", "linux", map[string]*bool{"/home/x": &yes}, "/home/x/repo/sub", true},
+		{"darwin is not folded", "darwin", map[string]*bool{"/Users/X/Repo": &yes}, "/Users/x/repo", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := piTrustDecisionCovers(tc.store, tc.dir, tc.goos); got != tc.want {
+				t.Errorf("piTrustDecisionCovers(%v, %q, %q) = %v, want %v", tc.store, tc.dir, tc.goos, got, tc.want)
+			}
+		})
+	}
+}
