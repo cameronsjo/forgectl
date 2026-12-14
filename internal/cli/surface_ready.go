@@ -161,6 +161,19 @@ func (w *openedWorker) read(ctx context.Context) (ready.Screen, error) {
 	return hcScreenReader(w.hc, w.ref, true)(ctx)
 }
 
+// liveScreenText is brief's screen read: a worker whose program exited after
+// the status check is gone, not a screen to judge, since WorkerScreen returns
+// a finished terminal's history.
+func liveScreenText(w hcadapter.Worker, err error) (string, error) {
+	if err != nil {
+		return "", err
+	}
+	if !w.Live {
+		return "", fmt.Errorf("%w: its program has exited", hcadapter.ErrWorkerGone)
+	}
+	return w.Text, nil
+}
+
 // readLast reads the worker's screen for surface read, which still shows a
 // finished hc worker's last screen. complete is false when hc could return
 // only part of a finished worker's history.

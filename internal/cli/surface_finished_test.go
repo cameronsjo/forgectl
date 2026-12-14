@@ -62,6 +62,21 @@ func TestReportCutOffOnlyWhenMissingFromAPartialRead(t *testing.T) {
 	}
 }
 
+// brief reads the screen after its status check; a worker that exited in
+// between is gone, never a finished terminal's history judged as a prompt.
+func TestLiveScreenTextRefusesAFinishedWorker(t *testing.T) {
+	if text, err := liveScreenText(hcadapter.Worker{Live: true, Text: "> "}, nil); err != nil || text != "> " {
+		t.Fatalf("live worker: %q, %v", text, err)
+	}
+	if _, err := liveScreenText(hcadapter.Worker{Live: false, Finished: true, Text: "> "}, nil); !workerIsGone(err) {
+		t.Fatalf("finished worker: err %v, want gone", err)
+	}
+	boom := errors.New("boom")
+	if _, err := liveScreenText(hcadapter.Worker{}, boom); !errors.Is(err, boom) {
+		t.Fatalf("read error: %v, want it passed through", err)
+	}
+}
+
 func TestWaitReadyAndWaitSettledReturnAtOnceForAFinishedWorker(t *testing.T) {
 	ctx := context.Background()
 	zero := 0

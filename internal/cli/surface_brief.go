@@ -175,8 +175,7 @@ func runSurfaceBrief(cmd *cobra.Command, deps module.Deps, opts briefOptions) er
 	res := hcBriefLocked(ctx, w.led.LockBrief, w.row, hcBriefSteps{
 		status: func(ctx context.Context) (hcadapter.Worker, error) { return w.hc.WorkerStatus(ctx, w.ref) },
 		screen: func(ctx context.Context) (string, error) {
-			s, err := w.hc.WorkerScreen(ctx, w.ref)
-			return s.Text, err
+			return liveScreenText(w.hc.WorkerScreen(ctx, w.ref))
 		},
 		promptShown: func(text string) ready.Verdict { return w.table.EvaluateText(w.row.Harness, text) },
 		escape: func(ctx context.Context, checked hcadapter.Worker) error {

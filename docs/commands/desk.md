@@ -689,7 +689,7 @@ The batch ends with rc 0 (every step ok), 1 (a step failed), 2 (the batch could 
 | `STEP-END id=<step> rc=<rc> dur=<s> reason=<r> outputs=<keys> log=<path>` | a batch step ended |
 | `STEP-SKIP id=<step> reason=<r>` | a batch step was skipped |
 | `STEP-WARN id=<step> msg=<text>` | a batch step's output could not be read cleanly |
-| `RUN-END rc=<rc> reason=<r> [ok=<n> failed=<n> skipped=<n>]` | the run ended; always the last line |
+| `RUN-END rc=<rc> reason=<r> [ok=<n> failed=<n> skipped=<n>]` | the run ended; the last line when present (`watch` can end on an exit code recorded in `done/` before this line is written) |
 | `RUN-LOST id=<name> pid=<pid>` | printed by `watch`, never written: the owner is gone with no `RUN-END` and no exit code recorded. A run that reached `done/` with its exit code recorded ends without this line, even when its `RUN-END` is not yet written |
 
 ## Program status (OSC 7501)

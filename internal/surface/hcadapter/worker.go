@@ -121,9 +121,9 @@ func (a *Adapter) WorkerScreen(ctx context.Context, ref backend.Ref) (Worker, er
 	// hc says when it could not return the whole screen and history. A
 	// partial read of a live terminal could hide a REPORT line and read as "no
 	// report yet". A finished terminal never reads complete (hc answers from
-	// history), and its text is no verdict: ready, wait and brief check Live
-	// first, and surface read --report checks Complete before it calls a
-	// missing REPORT line absent.
+	// history), and its text is no verdict: ready, wait and brief's screen
+	// reads check Live first, and surface read --report checks Complete
+	// before it calls a missing REPORT line absent.
 	if w.Live && !read.Complete {
 		return Worker{}, fmt.Errorf("%w: hc read returned an incomplete screen", ErrUnreadable)
 	}
