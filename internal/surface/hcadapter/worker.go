@@ -66,6 +66,10 @@ type Worker struct {
 	App string
 	// Turn is hc's turn counter for the terminal.
 	Turn int
+	// Complete is hc's word that Text holds the whole screen and history. A
+	// live worker's read is always complete (WorkerScreen refuses one that is
+	// not); a finished worker's is answered from history and may be cut off.
+	Complete bool
 	// Text is the screen plus up to screenLines rows of history. It is
 	// untrusted: matched against, never rendered raw.
 	Text string
@@ -113,11 +117,13 @@ func (a *Adapter) WorkerScreen(ctx context.Context, ref backend.Ref) (Worker, er
 	}
 	w := workerOf(t)
 	w.Text = strings.TrimRight(read.Text, "\n")
+	w.Complete = read.Complete
 	// hc says when it could not return the whole screen and history. A
 	// partial read of a live terminal could hide a REPORT line and read as "no
 	// report yet". A finished terminal never reads complete (hc answers from
-	// history), and its text is no verdict: callers read it for the last
-	// screen and check Live before anything else.
+	// history), and its text is no verdict: ready, wait and brief check Live
+	// first, and surface read --report checks Complete before it calls a
+	// missing REPORT line absent.
 	if w.Live && !read.Complete {
 		return Worker{}, fmt.Errorf("%w: hc read returned an incomplete screen", ErrUnreadable)
 	}

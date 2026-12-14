@@ -522,7 +522,7 @@ func TestWorkerScreenOfAFinishedTerminal(t *testing.T) {
 			if err != nil {
 				t.Fatalf("WorkerScreen err = %v, want the finished worker", err)
 			}
-			if w.Live || w.Finished != c.finished || w.Text != "last screen" {
+			if w.Live || w.Finished != c.finished || w.Complete || w.Text != "last screen" {
 				t.Fatalf("WorkerScreen = %+v", w)
 			}
 		})

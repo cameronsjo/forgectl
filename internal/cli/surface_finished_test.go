@@ -45,6 +45,23 @@ func TestScreenOfWorkerSplitsCleanFinishFromGone(t *testing.T) {
 	}
 }
 
+// surface read --report on a finished worker: hc answers from history, which
+// can be cut off, so a missing REPORT line on a partial read is no verdict.
+func TestReportCutOffOnlyWhenMissingFromAPartialRead(t *testing.T) {
+	for _, c := range []struct {
+		found, complete, want bool
+	}{
+		{found: false, complete: false, want: true},
+		{found: false, complete: true, want: false},
+		{found: true, complete: false, want: false},
+		{found: true, complete: true, want: false},
+	} {
+		if got := reportCutOff(c.found, c.complete); got != c.want {
+			t.Errorf("reportCutOff(found=%v, complete=%v) = %v, want %v", c.found, c.complete, got, c.want)
+		}
+	}
+}
+
 func TestWaitReadyAndWaitSettledReturnAtOnceForAFinishedWorker(t *testing.T) {
 	ctx := context.Background()
 	zero := 0

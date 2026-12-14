@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -99,7 +100,7 @@ func runSurfaceRead(cmd *cobra.Command, deps module.Deps, opts readOptions) erro
 	// end as unreadable, not hang.
 	ctx, cancel := context.WithTimeout(cmd.Context(), readTimeout)
 	defer cancel()
-	s, err := w.readLast(ctx)
+	s, complete, err := w.readLast(ctx)
 	if err != nil {
 		reason := "the worker's pane could not be read"
 		if workerIsGone(err) {
@@ -111,11 +112,20 @@ func runSurfaceRead(cmd *cobra.Command, deps module.Deps, opts readOptions) erro
 	res := readResult{Name: w.row.Name, Harness: w.row.Harness, Agent: s.Agent, Status: s.Status}
 	if opts.Report {
 		report, found := worker.FindReport(s.Text, w.row.Brief.Marker)
+		if reportCutOff(found, complete) {
+			return WithExitCode(errors.New("the worker's pane could not be read: hc returned only part of a finished worker's history, so its REPORT line may be cut off"), exitFailed)
+		}
 		res.Marker, res.Found, res.Report = w.row.Brief.Marker, &found, report
 		return reportRead(cmd, res, opts)
 	}
 	res.Text = tailLines(s.Text, opts.Lines)
 	return reportRead(cmd, res, opts)
+}
+
+// reportCutOff reports a missing REPORT line that proves nothing: the read
+// was partial, so the line may sit in the part hc did not return.
+func reportCutOff(found, complete bool) bool {
+	return !found && !complete
 }
 
 // tailLines returns the last n lines of text.

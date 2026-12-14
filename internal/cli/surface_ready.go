@@ -162,9 +162,15 @@ func (w *openedWorker) read(ctx context.Context) (ready.Screen, error) {
 }
 
 // readLast reads the worker's screen for surface read, which still shows a
-// finished hc worker's last screen.
-func (w *openedWorker) readLast(ctx context.Context) (ready.Screen, error) {
-	return hcScreenReader(w.hc, w.ref, false)(ctx)
+// finished hc worker's last screen. complete is false when hc could return
+// only part of a finished worker's history.
+func (w *openedWorker) readLast(ctx context.Context) (s ready.Screen, complete bool, err error) {
+	hw, err := w.hc.WorkerScreen(ctx, w.ref)
+	if err != nil {
+		return ready.Screen{}, false, err
+	}
+	s, err = screenOfWorker(hw, false)
+	return s, hw.Complete, err
 }
 
 func (w *openedWorker) evaluate(s ready.Screen) ready.Verdict {
