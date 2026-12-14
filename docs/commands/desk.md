@@ -249,8 +249,8 @@ Prints the item's event lines as they arrive and exits when the run does. It rea
 
 | Code | Meaning |
 |---|---|
-| 0 | `RUN-END` with `rc=0` |
-| 1 | `RUN-END` with another rc; `RUN-LOST`; the item was skipped; or no such item |
+| 0 | `RUN-END` with `rc=0`, or the run reached `done/` with exit 0 recorded before its `RUN-END` line was read |
+| 1 | `RUN-END` with another rc (or that rc recorded in `done/` before `RUN-END`); `RUN-LOST`; the item was skipped; or no such item |
 | 2 | a usage error |
 | 75 | the deadline passed first; the last line is `resume=forgectl desk watch NAME --skip N` (plus `--deadline` when one applied, `--deadline 0` when the watch was given it, and `--dir` when given) |
 | 130 | interrupted by `SIGINT` or `SIGTERM`; the last line is the same `resume=` line |
@@ -279,9 +279,9 @@ forgectl desk run 17-fix --sha "$ITEM_SHA256" --json --dir /path/to/desk
 
 | Exit | `outcome` | When |
 | ---: | --- | --- |
-| 0 | `finished` | `RUN-END` with rc 0 |
-| 1 | `finished` | `RUN-END` with another rc; `rc` holds it |
-| 1 | `lost` | the run's owner died with no `RUN-END` |
+| 0 | `finished` | `RUN-END` with rc 0, or the run reached `done/` with exit 0 recorded before `RUN-END` was written |
+| 1 | `finished` | `RUN-END` with another rc, or that rc recorded in `done/` before `RUN-END`; `rc` holds it |
+| 1 | `lost` | the run's owner died with no `RUN-END` and no exit code recorded |
 | 1 | `skipped` | claimed, then skipped: the supervisor could not start (`launch-failed`) or refused (`changed`, `name-reused`); `detail.item.skip_reason` says which |
 | 1 | `wrong_sha` | `--sha` is not the hash recorded at queue time; the item stays waiting |
 | 1 | `changed` | the item's bytes changed since it was queued; it moved to `skipped/` as `changed` |
@@ -689,8 +689,8 @@ The batch ends with rc 0 (every step ok), 1 (a step failed), 2 (the batch could 
 | `STEP-END id=<step> rc=<rc> dur=<s> reason=<r> outputs=<keys> log=<path>` | a batch step ended |
 | `STEP-SKIP id=<step> reason=<r>` | a batch step was skipped |
 | `STEP-WARN id=<step> msg=<text>` | a batch step's output could not be read cleanly |
-| `RUN-END rc=<rc> reason=<r> [ok=<n> failed=<n> skipped=<n>]` | the run ended; always the last line |
-| `RUN-LOST id=<name> pid=<pid>` | printed by `watch`, never written: the owner is gone with no `RUN-END` |
+| `RUN-END rc=<rc> reason=<r> [ok=<n> failed=<n> skipped=<n>]` | the run ended; the last line when present (`watch` can end on an exit code recorded in `done/` before this line is written) |
+| `RUN-LOST id=<name> pid=<pid>` | printed by `watch`, never written: the owner is gone with no `RUN-END` and no exit code recorded. A run that reached `done/` with its exit code recorded ends without this line, even when its `RUN-END` is not yet written |
 
 ## Program status (OSC 7501)
 

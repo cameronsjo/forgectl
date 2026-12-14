@@ -1129,3 +1129,108 @@ func TestDeskStatus_UnreadablePathIsAnError(t *testing.T) {
 		t.Errorf("status on a regular file: err = %v; want the real error", err)
 	}
 }
+
+// dropRunEndLine removes RUN-END from done/NAME.events: a run that finished
+// (meta has its exit code, the item is in done/) but whose RUN-END is not
+// written yet.
+func dropRunEndLine(t *testing.T, d *desk.Desk, name string) {
+	t.Helper()
+	p := d.EventsPath(name)
+	data, err := os.ReadFile(p) //nolint:gosec // G304: a test desk under t.TempDir
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keep []string
+	for _, l := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+		if !strings.HasPrefix(l, desk.EventRunEnd+" ") {
+			keep = append(keep, l)
+		}
+	}
+	if err := os.WriteFile(p, []byte(strings.Join(keep, "\n")+"\n"), 0o600); err != nil { //nolint:gosec // G703: test fixtures under t.TempDir
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(p); strings.Contains(string(got), desk.EventRunEnd+" ") { //nolint:gosec // G304: a test desk under t.TempDir
+		t.Fatal("RUN-END was not dropped")
+	}
+}
+
+// A run in done/ with its exit code recorded and no RUN-END yet is ended
+// with that rc, never lost, through desk watch (the path desk run follows).
+func TestDeskWatch_FinishedBeforeRunEndIsEndedNotLost(t *testing.T) {
+	fastWatch(t)
+	dir := newDeskDir(t)
+	d := openTestDesk(t, dir)
+	for _, tc := range []struct{ rc, exit int }{{0, 0}, {3, 1}} {
+		name, sha := queueItem(t, "run.sh", "true\n")
+		finishRun(t, d, name, sha, tc.rc)
+		dropRunEndLine(t, d, name)
+		out, _, err := deskRun(t, deskDeps(), "watch", name)
+		wantExit(t, err, tc.exit)
+		if strings.Contains(out, "RUN-LOST") {
+			t.Errorf("rc %d: output %q says lost", tc.rc, out)
+		}
+	}
+}
+
+// A done/ item whose meta has no exit code stays lost.
+func TestDeskWatch_DoneWithNoExitCodeStaysLost(t *testing.T) {
+	fastWatch(t)
+	dir := newDeskDir(t)
+	d := openTestDesk(t, dir)
+	name, sha := queueItem(t, "run.sh", "true\n")
+	finishRun(t, d, name, sha, 0)
+	dropRunEndLine(t, d, name)
+	p := filepath.Join(dir, desk.DirDone, name+".meta.json")
+	data, err := os.ReadFile(p) //nolint:gosec // G304: a test desk under t.TempDir
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m desk.Meta
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatal(err)
+	}
+	m.ExitCode = nil
+	if data, err = json.Marshal(m); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := deskRun(t, deskDeps(), "watch", name)
+	wantExit(t, err, 1)
+	if !strings.Contains(out, "RUN-LOST id="+name) {
+		t.Errorf("output %q lacks RUN-LOST", out)
+	}
+}
+
+// desk run follows its launched run with followDeskRun. A run in done/ with
+// its exit code recorded and no RUN-END reports finished with that rc.
+func TestFollowDeskRun_FinishedBeforeRunEndReportsItsRC(t *testing.T) {
+	fastWatch(t)
+	dir := newDeskDir(t)
+	d := openTestDesk(t, dir)
+	for _, rc := range []int{0, 3} {
+		name, sha := queueItem(t, "run.sh", "true\n")
+		finishRun(t, d, name, sha, rc)
+		dropRunEndLine(t, d, name)
+		var out bytes.Buffer
+		cmd := &cobra.Command{Use: "run"}
+		cmd.SetOut(&out)
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetContext(t.Context())
+		err := followDeskRun(cmd, dir, name, 30, func() bool { return false }, true)
+		if rc == 0 && err != nil {
+			t.Errorf("rc 0: %v", err)
+		}
+		if rc != 0 {
+			wantExit(t, err, 1)
+		}
+		var v deskRunVerdictJSON
+		if jerr := json.Unmarshal(out.Bytes(), &v); jerr != nil {
+			t.Fatalf("rc %d: verdict %q: %v", rc, out.String(), jerr)
+		}
+		if v.Outcome != deskRunFinished || v.RC == nil || *v.RC != rc {
+			t.Errorf("rc %d: verdict %+v, want finished with rc %d", rc, v, rc)
+		}
+	}
+}

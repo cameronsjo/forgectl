@@ -152,6 +152,15 @@ A claude, codex or pi launch MUST be refused before anything is created when its
 - **WHEN** a row has been at stage `pending` for two minutes
 - **THEN** `surface list --orphans` does not list it
 
+#### Scenario: Clean finish of an hc worker
+- **WHEN** an hc worker's program exited with status 0 or 130 and no signal
+- **THEN** `surface list` shows `finished`, `--json` keeps `state` `gone` and adds `finished: true` and `exit_code`, and `--orphans` still lists the row
+- **AND** any other ending (a non-zero status, a signal, `hc kill`) reads as plain `gone` with no new fields
+
+#### Scenario: Report read from a finished hc worker's partial history
+- **WHEN** `surface read --report` reads a finished hc worker whose history hc returned only in part, and no REPORT line is in it
+- **THEN** it fails as unreadable (exit 1) rather than reporting `found: false`
+
 ### Requirement: Safe close
 `surface close <name>` SHALL close the worker's workspace first, then remove its worktree only when `git status --porcelain --ignored` is empty, no skip-worktree or assume-unchanged file differs from HEAD, HEAD is on a branch, the branch has nothing beyond its upstream (or start commit) or is proven merged (Merged pull request proof), and no stash names the branch, using `git worktree remove` without `--force`. It MUST NOT delete the branch.
 

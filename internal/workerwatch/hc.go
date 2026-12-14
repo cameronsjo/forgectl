@@ -52,6 +52,22 @@ type Terminal struct {
 	// Turn is hc's count of the agent's turns. A lower turn at an address
 	// than seen before is another terminal there, or a restarted program.
 	Turn int64
+	// ExitCode and Signal say how a finished terminal's program ended; hc
+	// reports them in `hc get`.
+	ExitCode *int
+	Signal   *int
+}
+
+// Exit status 130 is Ctrl-C.
+const exitInterrupted = 130
+
+// CleanFinish reports a finished terminal whose program ended on its own:
+// exit 0 or 130 and no signal. Any other ending is a failure.
+func (t Terminal) CleanFinish() bool {
+	if t.State != "finished" || t.Signal != nil || t.ExitCode == nil {
+		return false
+	}
+	return *t.ExitCode == 0 || *t.ExitCode == exitInterrupted
 }
 
 // HC is the read-only part of hc the watch uses.
@@ -103,6 +119,8 @@ type hcGet struct {
 	Status     json.RawMessage `json:"status"`
 	CreatedMS  int64           `json:"created_ms"`
 	Turn       int64           `json:"turn"`
+	ExitCode   *int            `json:"exit_code"`
+	Signal     *int            `json:"signal"`
 	Argv       []string        `json:"argv"`
 	Cwd        string          `json:"cwd"`
 	Foreground *struct {
@@ -118,7 +136,7 @@ func (g hcGet) terminal() (Terminal, bool) {
 	if !addressRe.MatchString(g.Address) {
 		return Terminal{}, false
 	}
-	t := Terminal{Address: g.Address, State: g.State, CreatedMS: g.CreatedMS, Cwd: g.Cwd, Turn: g.Turn}
+	t := Terminal{Address: g.Address, State: g.State, CreatedMS: g.CreatedMS, Cwd: g.Cwd, Turn: g.Turn, ExitCode: g.ExitCode, Signal: g.Signal}
 	if g.Name != nil && checkName(*g.Name) == "" {
 		t.Name = *g.Name
 	}

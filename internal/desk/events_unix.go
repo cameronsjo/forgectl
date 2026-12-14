@@ -88,9 +88,11 @@ const (
 	WatchWaiting WatchState = iota
 	// WatchRunning: the owner process is alive.
 	WatchRunning
-	// WatchEnded: RUN-END was read (or a legacy done item, which has no events).
+	// WatchEnded: RUN-END was read, or the item is in done/ with its exit code
+	// recorded (RUN-END not yet written), or a legacy done item (no events).
 	WatchEnded
-	// WatchLost: the owner is gone and there is no RUN-END; Poll emitted RUN-LOST.
+	// WatchLost: the owner is gone and there is no RUN-END and no recorded
+	// exit; Poll emitted RUN-LOST.
 	WatchLost
 	// WatchSkipped: the item was skipped (operator, or changed) and will not run.
 	WatchSkipped
@@ -155,16 +157,19 @@ func (w *Watcher) Poll() ([]string, WatchState, error) {
 	if err != nil {
 		return lines, state, err
 	}
-	if state == WatchLost {
+	if state == WatchLost || state == WatchEnded {
 		// The owner may have written RUN-END and exited between the read and
-		// the liveness check: read once more before calling it lost.
+		// the state check: read once more, so that line is still emitted and
+		// a run is not called lost when it just ended.
 		more, ended, err := w.read()
 		lines = append(lines, more...)
 		if err != nil || ended {
 			w.ended = ended
 			return lines, WatchEnded, err
 		}
-		lines = append(lines, fmt.Sprintf("%s id=%s pid=%d", EventRunLost, w.name, pid))
+		if state == WatchLost {
+			lines = append(lines, fmt.Sprintf("%s id=%s pid=%d", EventRunLost, w.name, pid))
+		}
 	}
 	return lines, state, nil
 }
@@ -232,13 +237,24 @@ func (w *Watcher) state() (WatchState, int, error) {
 		return WatchRunning, meta.PID, nil
 	}
 	if d.exists(path.Join(DirDone, w.name+extLog)) {
-		if _, exists := d.hasRunEnd(w.name); !exists {
-			return WatchEnded, 0, nil // legacy: no events were ever written
-		}
+		_, eventsExist := d.hasRunEnd(w.name)
 		meta, _, _ := d.readMeta(DirDone, w.name)
-		return WatchLost, meta.PID, nil
+		return doneVerdict(eventsExist, meta), meta.PID, nil
 	}
 	return WatchWaiting, 0, ErrNotFound
+}
+
+// doneVerdict is how a run whose item is in done/ and whose RUN-END has not
+// been read stands. No events file is a legacy item, which ended. With one,
+// the run ended when its meta records an exit code: Run.Finish writes that
+// before the move to done/, and RUN-END only after, so a poll in between
+// finds a finished run with no RUN-END yet. With no exit code recorded the
+// run never finished, and it is lost.
+func doneVerdict(eventsExist bool, meta Meta) WatchState {
+	if !eventsExist || meta.ExitCode != nil {
+		return WatchEnded
+	}
+	return WatchLost
 }
 
 // Watch polls name's events every interval, calling emit for each line, until
