@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/cameronsjo/forgectl/internal/gitenv"
@@ -65,9 +67,16 @@ func piAgentDir(envDir, home string) string {
 // passes .claude/worktrees and .claude before it reaches the repository
 // root. home is "" when it is unknown.
 func piHasTrustRequiringResources(dir, skillsFrom, home string) bool {
+	return piHasTrustRequiringResourcesIn(dir, skillsFrom, home, pathExists)
+}
+
+// piHasTrustRequiringResourcesIn is piHasTrustRequiringResources with exists
+// standing in for the file system's stat, so a test can keep the walk up
+// through dir's real ancestors from depending on the host.
+func piHasTrustRequiringResourcesIn(dir, skillsFrom, home string, exists func(string) bool) bool {
 	physical := physicalPath(dir)
 	for _, entry := range piTrustRequiringResources {
-		if pathExists(filepath.Join(physical, ".pi", entry)) {
+		if exists(filepath.Join(physical, ".pi", entry)) {
 			return true
 		}
 	}
@@ -80,7 +89,7 @@ func piHasTrustRequiringResources(dir, skillsFrom, home string) bool {
 	}
 	for d := physicalPath(skillsFrom); ; d = filepath.Dir(d) {
 		skills := filepath.Join(d, ".agents", "skills")
-		if skills != userSkills && pathExists(skills) {
+		if skills != userSkills && exists(skills) {
 			return true
 		}
 		if filepath.Dir(d) == d {
@@ -149,30 +158,98 @@ func piFolderTrust(agentDir, home, dir, skillsFrom string, extraResources bool) 
 		// pi refuses a store that is not a JSON object, the literal null included.
 		return trustUnknown
 	}
-	// A null value is no decision: pi's findNearestTrustEntry skips it and
-	// keeps walking up, so a cleared folder under a trusted parent is trusted.
+	if piTrustDecisionCovers(store, physicalPath(dir), runtime.GOOS) {
+		return trustTrusted
+	}
+	return trustUntrusted
+}
+
+// piTrustDecisionCovers reports whether store holds a decision for dir (a
+// physical path) or any parent of it, matching keys the way pi 1.7.0 does on
+// goos. pi's findNearestTrustEntry compares each key with pathsEqual
+// (utils/paths.js getPathComparisonKey): path.resolve on both sides, then, on
+// Windows only, toLowerCase. So on Windows a key saved with forward slashes,
+// a trailing separator or another drive-letter case names the same folder.
+// A null value is no decision: pi skips it and keeps walking up, so a cleared
+// folder under a trusted parent is trusted.
+func piTrustDecisionCovers(store map[string]*bool, dir, goos string) bool {
 	decided := make(map[string]bool, len(store))
 	for key, v := range store {
 		if v != nil {
-			decided[filepath.Clean(key)] = true
+			decided[piPathKey(goos, key)] = true
 		}
 	}
-	for d := physicalPath(dir); ; d = filepath.Dir(d) {
-		if decided[d] {
-			return trustTrusted
+	for k := piPathKey(goos, dir); ; {
+		if decided[k] {
+			return true
 		}
-		if filepath.Dir(d) == d {
-			return trustUntrusted
+		parent, ok := piPathKeyParent(goos, k)
+		if !ok {
+			return false
+		}
+		k = parent
+	}
+}
+
+// piPathKey is p in the form pi compares trust.json keys in on goos. On
+// Windows that is win32 path.resolve's cleaning (either slash, no trailing
+// separator, . and .. resolved) folded to lower case, written here with
+// forward slashes; elsewhere it is the cleaned path, case kept. It does not
+// depend on the OS forgectl runs on, so both forms can be tested anywhere. A
+// relative key, which pi would resolve against its own working directory,
+// stays relative and matches no absolute folder.
+func piPathKey(goos, p string) string {
+	if goos != "windows" {
+		return path.Clean(p)
+	}
+	vol, rest := splitWindowsVolume(strings.ReplaceAll(p, `\`, "/"))
+	if rest != "" {
+		rest = path.Clean(rest)
+	}
+	// pi uses JavaScript's toLowerCase; strings.ToLower agrees with it on
+	// every rune but the few with multi-rune lower-case forms (U+0130).
+	return strings.ToLower(vol + rest)
+}
+
+// piPathKeyParent is the parent of k, a piPathKey for goos, and false at a
+// root (or for a path that has no absolute root to walk up to).
+func piPathKeyParent(goos, k string) (string, bool) {
+	if goos != "windows" {
+		parent := path.Dir(k)
+		return parent, parent != k
+	}
+	vol, rest := splitWindowsVolume(k)
+	if !strings.HasPrefix(rest, "/") || rest == "/" {
+		return k, false
+	}
+	return vol + path.Dir(rest), true
+}
+
+// splitWindowsVolume splits s, a Windows path written with forward slashes,
+// into its volume ("C:", or "//server/share" for a UNC path) and the rest.
+func splitWindowsVolume(s string) (vol, rest string) {
+	if len(s) >= 2 && s[1] == ':' && ('a' <= s[0] && s[0] <= 'z' || 'A' <= s[0] && s[0] <= 'Z') {
+		return s[:2], s[2:]
+	}
+	if strings.HasPrefix(s, "//") {
+		parts := strings.SplitN(s[2:], "/", 3)
+		if len(parts) >= 2 && parts[0] != "" && parts[1] != "" {
+			rest = "/"
+			if len(parts) == 3 {
+				rest += parts[2]
+			}
+			return "//" + parts[0] + "/" + parts[1], rest
 		}
 	}
+	return "", s
 }
 
 // checkPiFolderTrust refuses a pi launch into dir when pi would stop at its
 // folder-trust dialog for the account in piDir (PI_CODING_AGENT_DIR as the
 // session gets it, "" for the default ~/.pi/agent). envHome is the HOME the
-// session gets, which pi resolves ~ and its default agent dir against; ""
-// falls back to forgectl's own home (on Windows pi reads USERPROFILE, which a
-// worker's environment does not carry). Only a definite "untrusted" refuses.
+// session gets (USERPROFILE on Windows; see sessionHomeEnv), which pi resolves
+// ~ and its default agent dir against; "" falls back to forgectl's own home.
+// Only a definite "untrusted" refuses.
 //
 // The fix it names is pi's /trust command, which saves a decision for the
 // folder whether or not pi asked at start: a worker refused for resources only
@@ -181,15 +258,7 @@ func piFolderTrust(agentDir, home, dir, skillsFrom string, extraResources bool) 
 // skillsFrom and extraResources are as for piFolderTrust; a plain launch
 // passes "" and false.
 func checkPiFolderTrust(dir, skillsFrom, piDir, envHome string, extraResources bool) error {
-	ownHome, err := os.UserHomeDir()
-	if err != nil {
-		ownHome = ""
-	}
-	home := envHome
-	if !filepath.IsAbs(home) {
-		// Unset, or relative and so resolved against a working directory forgectl does not model.
-		home = ownHome
-	}
+	home := sessionHome(envHome)
 	agentDir := piAgentDir(piDir, home)
 	if piFolderTrust(agentDir, home, dir, skillsFrom, extraResources) != trustUntrusted {
 		return nil

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -113,17 +114,47 @@ func claudeFolderTrust(configFile, dir string) claudeTrustState {
 	return trustUntrusted
 }
 
-// checkClaudeFolderTrust refuses a claude launch into dir when the account
-// whose config dir is configDir ("" for the default account) has not trusted
-// it. It refuses only on a definite "untrusted": an unreadable config lets the
-// launch go ahead as before.
-func checkClaudeFolderTrust(dir, configDir string) error {
+// homeEnvKey is the environment variable a harness reads its home directory
+// from on goos: USERPROFILE on Windows, where Node's os.homedir and Rust's
+// home lookup read it, else HOME.
+func homeEnvKey(goos string) string {
+	if goos == "windows" {
+		return "USERPROFILE"
+	}
+	return "HOME"
+}
+
+// sessionHomeEnv is the home the session environment env sets, by this
+// platform's key (homeEnvKey), or "" when it sets none.
+func sessionHomeEnv(env []string) string {
+	return envValue(env, homeEnvKey(runtime.GOOS))
+}
+
+// sessionHome is the home directory the harness session resolves ~ and its
+// default account files against: envHome, the home the session gets
+// (sessionHomeEnv), when it is absolute, else forgectl's own home. An unset
+// value means the session inherits forgectl's; a relative one would resolve
+// against a working directory the check does not model. "" when neither is
+// known, which makes the default account's trust unknown, so nothing is
+// refused.
+func sessionHome(envHome string) string {
+	if filepath.IsAbs(envHome) {
+		return envHome
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		// No home: the default account's file cannot be found, so its trust is
-		// unknown and nothing is refused. A config dir account needs no home.
-		home = ""
+		return ""
 	}
+	return home
+}
+
+// checkClaudeFolderTrust refuses a claude launch into dir when the account
+// whose config dir is configDir ("" for the default account) has not trusted
+// it. envHome is the HOME the session gets (see sessionHome). It refuses only
+// on a definite "untrusted": an unreadable config lets the launch go ahead as
+// before.
+func checkClaudeFolderTrust(dir, configDir, envHome string) error {
+	home := sessionHome(envHome)
 	file := claudeGlobalConfigFile(configDir, home)
 	if claudeFolderTrust(file, dir) != trustUntrusted {
 		return nil
@@ -203,11 +234,9 @@ func codexFolderTrust(configFile string, dirs ...string) claudeTrustState {
 // root, its repository root ("" outside a repository). The fix names root
 // when there is one: codex applies trust to the repository root. Only a
 // definite "untrusted" refuses; an unreadable config lets the launch go ahead.
-func checkCodexFolderTrust(dir, root, codexHome string) error {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		home = ""
-	}
+// envHome is the HOME the session gets (see sessionHome).
+func checkCodexFolderTrust(dir, root, codexHome, envHome string) error {
+	home := sessionHome(envHome)
 	file := codexConfigFile(codexHome, home)
 	if codexFolderTrust(file, dir, root) != trustUntrusted {
 		return nil
@@ -231,15 +260,15 @@ func checkCodexFolderTrust(dir, root, codexHome string) error {
 func checkSurfaceFolderTrust(ctx context.Context, run worker.GitRunner, harness, dir string, env []string) error {
 	switch harness {
 	case "claude":
-		return checkClaudeFolderTrust(dir, envValue(env, "CLAUDE_CONFIG_DIR"))
+		return checkClaudeFolderTrust(dir, envValue(env, "CLAUDE_CONFIG_DIR"), sessionHomeEnv(env))
 	case "codex":
 		root, err := worker.RepoTop(ctx, run, dir)
 		if err != nil {
 			root = "" // not a repository: codex trusts the folder itself
 		}
-		return checkCodexFolderTrust(dir, root, envValue(env, "CODEX_HOME"))
+		return checkCodexFolderTrust(dir, root, envValue(env, "CODEX_HOME"), sessionHomeEnv(env))
 	case "pi":
-		return checkPiFolderTrust(dir, "", envValue(env, "PI_CODING_AGENT_DIR"), envValue(env, "HOME"), false)
+		return checkPiFolderTrust(dir, "", envValue(env, "PI_CODING_AGENT_DIR"), sessionHomeEnv(env), false)
 	}
 	return nil
 }

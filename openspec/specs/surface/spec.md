@@ -87,6 +87,14 @@ A claude, codex or pi launch MUST be refused before anything is created when its
 - **WHEN** a pi worker starts a new branch, and the base commit read from GitHub when the launch runs tracks trust-requiring resources that no ref the preflight read tracks, with no saved decision
 - **THEN** the launch is refused after reading the base and before creating the worktree, its ledger row recording the failure, naming `cd <repo root> && PI_CODING_AGENT_DIR=<agent dir> pi` and `/trust`
 
+#### Scenario: Default account under the session's HOME
+- **WHEN** a claude, codex or pi launch uses its harness's default account (no `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `PI_CODING_AGENT_DIR`) and the session gets an absolute `HOME` (`USERPROFILE` on Windows) that differs from forgectl's own
+- **THEN** the trust store checked is the one under the session's `HOME` (`~/.claude.json`, `~/.codex/config.toml`, `~/.pi/agent/trust.json`), and an unset or relative one falls back to forgectl's own home
+
+#### Scenario: Pi trust keys in another form on Windows
+- **WHEN** on Windows, `trust.json` saves a decision under a key that names the folder or a parent with forward slashes, a trailing separator or another letter case (`C:/Users/X/Repo` for `c:\users\x\repo`)
+- **THEN** the key counts as a decision for that folder, as pi 1.7.0's `pathsEqual` compares them; on other systems keys compare case-sensitively after cleaning
+
 ### Requirement: Launch dry run and JSON
 `surface launch --dry-run` SHALL run the launch's pre-write checks and print what it would create, creating no worktree, branch, ledger row, or surface and calling no backend, and MUST NOT print the harness path, arguments, environment, or brief. With `--json`, a real launch prints `{"surface","name","target","harness","ref","workspace_id","tab_id","pane_id","terminal_id","worker","handoff"}`, and a worker whose ledger row cannot be completed still prints the object and exits 1.
 
