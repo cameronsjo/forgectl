@@ -136,6 +136,14 @@ Off a terminal it prints one plain snapshot; --json prints one snapshot
 as JSON; --stream prints one typed NDJSON event per worker transition
 (suitable for Claude Code's Monitor tool, with no raw pane text).
 
+A worker whose program exited cleanly (exit 0 or 130, no signal) reads
+"finished"; one that exited any other way reads "exited". A worker whose last
+read was a clean finish and which hc then removed reads "finished, removed".
+One last seen live at any status, "done" included, that disappears reads
+"gone", and so does any worker when the watch started after its removal: the
+watch has no history to tell them apart. --json adds "finished", "exit_code"
+and "removed" to those rows.
+
 Keys: up/down (or j/k) select, r refresh now, q quit.
 
 REVIEW sums cadence-review markers the way forgectl sweep does: crit and
@@ -255,10 +263,14 @@ func writeWatchPlain(out io.Writer, snap workerwatch.Snapshot) error {
 	for _, w := range snap.Workers {
 		status := w.Status
 		switch {
+		case w.Gone() && w.Removed:
+			status = "finished, removed"
 		case w.Gone():
 			status = "gone"
 		case w.HCError != "":
 			status = "unread"
+		case w.Finished:
+			status = "finished"
 		case w.State == "finished":
 			status = "exited"
 		case status == "":

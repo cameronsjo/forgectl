@@ -20,6 +20,10 @@ var (
 	// ErrWorkerGone reports a worker whose terminal no longer exists on the
 	// core its reference was bound to.
 	ErrWorkerGone = errors.New("hc: the worker's terminal is gone")
+	// ErrWorkerFinished reports a worker whose program exited cleanly (exit 0
+	// or 130, no signal). errors.Is(err, ErrWorkerGone) is also true, so every
+	// caller that treats a finished worker as gone keeps doing so.
+	ErrWorkerFinished = errors.New("hc: the worker has finished")
 	// ErrUnreadable reports a read that cannot say what the worker shows. It
 	// is never a verdict about the worker.
 	ErrUnreadable = errors.New("hc: the worker's terminal could not be read")
@@ -31,10 +35,30 @@ var (
 	ErrSendFailed = errors.New("hc: the send failed, and whether it reached the worker is unknown")
 )
 
+// FinishedError is the error for a worker whose program exited cleanly. It
+// matches both ErrWorkerFinished and ErrWorkerGone under errors.Is.
+type FinishedError struct {
+	ExitCode int
+}
+
+func (e *FinishedError) Error() string {
+	return fmt.Sprintf("%s (exit %d)", ErrWorkerFinished.Error(), e.ExitCode)
+}
+
+// Is makes a finished worker also read as a gone one, so every caller that
+// treats a finished program as gone keeps doing so.
+func (e *FinishedError) Is(target error) bool {
+	return target == ErrWorkerFinished || target == ErrWorkerGone
+}
+
 // Worker is one read of a worker's terminal.
 type Worker struct {
 	// Live is false once the worker's program has exited.
 	Live bool
+	// Finished is true when the program exited cleanly (exit 0 or 130, no
+	// signal); ExitCode is then its exit status.
+	Finished bool
+	ExitCode int
 	// Status is hc's OSC 7501 state: idle, working, done, blocked, error,
 	// or "" when the program has reported none yet.
 	Status string
@@ -53,7 +77,14 @@ func (a *Adapter) WorkerStatus(ctx context.Context, ref backend.Ref) (Worker, er
 	if err != nil {
 		return Worker{}, err
 	}
-	return Worker{Live: t.State == stateLive, Status: t.Status.State, App: t.Status.App, Turn: t.Turn}, nil
+	return workerOf(t), nil
+}
+
+// workerOf is the Worker for one read of a terminal, without a screen.
+func workerOf(t terminal) Worker {
+	w := Worker{Live: t.State == stateLive, Status: t.Status.State, App: t.Status.App, Turn: t.Turn}
+	w.ExitCode, w.Finished = t.CleanExit()
+	return w
 }
 
 // WorkerScreen reads the worker's status and its screen text.
@@ -80,18 +111,17 @@ func (a *Adapter) WorkerScreen(ctx context.Context, ref backend.Ref) (Worker, er
 	if derr := decodeStdout(res.Stdout, &read); derr != nil {
 		return Worker{}, fmt.Errorf("%w: %v", ErrUnreadable, derr)
 	}
+	w := workerOf(t)
+	w.Text = strings.TrimRight(read.Text, "\n")
 	// hc says when it could not return the whole screen and history. A
-	// partial read could hide a REPORT line and read as "no report yet".
-	if !read.Complete {
+	// partial read of a live terminal could hide a REPORT line and read as "no
+	// report yet". A finished terminal never reads complete (hc answers from
+	// history), and its text is no verdict: callers read it for the last
+	// screen and check Live before anything else.
+	if w.Live && !read.Complete {
 		return Worker{}, fmt.Errorf("%w: hc read returned an incomplete screen", ErrUnreadable)
 	}
-	return Worker{
-		Live:   t.State == stateLive,
-		Status: t.Status.State,
-		App:    t.Status.App,
-		Turn:   t.Turn,
-		Text:   strings.TrimRight(read.Text, "\n"),
-	}, nil
+	return w, nil
 }
 
 // SendResult is what hc reported for an accepted send.

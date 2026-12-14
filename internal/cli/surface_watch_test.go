@@ -222,13 +222,15 @@ func TestWatchPlainTellsGoneFromUnread(t *testing.T) {
 		{Name: "cos-gone", HCError: "no hc terminal by this name"},
 		{Name: "cos-unread", HCError: "hc could not read this terminal"},
 		{Name: "cos-exited", State: "finished", Status: workerwatch.StatusWorking},
+		{Name: "cos-finished", State: "finished", Status: workerwatch.StatusDone, Finished: true},
+		{Name: "cos-removed", HCError: "no hc terminal by this name", Finished: true, Removed: true},
 	}}
 	var b strings.Builder
 	if err := writeWatchPlain(&b, snap); err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(b.String()), "\n")
-	want := map[string]string{"cos-gone": "gone", "cos-unread": "unread", "cos-exited": "exited"}
+	want := map[string]string{"cos-gone": "gone", "cos-unread": "unread", "cos-exited": "exited", "cos-finished": "finished", "cos-removed": "finished, removed"}
 	for _, l := range lines {
 		f := strings.Split(l, "\t")
 		if w, ok := want[f[0]]; ok {

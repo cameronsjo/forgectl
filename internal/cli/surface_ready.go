@@ -37,6 +37,15 @@ type readyResult struct {
 	Reason   string      `json:"reason,omitempty"`
 	Input    string      `json:"input,omitempty"`
 	WaitedMS int64       `json:"waited_ms"`
+	// Finished and ExitCode are set when the worker's program exited cleanly
+	// (exit 0 or 130, no signal). State stays "gone" and the exit code 1.
+	Finished bool `json:"finished,omitempty"`
+	ExitCode *int `json:"exit_code,omitempty"`
+}
+
+// finishedReason is the reason for a worker whose program exited cleanly.
+func finishedReason(code int) string {
+	return fmt.Sprintf("the worker has finished (exit %d); start a new one to send more work", code)
 }
 
 // readyStateGone and readyStateUnreadable extend ready.State for outcomes the
@@ -76,7 +85,9 @@ dialog on screen reads as blocked whatever the status says. Both come from
 the worker's own terminal output, which a process writing to that terminal
 can forge, so ready is never proof that no dialog is open; brief's Escape
 before the paste is what keeps a brief from answering one. A worker whose
-program has exited is gone.
+program has exited is gone; one that exited cleanly (exit 0 or 130, no signal)
+says "the worker has finished (exit N)", and --json adds "finished": true and
+"exit_code" with the state still "gone".
 
 ready never answers a dialog. A blocking screen (folder-trust dialog,
 plan-approval dialog, permission prompt, npm's "Ok to proceed?") ends the wait
@@ -102,7 +113,7 @@ that cannot be used, a harness with no predicates).
 	addWorkerSurfaceFlag(cmd, &opts.Surface)
 	cmd.Flags().DurationVar(&opts.Timeout, "timeout", defaultReadyTimeout, "how long to wait for the prompt")
 	cmd.Flags().DurationVar(&opts.Interval, "interval", defaultReadyInterval, "how often to read the pane")
-	cmd.Flags().BoolVar(&opts.JSON, "json", false, `print {"name","harness","state","blocking","reason","input","waited_ms"} as JSON`)
+	cmd.Flags().BoolVar(&opts.JSON, "json", false, `print {"name","harness","state","blocking","reason","input","waited_ms"} as JSON, plus "finished" and "exit_code" when the worker exited cleanly`)
 	return cmd
 }
 
@@ -236,7 +247,11 @@ func waitReady(ctx context.Context, l readyLoop) readyResult {
 		s, err := l.read(ctx)
 		switch {
 		case workerIsGone(err):
-			return finish(readyResult{State: readyStateGone, Reason: goneReason(err)}, start, l.now())
+			res := readyResult{State: readyStateGone, Reason: goneReason(err)}
+			if code, ok := workerFinished(err); ok {
+				res.Finished, res.ExitCode, res.Reason = true, &code, finishedReason(code)
+			}
+			return finish(res, start, l.now())
 		case err != nil && ctx.Err() != nil && last.State != "":
 			// The deadline cut this read short. The last real verdict says
 			// more than the cancellation does.

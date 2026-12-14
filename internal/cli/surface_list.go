@@ -57,6 +57,11 @@ type listRow struct {
 	// Orphan marks a worker whose workspace is gone or whose launch never
 	// finished: a row the next coordinator should close.
 	Orphan bool `json:"orphan"`
+	// Finished is true, and ExitCode set, when the worker's program ended
+	// cleanly (exit 0 or 130, no signal). State stays "gone": the terminal
+	// still needs closing.
+	Finished bool `json:"finished,omitempty"`
+	ExitCode *int `json:"exit_code,omitempty"`
 	// Worktree is where the worker's worktree lives, and WorktreePresent
 	// whether git lists it there now.
 	Worktree        string    `json:"worktree"`
@@ -100,7 +105,10 @@ unreadable, never gone, and close refuses an unreadable worker.
 With --surface hc the workers are herdr-core (hc) terminals instead: the
 ledger is the hc session's (hc:<session>), present means the terminal is live
 and carries forgectl's forgectl.surface label at the recorded creation time,
-and a finished terminal is gone. --json's terminal_id is the hc address (t7).
+and a finished terminal is gone. One whose program exited cleanly (exit 0 or
+130, no signal) reads "finished" in the table, and --json keeps state "gone"
+and adds "finished": true and "exit_code"; it stays an orphan, so --orphans
+lists it and close removes it. --json's terminal_id is the hc address (t7).
 
 --orphans shows only the rows a coordinator should close: those whose
 workspace is gone, and those at any stage other than launched (failed,
@@ -342,6 +350,10 @@ func probeWorkspace(ctx context.Context, probe backend.Prober, r worker.Row, row
 		}
 		return workerPresent, ""
 	case backend.ProbeGone:
+		if code, ok := res.Finished(); ok {
+			row.Finished, row.ExitCode = true, &code
+			return workerGone, "finished; close it with `forgectl surface close " + r.Name + "`"
+		}
 		return workerGone, "the " + ref.Kind().String() + " " + surfaceNoun(ref) + " is gone"
 	case backend.ProbeIdentityMismatch:
 		return workerUnreadable, "the workspace cannot be proven to be forgectl's (" + causeText(res) + ")"
@@ -381,8 +393,12 @@ func reportList(cmd *cobra.Command, r listResult, asJSON bool) error {
 		if w.Orphan {
 			note = strings.TrimSpace("orphan " + note)
 		}
+		state := w.State
+		if w.Finished {
+			state = "finished"
+		}
 		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			termsafe.SafeLineMax(w.Name, 64), w.State, termsafe.SafeLineMax(string(w.Stage), 16),
+			termsafe.SafeLineMax(w.Name, 64), state, termsafe.SafeLineMax(string(w.Stage), 16),
 			termsafe.SafeLineMax(w.Harness, 16), termsafe.SafeLineMax(w.Branch, 80), wt,
 			termsafe.SafeLineMax(note, 200)); err != nil {
 			return err

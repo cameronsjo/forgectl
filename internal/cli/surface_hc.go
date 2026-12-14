@@ -178,6 +178,16 @@ func checkHcName(name string) error {
 	return nil
 }
 
+// workerFinished reports a worker whose program exited cleanly, and its exit
+// code. It is also workerIsGone: callers that only need "gone" ignore it.
+func workerFinished(err error) (int, bool) {
+	var fe *hcadapter.FinishedError
+	if errors.As(err, &fe) {
+		return fe.ExitCode, true
+	}
+	return 0, false
+}
+
 // workerIsGone reports a worker whose terminal is provably gone.
 func workerIsGone(err error) bool {
 	return errors.Is(err, hcadapter.ErrWorkerGone)
@@ -207,11 +217,22 @@ func hcScreenReader(hc *hcadapter.Adapter, ref backend.Ref, live bool) func(cont
 		if err != nil {
 			return ready.Screen{}, err
 		}
-		if live && !w.Live {
-			return ready.Screen{}, fmt.Errorf("%w: its program has exited", hcadapter.ErrWorkerGone)
-		}
-		return ready.Screen{Text: w.Text, Agent: w.App, Status: w.Status}, nil
+		return screenOfWorker(w, live)
 	}
+}
+
+// screenOfWorker is hcScreenReader's decision, apart from its hc read. With
+// live set, a worker whose program has exited is an error: a
+// hcadapter.FinishedError (also gone) after a clean exit, plain gone after any
+// other ending.
+func screenOfWorker(w hcadapter.Worker, live bool) (ready.Screen, error) {
+	if live && !w.Live {
+		if w.Finished {
+			return ready.Screen{}, &hcadapter.FinishedError{ExitCode: w.ExitCode}
+		}
+		return ready.Screen{}, fmt.Errorf("%w: its program has exited", hcadapter.ErrWorkerGone)
+	}
+	return ready.Screen{Text: w.Text, Agent: w.App, Status: w.Status}, nil
 }
 
 // hcBlocking is the Blocking name an hc worker's blocked status reports.
