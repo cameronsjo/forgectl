@@ -774,8 +774,10 @@ func errorText(err error) (text string) {
 // will run. A token that is plain is shown as is; one that
 // holds a terminal-unsafe rune is shown Go-quoted, with the rune visibly
 // escaped; any other token that a shell would split or expand is
-// single-quoted. The line is for display and for a person to paste
-// into a shell; nothing in forgectl parses it back.
+// single-quoted. The line is for display; nothing in forgectl parses it
+// back. It pastes into a shell as the same argv only when every token is
+// plain or single-quoted: a Go-quoted token shows escapes a shell does not
+// read.
 func QuoteArgv(argv []string) string {
 	out := make([]string, 0, len(argv))
 	for _, tok := range argv {

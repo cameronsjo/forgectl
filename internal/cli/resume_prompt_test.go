@@ -79,7 +79,7 @@ func TestResumeSession_DryRunCarriesThePrompt(t *testing.T) {
 		t.Errorf("no prompt, yet the exec line has an end-of-options dash: %q", line)
 	}
 	// The prompt is one argv item, so the line quotes it as one: unquoted,
-	// "-x check the pin drift" reads (and pastes into a shell) as four.
+	// "-x check the pin drift" reads as four.
 	line := execLine(t, "-x check the pin drift")
 	if !strings.HasSuffix(line, "--fork-session -- '-x check the pin drift'") {
 		t.Errorf("exec line = %q, want it to end with --fork-session -- '<prompt>'", line)
@@ -89,7 +89,7 @@ func TestResumeSession_DryRunCarriesThePrompt(t *testing.T) {
 	}
 	// execLine splits the output on newlines, so a raw newline in the prompt
 	// would cut the exec line short: the second half must still be on it.
-	if line := execLine(t, "one\ntwo"); !strings.Contains(line, "two") || !strings.Contains(line, "one") {
+	if line := execLine(t, "one\ntwo"); !strings.HasSuffix(line, ` -- "one\ntwo"`) {
 		t.Errorf("a multi-line prompt broke the exec line: %q", line)
 	}
 }
