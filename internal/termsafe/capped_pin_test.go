@@ -66,7 +66,7 @@ var uncappedAllowlist = map[string]struct {
 	"internal/cli/workflow.go:printPlan":             {2, "workflow run --dry-run is the review before blessing (#782): the plan's name and version print whole"},
 	"internal/cli/workflow.go:printField":            {1, "workflow run --dry-run is the review before blessing (#782): cmd, repo, ref and every other step field print whole"},
 	"internal/cli/workflow.go:quoteEach":             {1, "workflow run --dry-run is the review before blessing (#782, #816): args and globs print whole, each quoted"},
-	"internal/cli/resume.go:resumeSessionWith":       {2, "resume --dry-run's exec line is the review of what resume would run (#782's rule): the binary and argv print whole"},
+	"internal/cli/resume.go:resumeSessionWith":       {1, "resume --dry-run's exec line is the review of what resume would run (#782's rule): the binary and argv print whole, each item shell-quoted (QuoteArgv)"},
 	"internal/cli/resume_hooks.go:printHooksPreview": {1, "the hooks preview names the hook commands that would fire (#782's rule): each prints whole"},
 
 	// Whole paths (#832): QuotePathIfUnsafe leaves an ordinary path verbatim
@@ -87,7 +87,7 @@ var uncappedAllowlist = map[string]struct {
 	"internal/tui/hub.go:capSafe":                {1, "per-rune escape pieces under capSafe's own maxRunes cap: one rune in, one escape out"},
 	"internal/tui/hub.go:tailSafe":               {1, "per-rune escape pieces under tailSafe's own maxRunes cap: one rune in, one escape out"},
 	"internal/tui/desk_model_unix.go:pagerLines": {1, "the v pager shows the bytes y runs and the l pager a run's log; a cut would hide part of either (the review behind M5). Input is bounded by Record (1 MiB, v) and LogTail (256 KiB, l), lines are soft-wrapped, never cut, and only the window's rows are drawn"},
-	"internal/tui/hub.go:displayToken":           {3, "the \"$ forgectl …\" echo (DisplayArgv) shows exactly the argv that will run (#782's rule); a cut would hide part of what runs"},
+	"internal/tui/hub.go:DisplayArgv":            {1, "the \"$ forgectl …\" echo (QuoteArgv) shows exactly the argv that will run (#782's rule); a cut would hide part of what runs"},
 	"internal/pr/repair.go:cappedRecordBytes":    {1, "escapes under its own byte cap (maxAuditRecordBytes, applied before and after); SafeLine is the escaping step, not the sink"},
 
 	// Review before trust (#782) in pr repair: the confirmation prompts, and
