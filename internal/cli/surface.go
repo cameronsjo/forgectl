@@ -781,8 +781,9 @@ func validPaneIdentity(v string) bool {
 // variable goes by default.
 //
 // exec.IsLaunchStripKey is the one list shared with hc calls. hc calls drop
-// every REX_ variable too, through exec.UnsetRexHandles in the hc adapter;
-// only the launch keeps the two rexServerEnv names.
+// every REX_ variable too: through exec.UnsetRexHandles in the hc adapter,
+// and through exec.RunStreamingScrubbed for the event stream. Only the
+// launch keeps the two rexServerEnv names.
 func surfaceLaunchEnvironment(base []string) []string {
 	out := make([]string, 0, len(base))
 	for _, entry := range base {
