@@ -22,6 +22,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/resume"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 	"github.com/cameronsjo/forgectl/internal/theme"
+	"github.com/cameronsjo/forgectl/internal/tui"
 )
 
 // resumeModule declares the cross-project session-resume extension (ADR-0005).
@@ -646,8 +647,11 @@ func resumeSessionWith(cmd *cobra.Command, cfg config.Config, boundary *config.L
 		_, _ = fmt.Fprintf(out, "name    %s\n", safeName(s))
 		_, _ = fmt.Fprintf(out, "cwd     %s\n", safeColumnPath(s.Cwd))
 		// Escaped and NOT capped: this line is the review of what resume would
-		// exec, and a cut would hide the tail of the argv (#782's rule).
-		_, _ = fmt.Fprintf(out, "exec    %s %s\n", termsafe.SafeLine(claudePath), termsafe.SafeLine(strings.Join(args, " ")))
+		// exec, and a cut would hide the tail of the argv (#782's rule). Each
+		// item is shell-quoted when it needs it, so a prompt or path with a
+		// space reads as one argument and the line pastes into a shell
+		// (cameronsjo/forgectl#1624).
+		_, _ = fmt.Fprintf(out, "exec    %s\n", tui.DisplayArgv(append([]string{claudePath}, args...)))
 		if codeMode {
 			_, _ = fmt.Fprintf(out, "env     %s=1 (the session was started in Code Mode)\n", resume.CodeModeEnv)
 		}
