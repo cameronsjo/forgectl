@@ -757,6 +757,12 @@ func TestWorkerEnvTurnsOffQuestionAutoOpen(t *testing.T) {
 	if got, want := entries(build(false, "", []string{"PATH=/usr/bin"}, nil, profileOn)), []string{QuestionAutoOpenEnv + "=1"}; !slices.Equal(got, want) {
 		t.Fatalf("a person-facing launch with the profile's env carries %q, want %q", got, want)
 	}
+	// Workers merge the profile env too, so the "profile env" row below
+	// cannot pass because workers stopped reading it (forgectl#1574).
+	probe := map[string]string{QuestionAutoOpenEnv: "1", "X_PROBE": "1"}
+	if w := build(true, "", []string{"PATH=/usr/bin"}, nil, probe); !slices.Contains(w, "X_PROBE=1") {
+		t.Fatalf("a worker launch dropped the profile env's X_PROBE=1: %q", w)
+	}
 	want := []string{QuestionAutoOpenEnv + "=0"}
 	for _, tc := range []struct {
 		name     string
@@ -770,6 +776,15 @@ func TestWorkerEnvTurnsOffQuestionAutoOpen(t *testing.T) {
 		if got := entries(worker); !slices.Equal(got, want) {
 			t.Fatalf("%s: claude worker env carries %q, want exactly %q: %q", tc.name, got, want, worker)
 		}
+	}
+	// The injected default on its own, with no profile env under it
+	// (forgectl#1574): it reaches a person-facing launch, and the worker
+	// override must still win.
+	if got, want := entries(build(false, "", []string{"PATH=/usr/bin"}, map[string]string{QuestionAutoOpenEnv: "1"}, nil)), []string{QuestionAutoOpenEnv + "=1"}; !slices.Equal(got, want) {
+		t.Fatalf("injected env only: a person-facing launch carries %q, want %q", got, want)
+	}
+	if got := entries(build(true, "", []string{"PATH=/usr/bin"}, map[string]string{QuestionAutoOpenEnv: "1"}, nil)); !slices.Equal(got, want) {
+		t.Fatalf("injected env only: claude worker env carries %q, want exactly %q", got, want)
 	}
 	if got := entries(build(false, "", []string{"PATH=/usr/bin"}, nil, nil)); len(got) > 0 {
 		t.Fatalf("a person-facing launch carries %q", got)

@@ -973,6 +973,14 @@ func TestBuildEnv_UnsetRexHandles(t *testing.T) {
 // REX_SERVER (docs/hosts.md), so the REX_ scrub is refused on every rex
 // kind and accepted on hc's.
 func TestUnsetRexHandles_RefusedOnRex(t *testing.T) {
+	// isRex is a range check, so a rex kind added outside the range would
+	// slip past both it and a loop over the same range (forgectl#1569).
+	// Every kind named rex.* must be inside it.
+	for k := KindUnspecified + 1; k < kindCount; k++ {
+		if named := strings.HasPrefix(k.String(), "rex."); named != k.isRex() {
+			t.Errorf("%s: named rex.* is %v, isRex is %v", k, named, k.isRex())
+		}
+	}
 	for k := KindRexReadiness; k <= KindRexCleanup; k++ {
 		c := SensitiveCommand{Kind: k, Path: Secret("/bin/rex"), Env: []EnvMutation{UnsetLauncherSessionHandles(), UnsetRexHandles()}, StdoutCap: 1, StderrCap: 1}
 		if err := c.validate(); err == nil {
