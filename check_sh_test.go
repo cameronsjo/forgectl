@@ -53,7 +53,7 @@ func TestCheckShGofmtSkipsDeletedTrackedFiles(t *testing.T) {
 
 func runCheckShGofmt(t *testing.T, repo string) (string, error) {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "bash", filepath.Join(repo, "scripts", "check.sh"), "gofmt")
+	cmd := exec.CommandContext(t.Context(), "bash", filepath.Join(repo, "scripts", "check.sh"), "gofmt") //nolint:gosec // G204: a copy of scripts/check.sh under t.TempDir, fixed arguments
 	cmd.Dir = repo
 	output, err := cmd.CombinedOutput()
 	return string(output), err
@@ -65,7 +65,7 @@ func writeCheckShFile(t *testing.T, repo, name, contents string) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatalf("create %s: %v", filepath.Dir(path), err)
 	}
-	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil { //nolint:gosec // G703: fixed fixture names under t.TempDir
 		t.Fatalf("write %s: %v", name, err)
 	}
 }
