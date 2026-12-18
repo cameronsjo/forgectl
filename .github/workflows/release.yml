@@ -116,6 +116,12 @@ jobs:
       # build step's `run:` read one source — no duplicated expression, and the
       # whole pipeline stays DORMANT until APPLE_CERTIFICATE_P12 is set.
       HAS_CERT: ${{ secrets.APPLE_CERTIFICATE_P12 != '' }}
+      # HAS_NOTARY arms notarization (scripts/notarize-macos.sh) the same way:
+      # job level, derived from the secrets, DORMANT until they are set. It is
+      # true when ANY of the three is set, so a partly configured key fails the
+      # "Write notary API key" step instead of silently skipping notarization.
+      # Goreleaser's darwin post-hook inherits it from the job environment.
+      HAS_NOTARY: ${{ secrets.APPLE_API_KEY_P8 != '' || secrets.APPLE_API_KEY_ID != '' || secrets.APPLE_API_ISSUER_ID != '' }}
     steps:
       - name: Checkout
         # This job handles signing material and write-scoped tokens, so every
@@ -211,6 +217,46 @@ jobs:
           # search list — the helper step and goreleaser's post-hook read it here.
           echo "SIGN_KEYCHAIN=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
 
+      # Write the App Store Connect API key (.p8) for xcrun notarytool. Only in
+      # RUNNER_TEMP, owner-only, and removed by "Delete notary API key" below.
+      # Fails closed on a partial configuration, and when the signing cert is
+      # missing: Apple rejects an ad-hoc-signed binary, so that release would
+      # fail at notarization anyway, minutes later and less clearly.
+      - name: Write notary API key
+        if: env.HAS_NOTARY == 'true'
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          # Arms goreleaser's codesign post-hook; without it the forgectl
+          # binaries reach notarization unsigned.
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [ -n "$APPLE_API_KEY_P8" ] || missing+=(APPLE_API_KEY_P8)
+          [ -n "$APPLE_API_KEY_ID" ] || missing+=(APPLE_API_KEY_ID)
+          [ -n "$APPLE_API_ISSUER_ID" ] || missing+=(APPLE_API_ISSUER_ID)
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::notarization is partly configured; missing secret(s): ${missing[*]}"
+            exit 1
+          fi
+          if [ "$HAS_CERT" != "true" ] || [ -z "$APPLE_TEAM_ID" ]; then
+            echo "::error::notary secrets are set but signing is not fully armed (APPLE_CERTIFICATE_P12 and APPLE_TEAM_ID); notarization needs a Developer ID signature"
+            exit 1
+          fi
+          umask 077
+          NOTARY_DIR="$RUNNER_TEMP/notary"
+          mkdir -p "$NOTARY_DIR"
+          printf '%s\n' "$APPLE_API_KEY_P8" > "$NOTARY_DIR/AuthKey.p8"
+          # Check the key parses, without printing it: the secret must be the
+          # .p8 file's PEM text, not a base64 of it or a file path.
+          if ! openssl pkey -in "$NOTARY_DIR/AuthKey.p8" -noout > /dev/null 2>&1; then
+            echo "::error::APPLE_API_KEY_P8 does not parse as a private key; paste the full text of the AuthKey_*.p8 file"
+            exit 1
+          fi
+          echo "NOTARY_KEY_PATH=$NOTARY_DIR/AuthKey.p8" >> "$GITHUB_ENV"
+
       # The helper reports the release version from its own `version` verb, so
       # stamp it from the tag before compiling. Mirrors the -X ldflags the Go
       # binary gets from goreleaser.
@@ -279,6 +325,16 @@ jobs:
             -R '=anchor apple generic and certificate leaf[subject.OU] = "5H883FMW6H"' \
             "$GITHUB_WORKSPACE/dist-helper/forgectl-bless-helper"
 
+      # Notarize the signed helper before goreleaser archives it. The script
+      # skips (exit 0) while HAS_NOTARY is false and fails the release on any
+      # notarization failure once it is true. The forgectl binaries are
+      # notarized by the darwin build's post-hook in .goreleaser.yaml.
+      - name: Notarize bless helper
+        env:
+          NOTARY_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: sh scripts/notarize-macos.sh "$GITHUB_WORKSPACE/dist-helper/forgectl-bless-helper"
+
       # The "Stamp helper version" step modifies the tracked Version.swift, which
       # leaves the tree dirty and makes GoReleaser abort its clean-state check.
       # The helper binary already embeds the stamped version (it's compiled in
@@ -295,7 +351,10 @@ jobs:
           # run whatever GoReleaser publishes next without review
           # (cadence-ecosystem release-rhythm security review I-1).
           version: 'v2.18.2'
-          args: release --clean
+          # goreleaser's default --timeout is 30m, and the darwin post-hooks
+          # wait on Apple's notary queue (up to 40m each, run in parallel), so
+          # raise it or a slow queue ends as a bare context-deadline error.
+          args: release --clean --timeout 75m
         env:
           # Publishes this repo's release only. The cask is written to dist/
           # (homebrew_casks skip_upload) and pushed by the `tap` job.
@@ -303,6 +362,10 @@ jobs:
           # Arms the darwin build's post-hook codesign. A SECRET (following
           # cameronsjo/minute), empty until set, so the hook is a no-op until then.
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # The darwin post-hook's notarization (scripts/notarize-macos.sh)
+          # reads these with NOTARY_KEY_PATH and HAS_NOTARY from the job env.
+          NOTARY_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
 
       # The tap job pushes this file. It gets the cask and nothing else from
       # this job, and checks it against the release's own asset digests.
@@ -321,6 +384,12 @@ jobs:
       - name: Delete signing keychain
         if: always() && env.HAS_CERT == 'true'
         run: security delete-keychain "$RUNNER_TEMP/app-signing.keychain-db" || true
+
+      # Same for the App Store Connect API key: remove it whether or not the
+      # release succeeded.
+      - name: Delete notary API key
+        if: always() && env.HAS_NOTARY == 'true'
+        run: rm -rf "$RUNNER_TEMP/notary"
 
   # The App key is used here, away from the build: this job checks out
   # nothing and runs no repository code, only pinned actions, jq and gh (#780).

@@ -104,6 +104,77 @@ END_COMMIT_OVERRIDE
 Release Please reads that block from the merged squash PR and generates the
 versioned changelog entry from it. See `AGENTS.md` for the full contract.
 
+## macOS signing and notarization
+
+The `goreleaser` job in `release.yml` signs and notarizes the darwin
+`forgectl` binaries and `forgectl-bless-helper`. Each stage stays dormant
+until its secrets exist, all in the repo's `signing` environment:
+
+| Secret                       | Stage    | Value                                    |
+| ---------------------------- | -------- | ---------------------------------------- |
+| `APPLE_CERTIFICATE_P12`      | signing  | base64 of the Developer ID `.p12`        |
+| `APPLE_CERTIFICATE_PASSWORD` | signing  | the `.p12` export password               |
+| `APPLE_TEAM_ID`              | signing  | Team ID (arms the goreleaser codesign)   |
+| `APPLE_API_KEY_P8`           | notarize | full text of `AuthKey_<KEYID>.p8`        |
+| `APPLE_API_KEY_ID`           | notarize | the key's Key ID                         |
+| `APPLE_API_ISSUER_ID`        | notarize | the account's Issuer ID (a UUID)         |
+
+- **Signing** (`APPLE_CERTIFICATE_P12` set): the helper is signed in the
+  workflow and `forgectl` by the darwin build's goreleaser post-hook, both
+  with the hardened runtime and a secure timestamp. Without the cert both are
+  ad-hoc signed, and the Team ID pin check fails the release.
+- **Notarization** (any `APPLE_API_*` secret set): `scripts/notarize-macos.sh`
+  zips each signed binary, submits it with `xcrun notarytool submit --wait`,
+  and fails the release unless the status is `Accepted`, printing the notary
+  log on a rejection. The helper is notarized in its own step; each
+  `forgectl` binary in a second goreleaser post-hook, after codesign. All of
+  this runs before goreleaser publishes, so a failed notarization leaves no
+  GitHub Release and no cask: fix the cause and re-run the failed `Release`
+  run for the same tag. A partial set of `APPLE_API_*` secrets, or notary
+  secrets without the signing cert, fails the job at `Write notary API key`.
+- The `.p8` is written only to `$RUNNER_TEMP/notary/` (mode 600) and removed
+  by `Delete notary API key` whether or not the release succeeded.
+- A bare Mach-O binary cannot be stapled, so the ticket stays with Apple and
+  Gatekeeper looks it up online at first launch. The cask's
+  quarantine-strip `postflight_steps` stays for that reason and for releases
+  built before notarization was armed.
+
+Notarization uses `xcrun notarytool` rather than goreleaser's `notarize:`
+block: that block signs through its own signer (quill) instead of the
+keychain `codesign` flow above, and it cannot reach the bless helper, which
+is built outside goreleaser.
+
+### Arm notarization (one-time, operator)
+
+1. In [App Store Connect → Users and Access → Integrations → App Store Connect
+   API](https://appstoreconnect.apple.com/access/integrations/api), sign in as
+   the Account Holder or an Admin of the team that owns the Developer ID
+   certificate (Team ID `5H883FMW6H`). Request access first if the page asks.
+2. Under **Team Keys**, click **+** (Generate API Key). Name it
+   `forgectl-notary` and give it the **Developer** role, which is enough to
+   submit to the notary service.
+3. Copy the **Issuer ID** shown above the key list and the new key's
+   **Key ID**.
+4. Click **Download** on the key. Apple allows a single download, so keep the
+   `AuthKey_<KEYID>.p8` file in a password manager.
+5. Add the three secrets to the `signing` environment, from the directory
+   holding the file:
+
+   ```bash
+   gh secret set APPLE_API_KEY_P8 -R cameronsjo/forgectl --env signing < AuthKey_<KEYID>.p8
+   gh secret set APPLE_API_KEY_ID -R cameronsjo/forgectl --env signing --body '<KEYID>'
+   gh secret set APPLE_API_ISSUER_ID -R cameronsjo/forgectl --env signing --body '<ISSUER-ID>'
+   ```
+
+6. Delete the local `.p8` once it is stored. The next release notarizes. To
+   confirm, install it and run
+   `spctl -a -vv "$(brew --prefix)/bin/forgectl"`; it should report
+   `source=Notarized Developer ID` instead of
+   `rejected (Unnotarized Developer ID)`.
+
+To disarm, delete all three `APPLE_API_*` secrets; deleting only some fails
+the next release on purpose.
+
 ## Verify a release build locally
 
 mise installs `goreleaser` but not Go: you need a `go` on `PATH` at least as
