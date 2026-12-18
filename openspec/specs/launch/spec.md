@@ -120,8 +120,15 @@ forgectl SHALL choose the harness binary from the environment override (`FORGECT
 - **THEN** `injected_env_keys` lists proxy variable names
 - **AND** no proxy value appears in the output
 
+### Requirement: Claude workers classify every shell command
+Every claude worker's `--settings` MUST carry `autoMode.classifyAllShell: true`, so an `auto` worker sends every shell command to Claude Code's classifier, including one an allow rule matches.
+
+#### Scenario: Worker settings carry the classifier key
+- **WHEN** forgectl builds a claude worker's launch
+- **THEN** its `--settings` carry `autoMode.classifyAllShell: true`
+
 ### Requirement: Worker posture caps
-A coordinator worker MUST take its posture from `[launch.worker]` or built-in worker values (`auto`, `workspace-write`, `on-request`), taking the stricter of that and a matched project block. Setting `dontAsk`, `bypassPermissions`, `danger-full-access`, `never`, or an unranked value in `[launch.worker]` MUST refuse the launch. `auto` SHALL be the built-in claude worker value. Every claude worker's `--settings` MUST carry `autoMode.classifyAllShell: true`, so an `auto` worker sends every shell command to Claude Code's classifier, including one an allow rule matches.
+A coordinator worker MUST take its posture from `[launch.worker]` or built-in worker values (`auto`, `workspace-write`, `on-request`), taking the stricter of that and a matched project block. Setting `dontAsk`, `bypassPermissions`, `danger-full-access`, `never`, or an unranked value in `[launch.worker]` MUST refuse the launch. `auto` SHALL be the built-in claude worker value.
 
 #### Scenario: Worker opts into auto
 - **WHEN** `[launch.worker] permission_mode = "auto"` and no project block sets a mode
