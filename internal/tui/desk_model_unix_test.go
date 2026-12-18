@@ -183,6 +183,24 @@ func TestDesk_YRunsTheSelectedItemDetached(t *testing.T) {
 	}
 }
 
+// A held y that the terminal reports as a repeat runs nothing more, here
+// or at a prompt (#1570).
+func TestDesk_RepeatedYRunsNothing(t *testing.T) {
+	h := newDeskHarness(t)
+	h.drop("01-alpha.sh", plainScript("alpha"))
+	h.scan()
+	out, cmd := h.m.Update(tea.KeyPressMsg{Code: 'y', Text: "y", IsRepeat: true})
+	h.m = out.(deskModel)
+	h.drive(cmd)
+	if len(h.backend.launched) != 0 {
+		t.Fatalf("a repeated y launched %v", h.backend.launched)
+	}
+	h.press("y")
+	if !slices.Equal(h.backend.launched, []string{"01-alpha"}) {
+		t.Fatalf("a fresh y launched %v, want [01-alpha]", h.backend.launched)
+	}
+}
+
 // a, which runs several items at once, asks first and lists each with its
 // full sha256; at a narrow width each hash wraps but stays whole.
 func TestDesk_AConfirmsWithFullHashes(t *testing.T) {

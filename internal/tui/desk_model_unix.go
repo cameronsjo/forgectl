@@ -739,6 +739,12 @@ func (m deskModel) updateKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if key == "ctrl+c" {
 		return m, tea.Quit
 	}
+	// y runs an item, or answers yes: a held y the terminal reports as a
+	// repeat is never a second press (#1570). Terminals that report no
+	// repeats still meet the landing window.
+	if key == "y" && k.IsRepeat {
+		return m, nil
+	}
 	if m.pager != nil {
 		m.pagerKey(key)
 		return m, nil
