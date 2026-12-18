@@ -66,8 +66,11 @@ need_tool() {
 
 # shellcheck disable=SC2329 # called through step
 gofmt_clean() {
+	# Tracked and untracked-but-not-ignored Go files, not `gofmt -l .`: that
+	# walks into gitignored trees such as .claude/worktrees/, where other
+	# branches' checkouts live, and would report their files as this tree's.
 	local unformatted
-	unformatted=$(gofmt -l .) || return 1
+	unformatted=$(git ls-files -z -co --exclude-standard -- '*.go' | xargs -0 gofmt -l) || return 1
 	if [ -n "$unformatted" ]; then
 		echo "Not gofmt-formatted:"
 		echo "$unformatted"
