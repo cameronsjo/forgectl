@@ -188,8 +188,8 @@ func TestPlanWorkerLaunchShowsThePosture(t *testing.T) {
 	}{
 		"claude built-in": {
 			lc:   config.LaunchConfig{Defaults: config.LaunchDefaults{Harness: "claude", BinaryPath: claude}},
-			want: map[string]postureSetting{"permission_mode": {"acceptEdits", "default"}},
-			text: []string{"permission_mode=acceptEdits\n", "permission_mode_source=default\n"},
+			want: map[string]postureSetting{"permission_mode": {"auto", "default"}},
+			text: []string{"permission_mode=auto\n", "permission_mode_source=default\n"},
 		},
 		"claude auto from [launch.worker]": {
 			lc: config.LaunchConfig{Defaults: config.LaunchDefaults{Harness: "claude", BinaryPath: claude},

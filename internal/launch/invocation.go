@@ -355,20 +355,37 @@ func checkHandoffPosture(p Profile) error {
 // of prompting. A worker runs where nobody watches the prompt, so the
 // classifier would be the only check on its shell (forgectl#1060). Off, a
 // plan-mode worker's commands prompt, and the prompt is a blocking screen the
-// coordinator reports.
+// coordinator reports. This still holds for a worker an operator sets to
+// plan.
+//
+// autoMode.classifyAllShell is on because workers default to auto (ADR-0010,
+// 2026-12-18 amendment). In auto, an allow rule skips the classifier, and the
+// operator's user allow rules load in every worker (Bash(git:*),
+// Bash(bash:*), Bash(curl:*) and the like). With the key on, Claude Code drops
+// every Bash allow rule in auto and sends each shell command to the
+// classifier, so the classifier is a check on all of a worker's shell, not
+// only on what the allow rules miss. The worker carries the key itself rather
+// than relying on the operator's user settings, which a machine may not have
+// yet. Measured on Claude Code 2.1.352: with an empty CLAUDE_CONFIG_DIR and
+// --settings allowing Bash(ls:*), the debug log reads "Ignoring dangerous
+// permission Bash(ls:*) ... (bypasses classifier)" only when this key is
+// true in --settings; without it, or set false, the rule stays. A user or
+// managed setting of true is not undone by a false here. Only auto was
+// measured; every worker gets the key so the guarantee does not hang on which
+// mode a worker resolves to.
 //
 // editorMode is pinned to "normal" so a worker's prompt is never in vim mode,
 // where one Escape would switch it to NORMAL and the next typed text would be
 // read as vim commands. `surface brief --surface hc` sends one Escape before
 // it pastes, to close any dialog that is open; that is safe only at a
 // non-vim prompt.
-const workerClaudeSettings = `{"useAutoModeDuringPlan":false,"editorMode":"normal"}`
+const workerClaudeSettings = `{"useAutoModeDuringPlan":false,"editorMode":"normal","autoMode":{"classifyAllShell":true}}`
 
 // workerClaudeEditSettings is workerClaudeSettings plus an allow list, for an
 // acceptEdits worker only. The list pre-approves the commands a worker runs on
 // every task (atelier P2 autonomy decision, 2026-10-07). The operator's own
 // allow rules load too, and usually reach further (ADR-0010, 2026-10-08).
-const workerClaudeEditSettings = `{"useAutoModeDuringPlan":false,"editorMode":"normal","permissions":{` +
+const workerClaudeEditSettings = `{"useAutoModeDuringPlan":false,"editorMode":"normal","autoMode":{"classifyAllShell":true},"permissions":{` +
 	`"allow":["Bash(go test *)","Bash(go build *)","Bash(make *)","Bash(git add *)","Bash(git commit *)","Bash(git push *)","Bash(gh pr create *)","Bash(gh pr view *)"]}}`
 
 // withWorkerSettings inserts the worker settings right after the posture's

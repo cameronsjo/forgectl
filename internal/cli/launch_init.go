@@ -86,7 +86,7 @@ allow_danger    = true       # adds --allow-dangerously-skip-permissions (reacha
 # They take [launch.worker], each field made stricter by the matched project
 # block, and capped at auto / workspace-write / on-request.
 # [launch.worker]
-# permission_mode = "acceptEdits"   # "plan" keeps workers read-only; "auto" runs them unattended
+# permission_mode = "auto"          # built-in; "acceptEdits" stops shell commands at a prompt; "plan" keeps workers read-only
 # sandbox         = "workspace-write"
 # approval_policy = "on-request"
 # settings        = "~/.config/forgectl/worker-settings.json"  # claude workers: JSON that turns plugins off and denies agents
