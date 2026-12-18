@@ -57,6 +57,15 @@ builds:
         # the fleet runner's codesign does not see it through the search list.
         # Unset (local/dev builds) falls back to the default search, as before.
         - cmd: sh -c 'if [ -n "$APPLE_TEAM_ID" ]; then codesign ${SIGN_KEYCHAIN:+--keychain "$SIGN_KEYCHAIN"} --sign "Developer ID Application" --options runtime --timestamp --force "$0"; fi' "{{ .Path }}"
+        # Notarize the binary just signed. Hooks run in order, so this sees the
+        # Developer-ID signature. The script is dormant (prints a skip line,
+        # exits 0) unless release.yml set HAS_NOTARY=true from the notary
+        # secrets; once armed, any failure fails the build, and with it the
+        # release, before anything is published. xcrun notarytool, not
+        # goreleaser's `notarize:` block: that block signs through its own
+        # signer (quill) instead of this keychain codesign flow, and cannot
+        # reach the bless helper, which is built outside goreleaser.
+        - cmd: sh scripts/notarize-macos.sh "{{ .Path }}"
 
 archives:
   # Linux ships the Go binary alone — `workflow bless` is macOS-only (it needs
@@ -166,7 +175,11 @@ homebrew_casks:
     # in the workflow, forgectl via the darwin build post-hook); until then, or on
     # an unsigned build, they carry only an ad-hoc signature — enough for a Secure
     # Enclave key but not for Gatekeeper — so the xattr strip is still required.
-    # Notarization would let this be dropped; it is not shipped yet.
+    # With the notary secrets also set, the release notarizes both binaries
+    # (scripts/notarize-macos.sh). The strip stays anyway: a bare binary cannot
+    # be stapled, so Gatekeeper has to look the ticket up online at first
+    # launch, and a release built before the notary secrets exist ships
+    # unnotarized.
     #
     # goreleaser's `hooks.post.install` wraps whatever body it's given in the
     # legacy `postflight do ... end` stanza (forgectl#523, goreleaser#6870 —
