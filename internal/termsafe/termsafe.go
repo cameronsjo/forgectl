@@ -769,3 +769,52 @@ func errorText(err error) (text string) {
 	}()
 	return err.Error()
 }
+
+// QuoteArgv renders argv on one line so it shows exactly the elements that
+// will run. A token that is plain is shown as is; one that
+// holds a terminal-unsafe rune is shown Go-quoted, with the rune visibly
+// escaped; any other token that a shell would split or expand is
+// single-quoted. The line is for display; nothing in forgectl parses it
+// back. It pastes into a shell as the same argv only when every token is
+// plain or single-quoted: a Go-quoted token shows escapes a shell does not
+// read.
+func QuoteArgv(argv []string) string {
+	out := make([]string, 0, len(argv))
+	for _, tok := range argv {
+		out = append(out, quoteToken(tok))
+	}
+	return strings.Join(out, " ")
+}
+
+func quoteToken(tok string) string {
+	if tok == "" {
+		return "''"
+	}
+	if !utf8.ValidString(tok) {
+		return QuoteText(tok)
+	}
+	for _, r := range tok {
+		if IsUnsafeTerminalRune(r) {
+			return QuoteText(tok)
+		}
+	}
+	plain := tok[0] != '#' && tok[0] != '~' && tok[0] != '='
+	for _, r := range tok {
+		if !isPlainShellRune(r) {
+			plain = false
+			break
+		}
+	}
+	if plain {
+		return tok
+	}
+	return SafeLine("'" + strings.ReplaceAll(tok, "'", `'\''`) + "'")
+}
+
+func isPlainShellRune(r rune) bool {
+	switch {
+	case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		return true
+	}
+	return strings.ContainsRune("-_./:@#%+=,", r)
+}

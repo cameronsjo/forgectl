@@ -374,49 +374,10 @@ func PickerArgv(prefix []string, arg string, optional bool) ([]string, error) {
 }
 
 // DisplayArgv renders argv for the "$ forgectl …" line so it shows exactly
-// the elements that will run. A token that is plain is shown as is; one that
-// holds a terminal-unsafe rune is shown Go-quoted, with the rune visibly
-// escaped; any other token that a shell would split or expand is
-// single-quoted. The line is display only — nothing ever parses it back.
+// the elements that will run. It is termsafe.QuoteArgv; the line is display
+// only — nothing ever parses it back.
 func DisplayArgv(argv []string) string {
-	out := make([]string, 0, len(argv))
-	for _, tok := range argv {
-		out = append(out, displayToken(tok))
-	}
-	return strings.Join(out, " ")
-}
-
-func displayToken(tok string) string {
-	if tok == "" {
-		return "''"
-	}
-	if !utf8.ValidString(tok) {
-		return termsafe.QuoteText(tok)
-	}
-	for _, r := range tok {
-		if termsafe.IsUnsafeTerminalRune(r) {
-			return termsafe.QuoteText(tok)
-		}
-	}
-	plain := tok[0] != '#' && tok[0] != '~' && tok[0] != '='
-	for _, r := range tok {
-		if !isPlainShellRune(r) {
-			plain = false
-			break
-		}
-	}
-	if plain {
-		return tok
-	}
-	return termsafe.SafeLine("'" + strings.ReplaceAll(tok, "'", `'\''`) + "'")
-}
-
-func isPlainShellRune(r rune) bool {
-	switch {
-	case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-		return true
-	}
-	return strings.ContainsRune("-_./:@#%+=,", r)
+	return termsafe.QuoteArgv(argv)
 }
 
 // dollarLine is the "$ forgectl …" text for argv.

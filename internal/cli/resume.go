@@ -646,8 +646,10 @@ func resumeSessionWith(cmd *cobra.Command, cfg config.Config, boundary *config.L
 		_, _ = fmt.Fprintf(out, "name    %s\n", safeName(s))
 		_, _ = fmt.Fprintf(out, "cwd     %s\n", safeColumnPath(s.Cwd))
 		// Escaped and NOT capped: this line is the review of what resume would
-		// exec, and a cut would hide the tail of the argv (#782's rule).
-		_, _ = fmt.Fprintf(out, "exec    %s %s\n", termsafe.SafeLine(claudePath), termsafe.SafeLine(strings.Join(args, " ")))
+		// exec, and a cut would hide the tail of the argv (#782's rule). Each
+		// item is shell-quoted, so a prompt or path with a space reads (and
+		// pastes) as one argument.
+		_, _ = fmt.Fprintf(out, "exec    %s\n", termsafe.QuoteArgv(append([]string{claudePath}, args...)))
 		if codeMode {
 			_, _ = fmt.Fprintf(out, "env     %s=1 (the session was started in Code Mode)\n", resume.CodeModeEnv)
 		}
