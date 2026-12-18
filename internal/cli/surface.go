@@ -780,8 +780,9 @@ func validPaneIdentity(v string) bool {
 // Rex launch gets its new block's own back (paneIdentityEnv). An unknown REX_
 // variable goes by default.
 //
-// exec.IsLaunchStripKey is the one list shared with hc calls; the REX_
-// strip here is launch-only.
+// exec.IsLaunchStripKey is the one list shared with hc calls. hc calls drop
+// every REX_ variable too, through exec.UnsetRexHandles in the hc adapter;
+// only the launch keeps the two rexServerEnv names.
 func surfaceLaunchEnvironment(base []string) []string {
 	out := make([]string, 0, len(base))
 	for _, entry := range base {
