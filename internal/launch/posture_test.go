@@ -72,15 +72,15 @@ func TestWorkerProfileMerge(t *testing.T) {
 		lc                      config.LaunchConfig
 		mode, sandbox, approval string
 	}{
-		"built-in claude worker": {lc: config.LaunchConfig{}, mode: "acceptEdits"},
-		"defaults do not bind":   {lc: config.LaunchConfig{Defaults: config.LaunchDefaults{PermissionMode: "plan"}}, mode: "acceptEdits"},
+		"built-in claude worker": {lc: config.LaunchConfig{}, mode: "auto"},
+		"defaults do not bind":   {lc: config.LaunchConfig{Defaults: config.LaunchDefaults{PermissionMode: "plan"}}, mode: "auto"},
 		"a stricter repo block wins": {
 			lc: config.LaunchConfig{Projects: []config.LaunchProject{{Match: target, PermissionMode: "plan"}}}, mode: "plan"},
 		"a looser repo block cannot loosen": {
-			lc: config.LaunchConfig{Projects: []config.LaunchProject{{Match: target, PermissionMode: "bypassPermissions"}}}, mode: "acceptEdits"},
+			lc: config.LaunchConfig{Projects: []config.LaunchProject{{Match: target, PermissionMode: "bypassPermissions"}}}, mode: "auto"},
 		"a stricter worker profile wins": {lc: config.LaunchConfig{Worker: config.LaunchWorker{PermissionMode: "default"}}, mode: "default"},
 		"a codex field in a claude block is ignored": {
-			lc: config.LaunchConfig{Projects: []config.LaunchProject{{Match: target, Sandbox: "yolo"}}}, mode: "acceptEdits"},
+			lc: config.LaunchConfig{Projects: []config.LaunchProject{{Match: target, Sandbox: "yolo"}}}, mode: "auto"},
 		"built-in codex worker": {
 			lc: config.LaunchConfig{Defaults: config.LaunchDefaults{Harness: "codex"}}, sandbox: "workspace-write", approval: "on-request"},
 		"a stricter codex repo block wins": {

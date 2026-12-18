@@ -245,12 +245,12 @@ func TestBuildInvocation_WorkerFloor(t *testing.T) {
 			// A worker is a full harness (ADR-0010, 2026-10-08): no isolation
 			// flags, only the worker settings after the posture.
 			want := []string{"--permission-mode", mode,
-				"--settings", `{"useAutoModeDuringPlan":false,"editorMode":"normal"}`,
+				"--settings", `{"useAutoModeDuringPlan":false,"editorMode":"normal","autoMode":{"classifyAllShell":true}}`,
 			}
 			// Only acceptEdits carries the allow list; a plan worker that could
 			// commit and push unprompted would be looser than its mode.
 			if mode == "acceptEdits" {
-				want[len(want)-1] = `{"useAutoModeDuringPlan":false,"editorMode":"normal","permissions":{` +
+				want[len(want)-1] = `{"useAutoModeDuringPlan":false,"editorMode":"normal","autoMode":{"classifyAllShell":true},"permissions":{` +
 					`"allow":["Bash(go test *)","Bash(go build *)","Bash(make *)","Bash(git add *)","Bash(git commit *)","Bash(git push *)","Bash(gh pr create *)","Bash(gh pr view *)"]}}`
 			}
 			if args := built.Invocation.Args; len(args) < len(want) || !slices.Equal(args[:len(want)], want) {
@@ -576,7 +576,8 @@ func TestBuildInvocation_WorkerSessionName(t *testing.T) {
 }
 
 // TestWorkerClaudeSettingsJSON pins the worker settings as data: both parse,
-// turn off auto mode during plan, and carry no deny rule of their own;
+// turn off auto mode during plan, send every shell command to the auto-mode
+// classifier, and carry no deny rule of their own;
 // only the acceptEdits settings pre-approve
 // commands, and exactly the agreed list.
 func TestWorkerClaudeSettingsJSON(t *testing.T) {
@@ -596,7 +597,10 @@ func TestWorkerClaudeSettingsJSON(t *testing.T) {
 			var s struct {
 				UseAutoModeDuringPlan *bool   `json:"useAutoModeDuringPlan"`
 				EditorMode            *string `json:"editorMode"`
-				Permissions           struct {
+				AutoMode              struct {
+					ClassifyAllShell *bool `json:"classifyAllShell"`
+				} `json:"autoMode"`
+				Permissions struct {
 					Allow []string `json:"allow"`
 					Deny  []string `json:"deny"`
 				} `json:"permissions"`
@@ -611,6 +615,12 @@ func TestWorkerClaudeSettingsJSON(t *testing.T) {
 			// that Escape would leave NORMAL mode for the paste to drive.
 			if s.EditorMode == nil || *s.EditorMode != "normal" {
 				t.Error(`editorMode is not "normal"`)
+			}
+			// Without it, the operator's allow rules (Bash(git:*),
+			// Bash(bash:*)) skip the classifier in an auto worker, which has
+			// no one watching a prompt either.
+			if s.AutoMode.ClassifyAllShell == nil || !*s.AutoMode.ClassifyAllShell {
+				t.Error("autoMode.classifyAllShell is not true")
 			}
 			// A worker is otherwise a full harness (ADR-0010, 2026-10-08): the
 			// built-in settings deny nothing.
@@ -785,5 +795,47 @@ func TestWorkerEnvTurnsOffQuestionAutoOpen(t *testing.T) {
 		if got := entries(worker); len(got) > 0 {
 			t.Errorf("a %s worker carries %q, want no %s", harness, got, QuestionAutoOpenEnv)
 		}
+	}
+}
+
+// TestWorkerSettingsKeepClassifyAllShellThroughMerges: the operator's
+// settings file, the project MCP servers turned off and a role's settings
+// are laid over the built-in worker settings; none of them may drop
+// autoMode.classifyAllShell, or an auto worker's allow-listed shell commands
+// would skip the classifier again.
+func TestWorkerSettingsKeepClassifyAllShellThroughMerges(t *testing.T) {
+	file, err := parseWorkerSettings([]byte(`{"outputStyle":"default","permissions":{"deny":["WebFetch"]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	role := &ResolvedRole{DisabledPlugins: []string{"artificer-voice@workbench"}}
+	for _, mode := range []string{"plan", "default", "acceptEdits", "auto"} {
+		t.Run(mode, func(t *testing.T) {
+			args, err := withWorkerSettings([]string{"--permission-mode", mode}, file, []string{"local-db"}, role)
+			if err != nil {
+				t.Fatal(err)
+			}
+			i := slices.Index(args, "--settings")
+			if i < 0 || i+1 >= len(args) {
+				t.Fatalf("argv %q has no --settings value", args)
+			}
+			var s struct {
+				AutoMode struct {
+					ClassifyAllShell *bool `json:"classifyAllShell"`
+				} `json:"autoMode"`
+				DisabledMcpjsonServers []string `json:"disabledMcpjsonServers"`
+			}
+			if err := json.Unmarshal([]byte(args[i+1]), &s); err != nil {
+				t.Fatalf("merged settings do not parse: %v", err)
+			}
+			// Control: the merges ran, so the assertion below reads a
+			// merged document, not the bare constant.
+			if !slices.Equal(s.DisabledMcpjsonServers, []string{"local-db"}) {
+				t.Fatalf("merged settings %s lack the MCP merge", args[i+1])
+			}
+			if s.AutoMode.ClassifyAllShell == nil || !*s.AutoMode.ClassifyAllShell {
+				t.Errorf("merged settings %s dropped autoMode.classifyAllShell", args[i+1])
+			}
+		})
 	}
 }

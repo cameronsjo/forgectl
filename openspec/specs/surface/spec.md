@@ -35,7 +35,7 @@ A launch MUST NOT pass the resolved harness path, its arguments, its environment
 - **THEN** the worker runs in an hc terminal named `x` and the hc ledger for the repo and session holds its row
 
 ### Requirement: Worker posture and environment
-A worker MUST inherit only an allowlisted environment (such as `PATH`, `HOME`, `TERM`, locale, `CLAUDE_CONFIG_DIR`, `SSH_AUTH_SOCK`, and herdr pane ids). Its permission mode SHALL come from `[launch.worker]`, `acceptEdits` by default with `auto` allowed; `dontAsk`, `bypassPermissions`, and dangerous-skip flags MUST be refused. `--model` MUST be a plain token of at most 64 characters not starting with `-`; an unknown `--profile` is refused.
+A worker MUST inherit only an allowlisted environment (such as `PATH`, `HOME`, `TERM`, locale, `CLAUDE_CONFIG_DIR`, `SSH_AUTH_SOCK`, and herdr pane ids). Its permission mode SHALL come from `[launch.worker]`, `auto` by default; `dontAsk`, `bypassPermissions`, and dangerous-skip flags MUST be refused. `--model` MUST be a plain token of at most 64 characters not starting with `-`; an unknown `--profile` is refused.
 
 #### Scenario: Launcher secrets withheld
 - **WHEN** the launching shell exports an unrelated API token variable
@@ -327,8 +327,8 @@ Under hc, `surface brief` MUST send one Escape to the worker after the brief's c
 - **THEN** the worker starts in auto
 
 #### Scenario: A claim does not raise
-- **WHEN** the launch passes `--inherit-mode auto` and `[launch.worker]` sets no permission mode
-- **THEN** the worker starts in the built-in `acceptEdits`
+- **WHEN** the launch passes `--inherit-mode auto` and `[launch.worker] permission_mode = "acceptEdits"`
+- **THEN** the worker starts in `acceptEdits`
 
 #### Scenario: Plan launcher caps an explicit worker mode
 - **WHEN** `[launch.worker] permission_mode = "auto"` and the launch passes `--inherit-mode plan`

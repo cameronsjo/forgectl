@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Worker posture and environment
-A worker MUST inherit only an allowlisted environment (such as `PATH`, `HOME`, `TERM`, locale, `CLAUDE_CONFIG_DIR`, and herdr pane ids). `SSH_AUTH_SOCK` SHALL be in the allowlist only when no `[surface.identity]` table is configured. Its permission mode SHALL come from `[launch.worker]`, `acceptEdits` by default with `auto` allowed; `dontAsk`, `bypassPermissions`, and dangerous-skip flags MUST be refused. `--model` MUST be a plain token of at most 64 characters not starting with `-`; an unknown `--profile` is refused.
+A worker MUST inherit only an allowlisted environment (such as `PATH`, `HOME`, `TERM`, locale, `CLAUDE_CONFIG_DIR`, and herdr pane ids). `SSH_AUTH_SOCK` SHALL be in the allowlist only when no `[surface.identity]` table is configured. Its permission mode SHALL come from `[launch.worker]`, `auto` by default; `dontAsk`, `bypassPermissions`, and dangerous-skip flags MUST be refused. `--model` MUST be a plain token of at most 64 characters not starting with `-`; an unknown `--profile` is refused.
 
 #### Scenario: Launcher secrets withheld
 - **WHEN** the launching shell exports an unrelated API token variable

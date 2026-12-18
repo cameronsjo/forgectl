@@ -22,7 +22,7 @@ func TestResolveWorkerPosture(t *testing.T) {
 	}{
 		"built-in claude worker": {
 			lc: config.LaunchConfig{}, harness: "claude",
-			want: []PostureValue{{"permission_mode", "acceptEdits", PostureFromDefault}},
+			want: []PostureValue{{"permission_mode", "auto", PostureFromDefault}},
 		},
 		"a stricter repo block wins": {
 			lc:      config.LaunchConfig{Projects: []config.LaunchProject{{Match: target, PermissionMode: "plan"}}},
@@ -73,7 +73,7 @@ func TestResolveWorkerPosture(t *testing.T) {
 func TestDefaultWorkerPosture(t *testing.T) {
 	lc := config.LaunchConfig{Projects: []config.LaunchProject{{Match: "/", PermissionMode: "plan"}}}
 	got := DefaultWorkerPosture(lc)
-	want := []PostureValue{{"permission_mode", "acceptEdits", PostureFromDefault}}
+	want := []PostureValue{{"permission_mode", "auto", PostureFromDefault}}
 	if got.Harness != "claude" || !reflect.DeepEqual(got.Values, want) || got.Refused != "" {
 		t.Errorf("default worker posture %+v", got)
 	}

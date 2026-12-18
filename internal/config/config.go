@@ -234,7 +234,7 @@ type LaunchConfig struct {
 }
 
 // LaunchWorker is [launch.worker]: a worker's posture. Each field left empty
-// takes the built-in worker value (acceptEdits, workspace-write, on-request).
+// takes the built-in worker value (auto, workspace-write, on-request).
 // A worker takes, field by field, the stricter of this and the matched
 // [[launch.project]] block's own value; [launch.defaults] is the interactive
 // posture and does not bind workers. The worker floor still caps the result.
