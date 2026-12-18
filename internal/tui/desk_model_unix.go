@@ -739,6 +739,13 @@ func (m deskModel) updateKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if key == "ctrl+c" {
 		return m, tea.Quit
 	}
+	// y runs an item, or answers yes: a held y the terminal reports as a
+	// repeat is never a second press (#1570). Only terminals with the Kitty
+	// keyboard protocol report repeats (View asks them to); elsewhere a held
+	// y arrives as fresh presses, and only the landing window stands in its way.
+	if key == "y" && k.IsRepeat {
+		return m, nil
+	}
 	if m.pager != nil {
 		m.pagerKey(key)
 		return m, nil
@@ -1400,6 +1407,11 @@ func (m deskModel) View() tea.View {
 	}
 	v := tea.NewView(content)
 	v.AltScreen = true
+	// Ask terminals that speak the Kitty keyboard protocol to mark a held
+	// key's repeats, so updateKey can drop a repeated y (#1570). Releases
+	// arrive too, as KeyReleaseMsg, which Update ignores. bubbletea pops
+	// the protocol while a TTY item has the terminal and pushes it back after.
+	v.KeyboardEnhancements.ReportEventTypes = true
 	n := 0
 	for _, r := range m.rows {
 		if r.kind == rowWaiting {

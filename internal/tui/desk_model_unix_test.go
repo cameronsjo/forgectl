@@ -183,6 +183,54 @@ func TestDesk_YRunsTheSelectedItemDetached(t *testing.T) {
 	}
 }
 
+// A held y that the terminal reports as a repeat runs nothing more from
+// the queue (#1570).
+func TestDesk_RepeatedYRunsNothing(t *testing.T) {
+	h := newDeskHarness(t)
+	h.drop("01-alpha.sh", plainScript("alpha"))
+	h.scan()
+	out, cmd := h.m.Update(tea.KeyPressMsg{Code: 'y', Text: "y", IsRepeat: true})
+	h.m = out.(deskModel)
+	h.drive(cmd)
+	if len(h.backend.launched) != 0 {
+		t.Fatalf("a repeated y launched %v", h.backend.launched)
+	}
+	h.press("y")
+	if !slices.Equal(h.backend.launched, []string{"01-alpha"}) {
+		t.Fatalf("a fresh y launched %v, want [01-alpha]", h.backend.launched)
+	}
+}
+
+// At the a prompt a repeated y neither answers nor cancels; a fresh y does.
+func TestDesk_RepeatedYDoesNotAnswerAPrompt(t *testing.T) {
+	h := newDeskHarness(t)
+	h.drop("01-alpha.sh", plainScript("alpha"))
+	h.scan()
+	h.press("a")
+	if h.m.confirm != confirmAll {
+		t.Fatalf("a opened no prompt: confirm %v", h.m.confirm)
+	}
+	out, cmd := h.m.Update(tea.KeyPressMsg{Code: 'y', Text: "y", IsRepeat: true})
+	h.m = out.(deskModel)
+	h.drive(cmd)
+	if h.m.confirm != confirmAll || len(h.backend.launched) != 0 {
+		t.Fatalf("a repeated y: confirm %v launched %v", h.m.confirm, h.backend.launched)
+	}
+	h.press("y")
+	if !slices.Equal(h.backend.launched, []string{"01-alpha"}) {
+		t.Fatalf("a fresh y at the prompt launched %v, want [01-alpha]", h.backend.launched)
+	}
+}
+
+// The dashboard asks the terminal to report key repeats; without that the
+// repeat guard never fires (#1570).
+func TestDesk_ViewAsksForKeyRepeats(t *testing.T) {
+	h := newDeskHarness(t)
+	if !h.m.View().KeyboardEnhancements.ReportEventTypes {
+		t.Fatal("View does not ask for key event types, so no repeat is ever reported")
+	}
+}
+
 // a, which runs several items at once, asks first and lists each with its
 // full sha256; at a narrow width each hash wraps but stays whole.
 func TestDesk_AConfirmsWithFullHashes(t *testing.T) {
