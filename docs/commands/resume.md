@@ -110,7 +110,7 @@ Each entry runs this `forgectl` by absolute path with a 5 second timeout. When t
 | pi | `pi --session <id>` |
 | agy | `agy --conversation=<id>` |
 
-No permission mode is carried: each session starts in its profile's posture, and the plan shows which. The recorded cwd must be absolute, `filepath.Clean`-stable, printable UTF-8, an existing directory you own, and under `[resume] restore_roots` (default `$HOME`; `~` is never expanded), with symlinks resolved too. For Claude Code it must also equal the cwd `forgectl resume` resolves for the session, and a session Claude Code still runs is refused. A row that fails a check shows the reason and never starts, even when selected.
+No permission mode is carried: each session starts in its profile's posture, and the plan shows which. The recorded cwd must be absolute, `filepath.Clean`-stable, printable UTF-8, an existing directory you own, and under `[resume] restore_roots` (default `$HOME`; `~` is never expanded). The cwd and each root are compared with their symlinks resolved, so a root or cwd spelled through a symlink (macOS `/tmp` is `/private/tmp`) still matches, and a symlink inside a root that points out of it is refused. For Claude Code it must also equal the cwd `forgectl resume` resolves for the session, and a session Claude Code still runs is refused. A row that fails a check shows the reason and never starts, even when selected.
 
 ```toml
 [resume]
