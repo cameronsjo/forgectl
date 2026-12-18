@@ -78,8 +78,9 @@ type Resolved struct {
 // `binary_path` that names the bundle binary gets the same check as a
 // discovered one; a symlink that names an .app but resolves outside one, or
 // cannot be resolved, is refused. Any other path must still be an executable
-// regular file. A Path that is not absolute, or not clean (it holds `..` or a
-// doubled separator), is refused, because the kernel resolves `..` after
+// regular file. A Path that is not absolute, or not clean (filepath.Clean
+// would change it: a `..` or `.` component, a doubled separator, or a
+// trailing separator), is refused, because the kernel resolves `..` after
 // following symlinks and would open a different file than the one gated, and
 // a Source that is not one of the three constants is refused. Verify narrows
 // the window to the gap between Verify and exec; it does not close it (see the
