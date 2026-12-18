@@ -88,8 +88,8 @@ type Target struct {
 	// resolvedNote, when set, is where a read-only target outside the
 	// repository actually resolves, rendered relative to the typed path's
 	// directory (never absolute, forgectl#481) and shown after the typed
-	// argument, because the two differ
-	// (a symlink, a "..", a symlinked directory). A human approving
+	// argument, because the two differ (a symlink, a "..", a symlinked
+	// directory). A human approving
 	// --any-file, or reading a refusal, must see the file actually opened,
 	// not only the name that led to it.
 	resolvedNote string
@@ -374,7 +374,7 @@ func resolveTarget(fileFlag, cwd string, contained bool) (Target, error) {
 	return t, nil
 }
 
-// resolvedNote renders where a read-only target outside the repository
+// resolvedRelNote renders where a read-only target outside the repository
 // resolves, for Quoted: "" when it resolves to the very name typed, otherwise
 // the resolved path relative to the typed path's (symlink-resolved) directory,
 // so a symlink to notes.txt reads "notes.txt" and one leaving the directory

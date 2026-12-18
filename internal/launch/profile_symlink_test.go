@@ -85,6 +85,11 @@ func symlinkFixture(t *testing.T) string {
 	if err := os.Symlink(base, filepath.Join(base, ".probe")); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
+	// Every fixture assumes base sits outside any git worktree; a $TMPDIR
+	// inside one would refuse every symlink the tests expect followed.
+	if wt, ok, err := enclosingWorktree(base); err == nil && ok {
+		t.Skipf("temp dir %s is inside git worktree %s", base, wt)
+	}
 	return base
 }
 

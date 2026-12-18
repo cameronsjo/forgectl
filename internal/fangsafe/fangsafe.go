@@ -95,14 +95,19 @@ func PluginOptions(version string, th theme.Theme) []fang.Option {
 	}
 }
 
-// ThemeFromConfig resolves [theme] the way forgectl's own resolveTheme does:
-// an explicit mode picks light or dark, auto resolves dark without a probe.
+// warnMaxRunes caps the [theme] warning line, the same cap the binaries use
+// for their own text output (cli textMaxRunes).
+const warnMaxRunes = 1280
+
+// ThemeFromConfig resolves [theme] for forgectl (cli resolveTheme) and its
+// plugins: an explicit mode picks light or dark, auto resolves dark without
+// a probe.
 // A bad [theme] is named once on warn, prefixed with the binary's name, and
 // the default theme is used.
 func ThemeFromConfig(c config.ThemeConfig, warn io.Writer, binary string) theme.Theme {
 	opts, err := theme.FromConfig(c)
 	if err != nil {
-		_, _ = fmt.Fprintln(warn, binary+": "+termsafe.SafeLineMax("[theme] ignored: "+err.Error(), 1280))
+		_, _ = fmt.Fprintln(warn, binary+": "+termsafe.SafeLineMax("[theme] ignored: "+err.Error(), warnMaxRunes))
 		return theme.Default()
 	}
 	return theme.New(opts, theme.Detect(opts.Mode, theme.Env{}, nil))
