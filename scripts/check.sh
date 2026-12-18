@@ -11,18 +11,23 @@
 # the -v reruns of the sops and tmux integration tests (the same tests already
 # run, and must pass, in step "test").
 #
-# Usage: scripts/check.sh        (from anywhere inside the repo)
+# Usage: scripts/check.sh          run every step (from anywhere in the repo)
+#        scripts/check.sh gofmt    run only the gofmt step
 set -uo pipefail
 
+# Prints the header comment above: every line from line 2 up to the first
+# line that is not a comment, so the range cannot go stale.
 usage() {
-	sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+	awk 'NR == 1 { next } !/^#/ { exit } { sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}"
 }
 
+only=
 case "${1:-}" in
 -h | --help | help)
 	usage
 	exit 0
 	;;
+gofmt) only=gofmt ;;
 "") ;;
 *)
 	echo "check.sh: unknown argument: $1" >&2
@@ -64,13 +69,26 @@ need_tool() {
 	fi
 }
 
+# existing_paths filters a NUL-separated path list down to paths on disk.
+# shellcheck disable=SC2329 # called from gofmt_clean, which step calls
+existing_paths() {
+	local path
+	while IFS= read -r -d '' path; do
+		if [ -e "$path" ]; then
+			printf '%s\0' "$path"
+		fi
+	done
+}
+
 # shellcheck disable=SC2329 # called through step
 gofmt_clean() {
 	# Tracked and untracked-but-not-ignored Go files, not `gofmt -l .`: that
 	# walks into gitignored trees such as .claude/worktrees/, where other
 	# branches' checkouts live, and would report their files as this tree's.
+	# A tracked file deleted without `git rm` is still in the index, so drop
+	# paths not on disk; gofmt would fail on them with "no such file".
 	local unformatted
-	unformatted=$(git ls-files -z -co --exclude-standard -- '*.go' | xargs -0 gofmt -l) || return 1
+	unformatted=$(git ls-files -z -co --exclude-standard -- '*.go' | existing_paths | xargs -0 gofmt -l) || return 1
 	if [ -n "$unformatted" ]; then
 		echo "Not gofmt-formatted:"
 		echo "$unformatted"
@@ -94,8 +112,22 @@ lint() {
 	fi
 	# A newer local Go minor than the pinned linter supports gives misleading
 	# typecheck errors, so build and run it with go.mod's toolchain.
-	GOTOOLCHAIN="go$gover" go run "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$GOLANGCI_LINT_VERSION" run
+	# The linter and toolchain are downloaded, so pin checksum verification
+	# against sum.golang.org: clear the variables that can turn it off, and set
+	# GOENV=off because go falls back to `go env -w` values for empty ones.
+	env -u GONOSUMDB -u GOPRIVATE -u GOINSECURE -u GOFLAGS GOENV=off \
+		GOSUMDB=sum.golang.org GOTOOLCHAIN="go$gover" go run "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$GOLANGCI_LINT_VERSION" run
 }
+
+if [ "$only" = gofmt ]; then
+	need_tool git "lists the Go files" || exit 1
+	need_tool gofmt "formatting check" || exit 1
+	step "gofmt" gofmt_clean
+	if [ "${#failed[@]}" -eq 0 ]; then
+		exit 0
+	fi
+	exit 1
+fi
 
 echo "==> tools"
 tools_ok=1
