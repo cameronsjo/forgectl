@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	neturl "net/url"
@@ -441,7 +442,46 @@ func discoverCandidates(dir string) ([]discoverCandidate, error) {
 // The rule is the .git marker, not merely being a directory. That is what
 // keeps an OWNER directory — which sits at the same depth and holds repos but
 // is not one — from matching.
-func isWingMember(dir string) bool { return isGitRepo(dir) }
+//
+// A submodule is not a member: its .git marker is real, but it belongs to the
+// checkout above it, pinned at a commit that checkout records. Listing it as
+// its own project let `projects pull-all` rebase it off that commit
+// (forgectl#1698). An independent checkout inside a checkout wing — the
+// cadence-ecosystem shape, whose members are gitignored, not submodules —
+// stays a member.
+func isWingMember(dir string) bool {
+	return isGitRepo(dir) && !isDeclaredSubmodule(dir)
+}
+
+// maxGitmodulesBytes bounds the .gitmodules read. A real one is a few lines
+// per submodule; anything larger is not worth parsing to answer one question.
+const maxGitmodulesBytes = 1 << 20
+
+// isDeclaredSubmodule reports whether the parent directory's .gitmodules
+// declares dir (by its base name) as a submodule path. A missing, unreadable,
+// or oversized .gitmodules declares nothing.
+func isDeclaredSubmodule(dir string) bool {
+	parent, name := filepath.Dir(dir), filepath.Base(dir)
+	f, err := os.Open(filepath.Join(parent, ".gitmodules")) //nolint:gosec // G304: a file beside a directory under the operator's projects root
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxGitmodulesBytes+1))
+	if err != nil || len(data) > maxGitmodulesBytes {
+		return false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if !ok || strings.TrimSpace(key) != "path" {
+			continue
+		}
+		if filepath.Clean(strings.Trim(strings.TrimSpace(value), `"`)) == name {
+			return true
+		}
+	}
+	return false
+}
 
 // discoverWingCandidates walks a potential wing directory (Dir/<wing>) ONE
 // level deep, collecting every child that isWingMember accepts. Returns nil
