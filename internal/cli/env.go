@@ -489,6 +489,7 @@ func runEnvSetSops(cmd *cobra.Command, sopsClient sopsSetter, clip *clippkg.Clie
 		// append a plaintext KEY=value line to an encrypted file, so the
 		// clipboard is read directly here and handed to the sops driver.
 		value, err = clip.Paste(cmd.Context())
+		value = envpkg.StripPastedCR(value)
 	} else {
 		value, err = resolveSetValue(cmd)
 	}
