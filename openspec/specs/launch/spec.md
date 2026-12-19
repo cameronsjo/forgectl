@@ -166,6 +166,14 @@ On Unix, an automatic migration MUST refuse a `claunch.conf` that carries keys t
 - **THEN** the command names the key and exits non-zero
 - **AND** `claunch.conf` is left unchanged
 
+### Requirement: Legacy merge backs up config.toml before rewriting it
+A migration that merges into an existing `[launch]` table MUST first keep the previous `config.toml` bytes as `config.toml.bak`, never overwriting an existing one, and MUST leave `config.toml` and `claunch.conf` unchanged when it cannot.
+
+#### Scenario: Merge into an existing launch table
+- **WHEN** `config.toml` has a commented `[launch.defaults]` table and `claunch.conf` adds a key it lacks
+- **THEN** the previous `config.toml` is kept as `config.toml.bak` before the rewrite
+- **AND** the notice names that backup
+
 ### Requirement: Worker settings file merges into a claude worker's settings
 When `[launch.worker] settings` names a file (absolute, or `~/`-relative), a claude worker launch MUST read it as JSON and merge it into the worker's `--settings` document. A key forgectl already sets SHALL keep forgectl's value, and deny rules SHALL be the union of both lists. Codex and pi workers MUST NOT read the file.
 
