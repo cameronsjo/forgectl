@@ -300,3 +300,43 @@ func TestResolveMatchPath_LoopErrors(t *testing.T) {
 		t.Errorf("no warning for a symlink loop; log = %q", buf.String())
 	}
 }
+
+// TestResolve_RelativeMatchWarns pins forgectl#1700: a relative match such as
+// `Projects/foo` is compared against the absolute cwd and never matches. A
+// block that tightens posture would then silently never apply, so the launch
+// warns, naming the match.
+func TestResolve_RelativeMatchWarns(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lc := config.LaunchConfig{
+		Projects: []config.LaunchProject{{Match: "Projects/foo", Model: "sonnet"}},
+	}
+	var buf bytes.Buffer
+	orig := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(orig) })
+
+	if _, proj, err := resolveMatched(lc, base, os.UserHomeDir); err != nil || proj != nil {
+		t.Fatalf("resolveMatched = %v, %v; want no match and no error", proj, err)
+	}
+	if !strings.Contains(buf.String(), "relative") || !strings.Contains(buf.String(), "Projects/foo") {
+		t.Errorf("no warning naming the relative match; log = %q", buf.String())
+	}
+}
+
+// TestRelativeMatches lists exactly the matches that can never prefix an
+// absolute cwd: not absolute and not ~-relative. `~user` is not expanded, so
+// it is relative too.
+func TestRelativeMatches(t *testing.T) {
+	lc := config.LaunchConfig{Projects: []config.LaunchProject{
+		{Match: "/abs/path"}, {Match: "~"}, {Match: "~/work"},
+		{Match: ""}, {Match: "Projects/foo"}, {Match: "~other/x"}, {Match: "./here"},
+	}}
+	got := RelativeMatches(lc)
+	want := []string{"Projects/foo", "~other/x", "./here"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("RelativeMatches = %q; want %q", got, want)
+	}
+}
