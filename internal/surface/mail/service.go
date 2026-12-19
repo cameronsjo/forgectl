@@ -32,11 +32,14 @@ type FlushReport struct {
 	Skipped int
 }
 
+// now is the clock in UTC, so every time the service writes (a roster
+// row's state_at, a message's created_at, a mailbox record's at) is stored
+// in UTC whatever the machine's zone, like the drain queue's (#1194).
 func (s *Service) now() time.Time {
 	if s.Now != nil {
-		return s.Now()
+		return s.Now().UTC()
 	}
-	return time.Now()
+	return time.Now().UTC()
 }
 
 func (s *Service) worker(name string) (Worker, error) {
