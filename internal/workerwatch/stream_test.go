@@ -113,3 +113,53 @@ func TestDiffNoOpOnIdenticalSnapshots(t *testing.T) {
 		t.Fatalf("expected 0 events on identical snapshot, got %+v", got)
 	}
 }
+
+// TestStreamBaselineKeepsLastGoodRead walks the --stream loop over a tick
+// whose reads failed and checks that the next good tick is compared against
+// the last good read, not the errored one (#1714).
+func TestStreamBaselineKeepsLastGoodRead(t *testing.T) {
+	t0 := time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC)
+	pr := &PR{Repo: "cameronsjo/forgectl", Number: 7, State: "OPEN", Checks: "PENDING"}
+	done := Reports{Files: []ReportFile{{Name: "report.md", Complete: true}}}
+	good := Snapshot{Taken: t0, Workers: []Worker{{
+		Name: "cos-a", Address: "t1", State: "live", Status: StatusWorking,
+		Reports: done, PR: pr,
+	}}}
+	errored := Snapshot{Taken: t0.Add(5 * time.Second), Workers: []Worker{{
+		Name: "cos-a", Address: "t1", HCError: "hc could not read this terminal",
+		Reports: Reports{Files: []ReportFile{}, Error: "permission denied"},
+		PRIssue: PRIssueNoBranch,
+	}}}
+	after := Snapshot{Taken: t0.Add(10 * time.Second), Workers: []Worker{{
+		Name: "cos-a", Address: "t1", State: "live", Status: StatusBlocked,
+		Reports: done, PR: &PR{Repo: "cameronsjo/forgectl", Number: 7, State: "OPEN", Checks: "PENDING"},
+	}}}
+
+	baseline := good
+	if got := Diff(baseline, errored); len(got) != 0 {
+		t.Fatalf("errored tick emitted %+v, want nothing", got)
+	}
+	baseline = Baseline(baseline, errored)
+	got := Diff(baseline, after)
+	if len(got) != 1 {
+		t.Fatalf("after the errored tick got %d events %+v, want only the status change", len(got), got)
+	}
+	ev := got[0]
+	if ev.Type != EventStatusChanged || ev.Prev != "live/"+StatusWorking || !ev.NeedsYou {
+		t.Fatalf("got %+v, want worker.status_changed from live/working with needs_you", ev)
+	}
+}
+
+// TestStreamBaselineTakesGoodReads checks that a good read replaces the
+// baseline and that a worker's first read, errored or not, is kept as is.
+func TestStreamBaselineTakesGoodReads(t *testing.T) {
+	prev := Snapshot{Workers: []Worker{{Name: "a", State: "live", Status: StatusWorking}}}
+	cur := Snapshot{Workers: []Worker{
+		{Name: "a", State: "live", Status: StatusDone},
+		{Name: "b", HCError: "hc could not read this terminal"},
+	}}
+	got := Baseline(prev, cur)
+	if got.Workers[0].Status != StatusDone || got.Workers[1].HCError == "" {
+		t.Fatalf("Baseline = %+v, want cur unchanged", got.Workers)
+	}
+}

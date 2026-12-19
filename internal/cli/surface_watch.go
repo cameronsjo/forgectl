@@ -373,6 +373,6 @@ func streamWatchEvents(ctx context.Context, out io.Writer, c *workerwatch.Collec
 				return err
 			}
 		}
-		prev = cur
+		prev = workerwatch.Baseline(prev, cur)
 	}
 }
