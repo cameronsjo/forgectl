@@ -2,8 +2,12 @@ package cli
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,8 +57,12 @@ type MigrationResult struct {
 	Backup     backupState
 	Retirement retirementState
 	BackupPath string
-	Notice     string
-	Err        error
+	// ConfigBackupPath names the copy of config.toml taken before a merge
+	// rewrote its [launch] tables, which drops the operator's comments
+	// there (#1696). Empty when config.toml was not rewritten that way.
+	ConfigBackupPath string
+	Notice           string
+	Err              error
 	// EffectiveFrom names the legacy file when Effective was read from it
 	// rather than from config.toml — a declined or failed migration hands
 	// back the legacy profile, and without this the caller cannot tell it
@@ -115,6 +123,7 @@ type migrationTxnOps struct {
 	backupCleanup    func(*config.BackupAllocation) error
 	sourceUnlink     func(*config.LegacySnapshot) error
 	sourceSyncParent func(*config.LegacySnapshot) error
+	configBackup     func(string, []byte) (string, error)
 }
 
 func nativeMigrationTxnOps() migrationTxnOps {
@@ -148,7 +157,47 @@ func nativeMigrationTxnOps() migrationTxnOps {
 		backupCleanup:    func(backup *config.BackupAllocation) error { return backup.CleanupPartial() },
 		sourceUnlink:     func(source *config.LegacySnapshot) error { return source.UnlinkNamedSource() },
 		sourceSyncParent: func(source *config.LegacySnapshot) error { return source.SyncParent() },
+		configBackup:     writeConfigBackup,
 	}
+}
+
+// writeConfigBackup keeps data, config.toml's bytes before a merge rewrites
+// its [launch] tables, as config.toml.bak beside it, or under a random
+// suffix when that name is taken, so an older backup is never overwritten
+// (the claunch.conf.bak rule). O_EXCL refuses a symlink at the name. The
+// file is synced; its directory entry becomes durable with the config
+// rename that follows, which syncs the same directory.
+func writeConfigBackup(path string, data []byte) (string, error) {
+	slog.Debug("Preparing to back up config before the launch merge rewrite.", "path", termsafe.QuotePath(path))
+	stable := path + ".bak"
+	name := stable
+	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // G304: the config path forgectl itself resolved
+	for attempt := 0; errors.Is(err, fs.ErrExist) && attempt < 100; attempt++ {
+		var random [8]byte
+		if _, randErr := rand.Read(random[:]); randErr != nil {
+			return "", fmt.Errorf("generate config backup suffix: %w", randErr)
+		}
+		name = stable + "." + hex.EncodeToString(random[:])
+		f, err = os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // G304: as above
+	}
+	if err != nil {
+		slog.Error("Failed to allocate config backup.", "error", err)
+		return "", fmt.Errorf("allocate config backup: %w", err)
+	}
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = os.Remove(name)
+		slog.Error("Failed to write config backup.", "error", err)
+		return "", fmt.Errorf("write config backup: %w", err)
+	}
+	slog.Info("Successfully backed up config before the launch merge rewrite.", "backup", termsafe.QuotePath(name))
+	return name, nil
 }
 
 func rejectTOMLPathControls(path string) error {
@@ -445,6 +494,18 @@ func migrateLocked(boundary *config.LegacyMigrationBoundary, ops migrationTxnOps
 		result.Commit = commitDurable
 	} else {
 		result.Action = configWritten
+		if shadow {
+			// The replace render drops comments inside [launch] tables, so
+			// keep the operator's text before it lands (#1696). No backup,
+			// no rewrite.
+			result.ConfigBackupPath, err = ops.configBackup(boundary.ConfigPath, raw)
+			if err != nil {
+				result.Err = err
+				result.Effective = locked.Launch
+				result.Notice = "config.toml left unchanged and legacy source retained because config.toml could not be backed up before the merge"
+				return result
+			}
+		}
 		result.Commit, err = ops.writeConfig(boundary.ConfigPath, rendered, ops.atomic)
 		if err != nil {
 			result.Err = err
@@ -529,8 +590,8 @@ func migrateLocked(boundary *config.LegacyMigrationBoundary, ops migrationTxnOps
 			filepath.Base(result.BackupPath))
 	default:
 		result.Notice = fmt.Sprintf(
-			"merged %d addition(s) from claunch.conf into config.toml's [launch] section (old file kept as %s)",
-			added, filepath.Base(result.BackupPath))
+			"merged %d addition(s) from claunch.conf into config.toml's [launch] section (old file kept as %s; previous config.toml kept as %s)",
+			added, filepath.Base(result.BackupPath), filepath.Base(result.ConfigBackupPath))
 	}
 	if len(droppedBinaryKeys) > 0 {
 		result.DroppedBinaryKeys = droppedBinaryKeys
