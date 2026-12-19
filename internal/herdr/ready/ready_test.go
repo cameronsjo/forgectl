@@ -198,6 +198,36 @@ func TestEvaluate_OverlayWithTheBoxVisibleIsBlocked(t *testing.T) {
 	}
 }
 
+// TestEvaluate_IdleSplashAndUpdateBannerAboveTheBoxIsReady pins the screen
+// forgectl#1506 was refused on: an idle worker whose box sits under a
+// compaction notice, the idle splash and a right-aligned update banner, with
+// its session name in the top rule. Everything above the box is transcript
+// for a prompt_first harness, so the worker is ready with nothing typed. The
+// rows are spliced from the issue's description into the captured
+// named-session screen; no capture of that exact screen exists.
+func TestEvaluate_IdleSplashAndUpdateBannerAboveTheBoxIsReady(t *testing.T) {
+	tab := defaultTable(t)
+	s := fixture(t, "claude-ready-named-session")
+	box := claudeBoxStart(t, s.Text)
+	above := "\n※ recap: the PR is open and CI is green" +
+		"\n✻ Compacted while idle, before the prompt cache expired" +
+		"\n" +
+		"\n ▐▛███▜▌   ▐▛███▜▌   ▐▛███▜▌" +
+		"\n▝▜█████▛▘ ▝▜█████▛▘ ▝▜█████▛▘" +
+		"\n  ▘▘ ▝▝     ▘▘ ▝▝     ▘▘ ▝▝      zzz" +
+		"\n" +
+		"\n" + strings.Repeat(" ", 120) + "✔ Update installed · Restart to update"
+	s.Text = s.Text[:box] + above + s.Text[box:]
+	v := tab.Evaluate("claude", s)
+	if v.State != StateReady || v.Input != "" {
+		t.Fatalf("verdict %+v, want ready with no input (forgectl#1506)", v)
+	}
+	// hc reads the screen through EvaluateText; it must agree.
+	if v := tab.EvaluateText("claude", s.Text); v.State != StateReady || v.Input != "" {
+		t.Fatalf("EvaluateText verdict %+v, want ready with no input (forgectl#1506)", v)
+	}
+}
+
 // TestEvaluate_LabeledRuleOverDialogIsBlocked: the label must be closed by a
 // rule run. A dialog row drawn as a rule with a trailing title (no closing
 // rule) directly above a `❯` line is not the input box, so the dialog text
