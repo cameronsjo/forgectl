@@ -5,6 +5,8 @@
 //   - An open PR ALWAYS blocks — even a merged-on-server, worktree-attached
 //     branch is Blocked if a PR is still open against it (gotcha #2 wins over
 //     gotcha #1/#3).
+//   - An open PR's BASE branch blocks the same way: deleting it would close
+//     a stacked PR (#1689).
 //   - MergedOnServer + no worktree -> SafeToDelete.
 //   - MergedOnServer + worktree attached -> SafeToDelete (WorktreePath carried
 //     through so Prune knows to remove the worktree before the branch), never
@@ -81,6 +83,11 @@ type Info struct {
 	// branch — deleting the branch would break that PR (gotcha #2).
 	OpenPRNumber int
 
+	// OpenPRBaseNumber is nonzero when an OPEN PR's baseRefName matches
+	// this branch — a stacked PR targets it, and deleting the branch would
+	// close that PR (gotcha #2).
+	OpenPRBaseNumber int
+
 	// WorktreePath is nonempty when this branch is checked out in a worktree
 	// (from `git worktree list --porcelain`). Prune must remove the worktree
 	// before deleting the branch (gotcha #3) — Classify does not downgrade
@@ -120,6 +127,13 @@ func Classify(info Info) Classification {
 			Info:   info,
 			Group:  Blocked,
 			Reason: fmt.Sprintf("open PR #%d is based on this branch — deleting it would break the PR", info.OpenPRNumber),
+		}
+	}
+	if info.OpenPRBaseNumber > 0 {
+		return Classification{
+			Info:   info,
+			Group:  Blocked,
+			Reason: fmt.Sprintf("open PR #%d targets this branch as its base — deleting it would close the PR", info.OpenPRBaseNumber),
 		}
 	}
 	if info.MergedOnServer {

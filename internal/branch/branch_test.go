@@ -1135,3 +1135,39 @@ func TestPrune_RemoteDelete_SeveralPushURLsCannotVerify(t *testing.T) {
 		}
 	}
 }
+
+// TestEnumerate_BaseOfOpenStackedPRIsBlocked (#1689): feat/x squash-merged,
+// and an open PR from feat/y still targets feat/x. Deleting feat/x would
+// close that PR, so it is Blocked however merged it is, and the open-PR
+// query asks for each PR's base.
+func TestEnumerate_BaseOfOpenStackedPRIsBlocked(t *testing.T) {
+	fake := &exec.FakeRunner{
+		RunFunc: func(name string, args []string) (string, error) {
+			args = gitenvtest.Strip(args)
+			switch {
+			case name == "git" && len(args) > 0 && args[0] == "for-each-ref" && contains(args, "refs/heads"):
+				return "main\t\t\t" + mainTip + "\nfeat/x\t\t\t" + squashedTip + "\n", nil
+			case name == "git" && len(args) > 0 && args[0] == "branch" && contains(args, "--merged"):
+				return "main\n", nil
+			case name == "gh" && len(args) > 1 && args[0] == "pr" && args[1] == "list" && contains(args, "open"):
+				return `[{"number":12,"headRefName":"feat/y","headRefOid":"` + reusedTip + `","baseRefName":"feat/x"}]`, nil
+			case name == "gh" && len(args) > 1 && args[0] == "pr" && args[1] == "list" && contains(args, "merged"):
+				return `[{"number":11,"headRefName":"feat/x","headRefOid":"` + squashedTip + `","baseRefName":"main"}]`, nil
+			}
+			return "", nil
+		},
+	}
+	report, err := New(fake, WithDefaultBranch("main")).Enumerate(context.Background(), EnumerateOptions{Local: true})
+	if err != nil {
+		t.Fatalf("Enumerate: %v", err)
+	}
+	if group, _ := groupOf(t, report, "feat/x"); group != Blocked {
+		t.Fatalf("feat/x group = %v; the base of an open PR must be Blocked", group)
+	}
+	for _, call := range fake.Calls {
+		args := gitenvtest.Strip(call.Args)
+		if call.Name == "gh" && contains(args, "open") && !contains(args, "number,headRefName,headRefOid,baseRefName") {
+			t.Errorf("open-PR query does not ask for baseRefName: %v", args)
+		}
+	}
+}
