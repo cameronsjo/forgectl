@@ -35,14 +35,21 @@ type fsOps struct {
 	// is an error.
 	stat func(name string) (fs.FileInfo, error)
 	// sniff reports whether the first sniffBytes of a regular file hold
-	// privateKeyMarker. It is the package's only content read: the bytes are
+	// privateKeyMarker, reading on to certChainSniffBytes when those hold
+	// only certificate blocks. It is the package's only content read: the bytes are
 	// cleared before it returns and never leave it, so a caller learns one
 	// boolean and nothing of what the file says.
 	sniff func(name string) (bool, error)
 }
 
-// sniffBytes caps the one content read the package makes.
-const sniffBytes = 4096
+// sniffBytes caps the one content read the package makes, except for a
+// file whose first sniffBytes hold only certificate blocks: that read goes
+// on up to certChainSniffBytes, past a certificate chain to the key a
+// combined PEM puts after it.
+const (
+	sniffBytes          = 4096
+	certChainSniffBytes = 1 << 20
+)
 
 // privateKeyMarker ends every PEM private-key BEGIN line: "-----BEGIN
 // PRIVATE KEY-----", "-----BEGIN RSA PRIVATE KEY-----", "-----BEGIN
@@ -147,13 +154,52 @@ func sniffRoot(r *os.Root, name string) (bool, error) {
 	if !info.Mode().IsRegular() {
 		return false, errNotRegular
 	}
+	// The first window decides. A window of certificate blocks alone, in a
+	// file longer than it, is a combined PEM whose key may follow the chain
+	// (#1711): the read goes on, window by window, up to
+	// certChainSniffBytes. Each window keeps the last bytes of the one
+	// before, so a marker split across two reads is still seen.
 	buf := make([]byte, sniffBytes)
-	n, err := io.ReadFull(f, buf)
-	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-		clear(buf)
-		return false, err
+	defer clear(buf)
+	keep, total := 0, 0
+	for {
+		want := min(len(buf)-keep, certChainSniffBytes-total)
+		n, err := io.ReadFull(f, buf[keep:keep+want])
+		if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+			return false, err
+		}
+		window := buf[:keep+n]
+		if bytes.Contains(window, privateKeyMarker) {
+			return true, nil
+		}
+		total += n
+		if n < want || total >= certChainSniffBytes || (total == n && !onlyCertificates(window)) {
+			return false, nil
+		}
+		keep = len(privateKeyMarker) - 1
+		copy(buf, window[len(window)-keep:])
 	}
-	found := bytes.Contains(buf[:n], privateKeyMarker)
-	clear(buf)
-	return found, nil
+}
+
+// pemBegin opens every PEM block's BEGIN line.
+var pemBegin = []byte("-----BEGIN ")
+
+// onlyCertificates reports whether every PEM block that begins in window is
+// a certificate, and at least one does. A BEGIN line the window cuts off
+// before its label ends counts as a certificate, so the read goes on and
+// sees the rest of it.
+func onlyCertificates(window []byte) bool {
+	found := false
+	for rest := window; ; {
+		i := bytes.Index(rest, pemBegin)
+		if i < 0 {
+			return found
+		}
+		rest = rest[i+len(pemBegin):]
+		end := bytes.Index(rest, []byte("-----"))
+		if end >= 0 && !bytes.HasSuffix(rest[:end], []byte("CERTIFICATE")) {
+			return false
+		}
+		found = true
+	}
 }
