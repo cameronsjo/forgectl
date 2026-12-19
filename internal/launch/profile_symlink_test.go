@@ -215,6 +215,32 @@ func TestResolve_RepoSymlinkDoesNotWiden(t *testing.T) {
 	}
 }
 
+// TestResolve_RepoSymlinkWarnsOnlyWhereTheBlockWouldApply pins forgectl#1571
+// item 3: a refused in-repo symlink warns only on a launch the followed
+// block would have covered, not on every launch from anywhere.
+func TestResolve_RepoSymlinkWarnsOnlyWhereTheBlockWouldApply(t *testing.T) {
+	base := symlinkFixture(t)
+	repo := filepath.Join(base, "src", "foo")
+	other := filepath.Join(base, "elsewhere")
+	mkdirs(t, filepath.Join(repo, ".git"), other)
+	symlink(t, "..", filepath.Join(repo, "scratch"))
+	lc := config.LaunchConfig{Projects: []config.LaunchProject{{Match: filepath.Join(repo, "scratch")}}}
+
+	buf := captureSlog(t)
+	if _, proj, err := resolveMatched(lc, other, os.UserHomeDir); err != nil || proj != nil {
+		t.Fatalf("resolve from %s = %v, %v; want no block", other, proj, err)
+	}
+	if logged := buf.String(); strings.Contains(logged, "symlink inside a git worktree") {
+		t.Errorf("a launch the block could never cover warned: %q", logged)
+	}
+	if _, proj, err := resolveMatched(lc, repo, os.UserHomeDir); err != nil || proj != nil {
+		t.Fatalf("resolve from %s = %v, %v; want no block", repo, proj, err)
+	}
+	if logged := buf.String(); !strings.Contains(logged, "symlink inside a git worktree") {
+		t.Errorf("a launch the followed block would cover did not warn: %q", logged)
+	}
+}
+
 // TestResolve_RepoSymlinkCannotChooseBlockThroughCWD pins the cwd side
 // (attack shape 2): the cwd is matched physically, so a repo under a loose
 // block that commits `prod -> <strict dir>` gets the strict dir's posture when
@@ -293,7 +319,7 @@ func TestResolveMatchPath_LoopErrors(t *testing.T) {
 		t.Fatal("a symlink loop resolved")
 	}
 	buf := captureSlog(t)
-	if got, ok := physicalMatch(filepath.Join(base, "l1")); !ok || got != filepath.Join(base, "l1") {
+	if got, ok := physicalMatch(filepath.Join(base, "l1"), base); !ok || got != filepath.Join(base, "l1") {
 		t.Errorf("physicalMatch(loop) = %q, %v; want the path, true", got, ok)
 	}
 	if !strings.Contains(buf.String(), "cannot be resolved") {

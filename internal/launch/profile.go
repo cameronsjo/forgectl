@@ -174,7 +174,7 @@ func resolveMatched(lc config.LaunchConfig, cwd string, userHome func() (string,
 // so a block written through a symlink still matches the physical cwd; a block
 // physical refuses (ok false) is skipped. A nil physical keeps the comparison
 // lexical — the pure resolve core the profile tests exercise directly.
-func matchProject(lc config.LaunchConfig, cwd, home string, physical func(string) (string, bool)) *config.LaunchProject {
+func matchProject(lc config.LaunchConfig, cwd, home string, physical func(path, cwd string) (string, bool)) *config.LaunchProject {
 	best := -1
 	var win *config.LaunchProject
 	for i := range lc.Projects {
@@ -184,7 +184,7 @@ func matchProject(lc config.LaunchConfig, cwd, home string, physical func(string
 		m := filepath.Clean(expandTilde(lc.Projects[i].Match, home))
 		if physical != nil {
 			var ok bool
-			if m, ok = physical(m); !ok {
+			if m, ok = physical(m, cwd); !ok {
 				continue
 			}
 		}
@@ -207,12 +207,14 @@ func matchProject(lc config.LaunchConfig, cwd, home string, physical func(string
 // why a symlinked match did not take.
 //
 // A path that goes through a symlink inside a git worktree is refused (ok
-// false) and warned about, naming the symlink: the block does not apply.
+// false): the block does not apply. The warning naming the symlink fires
+// only when following it would have put cwd under the block, so a launch the
+// block could never cover stays quiet (forgectl#1571).
 // Content a repository can commit must not choose what a block covers — a
 // committed `scratch -> ..` would otherwise widen a block written for
 // `<repo>/scratch` (say with allow_danger) to the whole repo (forgectl#1042).
 // A symlink outside every worktree, such as a moved `~/src`, is followed.
-func physicalMatch(path string) (string, bool) {
+func physicalMatch(path, cwd string) (string, bool) {
 	resolved, err := resolveMatchPath(path)
 	if err != nil {
 		var inRepo *repoSymlinkError
@@ -224,10 +226,12 @@ func physicalMatch(path string) (string, bool) {
 					"error", inRepo.cause)
 				return "", false
 			}
-			slog.Warn("launch: project match path goes through a symlink inside a git worktree; not following it, so the block does not apply",
-				"path", termsafe.QuotePath(path),
-				"symlink", termsafe.QuotePath(inRepo.link),
-				"worktree", termsafe.QuotePath(inRepo.worktree))
+			if wouldCover(path, cwd) {
+				slog.Warn("launch: project match path goes through a symlink inside a git worktree; not following it, so the block does not apply",
+					"path", termsafe.QuotePath(path),
+					"symlink", termsafe.QuotePath(inRepo.link),
+					"worktree", termsafe.QuotePath(inRepo.worktree))
+			}
 			return "", false
 		}
 		slog.Warn("launch: project match path cannot be resolved; matching it lexically",
@@ -235,6 +239,18 @@ func physicalMatch(path string) (string, bool) {
 		return path, true
 	}
 	return resolved, true
+}
+
+// wouldCover reports whether following path's symlinks would put cwd under
+// it: whether a refused block would have applied to this launch. A path the
+// kernel cannot resolve counts as covering, so the warning errs toward
+// showing.
+func wouldCover(path, cwd string) bool {
+	followed, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return true
+	}
+	return cwd == followed || strings.HasPrefix(cwd, followed+string(filepath.Separator))
 }
 
 // maxMatchSymlinks bounds the symlinks one match path may follow, so a link
