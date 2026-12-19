@@ -60,6 +60,10 @@ Every `.env` write MUST be atomic, via a fresh inode renamed onto the target, an
 - **WHEN** the piped value contains a `\r` inside it
 - **THEN** the write is refused
 
+#### Scenario: Clipboard value ending in CRLF
+- **WHEN** `env set KEY --clipboard` (or `--sops --clipboard`) pastes a value ending in `\r\n`
+- **THEN** the line ending is stripped as it is for piped stdin, and the value is written
+
 ### Requirement: Read-only verbs print names or masks only
 `env keys` MUST print key names only, with `--json` emitting `{"keys":[...],"skipped_malformed":N}`. `env redact` MUST print the file with every value masked to a fixed `****` and every comment masked to `# ****`, never revealing a value's length.
 

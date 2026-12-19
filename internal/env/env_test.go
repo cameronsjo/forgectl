@@ -161,6 +161,46 @@ func TestSetFromClipboard_PastesAndWrites(t *testing.T) {
 	}
 }
 
+// TestSetFromClipboard_StripsCRLeftByTheRunnersNewlineTrim pins #1692: the
+// runner trims every trailing "\n" from pbpaste's stdout, so a CRLF clipboard
+// arrives with a lone trailing "\r". The clipboard path strips it and writes
+// the value; the stdin path, which still sees the whole "\r\n" pair, is
+// unchanged and keeps refusing a lone "\r".
+//
+// Mutation: drop StripPastedCR from SetFromClipboard and the carriage-return
+// refusal fires here.
+func TestSetFromClipboard_StripsCRLeftByTheRunnersNewlineTrim(t *testing.T) {
+	repo := t.TempDir()
+	initGitRepo(t, repo)
+
+	fake := &exec.FakeRunner{
+		RunFunc: func(name string, _ []string) (string, error) {
+			if name == "pbpaste" {
+				return "s3cret\r", nil
+			}
+			return "", nil
+		},
+	}
+	client := NewClient(clip.New(fake, clip.WithGOOS("darwin")))
+
+	if _, err := client.SetFromClipboard(context.Background(), mustTarget(t, ".env", repo), "KEY"); err != nil {
+		t.Fatalf("SetFromClipboard: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(repo, ".env")) //nolint:gosec // G304: a fixture this test created
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	if want := "KEY=s3cret\n"; string(got) != want {
+		t.Errorf("file content = %q, want %q", got, want)
+	}
+
+	// The stdin source is unchanged: a lone trailing \r there is still a
+	// paste accident and still refused.
+	if _, err := client.SetValue(mustTarget(t, ".env", repo), "OTHER", "s3cret\r"); err == nil {
+		t.Error("SetValue with a lone trailing \\r succeeded, want the carriage-return refusal")
+	}
+}
+
 func TestSetFromClipboard_ClipboardFailure_Surfaced(t *testing.T) {
 	repo := t.TempDir()
 	initGitRepo(t, repo)

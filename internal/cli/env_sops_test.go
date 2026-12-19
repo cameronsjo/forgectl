@@ -293,6 +293,48 @@ func TestEnvSetSops_ClipboardRouteReadsTheClipboardDirectly(t *testing.T) {
 	assertNoSecretInOutput(t, sentinel, stdout.String(), stderr.String()+errText)
 }
 
+// TestEnvSetSops_ClipboardStripsCRLeftByTheRunnersNewlineTrim pins #1692 on
+// the --sops route: a CRLF clipboard arrives as "value\r" once the runner has
+// trimmed the "\n", and that lone "\r" must not reach the sops value gate,
+// which would refuse it as a multi-line value. A stub `sops` on PATH gets the
+// driver past its LookPath check to that gate (the fake sensitive runner never
+// executes it); the command still fails later, so the assertion is on which
+// refusal.
+//
+// Mutation: drop StripPastedCR from the --sops clipboard branch and the error
+// becomes "value must be a single line".
+func TestEnvSetSops_ClipboardStripsCRLeftByTheRunnersNewlineTrim(t *testing.T) {
+	repo := sopsCLIFixture(t)
+	forceNonTTY(t)
+	t.Chdir(repo)
+	binDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(binDir, "sops"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil { //nolint:gosec // G306: a stub that must be executable for LookPath
+		t.Fatalf("WriteFile: %v", err)
+	}
+	t.Setenv("PATH", binDir)
+
+	client, _ := envFixture()
+	cmd, clipFake := newEnvTestCmdWithClip(client, theme.Theme{})
+	clipFake.RunFunc = func(name string, _ []string) (string, error) {
+		if name == "pbpaste" {
+			return "s3cret\r", nil
+		}
+		return "", nil
+	}
+
+	var stdout, stderr bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{"set", "agentgateway.from_clipboard", "--sops", "--clipboard"})
+	err := cmd.ExecuteContext(context.Background())
+	if err == nil {
+		t.Fatal("set succeeded against a stub sops; want a later failure")
+	}
+	if strings.Contains(err.Error(), "single line") || strings.Contains(err.Error(), "not found on PATH") {
+		t.Errorf("err = %v, want a failure past the value gate", err)
+	}
+}
+
 func TestSopsEdit_RefusesWithoutTheProtocol(t *testing.T) {
 	cases := []struct {
 		name  string
