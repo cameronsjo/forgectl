@@ -18,6 +18,8 @@
 //     SafeToDelete — a gone upstream is not proof of a merge (could be a
 //     force-push, a closed-without-merge PR, or a deleted-then-recreated
 //     branch).
+//   - A branch checked out in the worktree forgectl runs in -> Blocked, even
+//     when merged: removing it deletes the process's own working directory.
 //   - A branch with none of the above (no PR record at all, upstream still
 //     live) -> Blocked, "appears active" — never silently dropped from the
 //     report.
@@ -87,6 +89,11 @@ type Info struct {
 	// such a branch to NeedsAttention just because a worktree is attached.
 	WorktreePath string
 
+	// CurrentWorktree marks a branch whose worktree is the one forgectl runs
+	// in. Removing it would delete the working directory of every later git
+	// call, so the branch is Blocked (#1688).
+	CurrentWorktree bool
+
 	// Protected marks the repo's default branch (or any branch the caller has
 	// otherwise pinned) — always Blocked.
 	Protected bool
@@ -120,6 +127,13 @@ func Classify(info Info) Classification {
 			Info:   info,
 			Group:  Blocked,
 			Reason: fmt.Sprintf("open PR #%d is based on this branch — deleting it would break the PR", info.OpenPRNumber),
+		}
+	}
+	if info.CurrentWorktree {
+		return Classification{
+			Info:   info,
+			Group:  Blocked,
+			Reason: "checked out in the current directory — run from another worktree to delete it",
 		}
 	}
 	if info.MergedOnServer {
