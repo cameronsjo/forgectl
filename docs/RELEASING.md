@@ -115,25 +115,27 @@ until its secrets exist, all in the repo's `signing` environment:
 | `APPLE_CERTIFICATE_P12`      | signing  | base64 of the Developer ID `.p12`        |
 | `APPLE_CERTIFICATE_PASSWORD` | signing  | the `.p12` export password               |
 | `APPLE_TEAM_ID`              | signing  | Team ID (arms the goreleaser codesign)   |
-| `APPLE_API_KEY_P8`           | notarize | full text of `AuthKey_<KEYID>.p8`        |
-| `APPLE_API_KEY_ID`           | notarize | the key's Key ID                         |
-| `APPLE_API_ISSUER_ID`        | notarize | the account's Issuer ID (a UUID)         |
+| `APPLE_ID`                   | notarize | Apple ID email of the team's account     |
+| `APPLE_APP_PASSWORD`         | notarize | app-specific password for that Apple ID  |
 
 - **Signing** (`APPLE_CERTIFICATE_P12` set): the helper is signed in the
   workflow and `forgectl` by the darwin build's goreleaser post-hook, both
   with the hardened runtime and a secure timestamp. Without the cert both are
   ad-hoc signed, and the Team ID pin check fails the release.
-- **Notarization** (any `APPLE_API_*` secret set): `scripts/notarize-macos.sh`
-  zips each signed binary, submits it with `xcrun notarytool submit --wait`,
+- **Notarization** (`APPLE_ID` or `APPLE_APP_PASSWORD` set):
+  `scripts/notarize-macos.sh` zips each signed binary, submits it with `xcrun notarytool submit --wait`,
   and fails the release unless the status is `Accepted`, printing the notary
   log on a rejection. The helper is notarized in its own step; each
   `forgectl` binary in a second goreleaser post-hook, after codesign. All of
   this runs before goreleaser publishes, so a failed notarization leaves no
   GitHub Release and no cask: fix the cause and re-run the failed `Release`
-  run for the same tag. A partial set of `APPLE_API_*` secrets, or notary
-  secrets without the signing cert, fails the job at `Write notary API key`.
-- The `.p8` is written only to `$RUNNER_TEMP/notary/` (mode 600) and removed
-  by `Delete notary API key` whether or not the release succeeded.
+  run for the same tag. Only one of the two notary secrets, or notary secrets
+  without the signing cert and `APPLE_TEAM_ID`, fails the job at
+  `Configure notarytool credentials`.
+- `Configure notarytool credentials` stores the Apple ID and password as a
+  `notarytool` keychain profile (`forgectl-notary`) in the ephemeral
+  signing keychain, never the login keychain. `Delete signing keychain`
+  removes it with the certificate whether or not the release succeeded.
 - A bare Mach-O binary cannot be stapled, so the ticket stays with Apple and
   Gatekeeper looks it up online at first launch. The cask's
   quarantine-strip `postflight_steps` stays for that reason and for releases
@@ -146,34 +148,32 @@ is built outside goreleaser.
 
 ### Arm notarization (one-time, operator)
 
-1. In [App Store Connect → Users and Access → Integrations → App Store Connect
-   API](https://appstoreconnect.apple.com/access/integrations/api), sign in as
-   the Account Holder or an Admin of the team that owns the Developer ID
-   certificate (Team ID `5H883FMW6H`). Request access first if the page asks.
-2. Under **Team Keys**, click **+** (Generate API Key). Name it
-   `forgectl-notary` and give it the **Developer** role, which is enough to
-   submit to the notary service.
-3. Copy the **Issuer ID** shown above the key list and the new key's
-   **Key ID**.
-4. Click **Download** on the key. Apple allows a single download, so keep the
-   `AuthKey_<KEYID>.p8` file in a password manager.
-5. Add the three secrets to the `signing` environment, from the directory
-   holding the file:
+Notarization signs in with an Apple ID and an app-specific password, the same
+credential cadence-hooks and minute use. The password lives in the operator's
+password manager; reuse it rather than generating a new one.
+
+1. Find the Apple ID and app-specific password in the password manager. The
+   Apple ID must belong to the team that owns the Developer ID certificate
+   (Team ID `5H883FMW6H`). If no app-specific password exists, generate one at
+   [account.apple.com → Sign-In and Security → App-Specific
+   Passwords](https://account.apple.com/account/manage) and store it in the
+   password manager first.
+2. Add the two secrets to the `signing` environment. `gh secret set` without
+   `--body` prompts for the value, so neither reaches shell history:
 
    ```bash
-   gh secret set APPLE_API_KEY_P8 -R cameronsjo/forgectl --env signing < AuthKey_<KEYID>.p8
-   gh secret set APPLE_API_KEY_ID -R cameronsjo/forgectl --env signing --body '<KEYID>'
-   gh secret set APPLE_API_ISSUER_ID -R cameronsjo/forgectl --env signing --body '<ISSUER-ID>'
+   gh secret set APPLE_ID -R cameronsjo/forgectl --env signing
+   gh secret set APPLE_APP_PASSWORD -R cameronsjo/forgectl --env signing
    ```
 
-6. Delete the local `.p8` once it is stored. The next release notarizes. To
-   confirm, install it and run
+3. The next release notarizes. To confirm, install it and run
    `spctl -a -vv "$(brew --prefix)/bin/forgectl"`; it should report
    `source=Notarized Developer ID` instead of
    `rejected (Unnotarized Developer ID)`.
 
-To disarm, delete all three `APPLE_API_*` secrets; deleting only some fails
-the next release on purpose.
+To disarm, delete both secrets; deleting only one fails the next release on
+purpose. Revoking the app-specific password disarms cadence-hooks and minute
+too, so rotate it in all three repos at once.
 
 ## Verify a release build locally
 
