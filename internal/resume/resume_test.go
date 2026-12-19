@@ -2,6 +2,7 @@ package resume
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -313,6 +314,40 @@ func TestScan_FilterFindsBeyondThePrefilterPool(t *testing.T) {
 	if len(got) != 1 || got[0].ID != wantedID {
 		t.Fatalf("filter found %d session(s) (%q), want the one outside the pool — a bounded miss must not read as absent",
 			len(got), firstID(got))
+	}
+}
+
+// TestScan_FilterWithOneMatchInThePoolStillFindsTheRest covers the partial
+// version of the miss above (forgectl#1706): one match inside the pool and
+// another past it came back as a single match, which `forgectl resume`
+// treats as unambiguous and execs straight into without the picker.
+func TestScan_FilterWithOneMatchInThePoolStillFindsTheRest(t *testing.T) {
+	f := newFixture(t)
+	base := time.Now()
+	const n = DefaultLimit*prefilterFactor + 10
+	var newer, older string
+	for i := range n {
+		id := fmt.Sprintf("cafe0000-0000-0000-0000-%012x", i)
+		cwd := "/work/haystack"
+		switch i {
+		case 5:
+			cwd, newer = "/work/needle-new", id
+		case n - 5:
+			cwd, older = "/work/needle-old", id
+		}
+		f.history(id, cwd, "noise", base.Add(-time.Duration(i)*time.Minute))
+	}
+
+	got, err := Scan(f.Paths, Opts{Filter: "needle"})
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if len(got) != 2 || got[0].ID != newer || got[1].ID != older {
+		ids := make([]string, len(got))
+		for i, s := range got {
+			ids[i] = s.ID
+		}
+		t.Fatalf("filter found %v, want [%s %s] — a match past the pool must not be dropped", ids, newer, older)
 	}
 }
 
