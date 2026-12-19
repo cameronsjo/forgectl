@@ -127,11 +127,21 @@ func runBranch(cmd *cobra.Command, client *branchpkg.Client, opts branchRunOptio
 	printBranchGroup(out, "blocked", report.Blocked)
 	printBranchGroup(out, "needs-attention", report.NeedsAttention)
 
+	if report.OpenPRsUnknown {
+		_, _ = fmt.Fprintln(out, "\nwarning: the open-PR listing failed, so no branch was checked against open PRs; --apply is refused until it works")
+	}
+
 	if !opts.apply {
 		if len(report.SafeToDelete) > 0 {
 			fmt.Fprintf(out, "\n%d branch(es) safe to delete — re-run with --apply to delete them\n", len(report.SafeToDelete))
 		}
 		return nil
+	}
+
+	// Fail closed (#1690): without the open-PR listing, a safe-to-delete
+	// branch may still back an open PR.
+	if report.OpenPRsUnknown {
+		return errors.New("refusing to --apply: the open-PR listing failed, so no branch was checked against open PRs; re-run once `gh pr list` works")
 	}
 
 	if len(report.SafeToDelete) == 0 {
