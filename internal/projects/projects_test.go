@@ -1811,3 +1811,40 @@ func TestInventory_OneReadableSourceIsNotAnError(t *testing.T) {
 		t.Fatalf("a readable local root must keep the inventory partial, got %v", err)
 	}
 }
+
+// TestDiscover_SubmoduleIsNotAWingMember: a flat repo with a top-level
+// submodule read as a wing, so the submodule was listed as its own project
+// and `projects pull-all` ran `git pull --rebase` in it, moving it off the
+// superproject's pinned commit (forgectl#1698). A child the parent's
+// .gitmodules declares belongs to the parent; an independent checkout inside
+// a checkout wing (the cadence-ecosystem shape) is still a member, and so is
+// the same name resolved by searchRoot.
+func TestDiscover_SubmoduleIsNotAWingMember(t *testing.T) {
+	tmp := t.TempDir()
+	super := filepath.Join(tmp, "super")
+	if err := os.MkdirAll(filepath.Join(super, ".git", "modules", "libfoo"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(super, "libfoo"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	// What `git submodule add` writes: a gitfile, and a .gitmodules entry.
+	if err := os.WriteFile(filepath.Join(super, "libfoo", ".git"), []byte("gitdir: ../.git/modules/libfoo\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(super, ".gitmodules"), []byte("[submodule \"libfoo\"]\n\tpath = libfoo\n\turl = https://example.com/libfoo.git\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A real member of a checkout wing stays listed.
+	if err := os.MkdirAll(filepath.Join(super, "member", ".git"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	got := LocalNames(tmp)
+	if want := []string{"member", "super"}; !slices.Equal(got, want) {
+		t.Errorf("LocalNames = %v; want %v (a submodule is not its own project)", got, want)
+	}
+	if _, err := (&Client{Dir: tmp}).ResolveTarget("libfoo"); err == nil {
+		t.Error("a bare name resolved to a submodule; want a refusal")
+	}
+}
