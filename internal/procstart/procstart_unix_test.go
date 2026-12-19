@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"testing"
+	"time"
 )
 
 func TestMatches(t *testing.T) {
@@ -46,5 +47,24 @@ func TestMatchesExitedProcess(t *testing.T) {
 	}
 	if !errors.Is(err, ErrNoProcess) && !errors.Is(err, ErrZombie) {
 		t.Logf("err %v (the pid may have been reused)", err)
+	}
+}
+
+func TestNear(t *testing.T) {
+	sec := int64(unitsPerSecond)
+	for _, tc := range []struct {
+		a, b int64
+		want bool
+	}{
+		{100 * sec, 100 * sec, true},
+		{100 * sec, 159 * sec, true},
+		{159 * sec, 100 * sec, true},
+		{100 * sec, 161 * sec, false},
+		{0, 0, false},
+		{0, 100 * sec, false},
+	} {
+		if got := Near(tc.a, tc.b, time.Minute); got != tc.want {
+			t.Errorf("Near(%d, %d) = %v, want %v", tc.a, tc.b, got, tc.want)
+		}
 	}
 }

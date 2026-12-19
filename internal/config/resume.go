@@ -13,6 +13,10 @@ import (
 // version changes.
 type ResumeConfig struct {
 	OnUpdate []OnUpdateHook `toml:"on_update"`
+	// RestoreRoots are the directories `forgectl resume restore` may start a
+	// session in: a recorded cwd outside every root is refused. Each is an
+	// absolute, clean path; "~" is never expanded. Empty means $HOME.
+	RestoreRoots []string `toml:"restore_roots"`
 }
 
 // OnUpdateHook is one [[resume.on_update]] block. Exactly one of Action and
@@ -53,6 +57,11 @@ func (rc ResumeConfig) Validate(unknown []string) error {
 	}
 	if len(unknown) > 0 {
 		return fmt.Errorf("[resume]: unknown key %s", quoteConfigValue(unknown[0]))
+	}
+	for _, r := range rc.RestoreRoots {
+		if !filepath.IsAbs(r) || filepath.Clean(r) != r || strings.IndexFunc(r, unicode.IsControl) >= 0 {
+			return fmt.Errorf("[resume] restore_roots: %s is not an absolute, clean path (\"~\" is not expanded)", quoteConfigValue(r))
+		}
 	}
 	for i, h := range rc.OnUpdate {
 		if err := h.validate(); err != nil {
@@ -106,6 +115,32 @@ func (c Config) ResumeHooks() ([]OnUpdateHook, error) {
 		return nil, err
 	}
 	return c.Resume.OnUpdate, nil
+}
+
+// ResumeRestoreRoots returns the validated [resume] restore_roots, or home
+// alone when none is set.
+func (c Config) ResumeRestoreRoots(home string) ([]string, error) {
+	if err := c.Resume.Validate(c.resumeUnknown); err != nil {
+		return nil, err
+	}
+	if len(c.Resume.RestoreRoots) == 0 {
+		if !filepath.IsAbs(home) {
+			return nil, errors.New("[resume] restore_roots is unset and $HOME is not an absolute path")
+		}
+		return []string{filepath.Clean(home)}, nil
+	}
+	return c.Resume.RestoreRoots, nil
+}
+
+// ResumeRestoreDir is `forgectl resume restore`'s state directory, beside
+// the resume snapshot store: its audit trail (audit.jsonl), its lock, and
+// its in-flight markers (inflight/).
+func ResumeRestoreDir() (string, error) {
+	dir, err := configDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "resume-restore"), nil
 }
 
 // ResumeHooksDir is forgectl's state directory for update hooks: the last
