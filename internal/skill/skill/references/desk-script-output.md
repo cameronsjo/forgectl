@@ -22,7 +22,7 @@ warn()    { printf '  %s! WARN%s  %s\n' "$EY" "$EX" "$*" >&2; }
 fail()    { printf '  %s%s FAIL%s  %s\n' "$ER" "$NO" "$EX" "$*" >&2; }
 kv()      { [ $# -ge 1 ] || { _u 'kv KEY [VALUE]'; return; }; printf '  %-22s %s\n' "$1" "${2:-}"; }
 quote()   { [ $# -ge 1 ] || { _u 'quote CMD [ARG...]'; return; }; local out rc; out="$("$@" 2>&1)" && rc=0 || rc=$?
-  [ -n "$out" ] && printf '%s\n' "$out" | LC_ALL=C tr -d '\000-\010\013-\037\177' | sed "s/^/      $VB /"; return $rc; }
+  [ -n "$out" ] && printf '%s\n' "$out" | LC_ALL=C awk '{sub(/\r$/,""); gsub(/\r/,"\n"); print}' | LC_ALL=C tr -d '\000-\010\013-\037\177' | sed "s/^/      $VB /"; return $rc; }
 verdict() { # verdict PASS|FAIL "one line" (any case): prints the last line, then exits 0 or 1
   case "${1:-}" in [Pp][Aa][Ss][Ss]) printf '\n%sPASS%s  %s\n' "$B$G" "$X" "${2:-}"; exit 0;; [Ff][Aa][Ii][Ll]) ;; *) _u 'verdict PASS|FAIL "one line"' || :;; esac
   printf '\n%sFAIL%s  %s\n' "$B$R" "$X" "${2:-}"; exit 1; }
@@ -32,7 +32,7 @@ die()     { fail "${1:-failed}"; verdict FAIL "${2:-${1:-failed}}"; }
 
 - **A word carries every status** (`ok`, `WARN`, `FAIL`, `PASS`); glyph and color are extras. Every glyph (`✓ ✗ ━ · │`) falls back to ASCII when the locale is not UTF-8.
 - Color is on when the stream is a TTY, `NO_COLOR` is unset and `TERM` is not `dumb`; stdout and stderr are checked separately. `NO_COLOR` always wins. `DESK_COLOR=1` forces color where output is piped but a person still reads it, such as a remote step whose output is captured: `ssh host "DESK_COLOR=1 bash /tmp/x.sh"` (`ssh -t` gives the remote a TTY already).
-- `quote` indents in normal color, not dim: faint text can vanish in some terminals. It keeps the command's exit code, and prints the evidence even under `set -e`. A failing `quote` then ends the script with no verdict line, so write `quote cmd || die "what failed"`. It drops control characters other than tab and newline, so a quoted escape sequence (an OSC 52 clipboard write, a title change) prints as inert text.
+- `quote` indents in normal color, not dim: faint text can vanish in some terminals. It keeps the command's exit code, and prints the evidence even under `set -e`. A failing `quote` then ends the script with no verdict line, so write `quote cmd || die "what failed"`. It drops control characters other than tab and newline, so a quoted escape sequence (an OSC 52 clipboard write, a title change) prints as inert text. A carriage return that ends a line is dropped; any other one starts a new line, so a progress bar that redraws with `\r` prints one line per redraw instead of one joined line.
 - `verdict` takes `PASS` or `FAIL` in any case; anything else prints a usage line and exits 1.
 - A helper called without its arguments prints a usage line to stderr and returns 2 instead of tripping `set -u`.
 - `verdict` always exits (0 for PASS, 1 for FAIL), so there is exactly one verdict line. `die` is `fail` plus `verdict FAIL`.
