@@ -62,6 +62,8 @@ func TestDiff(t *testing.T) {
 		want string
 	}{
 		{"first look is not news", nil, open, ""},
+		{"first look already merged", nil, snap("MERGED", shaA, "SUCCESS"), KindMerged},
+		{"first look already closed", nil, snap("CLOSED", shaA, "FAILURE"), KindClosed},
 		{"nothing changed", &open, open, ""},
 		{"checks finish", &open, snap("OPEN", shaA, "SUCCESS"), KindChecks},
 		{"checks back to pending is not news", ptr(snap("OPEN", shaA, "FAILURE")), open, ""},
@@ -277,5 +279,27 @@ func TestPollsDoNotOverlap(t *testing.T) {
 	case <-second:
 	case <-time.After(2 * time.Second):
 		t.Fatal("the second poll never ran")
+	}
+}
+
+// TestFirstPollOfMergedPR checks that a PR merged before its first poll
+// still reaches its watchers' feeds as pr.merged as it leaves their lists
+// (#1712).
+func TestFirstPollOfMergedPR(t *testing.T) {
+	st := NewStore(t.TempDir())
+	ref, _ := ParseRef("o/r#7")
+	if err := st.Watch("sess", []Ref{ref}); err != nil {
+		t.Fatal(err)
+	}
+	f := fakeFetcher{"o/r#7": snap("MERGED", shaA, "SUCCESS")}
+	if _, err := Poll(context.Background(), st, f, func() time.Time { return t0 }); err != nil {
+		t.Fatal(err)
+	}
+	evs, _, _, err := st.Feed("sess", 0)
+	if err != nil || kindsOf(evs) != KindMerged {
+		t.Fatalf("feed = %q %v, want pr.merged", kindsOf(evs), err)
+	}
+	if w, _ := st.Watched(); len(w["sess"]) != 0 {
+		t.Fatalf("merged PR still watched: %v", w)
 	}
 }
