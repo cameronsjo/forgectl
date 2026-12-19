@@ -36,6 +36,7 @@ import (
 
 	"github.com/cameronsjo/forgectl/internal/claudeproject"
 	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/surface/mail"
 	"github.com/cameronsjo/forgectl/internal/surface/worker"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
@@ -55,9 +56,11 @@ type Paths struct {
 }
 
 // DefaultPaths resolves the real locations. It is the one place in the package
-// that touches the environment; every other function takes Paths.
+// that touches the environment; every other function takes Paths. Claude Code
+// keeps its sessions under $CLAUDE_CONFIG_DIR when that is set, else
+// ~/.claude (forgectl#1703).
 func DefaultPaths() (Paths, error) {
-	home, err := os.UserHomeDir()
+	claudeHome, err := mail.ClaudeConfigDir(os.Getenv)
 	if err != nil {
 		return Paths{}, termsafe.Error(err)
 	}
@@ -66,7 +69,7 @@ func DefaultPaths() (Paths, error) {
 		return Paths{}, termsafe.Error(err)
 	}
 	return Paths{
-		ClaudeHome: filepath.Join(home, ".claude"),
+		ClaudeHome: claudeHome,
 		StoreDir:   store,
 		NoPrune:    os.Getenv(noPruneEnv) != "",
 	}, nil
