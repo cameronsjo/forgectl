@@ -46,11 +46,15 @@ An item's sha256 SHALL be fixed once, at `add` or the first time a desk sees a h
 - **AND** the record keeps the queued hash and the hash it found
 
 ### Requirement: Approval acts only on what is on screen
-The dashboard SHALL show the selected item's first 12 sha256 hex characters with its WHAT and WHY, and `y` MUST run nothing while the window is too small to show them. `a` MUST ask first, list every item it will run with its full sha256, and run only after every page of that list has been shown. TTY and changed items MUST be excluded from `a`.
+The dashboard SHALL show the selected item's first 12 sha256 hex characters with its WHAT and WHY, and `y` MUST run nothing while the window is too small to show them. The dashboard MUST NOT offer a key that runs several items at once.
 
 #### Scenario: Rescan changes the selection
 - **WHEN** a rescan, not a keypress, puts a different waiting item under the cursor
 - **THEN** the next `y` refuses once instead of running the new item
+
+#### Scenario: No run-all key
+- **WHEN** the operator presses `a` on the dashboard with several waiting items
+- **THEN** nothing runs and the footer does not offer `a`
 
 ### Requirement: Run at most once
 A run SHALL start by renaming the item from `pending/` into `running/`, so two desks on one directory cannot both run it. An item whose number already has files in `done/` MUST be moved to `skipped/` as `name-reused` without writing over the earlier run's record.
@@ -298,7 +302,7 @@ Every item, batch step and TTY run SHALL start with `FORGECTL_DESK_ITEM` set to 
 - **THEN** the inner call exits 4 and the second item stays waiting
 
 ### Requirement: Record who started a run
-A claim SHALL record `run_by` in the item's meta: `dashboard` for the dashboard's `y` and `a`, `cli` for `desk run`. `desk status NAME --json` SHALL show it as `item.run_by`, `""` for runs before the field existed.
+A claim SHALL record `run_by` in the item's meta: `dashboard` for the dashboard's `y`, `cli` for `desk run`. `desk status NAME --json` SHALL show it as `item.run_by`, `""` for runs before the field existed.
 
 #### Scenario: Run from the app
 - **WHEN** an item was started with `desk run`
@@ -485,14 +489,3 @@ A forgectl process with `FORGECTL_DESK_ITEM` set MUST NOT write OSC 7501 on a ho
 #### Scenario: Details pane too short for the hash
 - **WHEN** `desk ui` shows a script's details in a window 66 columns wide and so few rows that only the hash's first line fits
 - **THEN** that line ends in `…`
-
-### Requirement: Run all refuses where y would
-`a` MUST NOT open its prompt, and `y` in that prompt MUST NOT run, while `y` would refuse any item `a` would run because the window is too small to show that item's short sha256, WHAT and WHY, measured with the cursor on that item. It SHALL say so in one line instead, and the footer MUST NOT offer `a` while this holds.
-
-#### Scenario: Window too short for the focus panel
-- **WHEN** two waiting items' full hashes fit under the `a` prompt but the window is too short to show the selected item's short sha256, WHAT and WHY
-- **THEN** `y` and `a` both refuse, `a` opens no prompt, and the footer does not offer `a`
-
-#### Scenario: Window shrinks while the prompt is open
-- **WHEN** `a` opened its prompt in a tall window and the window then shrinks until `y` would refuse one of its waiting items
-- **THEN** `y` in the prompt runs nothing, closes it, and says why in one line
