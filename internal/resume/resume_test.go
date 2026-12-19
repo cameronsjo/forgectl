@@ -721,6 +721,55 @@ func TestReadTranscript_SurvivesAnOverlongLine(t *testing.T) {
 	}
 }
 
+// TestReadTranscript_ReportsTheCurrentBranch pins the branch to the LAST
+// gitBranch in the transcript, not the first (forgectl#1705): a session that
+// started on main and switched to a feature branch is on the feature branch.
+// The second case pads the transcript past the tail window so the branch only
+// appears near the start, and the third puts the switch past it.
+func TestReadTranscript_ReportsTheCurrentBranch(t *testing.T) {
+	const id = "dddd5555-0000-0000-0000-000000000001"
+	pad := `{"type":"assistant","message":"` + strings.Repeat("y", 1000) + `"}`
+	padding := strings.Repeat(pad+"\n", 2*transcriptTailSize/len(pad))
+	cases := []struct {
+		name, body, want string
+	}{
+		{
+			name: "switched branch",
+			body: `{"type":"user","gitBranch":"main"}` + "\n" +
+				`{"type":"ai-title","aiTitle":"t","sessionId":"` + id + `"}` + "\n" +
+				`{"type":"user","gitBranch":"feat/x"}` + "\n",
+			want: "feat/x",
+		},
+		{
+			name: "branch only before the tail",
+			body: `{"type":"user","gitBranch":"main"}` + "\n" +
+				`{"type":"ai-title","aiTitle":"t","sessionId":"` + id + `"}` + "\n" + padding,
+			want: "main",
+		},
+		{
+			name: "switch inside the tail of a long transcript",
+			body: `{"type":"user","gitBranch":"main"}` + "\n" +
+				`{"type":"ai-title","aiTitle":"t","sessionId":"` + id + `"}` + "\n" + padding +
+				`{"type":"user","gitBranch":"feat/late"}` + "\n" + pad + "\n",
+			want: "feat/late",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			cwd := t.TempDir()
+			f.write(filepath.Join(f.Paths.projectsDir(), claudeproject.Slug(cwd), id+".jsonl"), tc.body)
+			branch, title := readTranscript(f.Paths, id, cwd, nil)
+			if branch != tc.want {
+				t.Errorf("branch = %q, want %q", branch, tc.want)
+			}
+			if title != "t" {
+				t.Errorf("title = %q, want %q", title, "t")
+			}
+		})
+	}
+}
+
 // TestScan_StoreLastSeenWidensLastActive covers the ordering asymmetry: a
 // snapshot is written every turn, so it can be newer than the last recorded
 // prompt — and after the registry entry is pruned it may be the only surviving
