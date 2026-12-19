@@ -2361,3 +2361,31 @@ func TestDesk_AShrunkBelowTheFocusCancelsOnY(t *testing.T) {
 		t.Fatalf("y after shrinking ran %v; confirm %v footer %q", h.backend.launched, h.m.confirm, footer)
 	}
 }
+
+// The ? key list wraps at spaces, never inside a word, and indents each
+// continuation under the key's text (#1490).
+func TestDeskPager_KeyListWrapsAtSpaces(t *testing.T) {
+	for _, p := range []*deskPager{
+		{title: "keys", lines: deskKeyLines(), keys: true, indent: 5},
+		{title: "keys", lines: runKeyLines(), keys: true, indent: 7},
+	} {
+		for _, width := range []int{40, 66} {
+			rows := p.rows(width)
+			for i, r := range rows {
+				if ansi.StringWidth(r) > width {
+					t.Errorf("%d cols: row %d is %d wide: %q", width, i, ansi.StringWidth(r), r)
+				}
+				if strings.HasPrefix(r, pagerWrapMark) {
+					t.Errorf("%d cols: row %d uses the byte-wrap mark: %q", width, i, r)
+				}
+			}
+			var want []string
+			for _, l := range p.lines {
+				want = append(want, strings.Fields(l)...)
+			}
+			if got := strings.Fields(strings.Join(rows, " ")); !slices.Equal(got, want) {
+				t.Errorf("%d cols: wrapping changed the words:\n got %q\nwant %q", width, got, want)
+			}
+		}
+	}
+}
