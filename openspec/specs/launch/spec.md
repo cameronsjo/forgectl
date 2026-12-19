@@ -120,6 +120,14 @@ forgectl SHALL choose the harness binary from the environment override (`FORGECT
 - **THEN** `injected_env_keys` lists proxy variable names
 - **AND** no proxy value appears in the output
 
+### Requirement: Unknown launch keys are named
+A key under `[launch]` that forgectl does not read MUST NOT pass silently. `forgectl launch` and `forgectl launch which` (with or without `--json`) SHALL name each such key on stderr and still run, and `forgectl launch doctor` MUST report a failing `config` check naming the keys and exit non-zero.
+
+#### Scenario: Misspelled allow_danger
+- **WHEN** `[launch.defaults]` sets `allow_dangr = false` and the operator runs `forgectl launch doctor`
+- **THEN** a failing check names `launch.defaults.allow_dangr`
+- **AND** doctor exits non-zero
+
 ### Requirement: Claude workers classify every shell command
 Every claude worker's `--settings` MUST carry `autoMode.classifyAllShell: true`, so an `auto` worker sends every shell command to Claude Code's classifier, including one an allow rule matches.
 

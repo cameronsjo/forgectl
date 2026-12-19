@@ -145,6 +145,11 @@ type Config struct {
 	// ResumeConfig.Validate can name a misspelled hook key instead of
 	// running a hook that silently lost it.
 	resumeUnknown []string
+	// launchUnknown lists the undecoded keys under [launch], so `launch`,
+	// `launch which` and `launch doctor` can name a misspelled key
+	// (allow_dangr, macth) instead of silently applying the built-in value
+	// in its place (forgectl#1699).
+	launchUnknown []string
 	// herdrOrganizeSet records that [herdr.organize] is present in the file,
 	// even as an empty table (what `forgectl init` writes).
 	herdrOrganizeSet bool
@@ -202,6 +207,20 @@ func (c Config) DecodeError() error {
 // migration: even an empty table shadows the compatibility source.
 func (c Config) HasLaunchSection() bool {
 	return c.launchSet || !c.Launch.IsZero()
+}
+
+// LaunchUnknownKeysWarning names the keys under [launch] that forgectl does
+// not read, or returns "" when there are none. Such a key is ignored, so a
+// misspelled allow_danger or permission_mode leaves the built-in value in
+// place, and a misspelled match skips its [[launch.project]] block
+// (forgectl#1699). Launch stays tolerant and warns; `launch doctor` fails on
+// it. The keys are quoted and capped through tomlerr.KeyStrings.
+func (c Config) LaunchUnknownKeysWarning() string {
+	if len(c.launchUnknown) == 0 {
+		return ""
+	}
+	return "[launch]: unknown key(s) " + tomlerr.KeyStrings(c.launchUnknown) +
+		" are ignored, so the built-in value applies in their place; fix the spelling in config.toml"
 }
 
 // HasHerdrOrganizeSection reports whether the file defines [herdr.organize],
@@ -1357,6 +1376,9 @@ func DecodeStrict(data []byte) (Config, error) {
 		// at [[resume.on_update]] instead of the table being silently ignored.
 		if len(k) > 0 && (k[0] == "resume" || k[0] == "on_update") {
 			cfg.resumeUnknown = append(cfg.resumeUnknown, k.String())
+		}
+		if len(k) > 1 && k[0] == "launch" {
+			cfg.launchUnknown = append(cfg.launchUnknown, k.String())
 		}
 		// A misspelled [surface.intake] key would select a default that
 		// widens whose issues intake takes, so Resolve refuses it.
