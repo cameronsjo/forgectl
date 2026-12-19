@@ -55,11 +55,15 @@
 - **THEN** status prints `profile: work` followed by each variable's `set` or `unset`
 
 ### Requirement: Launch profile injection
-When `[proxy] launch_profile` names a profile, `launch`, `resume`, `surface launch`, and the `pr` reviewer MUST inject that profile into the harness environment: set fields in both spellings, omitted fields removed. A launch profile's own `env` SHALL override the injected values.
+When `[proxy] launch_profile` names a profile, `launch`, `resume`, `surface launch`, and the `pr` reviewer MUST inject that profile into the harness environment: set fields in both spellings, omitted fields removed. A launch profile's own `env` SHALL override the injected values, and a proxy variable it sets in only one spelling SHALL replace both injected spellings.
 
 #### Scenario: Stale shell value
 - **WHEN** the shell exports `ALL_PROXY` and the launch profile omits `all_proxy`
 - **THEN** the harness starts without `ALL_PROXY` or `all_proxy`
+
+#### Scenario: Profile env overrides one spelling
+- **WHEN** the launch profile injects `https_proxy` and `[launch.defaults] env` sets `HTTPS_PROXY`
+- **THEN** the harness starts with both `HTTPS_PROXY` and `https_proxy` set to the `env` value
 
 ### Requirement: Launch profile refusals exit 2
 A launch MUST refuse with exit 2, before anything is written to disk, when `launch_profile` names no configured profile, names one that sets no values, sets a proxy with no `no_proxy`, or carries `user:pass@` credentials in a proxy URL. The error MUST NOT print the value.

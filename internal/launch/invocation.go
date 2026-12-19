@@ -776,7 +776,7 @@ func buildEnv(req InvocationRequest, profile Profile) []string {
 	// and that single result overlays the process snapshot. Layering it anywhere
 	// else too would let an injected value beat the profile value that exists to
 	// override it.
-	extra := MergeMaps(req.InjectedEnv, profile.Env)
+	extra := MergeMaps(foldProxySpellings(req.InjectedEnv, profile.Env), profile.Env)
 	// Removals apply to the inherited snapshot only, so a profile Env entry
 	// naming the same variable still lands — the operator's explicit value
 	// outranks an injected default's removal, exactly as it outranks its set.
@@ -801,6 +801,47 @@ func buildEnv(req InvocationRequest, profile Profile) []string {
 		env = MergeEnv(env, MergeMaps(req.WorkerEnv, workerEnv))
 	}
 	return env
+}
+
+// proxyVariables are the variables the proxy layer injects in both spellings
+// (internal/proxy). Clients disagree about which spelling they read, and curl
+// reads the lower-case one first.
+var proxyVariables = []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"}
+
+// foldProxySpellings returns injected with each proxy variable that profile
+// sets in only one spelling carried over to the other spelling too, so the
+// profile's value replaces both injected spellings (forgectl#1701). A merge
+// by exact name would replace HTTPS_PROXY and leave the injected https_proxy
+// in charge. A spelling the profile sets itself still wins in the merge that
+// follows. injected is not modified.
+func foldProxySpellings(injected, profile map[string]string) map[string]string {
+	if len(injected) == 0 || len(profile) == 0 {
+		return injected
+	}
+	var out map[string]string
+	for _, upper := range proxyVariables {
+		lower := strings.ToLower(upper)
+		upperVal, hasUpper := profile[upper]
+		lowerVal, hasLower := profile[lower]
+		if hasUpper == hasLower {
+			continue
+		}
+		val, other := upperVal, lower
+		if hasLower {
+			val, other = lowerVal, upper
+		}
+		if _, injectedOther := injected[other]; !injectedOther {
+			continue
+		}
+		if out == nil {
+			out = MergeMaps(injected, nil)
+		}
+		out[other] = val
+	}
+	if out == nil {
+		return injected
+	}
+	return out
 }
 
 // runDirectory is the directory the harness runs in. Claude Code reads
