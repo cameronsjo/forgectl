@@ -1218,3 +1218,42 @@ func TestEncodeValue_CarriageReturn_RoundTripsOnOneLine(t *testing.T) {
 		})
 	}
 }
+
+// TestSet_RefusesAfterAnUnterminatedQuote pins #1693: an unterminated quote
+// swallows the rest of the file as one malformed region, so an appended pair
+// lands inside it. Get, Keys and check never see it, and a key already
+// written below the stray quote stays as a second line other loaders read.
+// Set refuses, names the line the quote opens on, and never echoes its
+// content; the Document is left unchanged.
+//
+// Mutation: drop the unterminated-region check in Set and it returns nil
+// here, appending B inside the region.
+func TestSet_RefusesAfterAnUnterminatedQuote(t *testing.T) {
+	cases := []struct {
+		name, src, key string
+		wantLine       string
+	}{
+		{name: "new key", src: "A=1\nC=\"abc\nB=1\n", key: "B", wantLine: "line 2"},
+		{name: "existing key above the quote", src: "A=1\nC=\"abc\n", key: "A", wantLine: "line 2"},
+		{name: "quote on the first line", src: "A=\"abc\nB=1\n", key: "B", wantLine: "line 1"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			doc, err := Parse(strings.NewReader(tc.src))
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			err = doc.Set(tc.key, "new")
+			if err == nil {
+				t.Fatalf("Set succeeded; want a refusal naming the unterminated quote")
+			}
+			if !strings.Contains(err.Error(), tc.wantLine) {
+				t.Errorf("err = %q, want it to name %s", err, tc.wantLine)
+			}
+			assertNoSecretInOutput(t, "abc", "", err.Error())
+			if got := string(doc.Bytes()); got != tc.src {
+				t.Errorf("Bytes() = %q after a refused Set, want the source unchanged %q", got, tc.src)
+			}
+		})
+	}
+}
