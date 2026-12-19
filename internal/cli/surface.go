@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -455,6 +456,11 @@ func refuseWorkerOnlyFlags(opts surfaceLaunchOptions) error {
 func runInteractiveLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOptions, h *handoffBrief) error {
 	adapter, err := surfaceAdapterForWithWarnings(cmd.Context(), opts.Backend, cmd.ErrOrStderr())
 	if err != nil {
+		// A cancel or a timeout is not something the caller can fix by
+		// changing the call, so it keeps the default failure code.
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
 		return WithExitCode(err, exitUsage)
 	}
 	if h != nil {

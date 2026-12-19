@@ -5,14 +5,19 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
+
 	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/surface/backend"
 )
 
@@ -221,7 +226,11 @@ func TestResolveRexWith_StopsWhenTheCommandIsCancelled(t *testing.T) {
 	}
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "rex")
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil { //nolint:gosec // G306: the stand-in must be executable
+	// The stand-in leaves a marker when it runs, so the test can prove it
+	// did not, rather than only that the error says "cancelled".
+	marker := filepath.Join(dir, "ran")
+	script := "#!/bin/sh\n: > '" + marker + "'\nexit 0\n"
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil { //nolint:gosec // G306: the stand-in must be executable
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "config.toml")
@@ -233,6 +242,45 @@ func TestResolveRexWith_StopsWhenTheCommandIsCancelled(t *testing.T) {
 	_, err := resolveRexWith(ctx, func() config.Config { return config.LoadPath(path) })
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled from the command's context", err)
+	}
+	if _, statErr := os.Stat(marker); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("the pinned stand-in ran under a cancelled command (marker stat: %v)", statErr)
+	}
+}
+
+// TestNewRexAdapter_PassesACancelThrough: a command cancelled, or out of
+// time, while rex is located is a cancel or a timeout, not an unavailable
+// backend (forgectl#1564).
+func TestNewRexAdapter_PassesACancelThrough(t *testing.T) {
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
+		a, err := newRexAdapter(t.Context(), func(context.Context) (rexLocation, error) {
+			return rexLocation{}, fmt.Errorf("resolving: %w", cause)
+		})
+		if !errors.Is(err, cause) || errors.Is(err, errBackendUnavailable) {
+			t.Errorf("%v: err = %v, want it passed through without errBackendUnavailable", cause, err)
+		}
+		if a != nil {
+			t.Errorf("%v: a non-nil adapter came back with the error", cause)
+		}
+	}
+}
+
+// TestRunInteractiveLaunch_ACancelIsNotAUsageError: a surface launch whose
+// rex lookup was cancelled exits with the default failure code, not the
+// usage code a missing backend gets (forgectl#1564).
+func TestRunInteractiveLaunch_ACancelIsNotAUsageError(t *testing.T) {
+	orig := locateRex
+	t.Cleanup(func() { locateRex = orig })
+	locateRex = func(ctx context.Context) (rexLocation, error) { return rexLocation{}, ctx.Err() }
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	cmd := &cobra.Command{}
+	cmd.SetContext(ctx)
+	cmd.SetErr(io.Discard)
+	err := runInteractiveLaunch(cmd, module.Deps{}, surfaceLaunchOptions{Backend: "rex"}, nil)
+	if !errors.Is(err, context.Canceled) || errors.Is(err, errBackendUnavailable) || ExitCode(err) != exitFailed {
+		t.Fatalf("err = %v (exit %d), want context.Canceled with exit %d", err, ExitCode(err), exitFailed)
 	}
 }
 

@@ -185,6 +185,13 @@ func (v verifyingRunner) RunSensitive(ctx context.Context, cmd exec.SensitiveCom
 func newRexAdapter(ctx context.Context, locate rexLocator) (backend.Adapter, error) {
 	loc, err := locate(ctx)
 	if err != nil {
+		// A command cancelled, or out of time, while rex was being located
+		// is a cancel or a timeout, not a missing backend: pass it through
+		// unwrapped, as verifyingRunner does, so it does not read as
+		// "unavailable" with a usage exit code (forgectl#1564).
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, fmt.Errorf("locating rex: %w", err)
+		}
 		return nil, fmt.Errorf("%w: %w", errBackendUnavailable, err)
 	}
 	return buildRexAdapter(loc, exec.NewOSSensitiveRunner())
