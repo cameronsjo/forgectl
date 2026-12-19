@@ -354,6 +354,13 @@ func hiddenEdits(ctx context.Context, path string, git func(...string) (string, 
 	return out, nil
 }
 
+// HiddenEdits is hiddenEdits for another package's worktree check:
+// `forgectl branch` runs it before removing a merged branch's worktree
+// (#1685). git runs a git call in the worktree at path.
+func HiddenEdits(ctx context.Context, path string, git func(...string) (string, error)) ([]string, error) {
+	return hiddenEdits(ctx, path, git)
+}
+
 // headEntry is a path's mode and object id in HEAD's tree.
 type headEntry struct{ mode, oid string }
 
