@@ -7,6 +7,13 @@
 - **WHEN** an agent passes `--session ../x`
 - **THEN** nothing is recorded and the exit code is 2
 
+### Requirement: Refs fold case
+A PR's owner and repository SHALL be folded to lower case, so every spelling of one PR is one watch entry and one snapshot. Watch lists and snapshots written with another case SHALL read under the folded ref.
+
+#### Scenario: Two spellings of one PR
+- **WHEN** a session watches `Owner/Repo#12` and an agent runs `events state owner/repo#12` after a poll
+- **THEN** the snapshot is printed, and the PR was read once
+
 ### Requirement: Poll records typed events
 `events poll` SHALL read every watched PR from GitHub and, for each change since its last snapshot, record one event of kind `pr.pushed`, `pr.checks`, `pr.review`, `pr.ready`, `pr.citl`, `pr.merged` or `pr.closed`. A PR that cannot be read SHALL be skipped and keep its last snapshot.
 

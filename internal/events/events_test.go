@@ -5,6 +5,8 @@ package events
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -277,5 +279,68 @@ func TestPollsDoNotOverlap(t *testing.T) {
 	case <-second:
 	case <-time.After(2 * time.Second):
 		t.Fatal("the second poll never ran")
+	}
+}
+
+// TestRefCaseFolds checks that one PR spelled with a different owner/repo
+// case is one ref: watched once, polled once, and found by either spelling
+// (#1713).
+func TestRefCaseFolds(t *testing.T) {
+	upper, err := ParseRef("Owner/Repo#12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lower, _ := ParseRef("https://github.com/owner/repo/pull/12")
+	if upper != lower {
+		t.Fatalf("ParseRef case: %v and %v are different refs", upper, lower)
+	}
+	st := NewStore(t.TempDir())
+	if err := st.Watch("s", []Ref{upper, lower}); err != nil {
+		t.Fatal(err)
+	}
+	w, err := st.Watched()
+	if err != nil || len(w.Refs()) != 1 {
+		t.Fatalf("watched refs = %v %v, want one", w.Refs(), err)
+	}
+	s := PRState{Repo: upper.Repo, Number: 12, State: "OPEN", PolledAt: t0.Format(time.RFC3339)}
+	if _, err := st.Record(t0, []PRState{s}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := st.State(lower); !ok || err != nil {
+		t.Fatalf("State(%v) = %v %v, want the snapshot", lower, ok, err)
+	}
+}
+
+// TestRefCaseReadsMixedCaseStore checks that a store written before refs
+// were folded, with mixed-case keys, still reads (#1713).
+func TestRefCaseReadsMixedCaseStore(t *testing.T) {
+	base := t.TempDir()
+	st := NewStore(base)
+	if err := st.Watch("s", []Ref{{Repo: "o/r", Number: 1}}); err != nil { // creates the dir
+		t.Fatal(err)
+	}
+	dir := st.Dir()
+	writeFile := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	polled := t0.Format(time.RFC3339)
+	writeFile(watchName, `{"sessions":{"s":["Owner/Repo#12"]}}`)
+	writeFile(stateName, `{"seq":3,"prs":{"Owner/Repo#12":{"repo":"Owner/Repo","number":12,"state":"OPEN","citl":false,"polled_at":"`+polled+`"}}}`)
+
+	ref, _ := ParseRef("owner/repo#12")
+	w, err := st.Watched()
+	if err != nil || len(w["s"]) != 1 || w["s"][0] != ref {
+		t.Fatalf("watch list = %v %v, want [%v]", w["s"], err, ref)
+	}
+	if got, ok, err := st.State(ref); !ok || err != nil || got.State != "OPEN" {
+		t.Fatalf("State = %+v %v %v, want the old snapshot", got, ok, err)
+	}
+	merged := PRState{Repo: ref.Repo, Number: 12, State: "MERGED", PolledAt: polled}
+	evs, err := st.Record(t0, []PRState{merged})
+	if err != nil || kindsOf(evs) != KindMerged || evs[0].Seq != 4 {
+		t.Fatalf("Record over an old snapshot = %v %v, want pr.merged seq 4", evs, err)
 	}
 }
