@@ -262,6 +262,11 @@ func TestScan_Liveness(t *testing.T) {
 	if got[0].Live {
 		t.Error("dead pid reported Live")
 	}
+	// A stale <pid>.json left by a crash names a pid nothing runs as, and
+	// `resume ls --json` promises pid only for a live session (#1707).
+	if got[0].Pid != 0 {
+		t.Errorf("dead session Pid = %d, want 0 — a pid is reported only while live", got[0].Pid)
+	}
 
 	// IncludeLive surfaces it so the caller can refuse it by name.
 	got, err = Scan(f.Paths, Opts{IncludeLive: true})
