@@ -147,8 +147,9 @@ func (c *Client) Enumerate(ctx context.Context, opts EnumerateOptions) (Report, 
 	}
 
 	openRows, err := c.prHeadsByState(ctx, "open")
+	openPRsUnknown := err != nil
 	if err != nil {
-		slog.Warn("Failed to list open PRs; open-PR blocking may be incomplete.", "error", err)
+		slog.Warn("Failed to list open PRs; open-PR blocking may be incomplete, and pruning is refused.", "error", err)
 		openRows = nil
 	}
 	openByHead := make(map[string]int, len(openRows))
@@ -241,6 +242,7 @@ func (c *Client) Enumerate(ctx context.Context, opts EnumerateOptions) (Report, 
 	}
 
 	report := ClassifyAll(toClassify)
+	report.OpenPRsUnknown = openPRsUnknown
 	slog.Info("Successfully enumerated branches.", "total", len(toClassify), "safeToDelete", len(report.SafeToDelete), "blocked", len(report.Blocked), "needsAttention", len(report.NeedsAttention))
 	return report, nil
 }
