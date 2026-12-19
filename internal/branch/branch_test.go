@@ -1135,3 +1135,103 @@ func TestPrune_RemoteDelete_SeveralPushURLsCannotVerify(t *testing.T) {
 		}
 	}
 }
+
+// defaultBranchFixture answers Enumerate for a repo whose default branch is
+// master: a local master behind a merged fork PR from contributor:master, so
+// only the default-branch check keeps it from SafeToDelete. symref answers
+// `git symbolic-ref refs/remotes/origin/HEAD`; ghDefault answers `gh repo
+// view`. An empty answer fails that call.
+func defaultBranchFixture(symref, ghDefault string) *exec.FakeRunner {
+	return &exec.FakeRunner{
+		RunFunc: func(name string, args []string) (string, error) {
+			args = gitenvtest.Strip(args)
+			fail := &exec.CommandError{Name: name, Args: args, ExitCode: 1, Err: errors.New("exit status 1")}
+			switch {
+			case name == "git" && len(args) > 0 && args[0] == "symbolic-ref":
+				if symref == "" {
+					return "", fail
+				}
+				return symref + "\n", nil
+			case name == "gh" && len(args) > 1 && args[0] == "repo" && args[1] == "view":
+				if ghDefault == "" {
+					return "", fail
+				}
+				return ghDefault + "\n", nil
+			case name == "git" && len(args) > 0 && args[0] == "for-each-ref" && contains(args, "refs/heads"):
+				return "master\t\t\t" + squashedTip + "\n", nil
+			case name == "git" && len(args) > 0 && args[0] == "branch" && contains(args, "--merged"):
+				return "master\n", nil
+			case name == "gh" && len(args) > 1 && args[0] == "pr" && args[1] == "list" && contains(args, "merged"):
+				return `[{"number":4,"headRefName":"master","headRefOid":"` + squashedTip + `"}]`, nil
+			case name == "gh":
+				return "[]", nil
+			}
+			return "", nil
+		},
+	}
+}
+
+// TestEnumerate_DetectedDefaultBranchIsProtected (#1686): with no default
+// branch pinned, Enumerate detects the repository's own default, from the
+// remote HEAD or else from gh, and protects it. A master-default repo's
+// master must never classify SafeToDelete because "main" was assumed.
+func TestEnumerate_DetectedDefaultBranchIsProtected(t *testing.T) {
+	cases := []struct {
+		name, symref, ghDefault string
+	}{
+		{"remote HEAD", "origin/master", ""},
+		{"gh fallback", "", "master"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := defaultBranchFixture(tc.symref, tc.ghDefault)
+			report, err := New(fake).Enumerate(context.Background(), EnumerateOptions{Local: true})
+			if err != nil {
+				t.Fatalf("Enumerate: %v", err)
+			}
+			if group, _ := groupOf(t, report, "master"); group != Blocked {
+				t.Fatalf("master group = %v; the detected default branch must be Blocked", group)
+			}
+			for _, call := range fake.Calls {
+				args := gitenvtest.Strip(call.Args)
+				if call.Name == "git" && len(args) > 0 && args[0] == "branch" && contains(args, "--merged") && !contains(args, "master") {
+					t.Errorf("--merged ran against another branch than the detected default: %v", args)
+				}
+			}
+		})
+	}
+}
+
+// TestEnumerate_DefaultBranchFallsBackToMainAndHonorsOption: an undetectable
+// default protects "main", and WithDefaultBranch skips detection entirely.
+func TestEnumerate_DefaultBranchFallsBackToMainAndHonorsOption(t *testing.T) {
+	fake := defaultBranchFixture("", "")
+	if _, err := New(fake).Enumerate(context.Background(), EnumerateOptions{Local: true}); err != nil {
+		t.Fatalf("Enumerate: %v", err)
+	}
+	var sawMain bool
+	for _, call := range fake.Calls {
+		args := gitenvtest.Strip(call.Args)
+		if call.Name == "git" && len(args) > 2 && args[0] == "branch" && args[1] == "--merged" {
+			sawMain = args[2] == "main"
+		}
+	}
+	if !sawMain {
+		t.Fatalf("an undetectable default must fall back to main; calls: %+v", fake.Calls)
+	}
+
+	fake = defaultBranchFixture("origin/trunk", "trunk")
+	report, err := New(fake, WithDefaultBranch("master")).Enumerate(context.Background(), EnumerateOptions{Local: true})
+	if err != nil {
+		t.Fatalf("Enumerate: %v", err)
+	}
+	if group, _ := groupOf(t, report, "master"); group != Blocked {
+		t.Fatalf("master group = %v; WithDefaultBranch must still protect it", group)
+	}
+	for _, call := range fake.Calls {
+		args := gitenvtest.Strip(call.Args)
+		if (call.Name == "git" && len(args) > 0 && args[0] == "symbolic-ref") || (call.Name == "gh" && len(args) > 0 && args[0] == "repo") {
+			t.Errorf("detection ran despite WithDefaultBranch: %s %v", call.Name, args)
+		}
+	}
+}

@@ -55,11 +55,13 @@ import (
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
-// defaultRemoteName and defaultBranchName are New's built-in defaults, both
-// overridable via Option and per-call via EnumerateOptions/PruneOptions.
+// defaultRemoteName is New's built-in remote, overridable via Option and
+// per-call via EnumerateOptions/PruneOptions. fallbackDefaultBranch is the
+// protected branch Enumerate assumes only when no default branch was given
+// and detectDefaultBranch could not read one (#1686).
 const (
-	defaultRemoteName = "origin"
-	defaultBranchName = "main"
+	defaultRemoteName     = "origin"
+	fallbackDefaultBranch = "main"
 )
 
 // ghListLimit bounds every `gh pr list` query so a very active repo doesn't
@@ -89,8 +91,9 @@ func WithRemoteName(name string) Option {
 	return func(c *Client) { c.remoteName = name }
 }
 
-// WithDefaultBranch overrides the default (protected) branch New assumes
-// ("main") when a call doesn't specify its own.
+// WithDefaultBranch pins the default (protected) branch when a call doesn't
+// specify its own. Without it, Enumerate detects the repository's default
+// branch (detectDefaultBranch).
 func WithDefaultBranch(name string) Option {
 	return func(c *Client) { c.defaultBranch = name }
 }
@@ -98,9 +101,8 @@ func WithDefaultBranch(name string) Option {
 // New builds a Client over the given Runner.
 func New(run exec.Runner, opts ...Option) *Client {
 	c := &Client{
-		run:           run,
-		remoteName:    defaultRemoteName,
-		defaultBranch: defaultBranchName,
+		run:        run,
+		remoteName: defaultRemoteName,
 	}
 	for _, opt := range opts {
 		opt(c)
@@ -117,7 +119,7 @@ type EnumerateOptions struct {
 	// RemoteName overrides the Client's configured remote for this call.
 	RemoteName string
 	// DefaultBranch overrides the Client's configured default (protected)
-	// branch for this call.
+	// branch for this call. When neither names one, Enumerate detects it.
 	DefaultBranch string
 	// IncludeGone additionally surfaces upstream-gone branches that have no
 	// server-confirmed merge (NeedsAttention). Without it, a branch that is
@@ -134,6 +136,9 @@ func (c *Client) Enumerate(ctx context.Context, opts EnumerateOptions) (Report, 
 	defaultBranch := firstNonEmpty(opts.DefaultBranch, c.defaultBranch)
 	if err := sandbox.RejectOptionLike("remote", remoteName); err != nil {
 		return Report{}, err
+	}
+	if defaultBranch == "" {
+		defaultBranch = c.detectDefaultBranch(ctx, remoteName)
 	}
 	if err := sandbox.RejectOptionLike("default-branch", defaultBranch); err != nil {
 		return Report{}, err
@@ -654,6 +659,49 @@ func (c *Client) mergedLocally(ctx context.Context, defaultBranch string) (map[s
 		set[line] = true
 	}
 	return set, nil
+}
+
+// detectDefaultBranch returns the repository's default branch, so the branch
+// Enumerate protects is the real one and not an assumed "main" (#1686). It
+// reads the remote's HEAD symref first (`git symbolic-ref
+// refs/remotes/<remote>/HEAD`, set by clone and `git remote set-head`), then
+// asks gh for the repository's defaultBranchRef, and falls back to "main".
+// Each answer must look like a branch name (usableBranchName) or the next
+// source is tried, so nothing odd reaches git argv or the protected check.
+func (c *Client) detectDefaultBranch(ctx context.Context, remoteName string) string {
+	slog.Debug("Preparing to detect the default branch.", "remote", remoteName)
+	ref := "refs/remotes/" + remoteName + "/HEAD"
+	if out, err := gitenv.Run(ctx, c.run, gitenv.Local, "symbolic-ref", "--quiet", "--short", ref); err == nil {
+		name := strings.TrimPrefix(strings.TrimSpace(out), remoteName+"/")
+		if usableBranchName(name) {
+			slog.Debug("Successfully detected the default branch from the remote HEAD.", "branch", name)
+			return name
+		}
+	}
+	if out, err := c.run.Run(ctx, "gh", "repo", "view", "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"); err == nil {
+		name := strings.TrimSpace(out)
+		if usableBranchName(name) {
+			slog.Debug("Successfully detected the default branch from gh.", "branch", name)
+			return name
+		}
+	}
+	slog.Warn("Failed to detect the default branch; protecting the fallback.", "branch", fallbackDefaultBranch)
+	return fallbackDefaultBranch
+}
+
+// usableBranchName reports whether s can be a git branch name: non-empty,
+// not option-like, and free of whitespace, control runes and the characters
+// git refuses in a ref (git check-ref-format).
+func usableBranchName(s string) bool {
+	if s == "" || strings.HasPrefix(s, "-") || strings.Contains(s, "..") {
+		return false
+	}
+	for _, r := range s {
+		if r <= ' ' || r == 0x7f || strings.ContainsRune("~^:?*[\\", r) {
+			return false
+		}
+	}
+	return true
 }
 
 // ghPRRow is the on-the-wire shape of one `gh pr list --json` row this
