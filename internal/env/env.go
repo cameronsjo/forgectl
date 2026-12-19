@@ -248,9 +248,9 @@ func loadOrEmpty(target Target) (*Document, error) {
 func openRefusal(target Target, err error) error {
 	switch {
 	case errors.Is(err, errIsSymlink), errors.Is(err, errNotRegular):
-		return fmt.Errorf("refusing %s: %w", termsafe.QuotePath(target.Rel()), termsafe.Error(err))
+		return fmt.Errorf("refusing %s: %w", target.Quoted(), termsafe.Error(err))
 	default:
-		return fmt.Errorf("open %s: %w", termsafe.QuotePath(target.Rel()), termsafe.Error(err))
+		return fmt.Errorf("open %s: %w", target.Quoted(), termsafe.Error(err))
 	}
 }
 

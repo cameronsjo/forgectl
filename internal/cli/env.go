@@ -256,7 +256,7 @@ func readDocument(target envpkg.Target) (*envpkg.Document, error) {
 	defer f.Close()
 	doc, err := envpkg.Parse(f)
 	if err != nil {
-		return nil, fmt.Errorf("parse %s: %w", termsafe.QuotePath(target.Rel()), termsafe.Error(err))
+		return nil, fmt.Errorf("parse %s: %w", target.Quoted(), termsafe.Error(err))
 	}
 	return doc, nil
 }
