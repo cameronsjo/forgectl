@@ -6,6 +6,7 @@ package restore
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -88,6 +89,38 @@ func TestCheckCwdCanonicalizesBothSides(t *testing.T) {
 				t.Fatalf("CheckCwd(%q) error %v does not wrap ErrBadCwd", tc.cwd, err)
 			}
 		})
+	}
+}
+
+// TestCheckCwdRefusesACwdThatVanishesBeforeItResolves: a link inside a root
+// whose target (outside it) is removed between the stat and the resolve must
+// be refused, not compared as spelled.
+func TestCheckCwdRefusesACwdThatVanishesBeforeItResolves(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(base, "home")
+	outside := filepath.Join(base, "elsewhere")
+	for _, d := range []string{root, outside} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(root, "escape")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	orig := evalSymlinks
+	t.Cleanup(func() { evalSymlinks = orig })
+	evalSymlinks = func(p string) (string, error) {
+		if p == link {
+			return "", &fs.PathError{Op: "lstat", Path: outside, Err: fs.ErrNotExist}
+		}
+		return orig(p)
+	}
+	if err := CheckCwd(link, []string{root}); !errors.Is(err, ErrBadCwd) {
+		t.Fatalf("CheckCwd(%q) = %v, want it refused", link, err)
 	}
 }
 

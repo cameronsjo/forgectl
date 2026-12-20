@@ -81,11 +81,15 @@ func underAny(p string, roots []string) bool {
 	return false
 }
 
+// evalSymlinks is filepath.EvalSymlinks; a test swaps it to make a path
+// vanish between CheckCwd's stat and its resolve.
+var evalSymlinks = filepath.EvalSymlinks
+
 // canonical returns p with every symlink resolved, or filepath.Clean(p) when
 // p does not exist. Any other error (a loop, a permission denied) is
 // returned.
 func canonical(p string) (string, error) {
-	r, err := filepath.EvalSymlinks(p)
+	r, err := evalSymlinks(p)
 	if err == nil {
 		return r, nil
 	}
@@ -116,6 +120,18 @@ func canonicalRoots(roots []string) []string {
 // canonicalized, so a root spelled through a symlink (macOS /tmp is
 // /private/tmp) accepts a cwd recorded in either spelling, while a symlink
 // inside a root that points out of it is still refused (forgectl#1628).
+//
+// The cwd must resolve: unlike a root, a cwd that vanishes between the stat
+// and the resolve is refused, not compared as spelled, so a link inside a
+// root whose target outside it was just removed cannot pass.
+//
+// Known gap: the check approves the resolved folder, but Apply opens the
+// recorded spelling. A cwd recorded through a link outside every root that
+// resolves inside one passes, and if that link is repointed between the
+// check and the launch, the session starts where it now points. The same
+// window already exists for a link inside a root. Closing it means opening
+// the resolved path and keeping the spelling for display and for the Claude
+// Code cwd comparison.
 func CheckCwd(p string, roots []string) error {
 	if err := checkPathShape(p); err != nil {
 		return err
@@ -130,7 +146,7 @@ func CheckCwd(p string, roots []string) error {
 	if !ownedByMe(fi) {
 		return fmt.Errorf("%w: another user owns it", ErrBadCwd)
 	}
-	resolvedPath, err := canonical(p)
+	resolvedPath, err := evalSymlinks(p)
 	if err != nil {
 		return fmt.Errorf("%w: its symlinks do not resolve", ErrBadCwd)
 	}
