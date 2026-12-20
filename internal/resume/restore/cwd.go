@@ -131,7 +131,7 @@ func canonicalRoots(roots []string) []string {
 // check and the launch, the session starts where it now points. The same
 // window already exists for a link inside a root. Closing it means opening
 // the resolved path and keeping the spelling for display and for the Claude
-// Code cwd comparison.
+// Code cwd comparison (forgectl#1741).
 func CheckCwd(p string, roots []string) error {
 	if err := checkPathShape(p); err != nil {
 		return err
