@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/fangsafe/fangsafetest"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/theme"
 	"github.com/cameronsjo/forgectl/internal/tmux"
@@ -43,26 +44,9 @@ func runWithProbe(t *testing.T, unsafe bool, args ...string) (string, string, in
 	return out.String(), errOut.String(), code
 }
 
-// TestRunRoot_ProbeFreePathMatchesFang pins that skipping fang's background
-// query (#1152) changes no frame: --help, --version, an error frame and a
-// silent coded error read and exit the same either way.
+// TestRunRoot_ProbeFreePathMatchesFang pins that forgectl-tmux renders through
+// fangsafe.Execute and that skipping fang's background query (#1152) changes
+// no frame (#1567).
 func TestRunRoot_ProbeFreePathMatchesFang(t *testing.T) {
-	t.Setenv("NO_COLOR", "1")
-	for _, args := range [][]string{{"--help"}, {"--version"}, {"fail"}, {"silent"}} {
-		fangOut, fangErr, fangCode := runWithProbe(t, false, args...)
-		safeOut, safeErr, safeCode := runWithProbe(t, true, args...)
-		if fangOut != safeOut || fangErr != safeErr || fangCode != safeCode {
-			t.Errorf("%v: fang path (%q, %q, %d) != probe-free path (%q, %q, %d)",
-				args, fangOut, fangErr, fangCode, safeOut, safeErr, safeCode)
-		}
-		if fangOut+fangErr == "" && args[0] != "silent" {
-			t.Errorf("%v: no output on either path", args)
-		}
-	}
-	if _, errOut, code := runWithProbe(t, true, "silent"); errOut != "" || code != 3 {
-		t.Errorf("silent: stderr %q, exit %d; want no frame and exit 3", errOut, code)
-	}
-	if _, errOut, code := runWithProbe(t, true, "fail"); code != 1 || !bytes.Contains([]byte(errOut), []byte("It broke")) {
-		t.Errorf("fail: stderr %q, exit %d; want the error frame and exit 1", errOut, code)
-	}
+	fangsafetest.AssertProbeFreePathMatchesFang(t, runWithProbe)
 }
