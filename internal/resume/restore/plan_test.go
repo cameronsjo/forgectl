@@ -273,16 +273,13 @@ func TestHarnessArgvTable(t *testing.T) {
 	}
 }
 
-func TestCheckCwdShape(t *testing.T) {
-	roots := []string{"/Users/x"}
+func TestCheckPathShape(t *testing.T) {
 	for _, tc := range []struct {
 		in string
 		ok bool
 	}{
 		{"/Users/x", true},
 		{"/Users/x/Projects/a", true},
-		{"/Users/xy/a", false},
-		{"/tmp", false},
 		{"~/Projects", false},
 		{"Projects", false},
 		{"/Users/x/a/../b", false},
@@ -291,9 +288,30 @@ func TestCheckCwdShape(t *testing.T) {
 		{"/Users/x/\xff", false},
 		{"", false},
 	} {
-		if err := CheckCwdShape(tc.in, roots); (err == nil) != tc.ok {
-			t.Errorf("CheckCwdShape(%q) = %v", tc.in, err)
+		if err := checkPathShape(tc.in); (err == nil) != tc.ok {
+			t.Errorf("checkPathShape(%q) = %v", tc.in, err)
 		}
+	}
+}
+
+func TestUnderAny(t *testing.T) {
+	roots := []string{"/Users/x"}
+	for _, tc := range []struct {
+		in string
+		ok bool
+	}{
+		{"/Users/x", true},
+		{"/Users/x/Projects/a", true},
+		{"/Users/xy/a", false},
+		{"/Users", false},
+		{"/tmp", false},
+	} {
+		if got := underAny(tc.in, roots); got != tc.ok {
+			t.Errorf("underAny(%q) = %v, want %v", tc.in, got, tc.ok)
+		}
+	}
+	if !underAny("/anything", []string{"/"}) || underAny("/a", []string{"", "rel"}) {
+		t.Error("underAny: \"/\" must hold everything, and empty or relative roots nothing")
 	}
 }
 

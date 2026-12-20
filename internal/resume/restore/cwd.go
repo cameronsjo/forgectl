@@ -47,24 +47,11 @@ func printableText(s string) bool {
 // ErrBadCwd reports a recorded cwd a restore will not start a harness in.
 var ErrBadCwd = errors.New("cwd refused")
 
-// CheckCwdShape is the part of the cwd check that reads nothing: an absolute,
-// filepath.Clean-stable path of printable UTF-8 under one of roots, compared
-// as spelled. A "~" is never expanded, so a path starting with one is not
-// absolute. CheckCwd does not use its roots comparison: it compares the
-// canonical forms instead, so a root or cwd spelled through a symlink still
-// matches.
-func CheckCwdShape(p string, roots []string) error {
-	if err := checkPathShape(p); err != nil {
-		return err
-	}
-	if !underAny(p, roots) {
-		return fmt.Errorf("%w: it is outside resume.restore_roots", ErrBadCwd)
-	}
-	return nil
-}
-
-// checkPathShape is CheckCwdShape without the roots: the recorded string is
-// absolute, filepath.Clean-stable, printable UTF-8.
+// checkPathShape is the part of the cwd check that reads nothing: the
+// recorded string is absolute, filepath.Clean-stable, printable UTF-8. A "~"
+// is never expanded, so a path starting with one is not absolute. Roots are
+// not compared here: CheckCwd compares canonical forms, so a root or cwd
+// spelled through a symlink still matches (forgectl#1628).
 func checkPathShape(p string) error {
 	switch {
 	case p == "":
