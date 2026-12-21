@@ -857,7 +857,7 @@ func (m deskModel) run() (tea.Model, tea.Cmd) {
 	if !m.dashboard().focusShownFor(r.item.Name) {
 		// Short enough for a 66-column footer, which cut the longer form
 		// (#1490).
-		m.message = st.Warn.Render("not run: window too small to show the sha256")
+		m.message = st.Warn.Render("not run: enlarge window to show the sha256")
 		return m, nil
 	}
 	m.busy = true
