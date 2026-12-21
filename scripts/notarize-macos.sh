@@ -12,10 +12,12 @@
 # which fails the release rather than shipping an unnotarized binary.
 #
 # Inputs (environment):
-#   HAS_NOTARY        "true" arms notarization (set by release.yml)
-#   NOTARY_KEY_PATH   App Store Connect API key (.p8), written under RUNNER_TEMP
-#   NOTARY_KEY_ID     the key's Key ID
-#   NOTARY_ISSUER_ID  the key's Issuer ID
+#   HAS_NOTARY               "true" arms notarization (set by release.yml)
+#   NOTARY_PROFILE           notarytool keychain profile name (Apple ID plus
+#                            app-specific password, stored by release.yml's
+#                            "Configure notarytool credentials" step)
+#   NOTARY_PROFILE_KEYCHAIN  path of the keychain holding that profile (the
+#                            release workflow's ephemeral signing keychain)
 #
 # A bare Mach-O binary cannot be stapled, so the ticket lives with Apple and
 # Gatekeeper fetches it online on first launch. The notary service accepts a
@@ -29,10 +31,9 @@ if [ "${HAS_NOTARY:-}" != "true" ]; then
   exit 0
 fi
 
-: "${NOTARY_KEY_PATH:?HAS_NOTARY is true but NOTARY_KEY_PATH is unset}"
-: "${NOTARY_KEY_ID:?HAS_NOTARY is true but NOTARY_KEY_ID is unset}"
-: "${NOTARY_ISSUER_ID:?HAS_NOTARY is true but NOTARY_ISSUER_ID is unset}"
-[ -f "$NOTARY_KEY_PATH" ] || { echo "notarize: API key file missing at NOTARY_KEY_PATH" >&2; exit 1; }
+: "${NOTARY_PROFILE:?HAS_NOTARY is true but NOTARY_PROFILE is unset}"
+: "${NOTARY_PROFILE_KEYCHAIN:?HAS_NOTARY is true but NOTARY_PROFILE_KEYCHAIN is unset}"
+[ -f "$NOTARY_PROFILE_KEYCHAIN" ] || { echo "notarize: no keychain at NOTARY_PROFILE_KEYCHAIN ($NOTARY_PROFILE_KEYCHAIN)" >&2; exit 1; }
 [ -f "$bin" ] || { echo "notarize: no binary at $bin" >&2; exit 1; }
 
 # Notarization requires a Developer ID signature with the hardened runtime and
@@ -60,9 +61,8 @@ echo "notarize: submitting $bin"
 # may still be in the output, and the log fetch below needs it.
 submit_rc=0
 xcrun notarytool submit "$zip" \
-  --key "$NOTARY_KEY_PATH" \
-  --key-id "$NOTARY_KEY_ID" \
-  --issuer "$NOTARY_ISSUER_ID" \
+  --keychain-profile "$NOTARY_PROFILE" \
+  --keychain "$NOTARY_PROFILE_KEYCHAIN" \
   --wait --timeout 40m \
   --output-format json > "$out" || submit_rc=$?
 
@@ -76,9 +76,8 @@ if [ "$submit_rc" -ne 0 ] || [ "$status" != "Accepted" ]; then
   # no timestamp, ...).
   if [ "$id" != "unknown" ]; then
     xcrun notarytool log "$id" \
-      --key "$NOTARY_KEY_PATH" \
-      --key-id "$NOTARY_KEY_ID" \
-      --issuer "$NOTARY_ISSUER_ID" >&2 || true
+      --keychain-profile "$NOTARY_PROFILE" \
+      --keychain "$NOTARY_PROFILE_KEYCHAIN" >&2 || true
   fi
   echo "notarize: $bin was not accepted (status: $status, notarytool exit $submit_rc); failing the release" >&2
   exit 1
