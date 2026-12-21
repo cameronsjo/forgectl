@@ -222,7 +222,14 @@ func Scan(p Paths, opts Opts) ([]Session, error) {
 			}
 		}
 		if e, ok := reg[s.ID]; ok {
-			s.Pid, s.Version, s.Live = e.Pid, e.Version, e.Live
+			s.Version, s.Live = e.Version, e.Live
+			// A pid is reported only while it is live. A stale <pid>.json
+			// left by a crash names a process that is gone (or a reused
+			// pid that is someone else's), and `resume ls --json` promises
+			// pid absent unless live.
+			if e.Live {
+				s.Pid = e.Pid
+			}
 			if e.Cwd != "" {
 				s.Cwd, s.Repo = e.Cwd, repoName(e.Cwd)
 			}
