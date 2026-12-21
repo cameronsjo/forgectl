@@ -1410,3 +1410,31 @@ func TestTimelineHeading_PanelOffersNoEnter(t *testing.T) {
 		t.Errorf("the timeline's needs-you heading lost its enter hint: %q", h)
 	}
 }
+
+// A queue cut short says how many rows it hides, and the window keeps the
+// cursor on screen (#1487).
+func TestDeskFrame_QueueMarksHiddenRows(t *testing.T) {
+	snap, opts := busySnapshot()
+	f := deskFrame{snap: snap, width: 100, height: 40, now: deskNow, opts: opts}
+	rows := deskRows(snap, deskNow)
+	if len(rows) < 5 {
+		t.Fatalf("fixture has %d rows, want at least 5", len(rows))
+	}
+	st, _ := f.styles()
+	text := func(cursor, lines int) string {
+		return ansi.Strip(strings.Join(f.queuePanel(st, 100, rows, cursor, lines), "\n"))
+	}
+	top := text(0, 3)
+	if want := fmt.Sprintf("… %d more", len(rows)-2); !strings.Contains(top, want) {
+		t.Errorf("cut queue does not say %q:\n%s", want, top)
+	}
+	last := len(rows) - 1
+	bottom := text(last, 3)
+	shown := strings.Replace(rows[last].item.Name, "-", " ", 1)
+	if !strings.Contains(bottom, "▸ ! changed  "+shown) {
+		t.Errorf("cursor row %q is not on screen:\n%s", rows[last].item.Name, bottom)
+	}
+	if strings.Contains(text(0, len(rows)), "more") {
+		t.Errorf("a queue that fits shows an overflow line:\n%s", text(0, len(rows)))
+	}
+}

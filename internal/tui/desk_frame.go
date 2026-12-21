@@ -951,12 +951,23 @@ func (f deskFrame) queuePanel(st theme.Styles, width int, rows []queueRow, curso
 			st.Muted.Render("Claude queues scripts with forgectl desk add; they appear here"),
 		}
 	} else {
-		start := 0
-		if cursor >= lines {
-			start = cursor - lines + 1
+		// When rows are cut, the last line says how many, as the timeline's
+		// does, so a held or lost item below the fold is not silently hidden
+		// (#1487). The window still follows the cursor.
+		slots := lines
+		if len(rows) > lines && lines > 1 {
+			slots = lines - 1
 		}
-		for i := start; i < len(rows) && i < start+lines; i++ {
+		start := 0
+		if cursor >= slots {
+			start = cursor - slots + 1
+		}
+		end := min(len(rows), start+slots)
+		for i := start; i < end; i++ {
 			content = append(content, f.queueLine(st, width, rows[i], i == cursor))
+		}
+		if hidden := len(rows) - (end - start); hidden > 0 && slots < lines {
+			content = append(content, st.Muted.Render(fmt.Sprintf("  … %d more · j/k to move", hidden)))
 		}
 	}
 	return strings.Split(deskPanel(st, width, width, "queue", strip, content), "\n")
