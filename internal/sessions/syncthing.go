@@ -52,6 +52,15 @@ func DefaultSyncthingConfigPath(home string) string {
 	return ""
 }
 
+// stateHome is $XDG_STATE_HOME when absolute, else ~/.local/state: where Cadence
+// keeps session journals.
+func stateHome(home string) string {
+	if dir := os.Getenv("XDG_STATE_HOME"); filepath.IsAbs(dir) {
+		return filepath.Clean(dir)
+	}
+	return filepath.Join(home, ".local", "state")
+}
+
 // CheckSyncthingFolders parses the config and reports every configured folder
 // that covers a forbidden JSONL root — at, above, or below it (an ancestor
 // share syncs the JSONL just as surely). Pure given the file's bytes.
@@ -67,6 +76,7 @@ func CheckSyncthingFolders(configPath, home string) (violations []string, err er
 	forbidden := []string{
 		filepath.Join(home, ".claude", "metrics"),
 		filepath.Join(home, ".claude", "cadence", "sessions"),
+		filepath.Join(stateHome(home), "cadence", "sessions"),
 	}
 	for _, f := range cfg.Folders {
 		folder := f.Path

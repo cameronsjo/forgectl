@@ -19,6 +19,7 @@ func writeConfig(t *testing.T, body string) string {
 
 func TestCheckSyncthingFolders(t *testing.T) {
 	home := "/Users/fake"
+	t.Setenv("XDG_STATE_HOME", "")
 	tests := []struct {
 		name       string
 		xml        string
@@ -45,6 +46,21 @@ func TestCheckSyncthingFolders(t *testing.T) {
 			violations: 1,
 		},
 		{
+			name:       "journal state folder fails",
+			xml:        `<configuration><folder id="bad" path="~/.local/state/cadence/sessions"></folder></configuration>`,
+			violations: 1,
+		},
+		{
+			name:       "ancestor of the journal state folder fails",
+			xml:        `<configuration><folder id="bad" path="~/.local/state"></folder></configuration>`,
+			violations: 1,
+		},
+		{
+			name:       "sibling state folder passes",
+			xml:        `<configuration><folder id="m" path="~/.local/state/astrolabe"></folder></configuration>`,
+			violations: 0,
+		},
+		{
 			name: "defaults template folder is structurally excluded",
 			xml: `<configuration>
 				<folder id="m" path="~/.claude-memory"></folder>
@@ -68,6 +84,20 @@ func TestCheckSyncthingFolders(t *testing.T) {
 				t.Errorf("got %d violations %v, want %d", len(got), got, tt.violations)
 			}
 		})
+	}
+}
+
+func TestCheckSyncthingFoldersHonorsXDGStateHome(t *testing.T) {
+	const xml = `<configuration><folder id="bad" path="/data/state"></folder></configuration>`
+	for dir, want := range map[string]int{"/data/state": 1, "data/state": 0} {
+		t.Setenv("XDG_STATE_HOME", dir)
+		got, err := CheckSyncthingFolders(writeConfig(t, xml), "/Users/fake")
+		if err != nil {
+			t.Fatalf("check: %v", err)
+		}
+		if len(got) != want {
+			t.Errorf("XDG_STATE_HOME=%q: got %d violations %v, want %d", dir, len(got), got, want)
+		}
 	}
 }
 
