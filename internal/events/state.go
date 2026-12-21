@@ -79,12 +79,19 @@ func (s PRState) Validate() error {
 
 // Diff is the events between two snapshots of one PR, in a fixed order,
 // with no Seq or At (the store stamps them). A first snapshot (old nil)
-// yields none: watching a PR is not news about it.
+// yields none, since watching a PR is not news about it, unless the PR is
+// already merged or closed: the store takes it off every watch list on that
+// poll, so its pr.merged or pr.closed is the only word a waiter gets.
 func Diff(old *PRState, cur PRState) []Event {
+	base := Event{Repo: cur.Repo, PR: cur.Number, Head: cur.Head}
 	if old == nil {
+		if kind, ok := terminalKind(cur.State); ok {
+			e := base
+			e.Kind = kind
+			return []Event{e}
+		}
 		return nil
 	}
-	base := Event{Repo: cur.Repo, PR: cur.Number, Head: cur.Head}
 	var out []Event
 	add := func(kind string, mod func(*Event)) {
 		e := base
@@ -119,13 +126,19 @@ func Diff(old *PRState, cur PRState) []Event {
 	if cur.CITL && !old.CITL {
 		add(KindCITL, nil)
 	}
-	if old.State == "OPEN" {
-		switch cur.State {
-		case "MERGED":
-			add(KindMerged, nil)
-		case "CLOSED":
-			add(KindClosed, nil)
-		}
+	if kind, ok := terminalKind(cur.State); ok && old.State == "OPEN" {
+		add(kind, nil)
 	}
 	return out
+}
+
+// terminalKind is the event a merged or closed PR state makes.
+func terminalKind(state string) (string, bool) {
+	switch state {
+	case "MERGED":
+		return KindMerged, true
+	case "CLOSED":
+		return KindClosed, true
+	}
+	return "", false
 }

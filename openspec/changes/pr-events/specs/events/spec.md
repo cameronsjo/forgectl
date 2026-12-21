@@ -15,11 +15,15 @@
 - **THEN** one `pr.merged` event is recorded and the PR comes off every watch list
 
 ### Requirement: First snapshot is not news
-A PR's first snapshot SHALL record no event.
+A PR's first snapshot SHALL record no event, unless the PR is already merged or closed: then it SHALL record one `pr.merged` or `pr.closed` event as the PR comes off every watch list.
 
 #### Scenario: New watch
 - **WHEN** a session watches an open PR with green checks and the poller reads it for the first time
 - **THEN** no event is recorded
+
+#### Scenario: Merged before the first poll
+- **WHEN** a session watches a PR that merges before the poller first reads it
+- **THEN** one `pr.merged` event is recorded and the PR comes off every watch list
 
 ### Requirement: Check events
 A check rollup SHALL make a `pr.checks` event only when it is `SUCCESS`, `FAILURE` or `ERROR` and differs from the last one or the head moved.
