@@ -147,6 +147,11 @@ func TestPrelude_QuoteSplitsRedrawsOnCarriageReturn(t *testing.T) {
 	r := runPrelude(t, "C", `quote printf '10%%\r50%%\r100%%\r\ndone\r\n'`)
 	if want := "      | 10%\n      | 50%\n      | 100%\n      | done\n"; r.stdout != want {
 		t.Errorf("stdout %q, want %q", r.stdout, want)
+	}	// CR CR LF: every carriage return at a line's end goes, so no blank
+	// quoted line appears.
+	r = runPrelude(t, "C", `quote printf 'a\r\r\nb\n'`)
+	if want := "      | a\n      | b\n"; r.stdout != want {
+		t.Errorf("CR CR LF: stdout %q, want %q", r.stdout, want)
 	}
 }
 
