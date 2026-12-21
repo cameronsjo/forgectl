@@ -19,8 +19,8 @@
 //     reported for visibility but Classify never reads it.
 //  2. A branch an OPEN PR is based on must never be deleted underneath it —
 //     Prune refuses anything Classify didn't mark SafeToDelete, and Classify
-//     marks any branch with an open PR Blocked before it even looks at merge
-//     state.
+//     marks any branch that is an open PR's head or base Blocked before it
+//     even looks at merge state.
 //  3. `git worktree remove` MUST run (and succeed) BEFORE `git branch
 //     -d`/`-D` for a worktree-attached branch — deleteLocal enforces that
 //     order unconditionally; attempting the reverse fails git itself
@@ -160,8 +160,14 @@ func (c *Client) Enumerate(ctx context.Context, opts EnumerateOptions) (Report, 
 		openRows = nil
 	}
 	openByHead := make(map[string]int, len(openRows))
+	// An open PR's base branch must stay too: deleting it closes the PR,
+	// which is how a stack's upper PR dies once the lower one merges (#1689).
+	openByBase := make(map[string]int, len(openRows))
 	for _, r := range openRows {
 		openByHead[r.HeadRefName] = r.Number
+		if r.BaseRefName != "" {
+			openByBase[r.BaseRefName] = r.Number
+		}
 	}
 	mergedRows, err := c.prHeadsByState(ctx, "merged")
 	if err != nil {
@@ -239,6 +245,7 @@ func (c *Client) Enumerate(ctx context.Context, opts EnumerateOptions) (Report, 
 		info.MergedLocally = mergedLocally[name]
 		info.MergedOnServer = c.mergedOnServer(ctx, name, tips[name], mergedHeads[name])
 		info.OpenPRNumber = openByHead[name]
+		info.OpenPRBaseNumber = openByBase[name]
 		info.WorktreePath = worktreeByBranch[name]
 		info.CurrentWorktree = info.WorktreePath != "" && sameDir(info.WorktreePath, currentTop)
 
@@ -743,6 +750,7 @@ type ghPRRow struct {
 	Number      int    `json:"number"`
 	HeadRefName string `json:"headRefName"`
 	HeadRefOid  string `json:"headRefOid"`
+	BaseRefName string `json:"baseRefName"`
 }
 
 // prHeadsByState runs `gh pr list --state <state>` and returns its rows.
@@ -751,7 +759,7 @@ type ghPRRow struct {
 func (c *Client) prHeadsByState(ctx context.Context, state string) ([]ghPRRow, error) {
 	out, err := c.run.Run(ctx, "gh", "pr", "list",
 		"--state", state,
-		"--json", "number,headRefName,headRefOid",
+		"--json", "number,headRefName,headRefOid,baseRefName",
 		"--limit", ghListLimit)
 	if err != nil {
 		// Categorical cause (#658): gh's stderr is host-chosen text.
