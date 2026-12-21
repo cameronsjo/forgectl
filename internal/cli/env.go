@@ -300,7 +300,7 @@ func newEnvKeysCmd(file *string, anyFile *bool, th theme.Theme) *cobra.Command {
 			}
 			defer target.Close()
 			if !target.Exists {
-				return fmt.Errorf("env file %s not found", termsafe.QuotePath(target.Rel()))
+				return fmt.Errorf("env file %s not found", target.Quoted())
 			}
 			doc, err := readDocument(target)
 			if err != nil {
@@ -811,7 +811,7 @@ func newEnvRedactCmd(file *string, anyFile *bool, th theme.Theme) *cobra.Command
 			}
 			defer target.Close()
 			if !target.Exists {
-				return fmt.Errorf("env file %s not found", termsafe.QuotePath(target.Rel()))
+				return fmt.Errorf("env file %s not found", target.Quoted())
 			}
 			doc, err := readDocument(target)
 			if err != nil {
