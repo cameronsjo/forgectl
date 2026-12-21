@@ -141,6 +141,12 @@ func (e *Executor) Run(ctx context.Context, plan Plan, wctx *Context) error {
 	for name, v := range plan.params {
 		wctx.Set(name, v)
 	}
+	// A terminating signal during a step removes the sandbox before the
+	// process dies by it (#1710); the error paths below go through the same
+	// guard, so the sandbox is removed once.
+	guard := armSandboxGuard()
+	defer guard.release()
+	guard.track(workspaceOf(wctx))
 	for i, step := range plan.Steps {
 		if i < e.resumeFrom {
 			slog.Debug("Skipping checkpointed step (resume).", "stepIndex", i, "stepUse", step.Uses)
@@ -162,7 +168,7 @@ func (e *Executor) Run(ctx context.Context, plan Plan, wctx *Context) error {
 		resolved, err := interpolatePlanStep(wctx, plan.stepTemplate(i))
 		if err != nil {
 			slog.Error("Failed to resolve step exports.", "stepIndex", i, "stepUse", step.Uses, "error", err)
-			cleanupSandbox(wctx)
+			guard.cleanup()
 			return fmt.Errorf("step %d (%s): %w", i, step.Uses, err)
 		}
 		slog.Debug("Executing step.", "stepIndex", i, "stepUse", step.Uses)
@@ -170,9 +176,10 @@ func (e *Executor) Run(ctx context.Context, plan Plan, wctx *Context) error {
 			slog.Error("Step execution failed.", "stepIndex", i, "stepUse", step.Uses, "error", err)
 			// A mid-workflow failure skips the explicit teardown step, so best-
 			// effort remove the sandbox here to avoid leaking a temp checkout.
-			cleanupSandbox(wctx)
+			guard.cleanup()
 			return fmt.Errorf("step %d (%s): %w", i, step.Uses, err)
 		}
+		guard.track(workspaceOf(wctx))
 		slog.Debug("Step completed.", "stepIndex", i, "stepUse", step.Uses)
 
 		// Checkpoint AFTER the step succeeds — the recorder hashes the plan-time
@@ -185,7 +192,7 @@ func (e *Executor) Run(ctx context.Context, plan Plan, wctx *Context) error {
 				// run like the failure paths above, and tear the sandbox down too so
 				// a recorder error doesn't leak the temp workspace the way a runner
 				// or interpolation failure wouldn't.
-				cleanupSandbox(wctx)
+				guard.cleanup()
 				return fmt.Errorf("step %d (%s): record checkpoint: %w", i, step.Uses, err)
 			}
 			slog.Debug("Successfully recorded step checkpoint.", "stepIndex", i, "stepUse", step.Uses)
@@ -195,25 +202,30 @@ func (e *Executor) Run(ctx context.Context, plan Plan, wctx *Context) error {
 	return nil
 }
 
+// workspaceOf is the ${workspace} wctx holds, "" for none.
+func workspaceOf(wctx *Context) string {
+	ws, _ := wctx.Get("workspace")
+	return ws
+}
+
 // cleanupSandbox best-effort removes the ${workspace} temp dir a worktree/clone
-// step created, called when a step fails before the workflow's own teardown
-// step runs. ${workspace} is NOT necessarily a forgectl os.MkdirTemp dir — a
+// step created, called when a step fails, or a terminating signal arrives
+// (sandboxGuard), before the workflow's own teardown step runs. ${workspace} is NOT necessarily a forgectl os.MkdirTemp dir — a
 // workflow can seed it as a param, which is why this path reaches the delete
 // sink with no gate of its own (#222). sandbox.Teardown enforces the sandbox
 // identity itself and returns ErrUnsafeTeardown for anything else; the warn
 // below is what surfaces a refusal here. A stale git-worktree registration in
 // the source repo is left for a future `git worktree prune` (the full teardown
 // lands with the clean-room path).
-func cleanupSandbox(wctx *Context) {
-	ws, ok := wctx.Get("workspace")
-	if !ok || ws == "" {
+func cleanupSandbox(ws string) {
+	if ws == "" {
 		return
 	}
 	if err := sandbox.Teardown(context.Background(), nil, ws); err != nil {
-		slog.Warn("Failed to clean up sandbox after error.", "workspace", ws, "error", err)
+		slog.Warn("Failed to clean up sandbox.", "workspace", ws, "error", err)
 		return
 	}
-	slog.Debug("Cleaned up sandbox after error.", "workspace", ws)
+	slog.Debug("Successfully cleaned up sandbox.", "workspace", ws)
 }
 
 // notYetWiredStep backs the collect registry entry for the spike (launch's
