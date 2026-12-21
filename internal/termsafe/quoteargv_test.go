@@ -24,6 +24,10 @@ func TestQuoteArgv(t *testing.T) {
 		{[]string{"x", ""}, "x ''"},
 		{[]string{"x", "=ls"}, "x '=ls'"},
 		{[]string{"x", "a\x1b[2Jb"}, `x "a\x1b[2Jb"`},
+		{[]string{"x", "~x"}, "x '~x'"},
+		{[]string{"x", "a\xffb"}, `x "a\xffb"`},
+		{[]string{}, ""},
+		{nil, ""},
 	} {
 		if got := termsafe.QuoteArgv(tc.argv); got != tc.want {
 			t.Errorf("QuoteArgv(%q) = %q, want %q", tc.argv, got, tc.want)
