@@ -50,7 +50,11 @@ No `env` verb SHALL accept a secret value as a command-line argument or print a 
 - **THEN** the command refuses because an interactive terminal is required
 
 ### Requirement: Safe writes
-Every `.env` write MUST be atomic, via a fresh inode renamed onto the target, and MUST leave the file at mode `0600`. A looser existing mode SHALL be tightened and reported on stderr. A new value containing a carriage return MUST be refused.
+Every `.env` write MUST be atomic, via a fresh inode renamed onto the target, and MUST leave the file at mode `0600`. A looser existing mode SHALL be tightened and reported on stderr. A new value containing a carriage return MUST be refused. A file holding a quote that never closes MUST be refused, since a key written after it would be unreadable.
+
+#### Scenario: Unterminated quote earlier in the file
+- **WHEN** `.env` has a line whose quote never closes before end of file and `env set` runs
+- **THEN** the write is refused with an error naming the line the quote opens on, and the file is unchanged
 
 #### Scenario: Loose permissions
 - **WHEN** `.env` is mode `0644` and a key is set
