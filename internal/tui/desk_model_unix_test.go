@@ -1104,7 +1104,7 @@ func TestTTYRunRefusesABatch(t *testing.T) {
 // small to show the selected item's sha256, what and why, y runs nothing and
 // says why. The same item runs once the window can show them.
 func TestDesk_YRefusesWhenTheFocusPanelIsNotOnScreen(t *testing.T) {
-	for _, size := range [][2]int{{100, 7}, {80, 9}, {30, 8}} {
+	for _, size := range [][2]int{{100, 7}, {80, 9}, {66, 7}, {30, 8}} {
 		h := newDeskHarness(t)
 		h.drop("01-s1.sh", plainScript("s1"))
 		h.drop("02-s2.sh", plainScript("s2"))
@@ -1114,8 +1114,12 @@ func TestDesk_YRefusesWhenTheFocusPanelIsNotOnScreen(t *testing.T) {
 		if len(h.backend.launched) != 0 || h.where("01-s1") != desk.DirPending {
 			t.Fatalf("%dx%d: y ran %v with the focus panel off screen", size[0], size[1], h.backend.launched)
 		}
-		if footer := ansi.Strip(h.m.footer()); !strings.Contains(footer, "not run: enlarge the window to see 01 s1's sha256, what and why") {
+		if footer := ansi.Strip(h.m.footer()); !strings.Contains(footer, "not run: enlarge window to show the sha256") {
 			t.Errorf("%dx%d: footer = %q", size[0], size[1], footer)
+		}
+		// From 66 columns the drawn frame shows the whole sentence (#1490).
+		if view := ansi.Strip(h.m.View().Content); size[0] >= 66 && !strings.Contains(view, "not run: enlarge window to show the sha256") {
+			t.Errorf("%dx%d: the refusal is cut:\n%s", size[0], size[1], view)
 		}
 		h.m.width, h.m.height = 80, 10
 		h.press("y")
@@ -2297,7 +2301,7 @@ func TestDesk_ARefusesWhereYRefuses(t *testing.T) {
 		t.Errorf("footer offers a where it refuses:\n%s", ansi.Strip(h.m.View().Content))
 	}
 	h.press("y")
-	if len(h.backend.launched) != 0 || !strings.Contains(ansi.Strip(h.m.footer()), "not run: enlarge the window") {
+	if len(h.backend.launched) != 0 || !strings.Contains(ansi.Strip(h.m.footer()), "not run: enlarge window") {
 		t.Fatalf("precondition: y should refuse at 100x8; launched %v footer %q", h.backend.launched, ansi.Strip(h.m.footer()))
 	}
 	h.press("a")

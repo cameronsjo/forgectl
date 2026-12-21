@@ -855,7 +855,9 @@ func (m deskModel) run() (tea.Model, tea.Cmd) {
 		m.landed = ""
 	}
 	if !m.dashboard().focusShownFor(r.item.Name) {
-		m.message = st.Warn.Render(safeMessage("not run: enlarge the window to see " + itemLabel(r.item.Name) + "'s sha256, what and why"))
+		// Short enough for a 66-column footer, which cut the longer form
+		// (#1490).
+		m.message = st.Warn.Render("not run: enlarge window to show the sha256")
 		return m, nil
 	}
 	m.busy = true
