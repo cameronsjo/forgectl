@@ -134,7 +134,8 @@ var ErrHomeUnresolved = errors.New("launch: the home directory cannot be resolve
 // pure resolution against the launch config. A match path that cannot be
 // resolved is matched lexically and warned about, never dropped silently. A
 // match path that goes through a symlink inside a git worktree is not followed:
-// that block does not apply, and a warning names the symlink (physicalMatch).
+// that block does not apply. A warning names the symlink only when following
+// it would have put the cwd under the block (physicalMatch).
 //
 // The cwd's symlinks are resolved without that check, on purpose: the session
 // runs in the physical directory, so the posture is chosen for where it really
@@ -207,9 +208,10 @@ func matchProject(lc config.LaunchConfig, cwd, home string, physical func(path, 
 // why a symlinked match did not take.
 //
 // A path that goes through a symlink inside a git worktree is refused (ok
-// false): the block does not apply. The warning naming the symlink fires
-// only when following it would have put cwd under the block, so a launch the
-// block could never cover stays quiet (forgectl#1571).
+// false): the block does not apply. The warning naming the symlink, and the
+// one for a worktree check that failed, fire only when following it would
+// have put cwd under the block, so a launch the block could never cover
+// stays quiet (forgectl#1571).
 // Content a repository can commit must not choose what a block covers — a
 // committed `scratch -> ..` would otherwise widen a block written for
 // `<repo>/scratch` (say with allow_danger) to the whole repo (forgectl#1042).
@@ -219,6 +221,9 @@ func physicalMatch(path, cwd string) (string, bool) {
 	if err != nil {
 		var inRepo *repoSymlinkError
 		if errors.As(err, &inRepo) {
+			if !wouldCover(path, cwd) {
+				return "", false
+			}
 			if inRepo.cause != nil {
 				slog.Warn("launch: project match path goes through a symlink that may be inside a git worktree; not following it, so the block does not apply",
 					"path", termsafe.QuotePath(path),
@@ -226,12 +231,10 @@ func physicalMatch(path, cwd string) (string, bool) {
 					"error", inRepo.cause)
 				return "", false
 			}
-			if wouldCover(path, cwd) {
-				slog.Warn("launch: project match path goes through a symlink inside a git worktree; not following it, so the block does not apply",
-					"path", termsafe.QuotePath(path),
-					"symlink", termsafe.QuotePath(inRepo.link),
-					"worktree", termsafe.QuotePath(inRepo.worktree))
-			}
+			slog.Warn("launch: project match path goes through a symlink inside a git worktree; not following it, so the block does not apply",
+				"path", termsafe.QuotePath(path),
+				"symlink", termsafe.QuotePath(inRepo.link),
+				"worktree", termsafe.QuotePath(inRepo.worktree))
 			return "", false
 		}
 		slog.Warn("launch: project match path cannot be resolved; matching it lexically",
