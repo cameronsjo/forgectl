@@ -202,6 +202,9 @@ type branchReportJSON struct {
 	SafeToDelete   []branchJSON `json:"safe_to_delete"`
 	Blocked        []branchJSON `json:"blocked"`
 	NeedsAttention []branchJSON `json:"needs_attention"`
+	// OpenPRsUnknown is true when the open-PR listing failed, so no branch
+	// was checked against open PRs and none is safe to delete (#1690).
+	OpenPRsUnknown bool `json:"open_prs_unknown"`
 }
 
 func newBranchReportJSON(r branchpkg.Report) branchReportJSON {
@@ -220,6 +223,7 @@ func newBranchReportJSON(r branchpkg.Report) branchReportJSON {
 		SafeToDelete:   conv(r.SafeToDelete),
 		Blocked:        conv(r.Blocked),
 		NeedsAttention: conv(r.NeedsAttention),
+		OpenPRsUnknown: r.OpenPRsUnknown,
 	}
 }
 
