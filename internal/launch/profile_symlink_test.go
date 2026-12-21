@@ -242,9 +242,10 @@ func TestResolve_RepoSymlinkWarnsOnlyWhereTheBlockWouldApply(t *testing.T) {
 	}
 }
 
-// TestResolve_RepoSymlinkToRootWarns pins the root edge of forgectl#1571
-// item 3: a refused link to "/" covers every cwd, so it still warns.
-func TestResolve_RepoSymlinkToRootWarns(t *testing.T) {
+// TestResolve_RepoSymlinkToRootWarnsOnlyAtRoot pins the root edge of
+// forgectl#1571 item 3: a block matching "/" applies only in "/" itself, so a
+// refused link to it is quiet everywhere else.
+func TestResolve_RepoSymlinkToRootWarnsOnlyAtRoot(t *testing.T) {
 	base := symlinkFixture(t)
 	repo := filepath.Join(base, "src", "foo")
 	mkdirs(t, filepath.Join(repo, ".git"))
@@ -256,8 +257,14 @@ func TestResolve_RepoSymlinkToRootWarns(t *testing.T) {
 	if _, proj, err := resolveMatched(lc, repo, os.UserHomeDir); err != nil || proj != nil {
 		t.Fatalf("resolve from %s = %v, %v; want no block", repo, proj, err)
 	}
+	if logged := buf.String(); strings.Contains(logged, "symlink inside a git worktree") {
+		t.Errorf("a refused link to the root warned below it: %q", logged)
+	}
+	if _, proj, err := resolveMatched(lc, root, os.UserHomeDir); err != nil || proj != nil {
+		t.Fatalf("resolve from %s = %v, %v; want no block", root, proj, err)
+	}
 	if logged := buf.String(); !strings.Contains(logged, "symlink inside a git worktree") {
-		t.Errorf("a refused link to the root did not warn: %q", logged)
+		t.Errorf("a refused link to the root did not warn at the root: %q", logged)
 	}
 }
 

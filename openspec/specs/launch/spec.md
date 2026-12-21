@@ -248,7 +248,7 @@ A claude worker launch MUST set `FAMILIAR_QUESTION_AUTO_OPEN=0` in the harness e
 - **THEN** forgectl adds no `FAMILIAR_QUESTION_AUTO_OPEN`
 
 ### Requirement: Match symlinks resolve outside repositories only
-A `[[launch.project]]` `match` written through a symlink SHALL resolve to its target when the symlink lies outside every git worktree. A `match` that goes through a symlink whose parent directory lies inside a git worktree MUST NOT apply, and forgectl SHALL warn naming that symlink. A `match` that cannot be resolved SHALL be compared as written, with a warning. The working directory SHALL be compared physically.
+A `[[launch.project]]` `match` written through a symlink SHALL resolve to its target when the symlink lies outside every git worktree. A `match` that goes through a symlink whose parent directory lies inside a git worktree MUST NOT apply. A `match` that cannot be resolved SHALL be compared as written, with a warning. The working directory SHALL be compared physically.
 
 #### Scenario: Symlink above a repository
 - **WHEN** `~/src` is a symlink to `/Volumes/x/src`, outside any git worktree, and a block matches `~/src/foo`
@@ -257,7 +257,17 @@ A `[[launch.project]]` `match` written through a symlink SHALL resolve to its ta
 #### Scenario: Symlink committed inside a repository
 - **WHEN** the repository `~/src/foo` commits `scratch -> ..` and a block with `allow_danger` matches `~/src/foo/scratch`
 - **THEN** the block does not apply anywhere in `~/src/foo`
-- **AND** a warning names `~/src/foo/scratch` as a symlink inside a git worktree
+
+### Requirement: A refused match symlink warns only where its block would apply
+When a `match` is refused for a symlink inside a git worktree, forgectl SHALL warn naming that symlink if following it would have put the working directory under the block, or if the followed path cannot be resolved. Forgectl MUST NOT warn about it otherwise.
+
+#### Scenario: Launch the block would have covered
+- **WHEN** the repository `~/src/foo` commits `scratch -> ..`, a block matches `~/src/foo/scratch`, and the launch runs from `~/src/foo`
+- **THEN** a warning names `~/src/foo/scratch` as a symlink inside a git worktree
+
+#### Scenario: Launch the block could not cover
+- **WHEN** the same block is configured and the launch runs from `~/other`, which is not under `~/src`
+- **THEN** no warning names `~/src/foo/scratch`
 
 ### Requirement: Per-launch switch turns allow_danger off
 `forgectl launch` MUST accept a leading forgectl-owned `--no-danger` flag, `forgectl resume` and `forgectl surface launch` MUST accept a `--no-danger` flag, and all three MUST read `FORGECTL_LAUNCH_NO_DANGER`, as a switch that withholds `--allow-dangerously-skip-permissions` from every posture of that launch, whatever `allow_danger` says.

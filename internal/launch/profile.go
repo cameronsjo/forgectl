@@ -189,7 +189,7 @@ func matchProject(lc config.LaunchConfig, cwd, home string, physical func(path, 
 				continue
 			}
 		}
-		if cwd == m || strings.HasPrefix(cwd, m+string(filepath.Separator)) {
+		if covers(m, cwd) {
 			if len(m) > best {
 				best = len(m)
 				win = &lc.Projects[i]
@@ -197,6 +197,12 @@ func matchProject(lc config.LaunchConfig, cwd, home string, physical func(path, 
 		}
 	}
 	return win
+}
+
+// covers reports whether a block matching dir applies in cwd: dir itself or
+// anything below it. The filesystem root covers only itself.
+func covers(dir, cwd string) bool {
+	return cwd == dir || strings.HasPrefix(cwd, dir+string(filepath.Separator))
 }
 
 // physicalMatch resolves a project match path's symlinks best-effort.
@@ -260,16 +266,7 @@ func wouldCover(path, cwd string) bool {
 	if err != nil {
 		return true
 	}
-	if cwd == followed {
-		return true
-	}
-	// A followed root already ends in its separator; adding another would
-	// make every cwd look uncovered.
-	prefix := followed
-	if !strings.HasSuffix(prefix, string(filepath.Separator)) {
-		prefix += string(filepath.Separator)
-	}
-	return strings.HasPrefix(cwd, prefix)
+	return covers(followed, cwd)
 }
 
 // maxMatchSymlinks bounds the symlinks one match path may follow, so a link
@@ -361,14 +358,14 @@ func splitPath(p string) []string {
 	return strings.Split(p, string(filepath.Separator))
 }
 
-// enclosingWorktree reports the nearest directory at or above dir that holds
-// a .git entry (a directory in a clone, a file in a linked worktree or
-// submodule). dir must be physical. An Lstat error other than not-exist is
-// returned, so the caller can refuse rather than guess.
 // findWorktree is enclosingWorktree, swappable so a test can make the check
 // fail without filesystem permissions it may not be able to drop.
 var findWorktree = enclosingWorktree
 
+// enclosingWorktree reports the nearest directory at or above dir that holds
+// a .git entry (a directory in a clone, a file in a linked worktree or
+// submodule). dir must be physical. An Lstat error other than not-exist is
+// returned, so the caller can refuse rather than guess.
 func enclosingWorktree(dir string) (string, bool, error) {
 	for d := dir; ; {
 		_, err := os.Lstat(filepath.Join(d, ".git"))
