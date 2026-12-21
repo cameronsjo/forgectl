@@ -361,7 +361,7 @@ func (m deskModel) runViewKey(key string) (tea.Model, tea.Cmd) {
 		// The run view's own key list, from the table its hints are drawn
 		// from (#1158). Closing it returns here, since rv stays open.
 		v.stopPlay()
-		m.pager = &deskPager{title: "keys", lines: runKeyLines(), keys: true}
+		m.pager = &deskPager{title: "keys", lines: runKeyLines(), keys: true, indent: 7}
 	}
 	return m, nil
 }

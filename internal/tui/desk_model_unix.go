@@ -168,6 +168,9 @@ type deskPager struct {
 	// keys marks a key list (?): v and l, which close the script and log
 	// pagers, leave it open, since in the run view l and h step the replay.
 	keys bool
+	// indent is where a key list's help text starts, so a wrapped line
+	// continues under it.
+	indent int
 }
 
 type deskModel struct {
@@ -797,7 +800,7 @@ func (m deskModel) updateKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "?":
 		// The key list, from the table the footer is drawn from (#1108).
-		m.pager = &deskPager{title: "keys", lines: deskKeyLines(), keys: true}
+		m.pager = &deskPager{title: "keys", lines: deskKeyLines(), keys: true, indent: 5}
 		return m, nil
 	}
 	return m, nil
@@ -1361,10 +1364,40 @@ func pagerRows(lines []string, width int) []string {
 	return rows
 }
 
+// rows is the pager's lines laid out at width. A key list wraps at spaces,
+// with each continuation under the key's text, so a word is never split
+// (#1490); a script or log keeps pagerRows' exact-bytes wrap.
+func (p *deskPager) rows(width int) []string {
+	if !p.keys {
+		return pagerRows(p.lines, width)
+	}
+	indent := strings.Repeat(" ", p.indent)
+	if width-len(indent) < 8 {
+		// Too narrow to indent and still fit a word: wrap flush left, so
+		// no row is wider than the window.
+		indent = ""
+	}
+	width = max(width, 1)
+	var rows []string
+	for _, l := range p.lines {
+		if ansi.StringWidth(l) <= width {
+			rows = append(rows, l)
+			continue
+		}
+		head := strings.Split(ansi.Wrap(l, width, ""), "\n")
+		rows = append(rows, head[0])
+		rest := strings.TrimLeft(strings.TrimPrefix(l, head[0]), " ")
+		for _, r := range strings.Split(ansi.Wrap(rest, width-len(indent), ""), "\n") {
+			rows = append(rows, indent+r)
+		}
+	}
+	return rows
+}
+
 func (m *deskModel) pagerKey(key string) {
 	p := m.pager
 	page := max(m.height-2, 1)
-	last := max(len(pagerRows(p.lines, m.width))-page, 0)
+	last := max(len(p.rows(m.width))-page, 0)
 	switch key {
 	case "q", "esc", "?":
 		m.pager = nil
@@ -1519,7 +1552,7 @@ func (m deskModel) pagerView(width, height int) string {
 	st := m.styles()
 	p := m.pager
 	rows := max(height-2, 1)
-	all := pagerRows(p.lines, width)
+	all := p.rows(width)
 	pos := fmt.Sprintf("%d-%d/%d", min(p.offset+1, len(all)), min(p.offset+rows, len(all)), len(all))
 	lines := []string{cut(st.Header.Render(p.title)+st.Muted.Render("  "+pos), width)}
 	for i := p.offset; i < len(all) && i < p.offset+rows; i++ {
