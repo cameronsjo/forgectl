@@ -253,7 +253,16 @@ func wouldCover(path, cwd string) bool {
 	if err != nil {
 		return true
 	}
-	return cwd == followed || strings.HasPrefix(cwd, followed+string(filepath.Separator))
+	if cwd == followed {
+		return true
+	}
+	// A followed root already ends in its separator; adding another would
+	// make every cwd look uncovered.
+	prefix := followed
+	if !strings.HasSuffix(prefix, string(filepath.Separator)) {
+		prefix += string(filepath.Separator)
+	}
+	return strings.HasPrefix(cwd, prefix)
 }
 
 // maxMatchSymlinks bounds the symlinks one match path may follow, so a link

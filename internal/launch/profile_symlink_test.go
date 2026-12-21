@@ -242,6 +242,25 @@ func TestResolve_RepoSymlinkWarnsOnlyWhereTheBlockWouldApply(t *testing.T) {
 	}
 }
 
+// TestResolve_RepoSymlinkToRootWarns pins the root edge of forgectl#1571
+// item 3: a refused link to "/" covers every cwd, so it still warns.
+func TestResolve_RepoSymlinkToRootWarns(t *testing.T) {
+	base := symlinkFixture(t)
+	repo := filepath.Join(base, "src", "foo")
+	mkdirs(t, filepath.Join(repo, ".git"))
+	root := string(filepath.Separator)
+	symlink(t, root, filepath.Join(repo, "scratch"))
+	lc := config.LaunchConfig{Projects: []config.LaunchProject{{Match: filepath.Join(repo, "scratch")}}}
+
+	buf := captureSlog(t)
+	if _, proj, err := resolveMatched(lc, repo, os.UserHomeDir); err != nil || proj != nil {
+		t.Fatalf("resolve from %s = %v, %v; want no block", repo, proj, err)
+	}
+	if logged := buf.String(); !strings.Contains(logged, "symlink inside a git worktree") {
+		t.Errorf("a refused link to the root did not warn: %q", logged)
+	}
+}
+
 // TestResolve_FailedWorktreeCheckWarnsOnlyWhereTheBlockWouldApply pins the
 // other branch of forgectl#1571 item 3: when the worktree check itself fails,
 // the refusal warns only on a launch the followed block would have covered.
