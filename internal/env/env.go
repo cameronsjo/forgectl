@@ -125,7 +125,19 @@ func (c *Client) SetFromClipboard(ctx context.Context, target Target, key string
 	if err != nil {
 		return false, err
 	}
-	return c.commitSet(target, key, value)
+	return c.commitSet(target, key, StripPastedCR(value))
+}
+
+// StripPastedCR removes one trailing "\r" from a clipboard paste. The
+// runner that shells pbpaste trims every trailing "\n" from its stdout, so a
+// clipboard holding "s3cret\r\n" arrives as "s3cret\r": the CRLF pair that
+// stripTrailingNewline exists to strip has already lost its "\n", and the
+// lone "\r" would trip the carriage-return refusal (#1692). Only the
+// clipboard source calls this; piped stdin keeps its "\r\n" intact and goes
+// through stripTrailingNewline unchanged. Exported because `env set --sops
+// --clipboard` pastes directly rather than through SetFromClipboard.
+func StripPastedCR(s string) string {
+	return strings.TrimSuffix(s, "\r")
 }
 
 // commitSet is the shared `set` tail once key is already validated and
