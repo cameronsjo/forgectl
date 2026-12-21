@@ -105,8 +105,9 @@ commits.jsonl (grouped by parentSessionId//sessionId), never recomputed; the
 SessionEnd total from sessions.jsonl is the fallback.
 
 Every run enforces the Syncthing-blobs-only guard first: a Syncthing folder
-covering the Cadence metrics state, ~/.claude/metrics, or ~/.claude/cadence/sessions fails the sync (a
-synced JSONL ledger forks into .sync-conflict-* divergence). A missing or
+covering a ledger folder (the metrics directory, ~/.claude/metrics, or the metrics and
+sessions folders under ~/.claude/cadence) or the session journals in Cadence's state
+folder fails the sync (a synced file forks into .sync-conflict-* divergence). A missing or
 unreadable Syncthing config warns and proceeds.
 
 The run ends with a completeness receipt:
