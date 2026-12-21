@@ -35,12 +35,10 @@ func confirmForm(th theme.Theme, prompt string, ok *bool) *huh.Form {
 
 // confirmFn is confirm, exposed as a package-level var so tests can
 // substitute a fake — huh.NewConfirm().Run() requires a real tty, which is
-// exactly what a test doesn't have. clean.go's three call sites and
-// pr_findings.go's cleanup go through this var so far — branch.go and
-// tmux_kill.go still call confirm() directly, and their own apply⇒confirm⇒delete paths
-// are exactly as untestable as clean's was. Migrating them is a real
-// follow-up (a five-file refactor, not this fix), but it's out of scope
-// for forgectl#165 — this var exists to make clean_test.go's
-// apply⇒confirm⇒prune tests possible (item 3), not to be a universal seam
-// yet.
+// exactly what a test doesn't have. clean.go's three call sites,
+// pr_findings.go's cleanup and branch.go go through this var so far —
+// tmux_kill.go still calls confirm() directly, and its apply⇒confirm⇒delete
+// path is exactly as untestable as clean's was. This var exists to make
+// clean_test.go's and branch's apply⇒confirm⇒prune tests possible
+// (forgectl#165 item 3, #1687), not to be a universal seam yet.
 var confirmFn = confirm

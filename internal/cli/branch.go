@@ -139,7 +139,7 @@ func runBranch(cmd *cobra.Command, client *branchpkg.Client, opts branchRunOptio
 		return nil
 	}
 
-	ok, err := confirm(th, fmt.Sprintf("Delete %d branch(es) classified safe-to-delete?", len(report.SafeToDelete)))
+	ok, err := confirmFn(th, fmt.Sprintf("Delete %d branch(es) classified safe-to-delete?", len(report.SafeToDelete)))
 	if err != nil {
 		return err
 	}
@@ -155,6 +155,18 @@ func runBranch(cmd *cobra.Command, client *branchpkg.Client, opts branchRunOptio
 
 	fmt.Fprintln(out)
 	printPruneResults(out, results)
+	// A failed delete must not exit 0 (#1687): a scripted caller reading
+	// only the exit code would take the run for a success. Each failure was
+	// printed above; this is the aggregate signal, as clean's passes give.
+	failed := 0
+	for _, r := range results {
+		if r.Err != nil {
+			failed++
+		}
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d branch(es) failed to delete", failed)
+	}
 	return nil
 }
 
