@@ -273,13 +273,24 @@ func TestDesk_SkipActsAtOnceAndUUndoes(t *testing.T) {
 	}
 }
 
-func TestDesk_ADeclinedRunsNothing(t *testing.T) {
+// The dashboard has no run-all key: a, even followed by y, runs nothing,
+// opens no prompt, and the footer does not offer it (#1482).
+func TestDesk_NoRunAllKey(t *testing.T) {
 	h := newDeskHarness(t)
 	h.drop("01-alpha.sh", plainScript("alpha"))
+	h.drop("02-beta.sh", plainScript("beta"))
 	h.scan()
-	h.press("a", "esc")
-	if len(h.backend.launched) != 0 || h.where("01-alpha") != desk.DirPending {
-		t.Fatalf("a declined run-all still ran: %v", h.backend.launched)
+	h.m.cursor = 1 // off the first item, so y on a stray prompt would not be the plain y path
+	h.press("a")
+	if h.m.confirm != confirmNone {
+		t.Fatalf("a opened a prompt: confirm = %v", h.m.confirm)
+	}
+	if strings.Contains(ansi.Strip(h.m.View().Content), "a all") {
+		t.Errorf("the footer offers a:\n%s", ansi.Strip(h.m.View().Content))
+	}
+	h.press("y")
+	if slices.Contains(h.backend.launched, "01-alpha") || len(h.backend.launched) > 1 {
+		t.Fatalf("a then y ran more than the selected item: %v", h.backend.launched)
 	}
 }
 
