@@ -333,6 +333,19 @@ func (c *Client) ApplyReport(ctx context.Context, resolvedRoot string, report Re
 			}
 		}
 
+		// A target holding tracked files is source the repository commits
+		// (a vendored tree, a source build/), not a reclaimable output, so it
+		// is skipped even under --force, which overrides only the dirty-tree
+		// check. A failed check skips too (forgectl#1691).
+		if t.ProjectRoot != "" {
+			if reason := trackedSkip(ctx, c.run, t); reason != "" {
+				item.Skipped = true
+				item.SkipReason = reason
+				result.Items = append(result.Items, item)
+				continue
+			}
+		}
+
 		result.TotalReclaimable += t.Size
 
 		if opts.Apply {
@@ -424,10 +437,45 @@ func containsGitComponent(target string) bool {
 
 // dirtyTreeSkipReason and unknownTreeSkipReason are why ApplyReport skips a
 // target: its project's git status reported changes, or could not be read.
+// trackedSkipReason and unknownTrackedSkipReason are why it skips a target
+// that holds tracked files, or whose tracked files could not be listed.
 const (
-	dirtyTreeSkipReason   = "dirty/uncommitted git tree (pass --force to override)"
-	unknownTreeSkipReason = "git tree state unknown: git status failed or timed out (pass --force to override)"
+	dirtyTreeSkipReason      = "dirty/uncommitted git tree (pass --force to override)"
+	unknownTreeSkipReason    = "git tree state unknown: git status failed or timed out (pass --force to override)"
+	trackedSkipReason        = "holds git-tracked files"
+	unknownTrackedSkipReason = "tracked files unknown: git ls-files failed or timed out"
 )
+
+// trackedSkip returns the reason to skip t when it holds files its project's
+// repository tracks, or when that cannot be confirmed; "" when it holds
+// none.
+func trackedSkip(ctx context.Context, run exec.Runner, t Target) string {
+	tracked, err := gitTracked(ctx, run, t.ProjectRoot, t.Path)
+	switch {
+	case err != nil:
+		slog.Warn("Could not list tracked files; skipping conservatively.",
+			"project", t.ProjectRoot, "target", t.Path, "error", err)
+		return unknownTrackedSkipReason
+	case tracked:
+		return trackedSkipReason
+	}
+	return ""
+}
+
+// gitTracked reports whether the repository at dir tracks any file under
+// target. The pathspec is literal, so a glob character in a directory name
+// matches only itself.
+func gitTracked(ctx context.Context, run exec.Runner, dir, target string) (bool, error) {
+	rel, err := filepath.Rel(dir, target)
+	if err != nil {
+		return false, fmt.Errorf("relate %s to %s: %w", termsafe.QuotePath(target), termsafe.QuotePath(dir), termsafe.Error(err))
+	}
+	out, err := gitenv.RunUnfiltered(ctx, run, gitenv.Bin, dir, "ls-files", "-z", "--", ":(literal)"+filepath.ToSlash(rel))
+	if err != nil {
+		return false, fmt.Errorf("git ls-files in %s: %w", termsafe.QuotePath(dir), termsafe.Error(err))
+	}
+	return out != "", nil
+}
 
 // gitDirty runs `git status --porcelain` in dir and reports whether the
 // working tree has any uncommitted changes (modified, staged, or untracked
