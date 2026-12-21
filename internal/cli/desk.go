@@ -216,8 +216,7 @@ func newDeskAddCmd(dir *string, deps module.Deps) *cobra.Command {
 prints name=, kind=, sha256= and duplicate= lines, and watch= with --watch.
 Report the name and the sha256 to the operator: the dashboard's focus panel shows the selected item's first 12 hex
 characters ("17 merge-1201 · sha256 3f1a9c0d2b7e · unchanged since queued
-12m ago") for the operator to match before pressing y; a, which runs several
-items, asks first and lists each with its full hash.
+12m ago") for the operator to match before pressing y.
 
 --what and --why are one line of plain text each: a control character
 (newline, CR, ESC, C1) or a bidi control exits 2. The file must not already

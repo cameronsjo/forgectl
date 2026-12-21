@@ -201,64 +201,12 @@ func TestDesk_RepeatedYRunsNothing(t *testing.T) {
 	}
 }
 
-// At the a prompt a repeated y neither answers nor cancels; a fresh y does.
-func TestDesk_RepeatedYDoesNotAnswerAPrompt(t *testing.T) {
-	h := newDeskHarness(t)
-	h.drop("01-alpha.sh", plainScript("alpha"))
-	h.scan()
-	h.press("a")
-	if h.m.confirm != confirmAll {
-		t.Fatalf("a opened no prompt: confirm %v", h.m.confirm)
-	}
-	out, cmd := h.m.Update(tea.KeyPressMsg{Code: 'y', Text: "y", IsRepeat: true})
-	h.m = out.(deskModel)
-	h.drive(cmd)
-	if h.m.confirm != confirmAll || len(h.backend.launched) != 0 {
-		t.Fatalf("a repeated y: confirm %v launched %v", h.m.confirm, h.backend.launched)
-	}
-	h.press("y")
-	if !slices.Equal(h.backend.launched, []string{"01-alpha"}) {
-		t.Fatalf("a fresh y at the prompt launched %v, want [01-alpha]", h.backend.launched)
-	}
-}
-
 // The dashboard asks the terminal to report key repeats; without that the
 // repeat guard never fires (#1570).
 func TestDesk_ViewAsksForKeyRepeats(t *testing.T) {
 	h := newDeskHarness(t)
 	if !h.m.View().KeyboardEnhancements.ReportEventTypes {
 		t.Fatal("View does not ask for key event types, so no repeat is ever reported")
-	}
-}
-
-// a, which runs several items at once, asks first and lists each with its
-// full sha256; at a narrow width each hash wraps but stays whole.
-func TestDesk_AConfirmsWithFullHashes(t *testing.T) {
-	h := newDeskHarness(t)
-	h.drop("01-alpha.sh", plainScript("alpha"))
-	h.drop("02-beta.sh", plainScript("beta"))
-	h.scan()
-	var shas []string
-	for _, r := range h.m.rows {
-		if !desk.ValidSHA256(r.item.Meta.SHA256) {
-			t.Fatalf("no hash on %s: %q", r.item.Name, r.item.Meta.SHA256)
-		}
-		shas = append(shas, r.item.Meta.SHA256)
-	}
-	for _, width := range []int{120, 50} {
-		h.m.width = width
-		h.press("a")
-		prompt := ansi.Strip(h.m.footer())
-		flat := strings.NewReplacer(" ", "", "\n", "").Replace(prompt)
-		for _, sha := range shas {
-			if !strings.Contains(flat, sha) {
-				t.Errorf("width %d: the a prompt lacks the full hash %s: %q", width, sha, prompt)
-			}
-		}
-		h.press("n")
-	}
-	if len(h.backend.launched) != 0 {
-		t.Errorf("a declined a ran %v", h.backend.launched)
 	}
 }
 
@@ -325,105 +273,24 @@ func TestDesk_SkipActsAtOnceAndUUndoes(t *testing.T) {
 	}
 }
 
-// TestDesk_ARunsExactlyWhatWasOnScreen: a captures the runnable items and
-// their hashes when it is pressed. TTY items are left out; an item that
-// changes before the confirm is not run; one that arrives after is not in
-// the set.
-func TestDesk_ARunsExactlyWhatWasOnScreen(t *testing.T) {
-	h := newDeskHarness(t)
-	h.drop("01-alpha.sh", plainScript("alpha"))
-	h.drop("02-console.sh", ttyScript("console"))
-	h.drop("03-gamma.sh", plainScript("gamma"))
-	h.drop("04-delta.manifest", "# WHAT: delta\n# WHY: a test\none -- echo one\n")
-	h.scan()
-
-	h.press("a")
-	prompt := ansi.Strip(h.m.footer())
-	if h.m.confirm != confirmAll || !strings.Contains(prompt, "run these 3?") ||
-		!strings.Contains(prompt, "01 alpha") || strings.Contains(prompt, "02 console") || !strings.Contains(prompt, "04 delta") {
-		t.Fatalf("a should ask about exactly the three non-TTY items; footer = %q", prompt)
-	}
-
-	h.drop("03-gamma.sh", plainScript("gamma edited")) // changed after the screen was drawn
-	h.drop("05-late.sh", plainScript("late"))          // arrived after
-	h.scan()                                           // the screen moves on; the captured set must not
-	h.press("y")
-
-	if !slices.Equal(h.backend.launched, []string{"01-alpha", "04-delta"}) {
-		t.Fatalf("launched %v, want [01-alpha 04-delta]", h.backend.launched)
-	}
-	for name, want := range map[string]string{
-		"02-console": desk.DirPending, "03-gamma": desk.DirSkipped, "05-late": desk.DirPending,
-	} {
-		if got := h.where(name); got != want {
-			t.Errorf("%s is in %s, want %s", name, got, want)
-		}
-	}
-	if footer := ansi.Strip(h.m.footer()); !strings.Contains(footer, "started 2 · 1 no longer waiting") {
-		t.Errorf("footer = %q", footer)
-	}
-}
-
-// TestDesk_AReportsAnItemThatChangedBeforeTheConfirm: with no rescan in
-// between, the changed item reaches Claim, which refuses it at the hash on
-// screen and moves it to skipped/.
-func TestDesk_AReportsAnItemThatChangedBeforeTheConfirm(t *testing.T) {
+// The dashboard has no run-all key: a, even followed by y, runs nothing,
+// opens no prompt, and the footer does not offer it (#1482).
+func TestDesk_NoRunAllKey(t *testing.T) {
 	h := newDeskHarness(t)
 	h.drop("01-alpha.sh", plainScript("alpha"))
 	h.drop("02-beta.sh", plainScript("beta"))
 	h.scan()
+	h.m.cursor = 1 // off the first item, so y on a stray prompt would not be the plain y path
 	h.press("a")
-	h.drop("02-beta.sh", plainScript("beta edited"))
+	if h.m.confirm != confirmNone {
+		t.Fatalf("a opened a prompt: confirm = %v", h.m.confirm)
+	}
+	if strings.Contains(ansi.Strip(h.m.View().Content), "a all") {
+		t.Errorf("the footer offers a:\n%s", ansi.Strip(h.m.View().Content))
+	}
 	h.press("y")
-	if !slices.Equal(h.backend.launched, []string{"01-alpha"}) {
-		t.Fatalf("launched %v, want [01-alpha]", h.backend.launched)
-	}
-	if got := h.where("02-beta"); got != desk.DirSkipped {
-		t.Errorf("02-beta is in %s, want skipped", got)
-	}
-	if footer := ansi.Strip(h.m.footer()); !strings.Contains(footer, "started 1 · 1 changed, not run") {
-		t.Errorf("footer = %q", footer)
-	}
-}
-
-// A target whose hash is not the queued hash is refused by Claim and stays
-// waiting: runAll counts it as stale, never as changed, which would say it
-// moved to skipped/.
-func TestRunAll_WrongHashIsStaleNotChanged(t *testing.T) {
-	h := newDeskHarness(t)
-	h.drop("01-alpha.sh", plainScript("alpha"))
-	h.drop("02-beta.sh", plainScript("beta"))
-	h.scan()
-	alpha := desk.SHA256Hex([]byte(plainScript("alpha")))
-	if got := h.m.snap.Pending[0].Meta.SHA256; got != alpha {
-		t.Fatalf("fixture: 01-alpha's queued hash %s, want %s", got, alpha)
-	}
-	msg := runAll(h.backend, []target{{name: "01-alpha", sha: alpha}, {name: "02-beta", sha: alpha}})
-	if msg.text != "started 1 · 1 stale on screen, still waiting" {
-		t.Errorf("text = %q", msg.text)
-	}
-	if got := h.where("02-beta"); got != desk.DirPending {
-		t.Errorf("02-beta is in %s, want pending", got)
-	}
-}
-
-func TestDesk_ADeclinedRunsNothing(t *testing.T) {
-	h := newDeskHarness(t)
-	h.drop("01-alpha.sh", plainScript("alpha"))
-	h.scan()
-	h.press("a", "esc")
-	if len(h.backend.launched) != 0 || h.where("01-alpha") != desk.DirPending {
-		t.Fatalf("a declined run-all still ran: %v", h.backend.launched)
-	}
-}
-
-func TestDesk_AWithOnlyTTYItemsSaysSo(t *testing.T) {
-	h := newDeskHarness(t)
-	h.drop("01-console.sh", ttyScript("console"))
-	h.scan()
-	h.press("a")
-	if h.m.confirm != confirmNone || !strings.Contains(ansi.Strip(h.m.footer()), "nothing to run") {
-		t.Fatalf("footer = %q", ansi.Strip(h.m.footer()))
+	if slices.Contains(h.backend.launched, "01-alpha") || len(h.backend.launched) > 1 {
+		t.Fatalf("a then y ran more than the selected item: %v", h.backend.launched)
 	}
 }
 
@@ -1165,110 +1032,6 @@ func dropMany(h *deskHarness, n int) []string {
 	return names
 }
 
-// TestDesk_APagesAndRunsOnlyAfterEveryHashWasShown is #1098's second gap:
-// with 12 items at 100x24 the a prompt cannot fit every hash at once. It
-// pages, y refuses until every page has been on screen, and every full hash
-// appears on some page.
-func TestDesk_APagesAndRunsOnlyAfterEveryHashWasShown(t *testing.T) {
-	h := newDeskHarness(t)
-	names := dropMany(h, 12)
-	h.m.width, h.m.height = 100, 24
-	want := map[string]bool{}
-	for _, r := range h.m.rows {
-		want[r.item.Meta.SHA256] = false
-	}
-
-	h.press("a")
-	if h.m.confirm != confirmAll {
-		t.Fatalf("a did not ask; footer = %q", ansi.Strip(h.m.footer()))
-	}
-	seen := func() {
-		for _, l := range strings.Split(ansi.Strip(h.m.View().Content), "\n") {
-			if f := strings.Fields(l); len(f) == 2 && f[0] == "sha256" {
-				want[f[1]] = true
-			}
-		}
-	}
-	seen()
-	if !strings.Contains(ansi.Strip(h.m.footer()), "page 1/") {
-		t.Fatalf("12 items at 100x24 should page; footer = %q", ansi.Strip(h.m.footer()))
-	}
-	h.press("y")
-	if len(h.backend.launched) != 0 || h.m.confirm != confirmAll {
-		t.Fatalf("y on page 1 ran %v; it must wait for every page", h.backend.launched)
-	}
-	if !strings.Contains(ansi.Strip(h.m.footer()), "not run: see every page first") {
-		t.Errorf("y on page 1 should say why it did not run: %q", ansi.Strip(h.m.footer()))
-	}
-	for range 10 {
-		h.press("space")
-		seen()
-	}
-	for sha, ok := range want {
-		if !ok {
-			t.Errorf("hash %s never appeared on any page", sha)
-		}
-	}
-	h.press("y")
-	if !slices.Equal(h.backend.launched, names) {
-		t.Fatalf("after every page, launched %v, want %v", h.backend.launched, names)
-	}
-}
-
-// A window too short for even one item's full hash refuses a outright.
-func TestDesk_ARefusesWhenNoHashFits(t *testing.T) {
-	h := newDeskHarness(t)
-	dropMany(h, 2)
-	h.m.width, h.m.height = 100, 4
-	h.press("a")
-	if h.m.confirm != confirmNone || !strings.Contains(ansi.Strip(h.m.footer()), "too small to show a full sha256") {
-		t.Fatalf("a in a 4-line window: confirm %v footer %q", h.m.confirm, ansi.Strip(h.m.footer()))
-	}
-	h.m.width, h.m.height = 6, 40 // too narrow for an 8-character chunk
-	h.press("a")
-	if h.m.confirm != confirmNone {
-		t.Fatalf("a in a 6-column window asked anyway: %q", ansi.Strip(h.m.footer()))
-	}
-}
-
-// Shrinking the window during the a prompt re-pages it; hashes shown before
-// the resize stay shown, and y still waits for the rest.
-func TestDesk_AResizeRepagesWithoutLosingTrack(t *testing.T) {
-	h := newDeskHarness(t)
-	names := dropMany(h, 4)
-	h.m.width, h.m.height = 100, 40
-	h.press("a") // one page: all four shown
-	// 100x12 re-pages the prompt and still shows each item's focus, so y
-	// would run each of them (CAM-1130).
-	out, _ := h.m.Update(tea.WindowSizeMsg{Width: 100, Height: 12})
-	h.m = out.(deskModel)
-	h.press("y")
-	if !slices.Equal(h.backend.launched, names) {
-		t.Fatalf("every hash was on screen before the resize; launched %v", h.backend.launched)
-	}
-}
-
-// Shrinking the window below one hash while the a prompt is open cancels on
-// y, as the prompt then says, even though every hash was shown before.
-func TestDesk_AShrunkBelowOneHashCancelsOnY(t *testing.T) {
-	h := newDeskHarness(t)
-	dropMany(h, 3)
-	h.m.width, h.m.height = 100, 40
-	h.press("a")
-	if !h.m.allShown() {
-		t.Fatal("a at 100x40 should show every hash on one page")
-	}
-	out, _ := h.m.Update(tea.WindowSizeMsg{Width: 100, Height: 4})
-	h.m = out.(deskModel)
-	if !strings.Contains(ansi.Strip(h.m.footer()), "any key cancels") {
-		t.Fatalf("footer = %q", ansi.Strip(h.m.footer()))
-	}
-	h.press("y")
-	if len(h.backend.launched) != 0 || h.m.confirm != confirmNone {
-		t.Fatalf("y ran %v while the prompt said any key cancels", h.backend.launched)
-	}
-}
-
 // On a one-page a prompt, j is "any other key" and cancels.
 func TestDesk_ASinglePageAnyOtherKeyCancels(t *testing.T) {
 	h := newDeskHarness(t)
@@ -1276,19 +1039,6 @@ func TestDesk_ASinglePageAnyOtherKeyCancels(t *testing.T) {
 	h.press("a", "j")
 	if h.m.confirm != confirmNone {
 		t.Fatalf("j kept a one-page prompt open: %q", ansi.Strip(h.m.footer()))
-	}
-}
-
-// A size message with no height falls back to 80x24 everywhere, so a
-// still asks.
-func TestDesk_AWithAnUnknownHeightStillAsks(t *testing.T) {
-	h := newDeskHarness(t)
-	dropMany(h, 2)
-	out, _ := h.m.Update(tea.WindowSizeMsg{Width: 100, Height: 0})
-	h.m = out.(deskModel)
-	h.press("a")
-	if h.m.confirm != confirmAll {
-		t.Fatalf("a with height 0 refused: %q", ansi.Strip(h.m.footer()))
 	}
 }
 
@@ -1372,33 +1122,6 @@ func TestDesk_OwnSkipThenAReadYRunsAtOnce(t *testing.T) {
 	h.press("y")
 	if !slices.Equal(h.backend.launched, []string{"02-s2"}) {
 		t.Fatalf("launched %v, want [02-s2]; footer %q", h.backend.launched, ansi.Strip(h.m.footer()))
-	}
-}
-
-// While the a prompt crowds the dashboard out, the frame says the dashboard
-// is hidden rather than that items cannot run.
-func TestDesk_APromptDoesNotSayTooSmallToRun(t *testing.T) {
-	h := newDeskHarness(t)
-	dropMany(h, 12)
-	h.m.width, h.m.height = 80, 10
-	h.press("a")
-	view := ansi.Strip(h.m.View().Content)
-	if strings.Contains(view, "to run items") || !strings.Contains(view, "dashboard hidden while you confirm") {
-		t.Errorf("view during the a prompt:\n%s", view)
-	}
-}
-
-// A resize during the a prompt keeps the first item of the page on screen.
-func TestDesk_AResizeKeepsThePlace(t *testing.T) {
-	h := newDeskHarness(t)
-	dropMany(h, 12)
-	h.m.width, h.m.height = 100, 24
-	h.press("a", "space")
-	first := h.m.anchor
-	out, _ := h.m.Update(tea.WindowSizeMsg{Width: 100, Height: 8})
-	h.m = out.(deskModel)
-	if !strings.Contains(ansi.Strip(h.m.footer()), itemLabel(h.m.targets[first].name)) {
-		t.Errorf("after the resize the page lost %s:\n%s", h.m.targets[first].name, ansi.Strip(h.m.footer()))
 	}
 }
 
@@ -2282,87 +2005,6 @@ func TestDesk_UMovesPastASkipThatCannotComeBack(t *testing.T) {
 	h.press("u")
 	if got := h.where("01-a"); got != desk.DirPending {
 		t.Fatalf("after the failed u, the next u left 01-a in %s", got)
-	}
-}
-
-// CAM-1130: a runs an item only where y would. At 100x8 the hashes fit
-// under the a prompt (allPages pages them) but the frame cannot show the
-// selected item's short sha256, what and why, so y refuses; a must refuse
-// too, with one line and no prompt, and the footer must not offer a. At
-// 100x40 a still asks.
-func TestDesk_ARefusesWhereYRefuses(t *testing.T) {
-	h := newDeskHarness(t)
-	dropMany(h, 2)
-	h.m.width, h.m.height = 100, 8
-	if allPages(h.m.styles(), h.m.allTargets(), 100, 8) == nil {
-		t.Fatal("precondition: at 100x8 the a prompt's pages should fit, so only the focus test can refuse")
-	}
-	if strings.Contains(ansi.Strip(h.m.View().Content), "a all") {
-		t.Errorf("footer offers a where it refuses:\n%s", ansi.Strip(h.m.View().Content))
-	}
-	h.press("y")
-	if len(h.backend.launched) != 0 || !strings.Contains(ansi.Strip(h.m.footer()), "not run: enlarge window") {
-		t.Fatalf("precondition: y should refuse at 100x8; launched %v footer %q", h.backend.launched, ansi.Strip(h.m.footer()))
-	}
-	h.press("a")
-	footer := ansi.Strip(h.m.footer())
-	if h.m.confirm != confirmNone || strings.Contains(footer, "\n") || !strings.Contains(footer, "not run: enlarge the window to see each item's sha256, what and why") {
-		t.Fatalf("a where y refuses: confirm %v footer %q", h.m.confirm, footer)
-	}
-	h.press("y")
-	if len(h.backend.launched) != 0 {
-		t.Fatalf("y after a's refusal ran %v", h.backend.launched)
-	}
-
-	h.m.width, h.m.height = 100, 40
-	h.press("j") // clears the last result, so the hints are drawn
-	if !strings.Contains(ansi.Strip(h.m.View().Content), "a all") {
-		t.Errorf("footer at 100x40 does not offer a:\n%s", ansi.Strip(h.m.View().Content))
-	}
-	h.press("a")
-	if h.m.confirm != confirmAll {
-		t.Fatalf("a at 100x40 did not ask: %q", ansi.Strip(h.m.footer()))
-	}
-}
-
-// Each item a would run is measured with the cursor on its own row: the one
-// the operator is on passing does not let the others through.
-func TestDesk_FocusShownForEachMeasuresEveryItem(t *testing.T) {
-	h := newDeskHarness(t)
-	names := dropMany(h, 2)
-	h.m.width, h.m.height = 100, 40
-	f := h.m.dashboard()
-	if !f.focusShownForEach(names) {
-		t.Fatal("at 100x40 every item's focus should show")
-	}
-	if f.focusShownForEach(append(slices.Clone(names), "99-not-on-screen")) {
-		t.Error("a name with no row passed")
-	}
-	if f.focusShownForEach(nil) {
-		t.Error("an empty set passed")
-	}
-}
-
-// CAM-1130 at confirm time: a asked in a tall window, then the window
-// shrank to where y refuses. y in the prompt cancels with a's one line
-// rather than run what y would not.
-func TestDesk_AShrunkBelowTheFocusCancelsOnY(t *testing.T) {
-	h := newDeskHarness(t)
-	dropMany(h, 2)
-	h.m.width, h.m.height = 100, 40
-	h.press("a")
-	if h.m.confirm != confirmAll || !h.m.allShown() {
-		t.Fatalf("a at 100x40 should show both hashes on one page: %q", ansi.Strip(h.m.footer()))
-	}
-	out, _ := h.m.Update(tea.WindowSizeMsg{Width: 100, Height: 8})
-	h.m = out.(deskModel)
-	if allPages(h.m.styles(), h.m.targets, 100, 8) == nil {
-		t.Fatal("precondition: at 100x8 the prompt still fits, so only the focus test can refuse")
-	}
-	h.press("y")
-	footer := ansi.Strip(h.m.footer())
-	if len(h.backend.launched) != 0 || h.m.confirm != confirmNone || !strings.Contains(footer, allFocusRefusal) {
-		t.Fatalf("y after shrinking ran %v; confirm %v footer %q", h.backend.launched, h.m.confirm, footer)
 	}
 }
 

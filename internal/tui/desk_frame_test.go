@@ -693,26 +693,6 @@ func TestDeskFrame_FocusShownNeedsAValidHash(t *testing.T) {
 	}
 }
 
-// focusShownForEach measures each name on its own row: the item under the
-// cursor passing does not carry another item whose own focus fails
-// (CAM-1130).
-func TestDeskFrame_FocusShownForEachMeasuresEachRow(t *testing.T) {
-	snap, opts := twoWaitingSnapshot()
-	snap.Pending[1].Meta.SHA256 = "not-a-hash"
-	f := deskFrame{snap: snap, width: 100, height: 30, now: deskNow, opts: opts}
-	rows := deskRows(snap, deskNow)
-	first, second := rows[0].item.Name, rows[1].item.Name
-	if !f.focusShownFor(first) {
-		t.Fatal("precondition: the row under the cursor reads as shown")
-	}
-	if !f.focusShownForEach([]string{first}) {
-		t.Error("the first row alone reads as not shown")
-	}
-	if f.focusShownForEach([]string{first, second}) {
-		t.Error("the second row, with no valid hash, passed on the cursor row's test")
-	}
-}
-
 // TestGoldenDeskShort pins the short-window frames from #1098.
 func TestGoldenDeskShort(t *testing.T) {
 	forceTrueColor(t)
@@ -770,7 +750,7 @@ func TestDeskFrame_NoLoneHistoryBorder(t *testing.T) {
 func TestDeskFrame_TooSmallHidesY(t *testing.T) {
 	snap, opts := twoWaitingSnapshot()
 	out := ansi.Strip(RenderDeskFrame(snap, 100, 7, deskNow, opts))
-	if strings.Contains(out, "y run") || !strings.Contains(out, "a all") {
+	if strings.Contains(out, "y run") || strings.Contains(out, "a all") {
 		t.Errorf("too-small hints:\n%s", out)
 	}
 }
@@ -865,7 +845,7 @@ func TestDeskFrame_EmptyStateSaysHowItFills(t *testing.T) {
 		t.Errorf("the empty queue does not say how it fills:\n%s", out)
 	}
 	footer := out[strings.LastIndex(out, "\n")+1:]
-	for _, k := range []string{"y run", "s skip", "v view", "a all", "j/k"} {
+	for _, k := range []string{"y run", "s skip", "v view", "j/k"} {
 		if strings.Contains(footer, k) {
 			t.Errorf("empty desk offers %q: %q", k, footer)
 		}
@@ -942,7 +922,7 @@ func TestDeskFrame_HintsFollowTheSelection(t *testing.T) {
 	if f := footer(0, 120, 40); !strings.Contains(f, "y run") || !strings.Contains(f, "s skip") {
 		t.Errorf("waiting row: %q", f)
 	}
-	if f := footer(running, 120, 40); strings.Contains(f, "y run") || strings.Contains(f, "s skip") || !strings.Contains(f, "a all") {
+	if f := footer(running, 120, 40); strings.Contains(f, "y run") || strings.Contains(f, "s skip") || strings.Contains(f, "a all") {
 		t.Errorf("running row: %q", f)
 	}
 	empty, eopts := emptySnapshot()
@@ -1030,7 +1010,7 @@ func TestDeskFrame_HintsHideKeysWithNothingToActOn(t *testing.T) {
 	// The frame never draws under deskMinWidth, so go below it through
 	// deskKeys, where v drops before l does.
 	st := theme.Default().Styles()
-	ks := keyState{rows: true, waiting: true, logs: true, runs: true}
+	ks := keyState{rows: true, logs: true, runs: true}
 	for w := 20; w <= 70; w++ {
 		f := ansi.Strip(deskKeys(st, w, ks))
 		if strings.Contains(f, "v view") && !strings.Contains(f, "l log") {
@@ -1371,29 +1351,24 @@ func TestDeskKeysHelpListsEveryBinding(t *testing.T) {
 	}
 }
 
-// A narrow footer drops a before s and v, which act on the selected row
-// (#1488), and r carries the name the key list uses. With y offered, 40
-// columns fit only one of s and v beside y, ? and q: skip survives and
-// run-all drops first; view returns from 44 columns.
-func TestDeskKeys_NarrowKeepsSkipAndViewOverAll(t *testing.T) {
+// A narrow footer keeps s and v, which act on the selected row (#1488), and
+// r carries the name the key list uses. There is no run-all key: y runs one
+// item at a time, each with its own hash on screen (#1482).
+func TestDeskKeys_NarrowKeepsSkipAndView(t *testing.T) {
 	st := theme.Default().Styles()
-	s := keyState{rows: true, run: true, skip: true, waiting: true, runs: true}
-	// At 40 columns the issue's frame kept "a all" and dropped both.
-	if f := ansi.Strip(deskKeys(st, 40, s)); !strings.Contains(f, "s skip") || strings.Contains(f, "a all") {
-		t.Errorf("40 columns kept a all over s skip: %q", f)
-	}
+	s := keyState{rows: true, run: true, skip: true, runs: true}
 	narrow := ansi.Strip(deskKeys(st, 44, s))
 	for _, k := range []string{"y run", "s skip", "v view", "q quit"} {
 		if !strings.Contains(narrow, k) {
 			t.Errorf("44 columns dropped %q: %q", k, narrow)
 		}
 	}
-	if strings.Contains(narrow, "a all") {
-		t.Errorf("44 columns kept a all over s and v: %q", narrow)
-	}
 	wide := ansi.Strip(deskKeys(st, 200, s))
 	if !strings.Contains(wide, "r run view") {
 		t.Errorf("r is not labelled as the key list names it: %q", wide)
+	}
+	if strings.Contains(wide, "a all") {
+		t.Errorf("the footer still offers run-all: %q", wide)
 	}
 }
 
