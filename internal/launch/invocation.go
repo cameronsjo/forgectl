@@ -776,7 +776,7 @@ func buildEnv(req InvocationRequest, profile Profile) []string {
 	// and that single result overlays the process snapshot. Layering it anywhere
 	// else too would let an injected value beat the profile value that exists to
 	// override it.
-	extra := MergeMaps(foldProxySpellings(req.InjectedEnv, profile.Env), profile.Env)
+	extra := LayerProfileEnv(req.InjectedEnv, profile.Env)
 	// Removals apply to the inherited snapshot only, so a profile Env entry
 	// naming the same variable still lands — the operator's explicit value
 	// outranks an injected default's removal, exactly as it outranks its set.
@@ -801,6 +801,13 @@ func buildEnv(req InvocationRequest, profile Profile) []string {
 		env = MergeEnv(env, MergeMaps(req.WorkerEnv, workerEnv))
 	}
 	return env
+}
+
+// LayerProfileEnv merges a profile's env over the injected defaults. A
+// profile proxy value in one spelling replaces both injected spellings
+// (forgectl#1701). Launch and resume both layer through it.
+func LayerProfileEnv(injected, profile map[string]string) map[string]string {
+	return MergeMaps(foldProxySpellings(injected, profile), profile)
 }
 
 // proxyVariables are the variables the proxy layer injects in both spellings

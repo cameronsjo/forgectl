@@ -352,3 +352,44 @@ func TestResumeSession_CodeModeByHand(t *testing.T) {
 		t.Errorf("exec env lost the operator's %s=1", resume.CodeModeEnv)
 	}
 }
+
+// TestResumeSession_ProfileProxyOverridesBothInjectedSpellings pins that a
+// resume layers the profile env the way a launch does: a profile that sets
+// HTTPS_PROXY in one spelling replaces both injected spellings, so the
+// injected https_proxy does not stay in charge (forgectl#1701).
+func TestResumeSession_ProfileProxyOverridesBothInjectedSpellings(t *testing.T) {
+	fakeClaudeBin(t)
+	pinResumePaths(t)
+	pinCwd(t)
+	pinLaunchStdoutTerminal(t, true)
+	var gotEnv []string
+	prevExec := execHarness
+	execHarness = func(_, _ string, _ []string, env []string) error {
+		gotEnv = append([]string(nil), env...)
+		return nil
+	}
+	t.Cleanup(func() { execHarness = prevExec })
+
+	cfg := usageResumeConfig(false)
+	cfg.Proxy = config.ProxyConfig{
+		Profiles:      map[string]config.ProxyProfile{"work": {HTTPSProxy: "http://injected.example:8080", NoProxy: "localhost,127.0.0.1"}},
+		LaunchProfile: "work",
+	}
+	cfg.Launch.Defaults.Env = map[string]string{"HTTPS_PROXY": "http://profile.example:3128"}
+
+	cmd, _, _ := newTestCmd()
+	if err := resumeSessionWith(cmd, cfg, nil, deadSession(t), resumeFlags{}); err != nil {
+		t.Fatalf("resumeSessionWith: %v", err)
+	}
+	for _, name := range []string{"HTTPS_PROXY", "https_proxy"} {
+		want := name + "=http://profile.example:3128"
+		if !slices.Contains(gotEnv, want) {
+			t.Errorf("exec env lacks %s; the injected value stayed in charge", want)
+		}
+	}
+	for _, kv := range gotEnv {
+		if strings.Contains(kv, "injected.example") {
+			t.Errorf("exec env kept the injected proxy: %s", kv)
+		}
+	}
+}
