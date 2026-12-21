@@ -1370,7 +1370,12 @@ func (p *deskPager) rows(width int) []string {
 		return pagerRows(p.lines, width)
 	}
 	indent := strings.Repeat(" ", p.indent)
-	width = max(width, 8+len(indent))
+	if width-len(indent) < 8 {
+		// Too narrow to indent and still fit a word: wrap flush left, so
+		// no row is wider than the window.
+		indent = ""
+	}
+	width = max(width, 1)
 	var rows []string
 	for _, l := range p.lines {
 		if ansi.StringWidth(l) <= width {
