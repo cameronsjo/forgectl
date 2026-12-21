@@ -106,6 +106,12 @@ type Report struct {
 	SafeToDelete   []Classification
 	Blocked        []Classification
 	NeedsAttention []Classification
+
+	// OpenPRsUnknown is true when the open-PR listing failed, so no branch
+	// was checked against open PRs (gotcha #2). The report is still worth
+	// showing, but nothing in it may be pruned (#1690). Enumerate and Prune
+	// do not enforce this: a caller must check it before calling Prune.
+	OpenPRsUnknown bool
 }
 
 // Classify is pure: given everything Enumerate learned about a branch, it

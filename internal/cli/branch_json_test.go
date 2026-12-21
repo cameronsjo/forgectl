@@ -24,7 +24,16 @@ func TestBranchReportJSON_GroupsAreArraysWithFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got map[string][]map[string]any
-	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(buf.Bytes(), &raw); err != nil {
+		t.Fatalf("decode: %v\n%s", err, buf.String())
+	}
+	if string(raw["open_prs_unknown"]) != "false" {
+		t.Errorf("open_prs_unknown = %s, want false", raw["open_prs_unknown"])
+	}
+	delete(raw, "open_prs_unknown")
+	rest, _ := json.Marshal(raw)
+	if err := json.Unmarshal(rest, &got); err != nil {
 		t.Fatalf("decode: %v\n%s", err, buf.String())
 	}
 	if got["blocked"] == nil || len(got["blocked"]) != 0 || got["needs_attention"] == nil {
@@ -34,6 +43,29 @@ func TestBranchReportJSON_GroupsAreArraysWithFields(t *testing.T) {
 	if row["name"] != "feat/x" || row["reason"] != "PR #1 merged" || row["local"] != true ||
 		row["remote"] != false || row["upstream_gone"] != true {
 		t.Errorf("row = %v", row)
+	}
+}
+
+// TestBranchReportJSON_FlagsUnknownOpenPRs pins that --json carries the
+// failed open-PR listing, so a script reading safe_to_delete can tell that no
+// branch was checked against open PRs (#1690).
+func TestBranchReportJSON_FlagsUnknownOpenPRs(t *testing.T) {
+	r := branchpkg.Report{
+		SafeToDelete:   []branchpkg.Classification{{Info: branchpkg.Info{Name: "feat/x", LocalExists: true}}},
+		OpenPRsUnknown: true,
+	}
+	var buf bytes.Buffer
+	if err := writeJSON(&buf, newBranchReportJSON(r)); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		OpenPRsUnknown *bool `json:"open_prs_unknown"`
+	}
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+		t.Fatalf("decode: %v\n%s", err, buf.String())
+	}
+	if got.OpenPRsUnknown == nil || !*got.OpenPRsUnknown {
+		t.Errorf("open_prs_unknown missing or false in %s", buf.String())
 	}
 }
 
