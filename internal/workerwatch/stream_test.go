@@ -163,3 +163,29 @@ func TestStreamBaselineTakesGoodReads(t *testing.T) {
 		t.Fatalf("Baseline = %+v, want cur unchanged", got.Workers)
 	}
 }
+
+// TestBaselineClearsPRWhenReallyGone checks that a real "no PR" answer or a
+// changed branch clears the PR, while a failed read keeps the last one.
+func TestBaselineClearsPRWhenReallyGone(t *testing.T) {
+	pr := &PR{Repo: "cameronsjo/forgectl", Number: 7, State: "OPEN"}
+	prev := Snapshot{Workers: []Worker{{Name: "a", State: "live", Branch: "feat", PR: pr}}}
+	cases := []struct {
+		name string
+		cur  Worker
+		keep bool
+	}{
+		{"branch unreadable", Worker{Name: "a", State: "live", PRIssue: PRIssueNoBranch}, true},
+		{"origin unreadable", Worker{Name: "a", State: "live", Branch: "feat", PRIssue: PRIssueNoOrigin}, true},
+		{"no PR", Worker{Name: "a", State: "live", Branch: "feat", PRIssue: PRIssueNoPR}, false},
+		{"not GitHub", Worker{Name: "a", State: "live", Branch: "feat", PRIssue: PRIssueNotGitHub}, false},
+		{"branch changed", Worker{Name: "a", State: "live", Branch: "other", PRIssue: PRIssueNoOrigin}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Baseline(prev, Snapshot{Workers: []Worker{tc.cur}})
+			if kept := got.Workers[0].PR != nil; kept != tc.keep {
+				t.Fatalf("PR kept = %v, want %v", kept, tc.keep)
+			}
+		})
+	}
+}

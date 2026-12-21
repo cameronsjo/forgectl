@@ -398,3 +398,46 @@ func TestSurfaceWatchStreamEmitsTypedTransitionsOnWake(t *testing.T) {
 		t.Fatalf("streamWatchEvents returned error on cancel: %v", err)
 	}
 }
+
+// TestStreamWatchStepKeepsLastGoodBaseline drives the --stream loop step over
+// an errored tick: the next good tick must report only the status change,
+// compared against the last good read rather than the errored one (#1714).
+func TestStreamWatchStepKeepsLastGoodBaseline(t *testing.T) {
+	t0 := time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC)
+	done := workerwatch.Reports{Files: []workerwatch.ReportFile{{Name: "report.md", Complete: true}}}
+	pr := func() *workerwatch.PR {
+		return &workerwatch.PR{Repo: "cameronsjo/forgectl", Number: 7, State: "OPEN", Checks: "PENDING"}
+	}
+	good := workerwatch.Snapshot{Taken: t0, Workers: []workerwatch.Worker{{
+		Name: "cos-a", Address: "t1", State: "live", Status: workerwatch.StatusWorking,
+		Reports: done, PR: pr(),
+	}}}
+	errored := workerwatch.Snapshot{Taken: t0.Add(5 * time.Second), Workers: []workerwatch.Worker{{
+		Name: "cos-a", Address: "t1", HCError: "hc could not read this terminal",
+		Reports: workerwatch.Reports{Files: []workerwatch.ReportFile{}, Error: "permission denied"},
+	}}}
+	after := workerwatch.Snapshot{Taken: t0.Add(10 * time.Second), Workers: []workerwatch.Worker{{
+		Name: "cos-a", Address: "t1", State: "live", Status: workerwatch.StatusBlocked,
+		Reports: done, PR: pr(),
+	}}}
+
+	var got []workerwatch.StreamEvent
+	encode := func(v any) error {
+		got = append(got, v.(workerwatch.StreamEvent))
+		return nil
+	}
+	prev := good
+	for _, cur := range []workerwatch.Snapshot{errored, after} {
+		next, err := streamWatchStep(encode, prev, cur)
+		if err != nil {
+			t.Fatalf("streamWatchStep: %v", err)
+		}
+		prev = next
+	}
+	if len(got) != 1 {
+		t.Fatalf("got %d events %+v, want only the status change", len(got), got)
+	}
+	if ev := got[0]; ev.Type != workerwatch.EventStatusChanged || ev.Prev != "live/"+workerwatch.StatusWorking || !ev.NeedsYou {
+		t.Fatalf("got %+v, want worker.status_changed from live/working with needs_you", ev)
+	}
+}

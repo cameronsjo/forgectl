@@ -367,12 +367,22 @@ func streamWatchEvents(ctx context.Context, out io.Writer, c *workerwatch.Collec
 		if streamCtx.Err() != nil {
 			return nil
 		}
-		cur := c.Collect(streamCtx, false)
-		for _, event := range workerwatch.Diff(prev, cur) {
-			if err := enc.Encode(event); err != nil {
-				return err
-			}
+		next, err := streamWatchStep(enc.Encode, prev, c.Collect(streamCtx, false))
+		if err != nil {
+			return err
 		}
-		prev = workerwatch.Baseline(prev, cur)
+		prev = next
 	}
+}
+
+// streamWatchStep writes the events between prev and cur and returns the
+// baseline for the next tick. A part of a worker that cur could not read keeps
+// its last good read, so an errored tick never becomes the baseline (#1714).
+func streamWatchStep(encode func(any) error, prev, cur workerwatch.Snapshot) (workerwatch.Snapshot, error) {
+	for _, event := range workerwatch.Diff(prev, cur) {
+		if err := encode(event); err != nil {
+			return prev, err
+		}
+	}
+	return workerwatch.Baseline(prev, cur), nil
 }
