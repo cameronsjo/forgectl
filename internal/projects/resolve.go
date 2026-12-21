@@ -248,6 +248,10 @@ func (c *Client) searchRoot(name string, budget *int) ([]string, error) {
 		if !isRealDir(hostDir) {
 			continue
 		}
+		// A checkout is never a host bucket: its <owner>/<name> children are
+		// that repo's own source directories. Only the wing pass runs inside
+		// one, the same asymmetry discoverCandidates keeps (forgectl#1697).
+		hostIsCheckout := isGitRepo(hostDir)
 		owners, err := readDirNames(hostDir, budget)
 		if err != nil {
 			return nil, err
@@ -282,6 +286,9 @@ func (c *Client) searchRoot(name string, budget *int) ([]string, error) {
 						return matches, nil
 					}
 				}
+				continue
+			}
+			if hostIsCheckout {
 				continue
 			}
 			repos, err := readDirNames(ownerDir, budget)
