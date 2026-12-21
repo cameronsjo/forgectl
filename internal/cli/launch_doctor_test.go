@@ -311,3 +311,25 @@ func TestLaunchDoctor_UnresolvedHomeReportsOnlyTheCause(t *testing.T) {
 		t.Errorf("doctor added a misleading harness failure:\n%s", got)
 	}
 }
+
+// TestLaunchDoctor_FailsOnARelativeMatch pins forgectl#1700: a relative
+// [[launch.project]] match never matches the absolute cwd, so the block it
+// guards never applies. Doctor fails and names the match.
+func TestLaunchDoctor_FailsOnARelativeMatch(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	cfg := config.Config{Launch: config.LaunchConfig{
+		Projects: []config.LaunchProject{{Match: "Projects/foo"}},
+	}}
+	var out bytes.Buffer
+	cmd := newLaunchDoctorCmd(nil, cfg, theme.Theme{})
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	err := cmd.Execute()
+	got := out.String()
+	if err == nil {
+		t.Errorf("doctor exited 0 with a relative match:\n%s", got)
+	}
+	if !strings.Contains(got, "Projects/foo") || !strings.Contains(got, "~/") {
+		t.Errorf("doctor output does not name the relative match and the fix:\n%s", got)
+	}
+}

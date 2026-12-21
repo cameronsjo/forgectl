@@ -217,6 +217,13 @@ func matchProject(lc config.LaunchConfig, cwd, home string, physical func(path, 
 // `<repo>/scratch` (say with allow_danger) to the whole repo (forgectl#1042).
 // A symlink outside every worktree, such as a moved `~/src`, is followed.
 func physicalMatch(path, cwd string) (string, bool) {
+	if !filepath.IsAbs(path) {
+		// Never matches the absolute cwd; say so rather than let a block
+		// that tightens posture silently not apply (forgectl#1700).
+		slog.Warn("launch: project match path is relative and never matches; write it absolute or starting with ~/",
+			"path", termsafe.QuotePath(path))
+		return "", false
+	}
 	resolved, err := resolveMatchPath(path)
 	if err != nil {
 		var inRepo *repoSymlinkError
@@ -575,6 +582,23 @@ func builtinModelForHarness(harness string) string {
 // dispatches claude regardless of the user's ambient profile and so cannot
 // carry a Codex model id across.
 func DefaultModelFor(harness string) string { return builtinModelForHarness(harness) }
+
+// RelativeMatches returns every non-empty [[launch.project]] match that is
+// neither absolute nor ~-relative (`~` or `~/…`), in config order. Such a
+// match is compared against the absolute working directory and never matches,
+// so the block it guards never applies; `launch doctor` fails on each one.
+// `~user/…` is listed too: the launcher does not expand another user's home.
+func RelativeMatches(lc config.LaunchConfig) []string {
+	var out []string
+	for _, p := range lc.Projects {
+		m := p.Match
+		if m == "" || m == "~" || strings.HasPrefix(m, "~/") || filepath.IsAbs(m) {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}
 
 // expandTilde expands a leading ~ or ~/ to the home directory. A bare "~user"
 // form is left untouched (the launcher does not resolve other users' homes).

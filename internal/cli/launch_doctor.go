@@ -57,6 +57,11 @@ func newLaunchDoctorCmd(boundary *config.LegacyMigrationBoundary, cfg config.Con
 				healthy = false
 				rec.add("profile", doctor.StateFail, "launch profile cannot be resolved: "+safeText(homeErr.Error()))
 			}
+			for _, m := range launch.RelativeMatches(lc) {
+				healthy = false
+				rec.add("profile", doctor.StateFail, "[[launch.project]] match "+termsafe.QuotePath(m)+
+					" is relative and never matches; write it absolute or starting with ~/")
+			}
 			if err := profile.Validate(); err != nil {
 				healthy = false
 				rec.add("profile", doctor.StateFail, "launch profile invalid: "+safeText(err.Error()))

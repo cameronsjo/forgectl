@@ -14,7 +14,7 @@ A bare `forgectl launch` or `forgectl launch <args>` MUST resolve the profile an
 - **AND** no picker or prompt is shown first
 
 ### Requirement: Longest-prefix profile resolution
-The launch profile SHALL be `[launch.defaults]` merged with the `[[launch.project]]` whose `match` (with `~` expanded) is the longest path prefix of the physical working directory. Scalars set on the project win, `env` maps merge with the project winning on collisions, and `add_dir` lists concatenate without duplicates. With no match, defaults apply alone.
+The launch profile SHALL be `[launch.defaults]` merged with the `[[launch.project]]` whose `match` (with `~` expanded) is the longest path prefix of the physical working directory. Scalars set on the project win, `env` maps merge with the project winning on collisions, and `add_dir` lists concatenate without duplicates. With no match, defaults apply alone. A `match` that is neither absolute nor `~`-relative never matches: a launch SHALL warn naming it, and `launch doctor` MUST fail naming it.
 
 #### Scenario: Nested project blocks
 - **WHEN** blocks match both `~/Projects` and `~/Projects/minute` and the cwd is inside `~/Projects/minute`
