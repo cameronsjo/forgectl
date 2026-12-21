@@ -43,8 +43,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/url"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -53,6 +55,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/gitenv"
 	"github.com/cameronsjo/forgectl/internal/pr"
 	"github.com/cameronsjo/forgectl/internal/sandbox"
+	"github.com/cameronsjo/forgectl/internal/surface/worker"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -248,6 +251,11 @@ func (c *Client) Enumerate(ctx context.Context, opts EnumerateOptions) (Report, 
 		info.OpenPRBaseNumber = openByBase[name]
 		info.WorktreePath = worktreeByBranch[name]
 		info.CurrentWorktree = info.WorktreePath != "" && sameDir(info.WorktreePath, currentTop)
+		if info.WorktreePath != "" && info.MergedOnServer && info.OpenPRNumber == 0 && info.OpenPRBaseNumber == 0 && !info.CurrentWorktree && !info.Protected {
+			// Only a branch that would otherwise be safe to delete pays for
+			// the status: nothing else reaches the remove.
+			info.WorktreeKeeps = c.worktreeKeeps(ctx, info.WorktreePath)
+		}
 
 		if info.UpstreamGone && !info.MergedOnServer && !opts.IncludeGone {
 			slog.Debug("Skipping gone-but-unconfirmed branch (pass --include-gone to surface it).", "branch", name)
@@ -330,13 +338,23 @@ func (c *Client) Prune(ctx context.Context, items []Classification, opts PruneOp
 // right ORDER, unconditionally, is this function's entire job.
 func (c *Client) deleteLocal(ctx context.Context, info Info) error {
 	if info.WorktreePath != "" {
+		// Checked again here, not only at Enumerate: the confirm prompt can
+		// sit open while files land in the worktree (#1685).
+		if keeps := c.worktreeKeeps(ctx, info.WorktreePath); keeps != "" {
+			slog.Error("Failed to remove worktree: it holds files the remove would delete.", "branch", info.Name, "worktree", info.WorktreePath, "reason", keeps)
+			return fmt.Errorf("keep worktree %s of branch %s: %s", termsafe.QuotePath(info.WorktreePath), termsafe.QuoteTextMax(info.Name, branchEchoMaxRunes), keeps)
+		}
 		slog.Debug("Preparing to remove worktree before deleting branch.", "branch", info.Name, "worktree", info.WorktreePath)
 		// Unfiltered (#977): worktree remove's dirty check runs status in the
 		// worktree, which re-hashes a stat-dirty file through the filter
 		// driver its config names, the worktree's own config.worktree
 		// included. A listing failure refuses the remove, and the branch
 		// stays.
-		if _, err := gitenv.RunUnfilteredAlso(ctx, c.run, gitenv.Bin, "", []string{info.WorktreePath}, "worktree", "remove", "--", info.WorktreePath); err != nil {
+		//
+		// The remove's own check obeys status.showUntrackedFiles, and no
+		// would let it delete untracked files; it is pinned to all, as
+		// surface close pins it (internal/surface/worker/removal.go).
+		if _, err := gitenv.RunUnfilteredAlso(ctx, c.run, gitenv.Bin, "", []string{info.WorktreePath}, "-c", "status.showUntrackedFiles=all", "worktree", "remove", "--", info.WorktreePath); err != nil {
 			slog.Error("Failed to remove worktree.", "branch", info.Name, "worktree", info.WorktreePath, "error", err)
 			// Categorical cause (#717): git's stderr is not echoed; the path
 			// and name are quoted so a control or bidi rune stays inert.
@@ -358,6 +376,43 @@ func (c *Client) deleteLocal(ctx context.Context, info Info) error {
 	}
 	slog.Info("Successfully deleted local branch.", "branch", info.Name)
 	return nil
+}
+
+// worktreeKeeps says why the worktree at path must be kept, or "" when
+// removing it loses nothing git status would show. git worktree remove
+// deletes ignored files without asking, obeys status.showUntrackedFiles
+// (no lets it delete untracked files), and never looks at an edit to a
+// skip-worktree or assume-unchanged file (#1685). This mirrors surface
+// close's checks (internal/surface/worker/removal.go). A check that fails
+// keeps the worktree.
+//
+// status runs unfiltered, as the remove does (#977): it re-hashes a
+// stat-dirty file through any filter driver the worktree's config names.
+// --no-optional-locks keeps it from rewriting the index on a dry run.
+func (c *Client) worktreeKeeps(ctx context.Context, path string) string {
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		// Nothing on disk to lose; the remove only prunes git's record.
+		return ""
+	}
+	status, err := gitenv.RunUnfiltered(ctx, c.run, gitenv.Bin, path, "-c", "status.showUntrackedFiles=all", "--no-optional-locks", "status", "--porcelain", "--ignored", "--untracked-files=all", "--ignore-submodules=dirty")
+	if err != nil {
+		slog.Warn("Failed to read worktree status; keeping the worktree.", "worktree", path, "error", err)
+		return "its status could not be read, so uncommitted, untracked, or ignored files cannot be ruled out"
+	}
+	if strings.TrimSpace(status) != "" {
+		return "it has uncommitted, untracked, or ignored files (git status --porcelain --ignored is not empty), which removing the worktree would delete"
+	}
+	hidden, err := worker.HiddenEdits(ctx, path, func(args ...string) (string, error) {
+		return gitenv.Run(ctx, c.run, gitenv.Local, append([]string{"-C", path}, args...)...)
+	})
+	if err != nil {
+		slog.Warn("Failed to check for hidden edits; keeping the worktree.", "worktree", path, "error", err)
+		return "its skip-worktree and assume-unchanged files could not be checked"
+	}
+	if len(hidden) > 0 {
+		return fmt.Sprintf("it has %d edited file(s) marked skip-worktree or assume-unchanged, which git status does not show and removing the worktree would delete", len(hidden))
+	}
+	return ""
 }
 
 // deleteRemote deletes the remote-tracking branch and verifies the deletion

@@ -398,8 +398,8 @@ func TestPrune_WorktreeRemovedBeforeLocalBranchDelete(t *testing.T) {
 	}
 	first, second := calls[0], calls[1]
 	first.Args, second.Args = gitenvtest.Strip(first.Args), gitenvtest.Strip(second.Args)
-	if first.Name != "git" || first.Args[0] != "worktree" || first.Args[1] != "remove" {
-		t.Errorf("call[0] = %+v, want `git worktree remove`", first)
+	if first.Name != "git" || len(first.Args) < 4 || first.Args[0] != "-c" || first.Args[1] != "status.showUntrackedFiles=all" || first.Args[2] != "worktree" || first.Args[3] != "remove" {
+		t.Errorf("call[0] = %+v, want `git -c status.showUntrackedFiles=all worktree remove` (#1685: showUntrackedFiles=no lets the remove delete untracked files)", first)
 	}
 	if !contains(first.Args, "/tmp/wt") {
 		t.Errorf("call[0] args %v do not include the worktree path", first.Args)
@@ -422,7 +422,7 @@ func TestPrune_WorktreeRemoveFails_BranchDeleteNeverAttempted(t *testing.T) {
 	fake := &exec.FakeRunner{
 		RunFunc: func(name string, args []string) (string, error) {
 			args = gitenvtest.Strip(args)
-			if name == "git" && len(args) > 0 && args[0] == "worktree" {
+			if name == "git" && contains(args, "worktree") {
 				return "", errors.New("fatal: '/tmp/wt' contains modified or untracked files, use --force")
 			}
 			return "", nil
@@ -989,7 +989,7 @@ func TestPrune_ErrIsTerminalSafeByConstruction(t *testing.T) {
 		{"worktree remove fails", PruneOptions{Local: true}, Info{Name: hostile, LocalExists: true, WorktreePath: wtPath},
 			func(name string, args []string) (string, error) {
 				args = gitenvtest.Strip(args)
-				if name == "git" && args[0] == "worktree" {
+				if name == "git" && contains(args, "worktree") {
 					return "", subprocessFailure(name, args)
 				}
 				return "", nil

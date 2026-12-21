@@ -12,6 +12,8 @@
 //     through so Prune knows to remove the worktree before the branch), never
 //     NeedsAttention — the worktree-then-branch order is Prune's job, not a
 //     reason to punt to a human.
+//   - MergedOnServer + a worktree holding files the remove would delete
+//     (ignored, untracked, uncommitted, or hidden edits) -> NeedsAttention.
 //   - MergedLocally=true but MergedOnServer=false must NEVER classify
 //     SafeToDelete — Classify does not even read MergedLocally as a delete
 //     signal (gotcha #1/#5): it exists on Info purely as a reported, informational
@@ -101,6 +103,12 @@ type Info struct {
 	// call, so the branch is Blocked (#1688).
 	CurrentWorktree bool
 
+	// WorktreeKeeps, when nonempty, says why WorktreePath must be kept:
+	// it holds ignored, untracked, or uncommitted files, or hidden edits,
+	// that git worktree remove would delete (#1685). Enumerate reads it only
+	// for a branch that would otherwise be SafeToDelete.
+	WorktreeKeeps string
+
 	// Protected marks the repo's default branch (or any branch the caller has
 	// otherwise pinned) — always Blocked.
 	Protected bool
@@ -157,6 +165,13 @@ func Classify(info Info) Classification {
 		}
 	}
 	if info.MergedOnServer {
+		if info.WorktreePath != "" && info.WorktreeKeeps != "" {
+			return Classification{
+				Info:   info,
+				Group:  NeedsAttention,
+				Reason: fmt.Sprintf("merged (server-confirmed via gh pr list --state merged), but its worktree at %s must be kept: %s", info.WorktreePath, info.WorktreeKeeps),
+			}
+		}
 		if info.WorktreePath != "" {
 			return Classification{
 				Info:  info,
