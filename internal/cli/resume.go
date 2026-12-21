@@ -701,7 +701,7 @@ func resumeSessionWith(cmd *cobra.Command, cfg config.Config, boundary *config.L
 	//
 	// The Code Mode variable goes on last: without it claude refuses the
 	// resume, so neither an inherited value nor a profile entry may turn it off.
-	layered := launch.MergeMaps(injected, profile.Env)
+	layered := launch.LayerProfileEnv(injected, profile.Env)
 	if codeMode {
 		layered = launch.MergeMaps(layered, map[string]string{resume.CodeModeEnv: "1"})
 	}
