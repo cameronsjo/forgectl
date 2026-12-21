@@ -127,7 +127,8 @@ type Opts struct {
 	// one on purpose; see the sort in Scan.
 	Limit int
 	// Filter, when non-empty, keeps only sessions whose repo, name, or cwd
-	// contains it (case-insensitive). Applied before the limit cut.
+	// contains it (case-insensitive). Applied before the limit cut, and over
+	// every session whenever the pre-cut pool does not fill Limit.
 	Filter string
 	// IncludeLive keeps sessions whose registry pid is still alive. The
 	// picker wants them (shown, then refused with a clear reason); a
@@ -286,13 +287,14 @@ func Scan(p Paths, opts Opts) ([]Session, error) {
 
 	out := collect(p, sessions[:pool], opts)
 
-	// A bounded search that finds nothing is not the same as nothing being
-	// there, and the caller's error text ("no session matched") cannot tell
-	// the difference. So when the pool comes back empty, widen to everything
-	// before reporting a miss. This costs a full enrichment pass only on the
-	// rare path where the cheap answer was "not found" — exactly when being
-	// wrong is most expensive.
-	if len(out) == 0 && opts.Filter != "" && pool < len(sessions) {
+	// A bounded search that comes back short is not the same as nothing
+	// more being there. When the pool does not fill the page, a match past it
+	// is missing, not absent: an empty pool read as "no session matched", and
+	// a pool holding one match of several read as an unambiguous hit that
+	// `forgectl resume` execs straight into without the picker (#1706). So
+	// widen to everything whenever the pool comes back short. Sessions the
+	// pool already enriched are not read again.
+	if len(out) < opts.Limit && opts.Filter != "" && pool < len(sessions) {
 		out = collect(p, sessions, opts)
 	}
 	return out, nil
