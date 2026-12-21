@@ -486,6 +486,11 @@ type transcriptRecord struct {
 // we want lives on one.
 const transcriptBufSize = 64 << 10 // 64 KiB
 
+// transcriptTailSize is how much of a transcript's end readTranscript reads
+// for the current git branch. Every user and assistant record carries
+// gitBranch, so the last one sits within the final few records.
+const transcriptTailSize = 256 << 10 // 256 KiB
+
 // historyLineMax bounds one history.jsonl line. A history record carries its
 // pasted prompt inline, so lines run to megabytes and each one is a session we
 // must not drop. The bound caps how much of one line is buffered: a longer
@@ -554,16 +559,19 @@ func forEachLineUpTo(r io.Reader, limit int, fn func(line []byte) (stop bool)) {
 	}
 }
 
-// readTranscript pulls the git branch and the ai-title out of a session's
-// transcript.
+// readTranscript pulls the current git branch and the ai-title out of a
+// session's transcript.
 //
 // It STREAMS rather than reading the file whole, and that is the point: a
-// transcript is tens of megabytes, both fields appear within the first handful
-// of records, and Scan calls this once per candidate session — up to
-// Limit*prefilterFactor of them when a filter is set. Reading each file into
-// memory first made the early exit below decorative: the I/O had already
-// happened. Streaming makes it real, so the common case touches a few kilobytes
-// per session instead of the whole file.
+// transcript is tens of megabytes and Scan calls this once per candidate
+// session — up to Limit*prefilterFactor of them when a filter is set. The
+// title appears within the first handful of records, so the forward pass
+// stops there. The branch is the LAST gitBranch, since a session that
+// switched branches is on the one it switched to (#1705), and that record
+// sits near the end; so the branch comes from the final transcriptTailSize
+// bytes, and the forward pass reads the whole file for it only when the tail
+// held none. Either way the common case touches a few hundred kilobytes per
+// session instead of the whole file.
 //
 // The substring pre-filter is the second half: a transcript is almost entirely
 // message bodies, and only a small minority of lines carry either field, so
@@ -579,25 +587,72 @@ func readTranscript(p Paths, id, cwd string, idx *projectIndex) (branch, title s
 	}
 	defer func() { _ = f.Close() }()
 
+	fi, err := f.Stat()
+	if err != nil {
+		return "", ""
+	}
+	branch = lastBranch(f, fi.Size())
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return branch, ""
+	}
+	// When the tail held no branch, and did not already cover the whole
+	// file, the forward pass keeps the last branch it sees instead.
+	scanBranch := branch == "" && fi.Size() > transcriptTailSize
+
 	forEachLine(f, func(line []byte) bool {
-		wantsBranch := branch == "" && bytes.Contains(line, []byte(`"gitBranch"`))
+		hasBranch := scanBranch && bytes.Contains(line, []byte(`"gitBranch"`))
 		wantsTitle := title == "" && bytes.Contains(line, []byte(`"ai-title"`))
-		if !wantsBranch && !wantsTitle {
+		if !hasBranch && !wantsTitle {
 			return false
 		}
 		var rec transcriptRecord
 		if json.Unmarshal(line, &rec) != nil {
 			return false
 		}
-		if wantsBranch && rec.GitBranch != "" {
+		if hasBranch && rec.GitBranch != "" {
 			branch = rec.GitBranch
 		}
 		if wantsTitle && rec.Type == "ai-title" && rec.AITitle != "" {
 			title = rec.AITitle
 		}
-		return branch != "" && title != ""
+		return !scanBranch && title != ""
 	})
 	return branch, title
+}
+
+// lastBranch returns the last gitBranch recorded in the final
+// transcriptTailSize bytes of f, or "" when none is there. A read that starts
+// mid-file drops the partial line it lands in.
+func lastBranch(f *os.File, size int64) string {
+	off := max(size-transcriptTailSize, 0)
+	if _, err := f.Seek(off, io.SeekStart); err != nil {
+		return ""
+	}
+	r := bufio.NewReaderSize(f, transcriptBufSize)
+	if off > 0 {
+		// Drain the partial line the read began in, however long it is.
+		for {
+			_, err := r.ReadSlice('\n')
+			if err == nil {
+				break
+			}
+			if !errors.Is(err, bufio.ErrBufferFull) {
+				return ""
+			}
+		}
+	}
+	branch := ""
+	forEachLine(r, func(line []byte) bool {
+		if !bytes.Contains(line, []byte(`"gitBranch"`)) {
+			return false
+		}
+		var rec transcriptRecord
+		if json.Unmarshal(line, &rec) == nil && rec.GitBranch != "" {
+			branch = rec.GitBranch
+		}
+		return false
+	})
+	return branch
 }
 
 // transcriptPath locates <projects>/<slug>/<id>.jsonl. The slug is the cwd
