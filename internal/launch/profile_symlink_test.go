@@ -2,6 +2,7 @@ package launch
 
 import (
 	"bytes"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -237,6 +238,36 @@ func TestResolve_RepoSymlinkWarnsOnlyWhereTheBlockWouldApply(t *testing.T) {
 		t.Fatalf("resolve from %s = %v, %v; want no block", repo, proj, err)
 	}
 	if logged := buf.String(); !strings.Contains(logged, "symlink inside a git worktree") {
+		t.Errorf("a launch the followed block would cover did not warn: %q", logged)
+	}
+}
+
+// TestResolve_FailedWorktreeCheckWarnsOnlyWhereTheBlockWouldApply pins the
+// other branch of forgectl#1571 item 3: when the worktree check itself fails,
+// the refusal warns only on a launch the followed block would have covered.
+func TestResolve_FailedWorktreeCheckWarnsOnlyWhereTheBlockWouldApply(t *testing.T) {
+	base := symlinkFixture(t)
+	dir := filepath.Join(base, "src", "foo")
+	other := filepath.Join(base, "elsewhere")
+	mkdirs(t, dir, other)
+	symlink(t, "..", filepath.Join(dir, "scratch"))
+	orig := findWorktree
+	findWorktree = func(string) (string, bool, error) { return "", false, errors.New("probe failed") }
+	t.Cleanup(func() { findWorktree = orig })
+	lc := config.LaunchConfig{Projects: []config.LaunchProject{{Match: filepath.Join(dir, "scratch")}}}
+
+	const warning = "may be inside a git worktree"
+	buf := captureSlog(t)
+	if _, proj, err := resolveMatched(lc, other, os.UserHomeDir); err != nil || proj != nil {
+		t.Fatalf("resolve from %s = %v, %v; want no block", other, proj, err)
+	}
+	if logged := buf.String(); strings.Contains(logged, warning) {
+		t.Errorf("a launch the block could never cover warned: %q", logged)
+	}
+	if _, proj, err := resolveMatched(lc, dir, os.UserHomeDir); err != nil || proj != nil {
+		t.Fatalf("resolve from %s = %v, %v; want no block", dir, proj, err)
+	}
+	if logged := buf.String(); !strings.Contains(logged, warning) {
 		t.Errorf("a launch the followed block would cover did not warn: %q", logged)
 	}
 }

@@ -313,7 +313,7 @@ func resolveMatchPath(path string) (string, error) {
 			cur = next
 			continue
 		}
-		wt, inRepo, err := enclosingWorktree(cur)
+		wt, inRepo, err := findWorktree(cur)
 		if err != nil {
 			// Cannot tell whether a repo holds this link: refuse it.
 			return "", &repoSymlinkError{link: next, cause: err}
@@ -349,6 +349,10 @@ func splitPath(p string) []string {
 // a .git entry (a directory in a clone, a file in a linked worktree or
 // submodule). dir must be physical. An Lstat error other than not-exist is
 // returned, so the caller can refuse rather than guess.
+// findWorktree is enclosingWorktree, swappable so a test can make the check
+// fail without filesystem permissions it may not be able to drop.
+var findWorktree = enclosingWorktree
+
 func enclosingWorktree(dir string) (string, bool, error) {
 	for d := dir; ; {
 		_, err := os.Lstat(filepath.Join(d, ".git"))
