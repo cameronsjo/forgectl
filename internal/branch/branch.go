@@ -45,6 +45,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -150,6 +151,7 @@ func (c *Client) Enumerate(ctx context.Context, opts EnumerateOptions) (Report, 
 	if err != nil {
 		return Report{}, err
 	}
+	currentTop := c.currentWorktree(ctx)
 
 	openRows, err := c.prHeadsByState(ctx, "open")
 	openPRsUnknown := err != nil
@@ -238,6 +240,7 @@ func (c *Client) Enumerate(ctx context.Context, opts EnumerateOptions) (Report, 
 		info.MergedOnServer = c.mergedOnServer(ctx, name, tips[name], mergedHeads[name])
 		info.OpenPRNumber = openByHead[name]
 		info.WorktreePath = worktreeByBranch[name]
+		info.CurrentWorktree = info.WorktreePath != "" && sameDir(info.WorktreePath, currentTop)
 
 		if info.UpstreamGone && !info.MergedOnServer && !opts.IncludeGone {
 			slog.Debug("Skipping gone-but-unconfirmed branch (pass --include-gone to surface it).", "branch", name)
@@ -637,6 +640,34 @@ func (c *Client) worktrees(ctx context.Context) (map[string]string, error) {
 		}
 	}
 	return result, nil
+}
+
+// currentWorktree returns the top of the worktree forgectl runs in, or ""
+// when the working directory is in none (a bare repository's directory, or
+// git failed). Prune must never remove that worktree: every later git call
+// would run from a deleted directory (#1688).
+func (c *Client) currentWorktree(ctx context.Context) string {
+	out, err := gitenv.Run(ctx, c.run, gitenv.Local, "rev-parse", "--show-toplevel")
+	if err != nil {
+		slog.Debug("No current worktree found; none is excluded from pruning.", "error", err)
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+// sameDir reports whether a and b name the same directory, as written or
+// once symlinks are resolved: git can print a worktree's path and
+// --show-toplevel in different forms (macOS's /var and /private/var).
+func sameDir(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	return errA == nil && errB == nil && ra == rb
 }
 
 // mergedLocally returns the set of branch names `git branch --merged
