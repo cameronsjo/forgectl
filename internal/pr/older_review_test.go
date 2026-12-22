@@ -102,6 +102,24 @@ func TestOlderReview_HoldsNoSlotAndBlocksNoLaunch(t *testing.T) {
 	}
 }
 
+// TestOlderReview_IsNotCountedAsRunning keeps the hub's count in step with
+// "pr list" and the slots: this build cannot see an older review running.
+func TestOlderReview_IsNotCountedAsRunning(t *testing.T) {
+	c := hostClient(t, &fakeHost{})
+	for i, phase := range append([]Phase{PhasePreparing, PhasePrepared}, startedOlderPhases...) {
+		seedOlder(t, c, testRef(i+1), phase, fakeWorkspace(t))
+	}
+	if running, err := c.PeekRunning(); err != nil || running != 0 {
+		t.Errorf("PeekRunning = (%d, %v), want (0, nil)", running, err)
+	}
+	if _, err := c.Reserve(context.Background(), testRef(99), 1, PrepareOpts{Agent: "claude"}); err != nil {
+		t.Fatalf("Reserve: %v", err)
+	}
+	if running, err := c.PeekRunning(); err != nil || running != 1 {
+		t.Errorf("PeekRunning with one review of this build = (%d, %v), want (1, nil)", running, err)
+	}
+}
+
 // TestOlderReview_NoVerbRemovesOrChangesIt is the rule the way out rests on:
 // each verb refuses, says this build cannot see tmux, names both ways out with
 // the paths to delete, and leaves the record's bytes, the workspace and the

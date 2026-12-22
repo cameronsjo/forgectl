@@ -551,7 +551,7 @@ func (pc ProxyConfig) ResolveLaunchProfile() (profile ProxyProfile, ok bool, err
 // be read. The message names the field, never
 // its value.
 var ErrLaunchProfileCredentials = errors.New(
-	"proxy: launch_profile puts credentials in a proxy URL, which would expose them on the command line; " +
+	"proxy: launch_profile puts credentials in a proxy URL, which would put them in the environment of every launch; " +
 		"remove the user:pass@ part and authenticate to the proxy another way")
 
 // credentialField reports the first proxy field whose URL carries userinfo.

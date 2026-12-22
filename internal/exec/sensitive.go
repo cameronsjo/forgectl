@@ -516,9 +516,9 @@ func UnsetLauncherSessionHandlesKeepHcSender() EnvMutation {
 // name the pane (or its tab and workspace) a process runs in (forgectl#1044).
 // It is the one copy: surface launches strip these keys and put back the new
 // pane's own (PaneIdentityEnv), and every hc call drops them
-// (IsLauncherSessionHandle). The variables that name the server stay: TMUX,
-// CMUX_SOCKET_PATH and HERDR_SOCKET_PATH are shared by the launcher and the
-// new pane.
+// (IsLauncherSessionHandle). The variables that name the server are not
+// here: TMUX, CMUX_SOCKET_PATH and HERDR_SOCKET_PATH say where the launcher
+// runs, not which pane, and a plain launch passes them on.
 //
 // tmux sets TMUX_PANE in every pane (tmux(1), ENVIRONMENT). The cmux names
 // were captured from a live cmux pane on 2026-10-19: besides the workspace,

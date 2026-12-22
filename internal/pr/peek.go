@@ -15,9 +15,9 @@ var ErrPeekUnavailable = errors.New("pr session store is unavailable for a read-
 
 // PeekRunning is an ADVISORY, lock-free, read-only tally of the review
 // sessions recorded in the session-state dir that are running: every phase
-// between a reserved slot and a live window, plus a legacy phaseless record,
-// which List treats as active. A needs-repair or queued record, or one whose
-// workspace has gone missing, is not.
+// between a reserved slot and a live window. A needs-repair or queued record, one whose
+// workspace has gone missing, or one an older forgectl left, which holds no
+// slot (occupancyFromSnapshot), is not.
 //
 // It exists for the hub's status line (forgectl#730), which runs on every
 // bare `forgectl` and must not write: unlike List it never creates the
@@ -54,7 +54,7 @@ func (c *Client) PeekRunning() (running int, err error) {
 			return 0, fmt.Errorf("%w: %w", ErrPeekUnavailable, err)
 		}
 		switch {
-		case sum.Phase() == PhaseQueued, sum.Phase() == PhaseNeedsRepair, sum.IsWorkspaceMissing():
+		case sum.Phase() == PhaseQueued, sum.Phase() == PhaseNeedsRepair, sum.IsWorkspaceMissing(), sum.terminalHost != terminalHostHc:
 		default:
 			running++
 		}
