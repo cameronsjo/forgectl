@@ -6,7 +6,8 @@
       "changelog-path": "CHANGELOG.md",
       "skip-github-release": true,
       "include-v-in-tag": true,
-      "bump-minor-pre-major": true
+      "bump-minor-pre-major": true,
+      "pull-request-header": "## Approve this PR. Do not merge it.\n\nShip merges it after approval, nightly at 11:00 UTC, and publishes the release. A merge by a person publishes nothing and blocks later releases. See docs/RELEASING.md."
     }
   }
 }

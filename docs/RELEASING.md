@@ -15,9 +15,14 @@ Releases are driven by [Release Please](https://github.com/googleapis/release-pl
 1. Every push to `main` runs `.github/workflows/release-please.yml`, which opens or
    updates a standing release PR titled `chore(main): release X.Y.Z`. The PR body
    lists every Conventional Commit since the last release.
-2. Merging that PR updates `CHANGELOG.md` and bumps
+2. Cameron approves that PR and does not merge it. `main` requires one approval,
+   and the Forge Bellows App cannot approve its own PR. The next `ship.yml` run
+   (nightly at 11:00 UTC, or dispatched by hand) then merges it. Without the
+   approval, Ship passes its gate and fails at the merge with HTTP 405.
+   An approval stays valid when later merges to `main` update the PR.
+3. Ship's merge updates `CHANGELOG.md` and bumps
    `.release-please-manifest.json` — it does **not** tag or publish anything.
-3. That manifest bump triggers `.github/workflows/auto-tag.yml`, which reads the
+4. That manifest bump triggers `.github/workflows/auto-tag.yml`, which reads the
    new version out of `.release-please-manifest.json`, pushes the `vX.Y.Z` tag,
    and flips the release PR's `autorelease: pending` label to
    `autorelease: tagged`. It tags only when the pushed commit is the Forge
@@ -27,7 +32,7 @@ Releases are driven by [Release Please](https://github.com/googleapis/release-pl
    `ship.yml` gate is that merge. A bump that reaches `main` any other way (a
    hand merge, a PR that edits the manifest) is left untagged with a notice;
    see "An ungated bump" below.
-4. The pushed tag triggers `.github/workflows/release.yml`. Its first job,
+5. The pushed tag triggers `.github/workflows/release.yml`. Its first job,
    `verify`, fails closed unless the tagged commit is on `main` and the CI
    workflow's `push` run for that commit succeeded. Only then does it run
    `goreleaser release --clean` — builds all targets, signs the macOS bless
@@ -78,10 +83,10 @@ To recover (first run 2026-09-30, #887 → #900 → #902):
 2. Revert the bump commit on `main` through a normal PR. Its `lint` job fails
    the CHANGELOG ownership check by design, because the revert removes the
    release's CHANGELOG section and only the release bot may edit that file.
-   That failure is expected; `main` requires no status checks, so the revert
-   can still merge.
-3. release-please reopens the release PR. Once its CI is green, let the nightly
-   gate merge it, or run it now with
+   That failure is expected; `lint` is not a required check on `main`, so the
+   revert can still merge.
+3. release-please reopens the release PR. Approve it, and once its CI is green,
+   let the nightly gate merge it, or run it now with
    `gh workflow run ship.yml -R cameronsjo/forgectl -f dry_run=false`. The
    gate's merge is what `auto-tag.yml` tags.
 
@@ -188,4 +193,5 @@ cat dist/homebrew/Casks/forgectl.rb
 
 A clean `check` plus a snapshot that writes `dist/homebrew/Casks/forgectl.rb`
 means the next tag will build cleanly. This only proves the build works locally
-— it does not ship anything. Merge the release PR to actually release.
+— it does not ship anything. To release, approve the release PR and let Ship
+merge it.
