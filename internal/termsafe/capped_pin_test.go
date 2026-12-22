@@ -79,6 +79,8 @@ var uncappedAllowlist = map[string]struct {
 	"internal/cli/pr_repair.go:runRepairHistory":       {1, "a history row's record path is the recovery pointer for what a repair moved or removed; #832's design caps a path by default (QuotePath) and has a caller that must render the whole path quote it whole, so a cut cannot point recovery at the wrong file"},
 	"internal/cli/pr_repair.go:writeRepairHuman":       {1, "names the record each repair --apply would act on, shown before the operator applies it; #832's design caps a path by default (QuotePath) and has a caller that must render the whole path quote it whole, and this is one (#782)"},
 
+	"internal/cli/pr_host_hc.go:hcReviewHost.Focus": {1, "pr attach on a finished review prints the review the operator asked to read, line by line, each escaped; a cut would hide part of a finding. hc's own history limit bounds it"},
+
 	"internal/cli/audit.go:auditShowPath": {1, "QuoteText only as a predicate (does quoting change the path?); what it prints is the raw path or the capped QuotePath"},
 
 	// Outside internal/cli (#934).
