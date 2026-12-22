@@ -22,13 +22,13 @@ forgectl events state "owner/repo#12" --json               # the last snapshot; 
 | Kind | When |
 | --- | --- |
 | `pr.pushed` | the head moved |
-| `pr.checks` | the head's rollup is `SUCCESS`, `FAILURE` or `ERROR`, and it changed or the head moved |
+| `pr.checks` | the head's rollup is `SUCCESS`, `FAILURE` or `ERROR`, and it changed, the head moved, or this is the first read |
 | `pr.review` | another cadence-review marker from your own login counts at the head (`crit`, `imp` summed) |
 | `pr.ready` | draft to ready for review |
 | `pr.citl` | the `CITL` label went on |
 | `pr.merged`, `pr.closed` | the PR is done; it comes off every watch list |
 
-The first snapshot of a PR records nothing. Each event carries `seq`, `at`, `kind`, `repo`, `pr`, and where it applies `head`, `checks`, `crit` and `imp`. Nothing else: no title, body, comment or reviewer name, since a feed line reaches a model.
+The first snapshot of a PR records nothing, unless it is already merged or closed, or its checks have already finished. Each event carries `seq`, `at`, `kind`, `repo`, `pr`, and where it applies `head`, `checks`, `crit` and `imp`. Nothing else: no title, body, comment or reviewer name, since a feed line reaches a model.
 
 ## Files
 
