@@ -153,7 +153,6 @@ func Run(ctx context.Context, d Deps) Report {
 	checks = append(checks, checkLogPath(d))
 	checks = append(checks, checkBinary(d, "tmux", "tmux not found on PATH — install with `brew install tmux`"))
 	checks = append(checks, checkBinary(d, "ghostty", "ghostty not found on PATH — install from https://ghostty.org"))
-	checks = append(checks, checkBinary(d, "cmux", "cmux not found on PATH — see https://github.com/cameronsjo/cmux"))
 	checks = append(checks, checkMdroll(d))
 	checks = append(checks, checkNotifications(d))
 	checks = append(checks, checkSops(ctx, d))

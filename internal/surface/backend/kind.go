@@ -36,6 +36,8 @@ const (
 	KindUnspecified Kind = iota
 
 	KindTmux
+	// KindCmux is the cmux multiplexer. forgectl no longer launches in it; the
+	// kind stays so a saved reference naming it still decodes.
 	KindCmux
 	KindHerdr
 	// KindHc is herdr-core's terminal service, driven through `hc`. It is a

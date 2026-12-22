@@ -112,7 +112,6 @@ func describeFile(path string) (Config, Report) {
 		return cfg, rep
 	}
 	meta, err := toml.Decode(string(data), &cfg)
-	cfg.execChoiceErr = trust
 	cfg.Launch.Defaults.binaryTrust = binaryTrust{trust, trust, trust}
 	rep.Found = true
 	if err != nil {

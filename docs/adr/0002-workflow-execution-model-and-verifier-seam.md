@@ -1,6 +1,7 @@
 # 0002 — Workflow execution model: parse → resolve → verify → plan → execute, with a Verifier seam
 
 - **Status:** Accepted (2026-07-01)
+- **Superseded in part:** forgectl no longer launches in cmux, so the `mode = "surface"` handoff to cmux described below is superseded. The rest stands.
 - **Context:** #9 workflow DSL design spike. Related: 0001, 0004; enables #10.
 
 ## Context

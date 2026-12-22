@@ -536,7 +536,7 @@ func launchWorker(ctx context.Context, warn io.Writer, deps module.Deps, spec wo
 func runWorkerLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOptions) error {
 	if opts.Backend != workerSurfaceHc {
 		switch opts.Backend {
-		case workerSurfaceHerdr, "cmux", "tmux":
+		case workerSurfaceHerdr, "tmux":
 			if opts.HerdrSpace != "" {
 				return WithExitCode(errHerdrSpaceNeedsHc, exitUsage)
 			}

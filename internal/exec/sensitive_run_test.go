@@ -3,7 +3,6 @@ package exec
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -64,15 +63,6 @@ func helperMain(mode string) int {
 			return code
 		}
 		_, _ = fmt.Fprint(os.Stdout, "END-OF-SCREEN")
-		return 0
-	case "cmuxlist":
-		n, err := strconv.Atoi(arg)
-		if err != nil || n < 0 {
-			return 98
-		}
-		_, _ = fmt.Fprint(os.Stdout, `{"window_ref":"window:1","workspaces":[{"id":"123E4567-E89B-12D3-A456-426614174000","description":"fc-surface-test","latest_conversation_message":"`)
-		_, _ = fmt.Fprint(os.Stdout, strings.Repeat("x", n))
-		_, _ = fmt.Fprint(os.Stdout, `","remote":{"detail":{"nested":[1,2,3]}}}]}`)
 		return 0
 	case "floodstderr":
 		if code := floodTo(os.Stderr, arg); code != 0 {
@@ -259,7 +249,7 @@ func TestRunSensitive_CapturesBothStreamsOnSuccess(t *testing.T) {
 
 func TestRunSensitive_ClassifiesNonzeroExitAndKeepsStderr(t *testing.T) {
 	runner, self := helperRunner(t, "fail:backend-said-no", defaultRetireBound)
-	res, err := runner.RunSensitive(context.Background(), helperCommand(KindCmuxProbe, self, 4096))
+	res, err := runner.RunSensitive(context.Background(), helperCommand(KindHcProbe, self, 4096))
 	if !errors.Is(err, ErrNonzeroExit) {
 		t.Fatalf("err = %v, want ErrNonzeroExit", err)
 	}
@@ -342,79 +332,6 @@ func runSensitiveWithin(ctx context.Context, t *testing.T, runner *OSSensitiveRu
 	}
 }
 
-func TestRunSensitive_CmuxProjectionIgnoresLargeUnusedFields(t *testing.T) {
-	runner, self := helperRunner(t, "cmuxlist:200000", defaultRetireBound)
-	cmd := helperCommand(KindCmuxSnapshot, self, 4096)
-	cmd.StdoutMode = CaptureCmuxWorkspaceList
-	res, err := runner.RunSensitive(context.Background(), cmd)
-	if err != nil {
-		t.Fatalf("RunSensitive: %v", err)
-	}
-	raw, complete := res.Stdout.CopyBytesForParse()
-	if !complete {
-		t.Fatal("projected workspace listing reported itself incomplete")
-	}
-	if len(raw) >= 4096 {
-		t.Fatalf("projected listing retained %d bytes, want less than cap", len(raw))
-	}
-	if strings.Contains(string(raw), "latest_conversation_message") || strings.Contains(string(raw), "remote") {
-		t.Fatalf("projected listing retained an unused field: %s", raw)
-	}
-	var got struct {
-		Workspaces []projectedCmuxWorkspace `json:"workspaces"`
-	}
-	if err := json.Unmarshal(raw, &got); err != nil {
-		t.Fatalf("projected JSON: %v", err)
-	}
-	if len(got.Workspaces) != 1 || got.Workspaces[0].ID != "123E4567-E89B-12D3-A456-426614174000" || got.Workspaces[0].Description != "fc-surface-test" {
-		t.Fatalf("projected workspaces = %+v", got.Workspaces)
-	}
-}
-
-func TestRunSensitive_CmuxProjectionStillEnforcesOutputCap(t *testing.T) {
-	runner, self := helperRunner(t, "cmuxlist:0", defaultRetireBound)
-	cmd := helperCommand(KindCmuxSnapshot, self, 32)
-	cmd.StdoutMode = CaptureCmuxWorkspaceList
-	res, err := runner.RunSensitive(context.Background(), cmd)
-	if !errors.Is(err, ErrOutputLimit) {
-		t.Fatalf("err = %v, want ErrOutputLimit", err)
-	}
-	if res.Stdout.Len() != 32 || res.Stdout.Complete() {
-		t.Fatalf("projected stdout = %d bytes complete=%v, want capped incomplete output", res.Stdout.Len(), res.Stdout.Complete())
-	}
-}
-
-func TestRunSensitive_CmuxProjectionMalformedReplyStaysUnreadable(t *testing.T) {
-	runner, self := helperRunner(t, `ok:{"workspaces":[`, defaultRetireBound)
-	cmd := helperCommand(KindCmuxSnapshot, self, 4096)
-	cmd.StdoutMode = CaptureCmuxWorkspaceList
-	res, err := runner.RunSensitive(context.Background(), cmd)
-	if err != nil {
-		t.Fatalf("RunSensitive: %v", err)
-	}
-	raw, complete := res.Stdout.CopyBytesForParse()
-	if !complete {
-		t.Fatal("the whole malformed reply was read; it should be unreadable, not reported truncated")
-	}
-	var value any
-	if json.Unmarshal(raw, &value) == nil {
-		t.Fatalf("malformed input became readable projected JSON: %s", raw)
-	}
-}
-
-func TestProjectCmuxWorkspaceListRejectsMalformedAndTrailingJSON(t *testing.T) {
-	for _, input := range []string{
-		`{"workspaces":[`,
-		`{"workspaces":[]} true`,
-		`{"workspaces":{}}`,
-		`{"workspaces":[7]}`,
-	} {
-		if got, err := projectCmuxWorkspaceList(strings.NewReader(input)); err == nil {
-			t.Errorf("projectCmuxWorkspaceList(%q) = %q, want error", input, got)
-		}
-	}
-}
-
 // TestRunSensitive_ReadsStreamsConcurrently would hang under a sequential
 // reader: the child fills stderr past a pipe buffer before writing a single
 // stdout byte, so a stdout-first reader blocks on a child that is itself
@@ -456,7 +373,7 @@ func TestRunSensitive_TimeoutKillsAndClassifies(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 
-	res, _, err := runSensitiveWithin(ctx, t, runner, helperCommand(KindCmuxCreate, self, 4096))
+	res, _, err := runSensitiveWithin(ctx, t, runner, helperCommand(KindHcCreate, self, 4096))
 
 	if !errors.Is(err, ErrTimeout) {
 		t.Fatalf("err = %v, want ErrTimeout", err)
@@ -482,7 +399,7 @@ func TestRunSensitive_CancellationKillsAndClassifies(t *testing.T) {
 		cancel()
 	}()
 
-	res, _, err := runSensitiveWithin(ctx, t, runner, helperCommand(KindCmuxCleanup, self, 4096))
+	res, _, err := runSensitiveWithin(ctx, t, runner, helperCommand(KindHcCleanup, self, 4096))
 
 	if !errors.Is(err, ErrCanceled) {
 		t.Fatalf("err = %v, want ErrCanceled", err)
@@ -804,18 +721,17 @@ func TestRunSensitive_ForeignSignalAlsoLeavesAnIncompletePrefix(t *testing.T) {
 // byte-exact.
 func TestRunSensitive_EnvironmentPolicyIsAppliedToTheRealChild(t *testing.T) {
 	runner, self := helperRunner(t,
-		"env:CMUX_SOCKET_PATH,CMUX_QUIET,HERDR_CONFIG_PATH,TMUX,FORGECTL_UNRELATED",
+		"env:HERDR_CONFIG_PATH,FORGECTL_SOPS_PATH,TMUX,FORGECTL_UNRELATED",
 		defaultRetireBound,
-		"CMUX_SOCKET_PATH=/stale/first",
-		"CMUX_SOCKET_PATH=/stale/second",
+		"HERDR_CONFIG_PATH=/stale/first",
+		"HERDR_CONFIG_PATH=/stale/second",
 		"TMUX=/tmp/tmux-501/default,900,0",
 		"FORGECTL_UNRELATED=keep me exactly = as is",
 	)
 
-	res, err := runner.RunSensitive(context.Background(), helperCommand(KindCmuxCreate, self, 8192,
-		ReplaceCmuxSocketPath("/run/cmux/resolved.sock"),
-		SetCmuxQuiet(),
+	res, err := runner.RunSensitive(context.Background(), helperCommand(KindHcCreate, self, 8192,
 		ReplaceHerdrConfigPath("/etc/herdr/pinned.toml"),
+		ReplaceSopsPath("a.b"),
 		UnsetTmux(),
 	))
 	if err != nil {
@@ -827,9 +743,8 @@ func TestRunSensitive_EnvironmentPolicyIsAppliedToTheRealChild(t *testing.T) {
 	}
 
 	want := []string{
-		"CMUX_SOCKET_PATH=/run/cmux/resolved.sock",
-		"CMUX_QUIET=1",
 		"HERDR_CONFIG_PATH=/etc/herdr/pinned.toml",
+		"FORGECTL_SOPS_PATH=a.b",
 		"TMUX=<unset>",
 		"FORGECTL_UNRELATED=keep me exactly = as is",
 	}
@@ -907,24 +822,24 @@ func TestReadCapped_MarksANonEOFStopAsIncomplete(t *testing.T) {
 func TestBuildEnv_RemovesEveryOccurrenceAndAppendsOnce(t *testing.T) {
 	runner := &OSSensitiveRunner{env: []string{
 		"PATH=/usr/bin",
-		"CMUX_SOCKET_PATH=/one",
-		"CMUX_AUTH_TOKEN=untouched",
-		"CMUX_SOCKET_PATH=/two",
+		"HERDR_CONFIG_PATH=/one",
+		"HERDR_AUTH_TOKEN=untouched",
+		"HERDR_CONFIG_PATH=/two",
 		"TMUX=/tmp/a,1,0",
 		"BAREKEY",
 	}}
 
 	var muts []validated.Env
-	for _, m := range []EnvMutation{ReplaceCmuxSocketPath("/resolved"), UnsetTmux(), SetCmuxQuiet()} {
+	for _, m := range []EnvMutation{ReplaceHerdrConfigPath("/resolved"), UnsetTmux(), ReplaceSopsPath("a.b")} {
 		muts = append(muts, m.toValidated())
 	}
 	env, set := runner.buildEnv(muts)
-	if want := []string{"PATH=/usr/bin", "CMUX_AUTH_TOKEN=untouched", "BAREKEY"}; !slices.Equal(env, want) {
+	if want := []string{"PATH=/usr/bin", "HERDR_AUTH_TOKEN=untouched", "BAREKEY"}; !slices.Equal(env, want) {
 		t.Errorf("inherited env = %q, want %q", env, want)
 	}
 	wantSet := []sealed.EnvVar{
-		{Key: "CMUX_SOCKET_PATH", Value: sealed.New("/resolved")},
-		{Key: "CMUX_QUIET", Value: sealed.New("1")},
+		{Key: "HERDR_CONFIG_PATH", Value: sealed.New("/resolved")},
+		{Key: "FORGECTL_SOPS_PATH", Value: sealed.New("a.b")},
 	}
 	if len(set) != len(wantSet) {
 		t.Fatalf("buildEnv returned %d replacements, want %d", len(set), len(wantSet))
@@ -1050,7 +965,7 @@ func (g *gatedReader) Read(p []byte) (int, error) {
 // Mutation that turns it red: drop the kind check in
 // SensitiveCommand.validated.
 func TestKeepHcSenderOnlyOnAnHcSend(t *testing.T) {
-	for _, k := range []CommandKind{KindHcKeys, KindHcCreate, KindHcReadiness, KindCmuxProbe} {
+	for _, k := range []CommandKind{KindHcKeys, KindHcCreate, KindHcReadiness, KindTmuxProbe} {
 		sc := helperCommand(k, "/bin/true", 4096, UnsetLauncherSessionHandlesKeepHcSender())
 		if _, err := sc.validated(); err == nil {
 			t.Errorf("kind %v took the keep-sender op", k)

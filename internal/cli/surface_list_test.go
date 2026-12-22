@@ -128,3 +128,35 @@ func TestReconcileRow_RemovedRexSurface(t *testing.T) {
 		t.Fatalf("state %q orphan %v reason %q", got.State, got.Orphan, got.Reason)
 	}
 }
+
+// TestReconcileRow_RemovedCmuxSurface: a saved ledger row naming cmux still
+// decodes and lists, and says the surface is no longer supported.
+func TestReconcileRow_RemovedCmuxSurface(t *testing.T) {
+	server, err := backend.Fingerprint(backend.IncarnationInput{Endpoint: "/tmp/cmux.sock", Version: "1", Inode: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tag, err := backend.NewRecoveryTag()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := backend.NewCMuxIdentity("3f2504e0-4f89-41d3-9a0c-0305e82c3301")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, source := range []backend.ServerSource{backend.CmuxDefaultServer(), backend.CmuxEnvServer()} {
+		ref, err := backend.NewCmuxRef(source, server, tag, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := ref.MarshalJSON()
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := worker.Row{Name: "w", Branch: "feat", Stage: worker.StageLaunched, Ref: encoded}
+		got := reconcileRow(context.Background(), fakeProber{backend.NewProbeGone()}, row, "/r", nil, time.Unix(1e9, 0))
+		if got.State != workerUnreadable || got.Orphan || !strings.Contains(got.Reason, "cmux, is no longer supported") {
+			t.Fatalf("%s: state %q orphan %v reason %q", source, got.State, got.Orphan, got.Reason)
+		}
+	}
+}

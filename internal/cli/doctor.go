@@ -44,7 +44,7 @@ each domain already knows how to make — it never reimplements one:
   claude          claude on PATH (or [launch.defaults].binary_path / $FORGECTL_CLAUDE_BIN)
   config          config.toml present and parseable
   log path        the resolved log path's parent directory exists or can be created
-  tmux/ghostty/cmux   present on PATH
+  tmux/ghostty        present on PATH
   gh              installed and authenticated
   gitleaks        its version, as forgectl audit secrets would run it (optional)
   hearth/chronicle        the local bench's health (forgectl bench status)

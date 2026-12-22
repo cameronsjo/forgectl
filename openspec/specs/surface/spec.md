@@ -1,12 +1,12 @@
 # surface Specification
 
 ## Purpose
-The `surface` command group starts a harness (claude, codex, or pi) inside a terminal manager (tmux, cmux, herdr, or herdr-core's `hc`) without exposing its invocation, and lets a coordinator drive the herdr and hc workers it launched: wait for them, brief them, read their reports, message them, close them, merge their pull requests under policy, and watch chief-of-staff workers live (`surface watch`).
+The `surface` command group starts a harness (claude, codex, or pi) inside a herdr-core (`hc`) terminal without exposing its invocation, and lets a coordinator drive the herdr and hc workers it launched: wait for them, brief them, read their reports, message them, close them, merge their pull requests under policy, and watch chief-of-staff workers live (`surface watch`).
 
 ## Requirements
 
 ### Requirement: Explicit backend
-`surface launch [target]` MUST require `--surface` naming `tmux`, `cmux`, `herdr`, or `hc`; there is no default and no detection. A bare target name SHALL resolve beneath the projects root by exact match and an ambiguous name MUST be refused; a path may be anywhere. `--harness` overrides the profile's harness, and `--name` overrides the display name.
+`surface launch [target]` MUST require `--surface` naming `hc`, the only surface forgectl launches on; there is no default and no detection. A bare target name SHALL resolve beneath the projects root by exact match and an ambiguous name MUST be refused; a path may be anywhere. `--harness` overrides the profile's harness, and `--name` overrides the display name.
 
 #### Scenario: Missing backend
 - **WHEN** the user runs `forgectl surface launch .` without `--surface`
@@ -19,14 +19,14 @@ The `surface` command group starts a harness (claude, codex, or pi) inside a ter
 ### Requirement: Hidden invocation
 A launch MUST NOT pass the resolved harness path, its arguments, its environment, or a prompt to the terminal manager. The manager SHALL learn only the target directory and the command it types; the harness invocation is delivered to a private trampoline over a local socket after the workspace exists.
 
-#### Scenario: tmux sees no harness argv
-- **WHEN** a launch runs with `--surface tmux`
-- **THEN** the tmux command line carries no harness path, arguments, environment values, or prompt
+#### Scenario: hc sees no harness argv
+- **WHEN** a launch runs with `--surface hc`
+- **THEN** the hc command line carries no harness path, arguments, environment values, or prompt
 
 ### Requirement: Worker launch
-`--worktree <branch>` SHALL require `--surface herdr` or `--surface hc`, and `--name`. It SHALL create a git worktree at `<repo>/.claude/worktrees/<name>` with repository hooks disabled, give the worker its own herdr workspace or hc terminal labeled with forgectl's ownership marker, and record a ledger row. A new branch MUST start at the GitHub default branch head when origin is on github.com, else at `HEAD`; a failing GitHub call fails the launch. An existing branch is checked out as is.
+`--worktree <branch>` SHALL require `--surface hc`, and `--name`. It SHALL create a git worktree at `<repo>/.claude/worktrees/<name>` with repository hooks disabled, give the worker its own hc terminal labeled with forgectl's ownership marker, and record a ledger row. A new branch MUST start at the GitHub default branch head when origin is on github.com, else at `HEAD`; a failing GitHub call fails the launch. An existing branch is checked out as is.
 
-#### Scenario: Worktree without herdr
+#### Scenario: Worktree without hc
 - **WHEN** `--worktree` is given with `--surface tmux`
 - **THEN** the launch is refused
 
@@ -277,7 +277,7 @@ The worker verbs (`list`, `read`, `ready`, `wait`, `brief`, `close`, `forget`, `
 
 #### Scenario: Legacy surface named
 - **WHEN** a worker verb runs with `--surface herdr`
-- **THEN** it exits 2 saying legacy herdr, cmux, and tmux adapters moved to plugins, and opens no ledger
+- **THEN** it exits 2 saying legacy herdr and tmux adapters moved to plugins, and opens no ledger
 
 ### Requirement: hc briefs and close
 Under hc, `surface brief` MUST refuse unless the worker's status is `idle` or `done` and its screen shows the harness's empty input prompt with no dialog, MUST NOT pass `--force` to `hc send`, and SHALL record the brief's marker after the Escape and before sending. `surface close` SHALL run `hc kill` and then `hc rm`, subject to the identity re-check (hc close re-checks identity).
@@ -505,10 +505,10 @@ A handoff that fails MUST exit non-zero and print the brief file's absolute path
 - **THEN** the launch exits non-zero and stderr names the brief file's path
 
 ### Requirement: Removed surface names
-`surface launch --surface rex` MUST be refused with the same error as a name that never existed, and that error SHALL name `hc`. A `[surface.rex]` table left in the config file MUST NOT make the file fail to load.
+`surface launch --surface rex` and `--surface cmux` MUST be refused with the same error as a name that never existed, and that error SHALL name `hc`. A worker verb given `--surface cmux` MUST likewise refuse it as an unknown name. A `[surface.rex]` table left in the config file MUST NOT make the file fail to load.
 
 #### Scenario: Launch on a removed surface
-- **WHEN** the user runs `forgectl surface launch . --surface rex`
+- **WHEN** the user runs `forgectl surface launch . --surface rex` or `--surface cmux`
 - **THEN** it is refused as an unknown surface backend, expecting `hc`, and nothing is created
 
 #### Scenario: Old config table
@@ -516,8 +516,8 @@ A handoff that fails MUST exit non-zero and print the brief file's absolute path
 - **THEN** the file loads and its other tables apply
 
 ### Requirement: Saved references to a removed surface
-A ledger row whose reference names Rex MUST still decode. `surface list` SHALL show it as `unreadable` with a reason saying Rex is no longer supported, and MUST NOT fail the list.
+A ledger row whose reference names Rex or cmux MUST still decode. `surface list` SHALL show it as `unreadable` with a reason saying that surface is no longer supported, and MUST NOT fail the list.
 
 #### Scenario: Listing a saved Rex row
-- **WHEN** `surface list` reads a ledger row whose reference names Rex
-- **THEN** the row is listed, its reason says Rex is no longer supported, and the other rows are listed
+- **WHEN** `surface list` reads a ledger row whose reference names Rex or cmux
+- **THEN** the row is listed, its reason says that surface is no longer supported, and the other rows are listed

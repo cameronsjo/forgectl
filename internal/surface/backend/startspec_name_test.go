@@ -83,10 +83,10 @@ func TestAnAcceptedDisplayNameAlwaysSurvivesTheSeam(t *testing.T) {
 	// The fake validates exactly as the production runner does, which is what
 	// makes this an assertion about the seam and not about the fake.
 	if _, err := fake.RunSensitive(context.Background(), exec.SensitiveCommand{
-		Kind:      exec.KindCmuxCreate,
-		Path:      exec.Secret("/opt/homebrew/bin/cmux"),
+		Kind:      exec.KindHcCreate,
+		Path:      exec.Secret("/opt/homebrew/bin/hc"),
 		Args:      []exec.Arg{exec.MustFixed("--name"), spec.Name()},
-		Env:       []exec.EnvMutation{exec.SetCmuxQuiet()},
+		Env:       []exec.EnvMutation{exec.UnsetTmux()},
 		StdoutCap: 1 << 10,
 		StderrCap: 1 << 10,
 	}); err != nil {

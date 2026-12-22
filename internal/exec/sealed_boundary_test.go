@@ -275,7 +275,7 @@ func callShapeFindings(c *checkedPackage, target *types.Func, recv, within strin
 // Mutation that turns it red: startSealed passing vc.Args()[:0] as argv.
 func TestValidatedCommandIsACopy(t *testing.T) {
 	runner, self := helperRunner(t, "argv", defaultRetireBound)
-	sc := helperCommand(KindCmuxProbe, self, 4096, ReplaceCmuxSocketPath("/validated/socket"))
+	sc := helperCommand(KindHcProbe, self, 4096, ReplaceHerdrConfigPath("/validated/socket"))
 	sc.Args = []Arg{Opaque("validated-arg")}
 	vc, err := sc.validated()
 	if err != nil {
@@ -283,7 +283,7 @@ func TestValidatedCommandIsACopy(t *testing.T) {
 	}
 	sc.Args[0] = Opaque("mutated-arg")
 	sc.Env[0] = UnsetTmux()
-	if env := vc.Env(); len(env) != 1 || env[0].Key != ReplaceCmuxSocketPath("x").key {
+	if env := vc.Env(); len(env) != 1 || env[0].Key != ReplaceHerdrConfigPath("x").key {
 		t.Errorf("a write to sc.Env after validation reached the validated command's env")
 	}
 

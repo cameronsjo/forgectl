@@ -120,20 +120,20 @@ func TestLoadPath_RecordsTheVerdictFromTheDescriptorItRead(t *testing.T) {
 	if err := os.WriteFile(path, []byte("[docs]\naddr = \"127.0.0.1:9\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := LoadPath(path).ExecChoiceFileError(); err != nil {
+	if err := LoadPath(path).Launch.Defaults.BinaryFileError("claude"); err != nil {
 		t.Fatalf("0600 file refused: %v", err)
 	}
 	if err := os.Chmod(path, 0o666); err != nil { //nolint:gosec // G302: see above
 		t.Fatal(err)
 	}
 	cfg := LoadPath(path)
-	if err := cfg.ExecChoiceFileError(); err == nil {
+	if err := cfg.Launch.Defaults.BinaryFileError("claude"); err == nil {
 		t.Fatal("a world-writable config was trusted")
 	}
 	if cfg.Docs.Addr != "127.0.0.1:9" {
 		t.Errorf("the verdict must not stop the decode: docs addr = %q", cfg.Docs.Addr)
 	}
-	if err := LoadPath(filepath.Join(t.TempDir(), "absent.toml")).ExecChoiceFileError(); err != nil {
+	if err := LoadPath(filepath.Join(t.TempDir(), "absent.toml")).Launch.Defaults.BinaryFileError("claude"); err != nil {
 		t.Errorf("a missing file produced a verdict: %v", err)
 	}
 }

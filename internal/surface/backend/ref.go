@@ -112,6 +112,10 @@ func TmuxDefaultServer() ServerSource { return ServerSource{code: sourceTmuxDefa
 // TmuxCurrentServer selects the server named by the inherited TMUX variable.
 func TmuxCurrentServer() ServerSource { return ServerSource{code: sourceTmuxCurrent} }
 
+// CmuxDefaultServer and CmuxEnvServer are the two sources a saved cmux
+// reference names. Nothing drives cmux any more; they stay so such a reference
+// still decodes.
+//
 // CmuxDefaultServer selects cmux's default socket.
 func CmuxDefaultServer() ServerSource { return ServerSource{code: sourceCmuxDefault} }
 

@@ -76,7 +76,7 @@ deep-dive get a link here.
 | `review` | Cross-project work inventory: open issues and PRs across your repos; `review releases` is the release radar | [projects and review](docs/commands/projects-and-review.md) |
 | `preflight` | Align enabled plugins to the skill catalog's core-tier default set | Usage below |
 | `update` | Weekly package-manager + OS maintenance, independently-scoped steps | Usage below |
-| `doctor` | Ecosystem health check: claude, tmux/ghostty/cmux, gh auth, config, the bench, the trust store | Usage below |
+| `doctor` | Ecosystem health check: claude, tmux/ghostty, gh auth, config, the bench, the trust store | Usage below |
 | `upgrade` | Update forgectl itself via the Homebrew tap | Usage below |
 | `y` | Clipboard (macOS only) + read-only zsh history recall | Usage below |
 
@@ -192,13 +192,12 @@ forgectl resume hooks install      # install the launchd watcher that runs the h
 forgectl resume hooks status       # watcher installed/loaded, recorded versions, last hook runs (--json)
 
 # surface — start a harness inside a terminal manager without exposing its invocation
-forgectl surface launch <target> --surface tmux           # tmux, cmux, herdr, or hc — always explicit, never a default
-forgectl surface launch . --surface tmux --name review     # override the display name (defaults to the target dir's name)
-forgectl surface launch . --surface tmux --harness codex   # run codex here instead of the profile's harness (claude, codex, or pi)
-forgectl surface launch . --surface tmux --here      # start claude in the target, not at its repo root
-forgectl surface launch . --surface herdr --worktree feat/x --name x   # coordinator worker: own worktree under .claude/worktrees/x, own herdr workspace, ledger row
-forgectl surface launch . --surface herdr --worktree feat/x --name x --brief @brief.md   # first brief as the harness's prompt argument, nothing typed
-forgectl surface launch . --surface hc --worktree feat/x --name x --brief @brief.md      # the same worker in a herdr-core (hc) terminal; pass --surface hc to list/read/ready/wait/brief/close/forget
+forgectl surface launch <target> --surface hc             # hc (herdr-core) is the only surface; always explicit, never a default
+forgectl surface launch . --surface hc --name review       # override the display name (defaults to the target dir's name)
+forgectl surface launch . --surface hc --harness codex     # run codex here instead of the profile's harness (claude, codex, or pi)
+forgectl surface launch . --surface hc --here              # start claude in the target, not at its repo root
+forgectl surface launch . --surface hc --worktree feat/x --name x   # coordinator worker: own worktree under .claude/worktrees/x, own hc terminal, ledger row
+forgectl surface launch . --surface hc --worktree feat/x --name x --brief @brief.md   # first brief as the harness's prompt argument, nothing typed; pass --surface hc to list/read/ready/wait/brief/close/forget
 forgectl surface launch . --surface hc --worktree feat/x --name x --parent "$HC_TERMINAL_ID"   # nest the hc worker under your own terminal in herdr-app (it still outlives it)
 forgectl surface launch ~/Projects/notes --surface hc --name notes --brief @handoff.md   # handoff: an interactive session in that folder whose first prompt is the file; no worktree, branch or ledger row, never takes focus
 forgectl surface ready x --json    # wait until worker x is at its input prompt; exit 1 naming any blocking dialog (never answers one)
@@ -412,7 +411,7 @@ forgectl preflight --apply               # write the COMPLETE aligned enabledPlu
                                           #   see § preflight below before running this)
 forgectl preflight --json                # machine-readable report for scripting
 
-# doctor — ecosystem health check: claude, tmux/ghostty/cmux, gh auth, config,
+# doctor — ecosystem health check: claude, tmux/ghostty, gh auth, config,
 #   the local bench (hearth/chronicle), the trust store, forgectl's own currency
 forgectl doctor                          # one line per check, with a remediation hint on any warn/fail
 forgectl doctor --json                   # machine-readable report for scripting

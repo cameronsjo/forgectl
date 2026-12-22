@@ -503,7 +503,7 @@ func TestRun_AggregatesAllChecksAndFailsOnAnyFailure(t *testing.T) {
 	d := Deps{
 		Cfg:      config.Config{Launch: config.LaunchConfig{Defaults: config.LaunchDefaults{BinaryPath: fakeClaude}}},
 		Runner:   &exec.FakeRunner{},
-		LookPath: fakeLookPath("tmux", "ghostty", "cmux"), // gh deliberately absent
+		LookPath: fakeLookPath("tmux", "ghostty"), // gh deliberately absent
 		TrustedStore: func() (bless.Store, error) {
 			return bless.Store{}, bless.ErrTrustStoreMissing
 		},

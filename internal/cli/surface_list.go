@@ -338,9 +338,9 @@ func probeWorkspace(ctx context.Context, probe backend.Prober, r worker.Row, row
 	if err != nil {
 		return workerUnreadable, "the ledger reference does not decode"
 	}
-	// A saved Rex reference still decodes, but nothing drives Rex now, so no
-	// adapter is asked about it.
-	if ref.Kind() == backend.KindRex {
+	// A saved cmux or Rex reference still decodes, but nothing drives either
+	// now, so no adapter is asked about it.
+	if kind := ref.Kind(); kind == backend.KindCmux || kind == backend.KindRex {
 		return workerUnreadable, "the worker's surface, " + ref.Kind().String() + ", is no longer supported"
 	}
 	if id, err := ref.HerdrIdentity(); err == nil {

@@ -88,7 +88,7 @@ func TestSensitiveCommand_SentinelNeverRendersThroughAnyPath(t *testing.T) {
 			Opaque(arg2Sentinel),
 		},
 		Env: []EnvMutation{
-			ReplaceCmuxSocketPath(envSentinel),
+			ReplaceSopsNonce(envSentinel),
 			ReplaceHerdrConfigPath(herdrSentinel),
 			UnsetTmux(),
 		},
@@ -127,10 +127,10 @@ func TestSensitiveCommand_SentinelNeverRendersFromARunThatProduced(t *testing.T)
 	runner, self := helperRunner(t, "flood:400000", defaultRetireBound)
 
 	cmd := SensitiveCommand{
-		Kind:      KindCmuxSnapshot,
+		Kind:      KindHcRead,
 		Path:      Secret(self),
 		Args:      []Arg{Opaque(arg0Sentinel), Opaque(arg1Sentinel)},
-		Env:       []EnvMutation{ReplaceCmuxSocketPath(envSentinel)},
+		Env:       []EnvMutation{ReplaceHerdrConfigPath(envSentinel)},
 		StdoutCap: 4096,
 		StderrCap: 4096,
 	}
@@ -260,10 +260,10 @@ func TestOpaqueValues_RedactUnderEveryRenderingVerb(t *testing.T) {
 		"SecretArg":   Secret(secret),
 		"Arg opaque":  Opaque(secret),
 		"Arg fixed":   MustFixed("new-session"),
-		"EnvMutation": ReplaceCmuxSocketPath(secret),
+		"EnvMutation": ReplaceHerdrConfigPath(secret),
 		"command": SensitiveCommand{
-			Kind: KindCmuxCreate, Path: Secret(secret),
-			Args: []Arg{Opaque(secret)}, Env: []EnvMutation{ReplaceCmuxSocketPath(secret)},
+			Kind: KindHcCreate, Path: Secret(secret),
+			Args: []Arg{Opaque(secret)}, Env: []EnvMutation{ReplaceHerdrConfigPath(secret)},
 			StdoutCap: 1, StderrCap: 1,
 		},
 		"BoundedOutput": BoundedOutputForTest([]byte(secret), OutputComplete),
@@ -271,7 +271,7 @@ func TestOpaqueValues_RedactUnderEveryRenderingVerb(t *testing.T) {
 			Stdout: BoundedOutputForTest([]byte(secret), OutputComplete),
 			Stderr: BoundedOutputForTest([]byte(secret), OutputOverflowed),
 		},
-		"error": newSensitiveError(KindCmuxCreate, OutcomeExit, SensitiveResult{}, "process reported a nonzero status"),
+		"error": newSensitiveError(KindHcCreate, OutcomeExit, SensitiveResult{}, "process reported a nonzero status"),
 	}
 
 	verbs := []string{"%v", "%+v", "%#v", "%s", "%q", "%d", "%x"}
@@ -371,17 +371,19 @@ func TestSensitiveCommand_ValidateRefusesBeforeStart(t *testing.T) {
 	}
 
 	cases := map[string]func(*SensitiveCommand){
-		"zero kind":            func(c *SensitiveCommand) { c.Kind = KindUnspecified },
-		"out-of-range kind":    func(c *SensitiveCommand) { c.Kind = CommandKind(200) },
-		"unset path":           func(c *SensitiveCommand) { c.Path = SecretArg{} },
-		"empty path":           func(c *SensitiveCommand) { c.Path = Secret("") },
-		"relative path":        func(c *SensitiveCommand) { c.Path = Secret("true") },
-		"dot-relative path":    func(c *SensitiveCommand) { c.Path = Secret("./true") },
-		"unconstructed arg":    func(c *SensitiveCommand) { c.Args = []Arg{MustFixed("-V"), {}} },
-		"dash-leading opaque":  func(c *SensitiveCommand) { c.Args = []Arg{Opaque("-rf")} },
-		"zero env mutation":    func(c *SensitiveCommand) { c.Env = []EnvMutation{{}} },
-		"empty replace value":  func(c *SensitiveCommand) { c.Env = []EnvMutation{ReplaceCmuxSocketPath("")} },
-		"duplicate env key":    func(c *SensitiveCommand) { c.Env = []EnvMutation{SetCmuxQuiet(), SetCmuxQuiet()} },
+		"zero kind":           func(c *SensitiveCommand) { c.Kind = KindUnspecified },
+		"out-of-range kind":   func(c *SensitiveCommand) { c.Kind = CommandKind(200) },
+		"unset path":          func(c *SensitiveCommand) { c.Path = SecretArg{} },
+		"empty path":          func(c *SensitiveCommand) { c.Path = Secret("") },
+		"relative path":       func(c *SensitiveCommand) { c.Path = Secret("true") },
+		"dot-relative path":   func(c *SensitiveCommand) { c.Path = Secret("./true") },
+		"unconstructed arg":   func(c *SensitiveCommand) { c.Args = []Arg{MustFixed("-V"), {}} },
+		"dash-leading opaque": func(c *SensitiveCommand) { c.Args = []Arg{Opaque("-rf")} },
+		"zero env mutation":   func(c *SensitiveCommand) { c.Env = []EnvMutation{{}} },
+		"empty replace value": func(c *SensitiveCommand) { c.Env = []EnvMutation{ReplaceHerdrConfigPath("")} },
+		"duplicate env key": func(c *SensitiveCommand) {
+			c.Env = []EnvMutation{ReplaceHerdrConfigPath("/a"), ReplaceHerdrConfigPath("/b")}
+		},
 		"invalid stdout mode":  func(c *SensitiveCommand) { c.StdoutMode = CaptureMode(200) },
 		"zero stdout cap":      func(c *SensitiveCommand) { c.StdoutCap = 0 },
 		"negative stdout cap":  func(c *SensitiveCommand) { c.StdoutCap = -1 },
@@ -646,10 +648,12 @@ func TestFakeSensitiveRunner_RefusesWhatProductionRefuses(t *testing.T) {
 	cases := map[string]func(*SensitiveCommand){
 		"relative path":       func(c *SensitiveCommand) { c.Path = Secret("true") },
 		"dash-leading opaque": func(c *SensitiveCommand) { c.Args = []Arg{Opaque("-rf")} },
-		"empty replace value": func(c *SensitiveCommand) { c.Env = []EnvMutation{ReplaceCmuxSocketPath("")} },
-		"duplicate env key":   func(c *SensitiveCommand) { c.Env = []EnvMutation{SetCmuxQuiet(), SetCmuxQuiet()} },
-		"cap over ceiling":    func(c *SensitiveCommand) { c.StdoutCap = MaxOutputBytes + 1 },
-		"zero kind":           func(c *SensitiveCommand) { c.Kind = KindUnspecified },
+		"empty replace value": func(c *SensitiveCommand) { c.Env = []EnvMutation{ReplaceHerdrConfigPath("")} },
+		"duplicate env key": func(c *SensitiveCommand) {
+			c.Env = []EnvMutation{ReplaceHerdrConfigPath("/a"), ReplaceHerdrConfigPath("/b")}
+		},
+		"cap over ceiling": func(c *SensitiveCommand) { c.StdoutCap = MaxOutputBytes + 1 },
+		"zero kind":        func(c *SensitiveCommand) { c.Kind = KindUnspecified },
 	}
 
 	for name, mutate := range cases {
