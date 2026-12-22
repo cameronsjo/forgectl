@@ -28,7 +28,9 @@ import (
 	"encoding/json"
 	"os"
 	osexec "os/exec"
+	"os/user"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -188,17 +190,7 @@ func TestSettingsSchema_RejectsTheShapesThatVoidTheDocument(t *testing.T) {
 // physical path), or a reworded "Invalid settings" heading, would pass every
 // document unread.
 func TestReviewSettingsJSON_ClaudeDoctorAcceptsIt(t *testing.T) {
-	required := os.Getenv("FORGECTL_REQUIRE_CLAUDE_CONTRACT") == "1"
-	claude, err := osexec.LookPath("claude")
-	if err != nil {
-		if required {
-			t.Fatalf("claude is not on PATH and FORGECTL_REQUIRE_CLAUDE_CONTRACT=1")
-		}
-		t.Skip("claude is not on PATH; set FORGECTL_REQUIRE_CLAUDE_CONTRACT=1 to make this a failure")
-	}
-	if !required && testing.Short() {
-		t.Skip("-short: the claude contract check starts claude")
-	}
+	claude := liveClaude(t)
 
 	docs := emittedDocuments(t)
 	bad := decodeInstance(t, docs["local"])
@@ -217,6 +209,48 @@ func TestReviewSettingsJSON_ClaudeDoctorAcceptsIt(t *testing.T) {
 			t.Errorf("%s: claude rejects the reviewer's settings document, so it would drop all of it:%s", name, block)
 		}
 	}
+}
+
+// liveClaude returns the installed claude for a contract test, or skips.
+// FORGECTL_REQUIRE_CLAUDE_CONTRACT=1 turns a skip into a failure when claude
+// is missing, and runs the test in the cases it would otherwise sit out.
+//
+// It skips when HOME is not the account's own home on macOS. claude looks for
+// its login in the keychain under HOME, and with none there macOS puts a
+// "keychain cannot be found" dialog on the screen of whoever is at the machine.
+func liveClaude(t *testing.T) string {
+	t.Helper()
+	required := os.Getenv("FORGECTL_REQUIRE_CLAUDE_CONTRACT") == "1"
+	claude, err := osexec.LookPath("claude")
+	if err != nil {
+		if required {
+			t.Fatalf("claude is not on PATH and FORGECTL_REQUIRE_CLAUDE_CONTRACT=1")
+		}
+		t.Skip("claude is not on PATH; set FORGECTL_REQUIRE_CLAUDE_CONTRACT=1 to make this a failure")
+	}
+	if required {
+		return claude
+	}
+	if testing.Short() {
+		t.Skip("-short: the claude contract check starts claude")
+	}
+	if runtime.GOOS == "darwin" {
+		account, err := user.Current()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if home := os.Getenv("HOME"); !sameFile(home, account.HomeDir) {
+			t.Skipf("HOME is %q, not the account's home, so claude would raise a macOS keychain dialog", home)
+		}
+	}
+	return claude
+}
+
+// sameFile reports whether a and b both exist and are the same file.
+func sameFile(a, b string) bool {
+	ai, errA := os.Stat(a)
+	bi, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(ai, bi)
 }
 
 // doctorFlags writes doc as a project settings file in a fresh scratch

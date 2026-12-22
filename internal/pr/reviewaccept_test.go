@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	osexec "os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -426,18 +425,8 @@ func TestLaunchInline_ChecksTheExactDocumentItDispatches(t *testing.T) {
 // than passing as a rejection. What doctor says about the key is not
 // checked; a reworded doctor message would otherwise fail every branch.
 func TestClaudeAcceptsReviewSettings_LiveClaude(t *testing.T) {
-	required := os.Getenv("FORGECTL_REQUIRE_CLAUDE_CONTRACT") == "1"
-	claude, err := osexec.LookPath("claude")
+	claude, err := filepath.EvalSymlinks(liveClaude(t))
 	if err != nil {
-		if required {
-			t.Fatalf("claude is not on PATH and FORGECTL_REQUIRE_CLAUDE_CONTRACT=1")
-		}
-		t.Skip("claude is not on PATH; set FORGECTL_REQUIRE_CLAUDE_CONTRACT=1 to make this a failure")
-	}
-	if !required && testing.Short() {
-		t.Skip("-short: the claude contract check starts claude")
-	}
-	if claude, err = filepath.EvalSymlinks(claude); err != nil {
 		t.Fatal(err)
 	}
 	swapClaudeProbe(t, runClaudeProbe)
