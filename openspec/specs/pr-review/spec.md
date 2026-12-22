@@ -70,6 +70,10 @@ Each PR SHALL be viewed, cloned, and reviewed on its own host: the configured `[
 - **WHEN** 4 reviews have finished, none is torn down, and the cap is 4
 - **THEN** four slots are free
 
+#### Scenario: Another machine's terminals
+- **WHEN** `hc ls` lists a review terminal on a connected machine that cannot be read
+- **THEN** it holds no slot here and blocks no teardown
+
 #### Scenario: Pick past the cap
 - **WHEN** one slot is free and the operator picks three PRs
 - **THEN** one review launches, the other two are named as not started, and `pr pick` exits 0
@@ -79,7 +83,7 @@ Each PR SHALL be viewed, cloned, and reviewed on its own host: the configured `[
 - **THEN** `pr pick` names it as not started, writes no record, and exits 1
 
 ### Requirement: Session listing reflects observed state
-`pr list` SHALL print tab-separated ref, creation time, breadcrumb path, status (`live`, `finished`, `terminal gone`, `workspace missing`, `?`), phase, repair reason, and note, appending new fields so the breadcrumb stays field 3. `--json` SHALL carry the same. A review its host cannot tell about SHALL show `?` and MUST NOT change another row. It MUST NOT start a herdr-core. Unreadable records SHALL be counted on stderr with exit 0; a command that counts records MUST refuse while one exists.
+`pr list` SHALL print tab-separated ref, creation time, breadcrumb, status (`live`, `finished`, `terminal gone`, `workspace missing`, `?`), phase, repair reason, note, and hc address, so the breadcrumb stays field 3. `--json` SHALL carry the same. A review its host cannot tell about SHALL show `?` and MUST NOT change another row. It MUST NOT start a herdr-core. Unreadable records SHALL be counted on stderr with exit 0; a command that counts records MUST refuse while one exists.
 
 #### Scenario: Review from an older version
 - **WHEN** an older forgectl started a review in tmux and its window is gone
@@ -88,6 +92,14 @@ Each PR SHALL be viewed, cloned, and reviewed on its own host: the configured `[
 #### Scenario: One unreadable review
 - **WHEN** one review was started on a core other than the one that answers, and another is running on that one
 - **THEN** the first shows `?` and the second shows `live`
+
+#### Scenario: Parked record beside a running review
+- **WHEN** a parked record's review is gone and a newer review of the same PR is running
+- **THEN** the parked record shows `terminal gone` and the newer one shows `live`
+
+#### Scenario: Shell outside hc
+- **WHEN** a core is running and `pr list` runs in a shell that is not an hc terminal
+- **THEN** the core is found and a running review shows `live`
 
 #### Scenario: Torn session record
 - **WHEN** one session record is unreadable
@@ -181,15 +193,41 @@ A session record in the `queued` phase, written by an earlier version, SHALL be 
 - **THEN** the review starts and exactly one record exists for that ref
 
 ### Requirement: Reviews run on herdr-core
-Every review SHALL start in a herdr-core (`hc`) terminal that outlives the launching command, has no parent terminal, and types no notes into another. The reviewer's command line and environment MUST NOT appear on any `hc` command line. The reviewer's environment SHALL be the calling shell's, without the variables that describe the launching session, with the review's settings applied and then its removals. `pr attach` SHALL run `hc attach` in the current terminal and MUST refuse without one.
+Every review SHALL start in a herdr-core (`hc`) terminal that outlives the launching command, has no parent terminal, and types no notes into another. The reviewer's command line and environment MUST NOT appear on any `hc` command line.
+
+#### Scenario: Launching terminal closes
+- **WHEN** a review is running and the terminal that launched it is closed
+- **THEN** the review keeps running
+
+### Requirement: Reviewer environment
+The reviewer's environment SHALL be the calling shell's, with the review's settings applied and then its removals. It MUST NOT hold a variable that describes the launching session or its terminal, or one that points git at another repository or configures it. The Claude reviewer SHALL keep the caller's model provider and login variables. A review setting MUST win over any kept variable.
 
 #### Scenario: Token in the calling shell
 - **WHEN** `GH_TOKEN` is set in the shell that runs `forgectl pr owner/repo#42` for a github.com PR
 - **THEN** the reviewer has that `GH_TOKEN`, and no `hc` command line contains it
 
+#### Scenario: Launch from a git alias
+- **WHEN** `forgectl pr owner/repo#42` runs with `GIT_DIR` set to another repository
+- **THEN** the reviewer's environment holds no `GIT_DIR`
+
+#### Scenario: Launch from an hc terminal
+- **WHEN** the calling shell holds `OSC7577_TOKEN`, `HC_SESSION` and `FORGECTL_SESSIONS_DSN`
+- **THEN** the review starts on the core `HC_SESSION` selects, and the reviewer has none of the three
+
+#### Scenario: Foundry configured through variables
+- **WHEN** `CLAUDE_CODE_USE_FOUNDRY` is set in the calling shell
+- **THEN** the Claude reviewer has it
+
+### Requirement: Attaching to a review
+For a running review, `pr attach` SHALL run `hc attach` in the current terminal and MUST refuse without one. For a finished review it SHALL print the whole text the reviewer wrote, with control characters escaped, on or off a terminal.
+
 #### Scenario: Attach off a terminal
-- **WHEN** `forgectl pr attach <breadcrumb>` runs with stdout piped
+- **WHEN** `forgectl pr attach <breadcrumb>` runs on a running review with stdout piped
 - **THEN** it exits non-zero and names the `hc attach` command to run
+
+#### Scenario: Attach to a finished review
+- **WHEN** a finished review wrote more than one screen and the operator runs `forgectl pr attach <breadcrumb>`
+- **THEN** its text is printed from the start, and `hc attach` is not run
 
 ### Requirement: Reviews an older forgectl started
 A review an earlier version started in tmux SHALL be listed with the note `started by an older forgectl`, SHALL hold a slot while its window is live, and SHALL be ended by `pr teardown`. forgectl MUST NOT start a review in tmux, and MUST NOT run tmux for reviews while no such record exists. An unreadable tmux MUST NOT block a new review; each such record then counts as running.

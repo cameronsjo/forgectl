@@ -5,12 +5,15 @@ Reviews are the last thing `forgectl` starts in tmux. Running them on herdr-core
 ## What Changes
 
 - **BREAKING** `pr <ref>`, `pr local` and `pr pick` start reviews in herdr-core (`hc`) terminals and need `hc` on `PATH`. They no longer need or use tmux.
-- `pr attach` runs `hc attach` in the current terminal, and `pr open` opens its shell in an hc terminal. Both need a terminal.
+- `pr attach` runs `hc attach` in the current terminal, and `pr open` opens its shell in an hc terminal. Both need a terminal. On a finished review `pr attach` prints the review's text instead, and needs none.
 - A finished review takes no slot, shows as `finished`, and is ended by `pr teardown`, even when its workspace is gone.
-- `pr list` gains field 7 (`note` in `--json`) and the statuses `finished` and `terminal gone`. One review that cannot be read shows `?` and no longer hides the others.
+- `pr list` gains field 7 (`note` in `--json`), field 8 (`address`) and the statuses `finished` and `terminal gone`. One review that cannot be read shows `?` and no longer hides the others.
 - A review an older forgectl started in tmux still lists, marked `started by an older forgectl`, and can be attached to, repaired and torn down.
 - The human `pr repair` report says `review live` and `not running` instead of `window live` and `no window`.
 - An older forgectl cannot read a session record this version writes.
+
+- A review gets the calling shell's environment, without what describes the launching session or points git at another repository. The Claude reviewer keeps model provider and login variables.
+- `surface launch` and every hc call stop passing on `OSC7577_TOKEN`; `desk run` refuses while it is set, as it does for hc's other per-terminal variables.
 
 ## Impact
 
