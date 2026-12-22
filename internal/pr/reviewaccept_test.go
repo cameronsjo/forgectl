@@ -415,8 +415,8 @@ func TestLaunchInline_ChecksTheExactDocumentItDispatches(t *testing.T) {
 // TestClaudeAcceptsReviewSettings_LiveClaude runs the production check
 // against the installed claude: every document forgectl emits must pass,
 // and a document with the round-2 defect (allowMachLookup as a boolean)
-// must be refused. Like the doctor contract test, it runs when claude is on
-// PATH, and FORGECTL_REQUIRE_CLAUDE_CONTRACT=1 makes a missing claude fail.
+// must be refused. liveClaude says when it skips; a skipped run checked
+// nothing, and FORGECTL_REQUIRE_CLAUDE_CONTRACT=1 forces it.
 //
 // It asserts on outcomes, never on claude's wording (CAM-2493): the bad
 // document must be refused with errReviewSettingsRejected, which only a

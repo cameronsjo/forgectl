@@ -248,7 +248,7 @@ func liveClaude(t *testing.T) string {
 
 // sameFile reports whether a and b both exist and are the same file.
 func sameFile(a, b string) bool {
-	ai, errA := os.Stat(a)
+	ai, errA := os.Stat(a) //nolint:gosec // G703: a is HOME, stat'ed to compare and never opened
 	bi, errB := os.Stat(b)
 	return errA == nil && errB == nil && os.SameFile(ai, bi)
 }
