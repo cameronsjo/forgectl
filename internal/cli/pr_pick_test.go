@@ -424,6 +424,37 @@ func TestLaunchPicked_CapNamesTheRemainderNotStarted(t *testing.T) {
 	}
 }
 
+// A picked PR that already has a review running is refused as a duplicate. It
+// must not use up the free slot that the next picked PR can take.
+func TestLaunchPicked_RunningPRDoesNotUseUpAFreeSlot(t *testing.T) {
+	fakeClaudeBin(t)
+
+	ledger := newTmuxLedger("forgectl")
+	fake := ledger.runner()
+	client := verifyingClient(t, ledger, fake)
+	store := pr.LoadReviewed(filepath.Join(t.TempDir(), "pr-reviewed.json"))
+	cfg := config.Config{Pr: config.PrConfig{MaxConcurrent: 2}}
+
+	cmd, _, _ := newTestCmd()
+	if err := launchPicked(context.Background(), client, cfg, cmd, pickRefs(1), store, false); err != nil {
+		t.Fatalf("launch #1: %v", err)
+	}
+
+	cmd, out, errOut := newTestCmd()
+	if err := launchPicked(context.Background(), client, cfg, cmd, pickRefs(1, 2), store, false); err != nil {
+		t.Fatalf("launchPicked: %v; stderr=%q", err, errOut.String())
+	}
+	if !strings.Contains(out.String(), "launched clean-room review of cameronsjo/forgectl#2") {
+		t.Errorf("stdout = %q, want #2 launched", out.String())
+	}
+	if !strings.Contains(errOut.String(), "prepare cameronsjo/forgectl#1 failed") {
+		t.Errorf("stderr = %q, want #1 reported as a failed prepare", errOut.String())
+	}
+	if strings.Contains(errOut.String(), "not started") {
+		t.Errorf("stderr = %q, want no cap note: no PR was over the cap", errOut.String())
+	}
+}
+
 func TestLaunchPicked_FreeZeroStartsNothingAndExitsOne(t *testing.T) {
 	fakeClaudeBin(t)
 

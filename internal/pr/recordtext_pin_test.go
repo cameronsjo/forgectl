@@ -84,8 +84,8 @@ func TestRecordTextFieldsAreCappedAtTheSource(t *testing.T) {
 				fn, counts[fn], entry.writes, entry.reason)
 		}
 	}
-	// drain.go alone holds a Refusal, three LastError and three RepairReason
-	// writes; far fewer means the walk is broken, not the package clean.
+	// The package holds at least twenty writes to these fields; fewer means
+	// the walk is broken, not the package clean.
 	if checked < 20 {
 		t.Fatalf("checked %d writes; the walk found too few to mean anything", checked)
 	}

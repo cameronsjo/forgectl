@@ -99,6 +99,27 @@ func TestPrepareMany_ReplacesAQueuedRecord(t *testing.T) {
 	}
 }
 
+// The takeover of a queued record counts against the cap inside one batch.
+//
+// Mutation that turns it red: remove res.occupied++ in reserveQueuedRecord.
+func TestPrepareMany_QueuedTakeoverCountsAgainstTheCap(t *testing.T) {
+	c := testClient(t, ghViewRunner())
+	first, second := testRef(1), testRef(2)
+	seedOlderQueuedRecord(t, c, first)
+	queued := seedOlderQueuedRecord(t, c, second)
+
+	results := c.PrepareMany(context.Background(), []Ref{first, second}, 1, PrepareOpts{Agent: "claude"})
+	if len(results) != 2 || results[0].Err != nil {
+		t.Fatalf("PrepareMany = %+v, want the first review prepared", results)
+	}
+	if _, _, ok := ReviewCapReached(results[1].Err); !ok {
+		t.Errorf("second result = %v, want the cap refusal", results[1].Err)
+	}
+	if bc := readRecord(t, queued); bc.Phase != PhaseQueued || bc.Revision != 3 {
+		t.Errorf("record = phase %q revision %d, want it untouched", bc.Phase, bc.Revision)
+	}
+}
+
 func TestTeardown_DiscardsAnOlderQueuedRecord(t *testing.T) {
 	c := testClient(t, ghViewRunner())
 	path := seedOlderQueuedRecord(t, c, testRef(1))

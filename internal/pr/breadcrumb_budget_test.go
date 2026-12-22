@@ -18,8 +18,10 @@ import (
 // maxBreadcrumbRecordBytes, the park failed, and the record stayed in
 // preparing.
 //
-// Mutation that turns it red: make breadcrumbText return recordText(s) and
-// raise the record's other fields to their widest.
+// The seeded record already carries the longest workspace path and a full
+// LastError, so only a capped reason still fits beside them.
+//
+// Mutation that turns it red: make breadcrumbText return recordText(s).
 func TestParkFailedReservation_AnEscapeDenseErrorStillParks(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -31,7 +33,15 @@ func TestParkFailedReservation_AnEscapeDenseErrorStillParks(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := testClient(t, ghViewRunner())
-			path := seedPhaseRecord(t, c, testRef(6), PhasePreparing, "")
+			ref := testRef(6)
+			path, err := writeBreadcrumb(c.SessionsDir(), ref, Breadcrumb{
+				Workspace: "/" + strings.Repeat("w", 4094), Ref: ref.String(), Agent: "claude",
+				CreatedAt: time.Now().UTC(), Version: breadcrumbVersion, Phase: PhasePreparing, Revision: 1,
+				LastError: strings.Repeat("e", breadcrumbTextMaxBytes),
+			})
+			if err != nil {
+				t.Fatalf("seed record: %v", err)
+			}
 
 			if err := c.ParkFailedReservation(context.Background(), path, tc.cause); err != nil {
 				t.Fatalf("park: %v — an escape-dense error must not overflow the record", err)

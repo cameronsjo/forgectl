@@ -196,25 +196,26 @@ func launchPicked(ctx context.Context, client *pr.Client, cfg config.Config, cmd
 		writeNotStarted(errOut, refs, maxN)
 		return nothingStartedError()
 	}
-	var overflow []pr.Ref
-	if len(refs) > free {
-		overflow = refs[free:]
-		refs = refs[:free]
-	}
 	if err := client.CheckDispatchCapability(ctx); err != nil {
 		return err
 	}
 
-	// The cap is re-read inside PrepareMany's single lock hold, where the
-	// reservations are written. The Admit call above is what decides how many
-	// refs to attempt; the reservation is what actually claims the slots, and
-	// only it is race-free against a peer launcher.
+	// Every ref goes to PrepareMany, which re-reads the cap inside its single
+	// lock hold and checks for a duplicate first, so a PR that already has a
+	// review takes no slot from the PRs behind it. The Admit call above only
+	// stops early when no slot is free; the reservation is what claims the
+	// slots, and only it is race-free against a peer launcher.
 	results := client.PrepareMany(ctx, refs, cfg.Pr.MaxConcurrent, batchOpts)
 	launched := 0
 	prepareFailed := 0
 	launchFailed := 0
 	dispatches := make([]pr.Dispatch, 0, len(results))
+	var overflow []pr.Ref
 	for _, r := range results {
+		if _, _, capped := pr.ReviewCapReached(r.Err); capped {
+			overflow = append(overflow, r.Ref)
+			continue
+		}
 		if r.Err != nil {
 			fmt.Fprintf(errOut, "prepare %s failed: %v\n", r.Ref.String(), r.Err)
 			prepareFailed++

@@ -91,8 +91,8 @@ func TestRecordHost_HostileRecordHostRefused(t *testing.T) {
 // record, so a PR from a URL on another host would otherwise be viewed,
 // cloned, and posted to on the configured host (#413).
 //
-// Mutation that turns it red: write `Host: ""` in Queue's record
-// (session.go) or in reserveFrom's record (admission.go); the reloaded ref
+// Mutation that turns it red: write `Host: ""` in reserveFrom's record or
+// reserveQueuedRecord's update (admission.go); the reloaded ref
 // then means ghe.example.test and the view names it.
 func TestRecordHost_QueuedAndReservedRecordsKeepTheirHost(t *testing.T) {
 	for _, tc := range []struct {

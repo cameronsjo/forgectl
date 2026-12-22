@@ -140,7 +140,7 @@ func (c *Client) windowLiveErr(ctx context.Context, ref Ref) (bool, error) {
 //
 // It reads the STRICT window list: an exited server's leftover socket is
 // ok=false here, not "no window is live", because repair's rollback and
-// forget, prune, and drain's retry read not-live as permission to remove or
+// forget, and prune read not-live as permission to remove or
 // re-create (#786; the same-server proof of #746). WindowsLiveForListing is
 // the display-only variant.
 //
