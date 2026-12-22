@@ -164,7 +164,7 @@ and 'pr teardown' ends it.`,
 				fmt.Fprintf(out, "plan: review %s\n", sess.Ref.String())
 				fmt.Fprintf(out, "  head: %s @ %s (%s)\n", sess.HeadRef, sess.HeadOid, sess.HeadRepo)
 				fmt.Fprintf(out, "  agent: %s\n", displayAgent)
-				fmt.Fprintln(out, "  (dry-run: no workspace, terminal, or breadcrumb created)")
+				_, _ = fmt.Fprintln(out, "  (dry-run: no workspace, terminal, or breadcrumb created)")
 				return nil
 			}
 

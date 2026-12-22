@@ -109,7 +109,7 @@ func (b *hcBench) write(t *testing.T, name, body string) {
 
 func (b *hcBench) read(t *testing.T, name string) string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(b.dir, name))
+	data, err := os.ReadFile(filepath.Join(b.dir, name)) //nolint:gosec // G304: test-owned temp dir
 	if err != nil {
 		t.Fatal(err)
 	}

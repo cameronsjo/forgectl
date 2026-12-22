@@ -373,10 +373,10 @@ func New(run exec.Runner, opts ...Option) *Client {
 
 // hostFor is the host that holds the review a record describes.
 func (c *Client) hostFor(terminalHost string) ReviewHost {
-	switch {
-	case terminalHost == "":
+	switch terminalHost {
+	case "":
 		return c.older
-	case terminalHost == c.terminalHost:
+	case c.terminalHost:
 		return c.host
 	default:
 		return blindHost{}

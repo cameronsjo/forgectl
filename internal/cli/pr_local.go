@@ -69,7 +69,7 @@ prepared.`,
 				fmt.Fprintf(out, "plan: local review %s @ %s\n", sess.HeadRef, sess.HeadOid)
 				fmt.Fprintf(out, "  agent: %s\n", displayAgent)
 				fmt.Fprintln(out, "  worktree -> quarantine -> launch agent (local profile: read-only git, no network CLI, one writable findings dir)")
-				fmt.Fprintln(out, "  (dry-run: no workspace, terminal, or breadcrumb created)")
+				_, _ = fmt.Fprintln(out, "  (dry-run: no workspace, terminal, or breadcrumb created)")
 				return nil
 			}
 
