@@ -118,7 +118,7 @@ func TestRunWorkerSteps_PiBaseRecheckRefusal(t *testing.T) {
 	}
 	spec := workerSpec{name: "w1", branch: "fresh"}
 	steps := workerSetup{top: top, led: led}.steps(deps, spec, "", nil, io.Discard)
-	steps.identify = func(context.Context) (repoIdentity, error) { return repoIdentity{}, nil }
+	steps.identify = func(context.Context) repoIdentity { return repoIdentity{} }
 	steps.launch = func(context.Context, launch.Invocation) (backend.Ref, error) {
 		t.Fatal("the launch step ran after a trust refusal")
 		return backend.Ref{}, nil

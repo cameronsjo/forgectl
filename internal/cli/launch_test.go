@@ -114,12 +114,12 @@ func reExecTest(ctx context.Context, run string, env ...string) *exec.Cmd {
 }
 
 // shortTempRoot makes the package's temp root directly in a short system temp
-// dir, under a short name. The drain tests bind Unix sockets under TMPDIR,
+// dir, under a short name. Some tests bind Unix sockets under TMPDIR,
 // and a Claude review's private temp dir must keep Claude Code's per-uid dir
 // inside it within 44 bytes, or it is made in /tmp instead and outlives the
 // run. macOS's per-user /var/folders/.../T/ is too long for either, so on
 // macOS the root goes under /private/tmp: /tmp itself is a symlink to it, and
-// the drain refuses a symlinked TMPDIR.
+// a launch refuses a symlinked TMPDIR.
 func shortTempRoot() (string, error) {
 	base := os.TempDir()
 	if runtime.GOOS == "darwin" {

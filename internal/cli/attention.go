@@ -12,9 +12,8 @@ import (
 )
 
 // attentionModule declares `attention`: the per-machine attention queue.
-// `attention list` merges the desk's waiting items, its open asks, the
-// chief-of-staff sweep and a stuck drain into one queue ordered by what a
-// delay costs. The rows and threat model are docs/commands/attention.md.
+// `attention list` merges the desk's waiting items, its open asks and the
+// chief-of-staff sweep into one queue ordered by what a delay costs. The rows and threat model are docs/commands/attention.md.
 var attentionModule = module.Manifest{
 	Name:      "attention",
 	Tier:      module.TierExtension,
@@ -40,8 +39,8 @@ func newAttentionCmd(deps module.Deps) *cobra.Command {
 		Use:   "attention",
 		Short: "Per-machine attention queue: what waits on you",
 		Long: `attention keeps one queue of everything on this machine that waits on you:
-the desk's waiting items, the desk's open asks, the last ` + "`forgectl sweep`" + `
-result and a stuck drain, one row per wait, ordered by what a delay costs: a
+the desk's waiting items, the desk's open asks and the last ` + "`forgectl sweep`" + `
+result, one row per wait, ordered by what a delay costs: a
 blocked worker, a desk item, a marker-clean PR, an ask.
 
   forgectl attention list [--session ID] [--json]

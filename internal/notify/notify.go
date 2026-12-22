@@ -343,7 +343,7 @@ func (c *Client) Remove(ctx context.Context, group string) error {
 	return nil
 }
 
-// GroupID builds a group id from a kind ("desk", "drain") and any key: the
+// GroupID builds a group id from a kind ("desk") and any key: the
 // key's runes outside idPattern's set become '-', and the whole is capped
 // at the pattern's limit. Two keys that differ only in those runes share a
 // group; callers key by names that are already plain.

@@ -10,8 +10,7 @@ import (
 // variable say "drain", but this is not a queue feature: every worker launch
 // sets FORGECTL_DRAIN_WORKER (launch.DrainWorkerEnv), `surface launch
 // --worktree` included, and this check is what stops a worker from launching,
-// briefing, closing or forgetting other workers. The commands that queue or
-// drain work, or merge a PR, call it too.
+// briefing, closing or forgetting other workers.
 //
 // It is a courtesy refusal, not a boundary: a worker runs as the operator and
 // can unset the variable. It stops accidents.

@@ -186,12 +186,10 @@ func TestFindReportCapsLength(t *testing.T) {
 
 // TestComposeLaunchCarriesTheWorkerRules pins forgectl's rule in every launch
 // brief: never post a review marker, approve, or merge. It sits between the
-// task and the report instruction. That a worker echoing it posts no marker
-// mention is TestWorkerRulesMentionNoMarker's to say, in merge, which owns
-// the scan.
+// task and the report instruction.
 func TestComposeLaunchCarriesTheWorkerRules(t *testing.T) {
 	got := Compose("Fix the login bug.", testMarker, ViaLaunch)
-	for _, want := range []string{"Never post the merge policy's review marker", "Never approve or merge a pull request"} {
+	for _, want := range []string{"Never post a review marker", "Never approve or merge a pull request"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("launch brief lacks %q:\n%s", want, got)
 		}

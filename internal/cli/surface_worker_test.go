@@ -76,8 +76,8 @@ func testHerdrRef(t *testing.T) backend.Ref {
 
 func goodSteps(t *testing.T) workerSteps {
 	return workerSteps{
-		identify: func(context.Context) (repoIdentity, error) {
-			return repoIdentity{NameWithOwner: "cameronsjo/forgectl", DatabaseID: 1252924951}, nil
+		identify: func(context.Context) repoIdentity {
+			return repoIdentity{NameWithOwner: "cameronsjo/forgectl", DatabaseID: 1252924951}
 		},
 		addWorktree: func(context.Context) (worker.Worktree, error) {
 			return worker.Worktree{Path: testRepoTop + "/.claude/worktrees/w1", Branch: "feat/w1", Base: "abc123", BranchFrom: worker.BranchNew}, nil
@@ -357,7 +357,7 @@ func inProcessStepsFor(t *testing.T, led *worker.Ledger, launched *[]launch.Invo
 	deps := module.Deps{Cfg: config.Config{Launch: config.LaunchConfig{Defaults: config.LaunchDefaults{PermissionMode: "acceptEdits"}}}}
 	setup := workerSetup{top: testRepoTop, led: led, self: "/nonexistent/forgectl"}
 	steps := setup.steps(deps, spec, "Fix it.", nil, io.Discard)
-	steps.identify = func(context.Context) (repoIdentity, error) { return repoIdentity{}, nil }
+	steps.identify = func(context.Context) repoIdentity { return repoIdentity{} }
 	steps.addWorktree = func(context.Context) (worker.Worktree, error) {
 		return worker.Worktree{Path: cwd, Branch: "feat/w1", Base: "abc123"}, nil
 	}
@@ -369,12 +369,12 @@ func inProcessStepsFor(t *testing.T, led *worker.Ledger, launched *[]launch.Invo
 }
 
 // TestInProcessLaunchKeepsTheWorkerFloor pins the security invariant of the
-// in-process launch (the drain's path): the invocation is built as a worker,
+// worker launch steps: the invocation is built as a worker,
 // so a variable set in the caller's environment does not reach the worker,
 // and a build that is not a worker is refused before anything starts.
 func TestInProcessLaunchKeepsTheWorkerFloor(t *testing.T) {
 	t.Run("caller env does not reach the worker", func(t *testing.T) {
-		t.Setenv("FORGECTL_DRAIN_SENTINEL", "caller-only")
+		t.Setenv("FORGECTL_TEST_SENTINEL", "caller-only")
 		led := testWorkerLedger(t)
 		var launched []launch.Invocation
 		attempt, err := attemptWorker(context.Background(), led, "w1", "feat/w1", inProcessSteps(t, led, &launched))
@@ -385,14 +385,14 @@ func TestInProcessLaunchKeepsTheWorkerFloor(t *testing.T) {
 			t.Fatalf("launched %d invocations, want 1", len(launched))
 		}
 		for _, e := range launched[0].Env {
-			if strings.HasPrefix(e, "FORGECTL_DRAIN_SENTINEL=") || strings.HasPrefix(e, "FORGECTL_CLAUDE_BIN=") {
+			if strings.HasPrefix(e, "FORGECTL_TEST_SENTINEL=") || strings.HasPrefix(e, "FORGECTL_CLAUDE_BIN=") {
 				t.Fatalf("worker env kept the caller's %s", e)
 			}
 		}
 		if !slices.Contains(launched[0].Args, "--settings") {
 			t.Fatalf("argv %q: not a worker build", launched[0].Args)
 		}
-		if attempt.row == nil || attempt.row.Stage != worker.StageLaunched || attempt.createdNothing() {
+		if attempt.row == nil || attempt.row.Stage != worker.StageLaunched {
 			t.Fatalf("attempt row = %+v, want launched", attempt.row)
 		}
 	})
@@ -416,15 +416,13 @@ func TestInProcessLaunchKeepsTheWorkerFloor(t *testing.T) {
 		if attempt.row == nil || attempt.row.Stage != worker.StageFailed || attempt.row.Worktree == "" {
 			t.Fatalf("attempt row = %+v, want failed naming the worktree", attempt.row)
 		}
-		if attempt.createdNothing() {
-			t.Fatal("a failure after the worktree was reported as creating nothing")
-		}
 	})
 }
 
-// TestInProcessAttemptTellsCreationApart: the drain retries only an attempt
-// that created nothing. A failure before the worktree, and a name refused at
-// Begin, created nothing; a failure after the worktree did not.
+// TestInProcessAttemptTellsCreationApart: the row an attempt leaves says what
+// it created. A failure before the worktree created nothing, so its name can
+// be reused; a name refused at Begin wrote no row; a failure after the
+// worktree names it.
 func TestInProcessAttemptTellsCreationApart(t *testing.T) {
 	t.Run("failure before the worktree", func(t *testing.T) {
 		led := testWorkerLedger(t)
@@ -433,7 +431,7 @@ func TestInProcessAttemptTellsCreationApart(t *testing.T) {
 			return worker.Worktree{}, errors.New("base lookup failed")
 		}
 		attempt, err := attemptWorker(context.Background(), led, "w1", "feat/w1", steps)
-		if err == nil || attempt.row == nil || attempt.row.Stage != worker.StageFailed || !attempt.createdNothing() {
+		if err == nil || attempt.row == nil || attempt.row.Stage != worker.StageFailed || !worker.CreatedNothing(*attempt.row) {
 			t.Fatalf("err %v, row %+v: want a failed row that created nothing", err, attempt.row)
 		}
 	})
@@ -443,7 +441,7 @@ func TestInProcessAttemptTellsCreationApart(t *testing.T) {
 			t.Fatal(err)
 		}
 		attempt, err := attemptWorker(context.Background(), led, "w1", "feat/w1", goodSteps(t))
-		if !errors.Is(err, worker.ErrNameTaken) || attempt.row != nil || !attempt.createdNothing() {
+		if !errors.Is(err, worker.ErrNameTaken) || attempt.row != nil {
 			t.Fatalf("err %v, row %+v: want ErrNameTaken and no row of this attempt's", err, attempt.row)
 		}
 	})
@@ -454,7 +452,7 @@ func TestInProcessAttemptTellsCreationApart(t *testing.T) {
 			return backend.Ref{}, errors.New("herdr went away")
 		}
 		attempt, err := attemptWorker(context.Background(), led, "w1", "feat/w1", steps)
-		if err == nil || attempt.createdNothing() || attempt.row == nil || attempt.row.Worktree == "" {
+		if err == nil || attempt.row == nil || worker.CreatedNothing(*attempt.row) || attempt.row.Worktree == "" {
 			t.Fatalf("err %v, row %+v: want a failed row naming the worktree", err, attempt.row)
 		}
 	})
@@ -468,29 +466,31 @@ func TestInProcessAttemptTellsCreationApart(t *testing.T) {
 			return worker.Worktree{Path: "/repo/.claude/worktrees/w1", Branch: "feat/w1"}, errors.New("worker: read worktree HEAD: context canceled")
 		}
 		attempt, err := attemptWorker(context.Background(), led, "w1", "feat/w1", steps)
-		if err == nil || attempt.createdNothing() || attempt.row == nil || attempt.row.Worktree != "/repo/.claude/worktrees/w1" {
+		if err == nil || attempt.row == nil || worker.CreatedNothing(*attempt.row) || attempt.row.Worktree != "/repo/.claude/worktrees/w1" {
 			t.Fatalf("err %v, row %+v: want a failed row naming the made worktree", err, attempt.row)
 		}
 	})
-	// A row that could not be read back is not known to be empty.
-	t.Run("unreadable row", func(t *testing.T) {
-		attempt := workerAttempt{rowErr: errors.New("ledger unreadable")}
-		if attempt.createdNothing() {
-			t.Fatal("an attempt whose row could not be read back reads as having created nothing")
+	// The harness profile does not build: the worktree is already there.
+	t.Run("failure in the build step", func(t *testing.T) {
+		led := testWorkerLedger(t)
+		steps := goodSteps(t)
+		steps.build = func(string) (launch.BuiltInvocation, error) {
+			return launch.BuiltInvocation{}, errors.New("launch: the harness profile does not resolve")
+		}
+		attempt, err := attemptWorker(context.Background(), led, "w1", "feat/w1", steps)
+		if err == nil || attempt.row == nil || attempt.row.Stage != worker.StageFailed || worker.CreatedNothing(*attempt.row) {
+			t.Fatalf("err %v, row %+v: want a failed row naming the worktree", err, attempt.row)
 		}
 	})
 }
 
-// TestInProcessLaunchRefusesBeforeTouchingAnything: the in-process launch
-// checks the name before it reaches herdr, git, or the ledger.
-func TestInProcessLaunchRefusesBeforeTouchingAnything(t *testing.T) {
+// TestPrepareWorkerRefusesABadName: the launch checks the name before it
+// reaches hc, git, or the ledger.
+func TestPrepareWorkerRefusesABadName(t *testing.T) {
 	for _, name := range []string{"", "../w1", "W1"} {
-		attempt, err := launchWorker(context.Background(), io.Discard, module.Deps{}, workerSpec{target: ".", name: name, branch: "feat/x"}, "Fix it.")
-		if code := ExitCode(err); code != 2 {
-			t.Fatalf("name %q: exit code = %d (err %v), want 2", name, code, err)
-		}
-		if attempt.row != nil || !attempt.createdNothing() {
-			t.Fatalf("name %q: attempt %+v, want nothing created", name, attempt)
+		_, err := prepareWorker(context.Background(), io.Discard, module.Deps{}, workerSpec{target: ".", name: name, branch: "feat/x"})
+		if code := ExitCode(err); code != exitUsage || !strings.Contains(err.Error(), "--name") {
+			t.Fatalf("name %q: exit code = %d (err %v), want 2 naming --name", name, code, err)
 		}
 	}
 }

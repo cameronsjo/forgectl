@@ -262,13 +262,10 @@ const sweepScaffold = `
 `
 
 const surfaceScaffold = `
-# ── surface: how "forgectl surface drain" paces and caps workers ────────────
-[surface.drain]
-# interval = "15s"   # time between ticks; at least 5s
-# cap = 3            # workers holding a slot at once, machine-wide (1-10)
-# per_repo = 1       # of those, how many in one repository
-# notify = true      # notify when a worker needs you
-# idle_minutes = 10  # at the prompt this long with no report: needs-you
+# ── surface: worker launches (forgectl surface) ───────────────────────────────
+[surface]
+# [surface.profiles.work]              # a Claude config directory for surface launch --profile work
+# config_dir = "~/.claude-work"        # absolute, or starting with ~/
 `
 
 // initSection is one scaffoldable block: a config.toml section (or, for the

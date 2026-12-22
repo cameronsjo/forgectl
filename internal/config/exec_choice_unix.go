@@ -15,8 +15,7 @@ import (
 // picks an executable to run: the owner must be
 // uid or root, and the file must not be writable by group or other. A symlink
 // is judged by the file it reached, because info comes from the open
-// descriptor. [surface.merge] asks for more (exactly 0600) because it grants
-// authority; this setting only names a binary that later gates judge again.
+// descriptor. The setting only names a binary that later gates judge again.
 // ACLs are not read, and the parent directory is not judged.
 func execChoiceVerdict(path string, info fs.FileInfo, uid int) error {
 	st, ok := info.Sys().(*syscall.Stat_t)

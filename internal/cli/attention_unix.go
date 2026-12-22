@@ -25,10 +25,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/desk/ask"
 	"github.com/cameronsjo/forgectl/internal/herdr"
 	"github.com/cameronsjo/forgectl/internal/module"
-	"github.com/cameronsjo/forgectl/internal/procstart"
-	"github.com/cameronsjo/forgectl/internal/surface/drain"
 	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
-	"github.com/cameronsjo/forgectl/internal/surface/worker"
 )
 
 const (
@@ -181,9 +178,6 @@ type attentionSources struct {
 	// or absent when no desk item names a terminal, so hc was not asked.
 	Core       string `json:"core"`
 	CoreDetail string `json:"coreDetail,omitempty"`
-	// Drain is drain.json: ok, absent (no drain has run), error or
-	// malformed.
-	Drain string `json:"drain"`
 	// SweepGeneratedAt is when the sweep that sweep.json holds ran, so a
 	// reader can tell a stale sweep from an empty one. Absent unless sweep is
 	// ok.
@@ -213,11 +207,9 @@ func runAttentionList(cmd *cobra.Command, deps module.Deps, o attentionOpts) err
 		sw           *attention.Sweep
 		sweepSkipped int
 		sweepState   string
-		hold         *attention.DrainHold
-		drainState   string
 	)
 	var wg sync.WaitGroup
-	wg.Add(5)
+	wg.Add(4)
 	go func() {
 		defer wg.Done()
 		h = attentionHerdr(ctx, deps)
@@ -243,10 +235,6 @@ func runAttentionList(cmd *cobra.Command, deps module.Deps, o attentionOpts) err
 		defer wg.Done()
 		sw, sweepSkipped, sweepState = attentionSweep(attention.SweepPath(base))
 	}()
-	go func() {
-		defer wg.Done()
-		hold, drainState = attentionDrain(now)
-	}()
 	wg.Wait()
 
 	out := attentionList{Sources: attentionSources{
@@ -255,7 +243,6 @@ func runAttentionList(cmd *cobra.Command, deps module.Deps, o attentionOpts) err
 		Herdr: sourceOK,
 		Sweep: sweepState,
 		Core:  coreState,
-		Drain: drainState,
 	}}
 	if !h.Known {
 		out.Sources.Herdr = sourceUnavailable
@@ -282,7 +269,7 @@ func runAttentionList(cmd *cobra.Command, deps module.Deps, o attentionOpts) err
 	}
 
 	out.Rows = attention.Build(attention.Input{
-		Now: now, Herdr: h, Core: core, Desk: items, Asks: asks, Sweep: sw, Drain: hold,
+		Now: now, Herdr: h, Core: core, Desk: items, Asks: asks, Sweep: sw,
 		WorkerPrefix: deps.Cfg.Attention.Prefix(), Session: o.session,
 	})
 	if out.Rows == nil {
@@ -374,47 +361,6 @@ func attentionAsks(now time.Time) (items []attention.AskItem, skipped int, state
 		items = append(items, attention.AskItem{ID: a.ID, Title: a.Title, Bucket: string(a.Bucket), From: a.From, At: a.At})
 	}
 	return items, bad, sourceOK, nil
-}
-
-// attentionDrain reads drain.json read-only and returns the hold the queue
-// shows, if any (drainNeedsYou). It takes no lock and writes nothing.
-func attentionDrain(now time.Time) (*attention.DrainHold, string) {
-	files, err := worker.OpenDrainFiles()
-	if err != nil {
-		return nil, sourceError
-	}
-	data, err := files.ReadStatus()
-	if err != nil {
-		return nil, sourceError
-	}
-	if data == nil {
-		return nil, sourceAbsent
-	}
-	st, err := drain.DecodeStatus(data)
-	if err != nil {
-		return nil, sourceMalformed
-	}
-	return drainNeedsYou(st, now, attentionDrainAlive), sourceOK
-}
-
-// attentionDrainAlive reports whether drain.json's process is still the
-// drain that wrote it: the same check `surface drain stop` makes before a
-// signal (pid and process start time). It takes no lock, so a poll never
-// makes a starting drain's LOCK_EX|LOCK_NB fail.
-var attentionDrainAlive = func(st drain.Status) bool {
-	return checkDrainSignalable(st, procstart.Of) == nil
-}
-
-// drainNeedsYou is the drain row's rule: drain.json reads running and its
-// last tick is fresh (drain.Effective), a claude-slots fault hold has lasted
-// drain.SlotsStuckAfter (drain.SlotsStuck), and the process is still that
-// drain. A crashed drain, a stale tick or a full cap (the normal hold) gives
-// no row.
-func drainNeedsYou(st drain.Status, now time.Time, alive func(drain.Status) bool) *attention.DrainHold {
-	if drain.Effective(st, now) != drain.StatusRunning || !drain.SlotsStuck(st.SlotsHold, now) || !alive(st) {
-		return nil
-	}
-	return &attention.DrainHold{Since: st.SlotsHold.Since}
 }
 
 // attentionCoreResult is the part of `hc ls --json` the queue reads.

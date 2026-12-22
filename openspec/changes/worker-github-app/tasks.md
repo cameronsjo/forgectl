@@ -20,12 +20,12 @@
 
 ## 4. Lifecycle
 
-- [ ] 4.1 `_drain` refreshes tokens older than 45 minutes by write-then-rename.
-- [ ] 4.2 `surface close` and the drain's reap revoke and remove the dir; a failed revoke is logged and the dir still goes.
+- [ ] 4.1 Decide what refreshes a live worker's token. This was `_drain`'s loop, and the work queue is removed (`remove-work-queue`), so nothing in forgectl loops over live workers any more. Settle it in `design.md` (Refresh) before 3.2 lands: without a refresher a worker loses GitHub access when its token expires, one hour after launch.
+- [ ] 4.2 `surface close` revokes and removes the dir; a failed revoke is logged and the dir still goes.
 
 ## 5. Intake
 
-- [x] 5.1 Confirmed intake already refuses any bot author or labeler (`intake.Admit`, tested in `internal/surface/intake/intake_test.go`); no code change.
+- [x] 5.1 Nothing to do: `surface intake gh` is removed (`remove-work-queue`).
 
 ## 6. Doctor
 
@@ -34,11 +34,11 @@
 ## 7. Docs and ADR
 
 - [ ] 7.1 ADR-0010 amendment 2026-10-20 (in this PR).
-- [ ] 7.2 `docs/herdr.md` worker environment and intake sections, `docs/configuration.md` `[surface.identity]`, the forgectl skill if it names the env.
+- [ ] 7.2 `docs/herdr.md` worker environment section, `docs/configuration.md` `[surface.identity]`, the forgectl skill if it names the env.
 - [ ] 7.3 Update the matching `docs/commands/` page and the README Usage roster for the new `--json` fields and doctor check.
 - [ ] 7.4 Comment on cameronsjo/forgectl#1134 that §1-3 and §5 moved here.
 
 ## 8. Roll out
 
 - [ ] 8.1 Cameron applies the #1134 §5 `update` rule and its proof.
-- [ ] 8.2 One worker on a test issue: PR and commits show `bot_login`; an intake run refuses a label the bot applied (applied by hand with the bot token for the test).
+- [ ] 8.2 One worker on a test issue: PR and commits show `bot_login`.

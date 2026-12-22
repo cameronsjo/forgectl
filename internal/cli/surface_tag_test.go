@@ -152,20 +152,22 @@ func TestReportWorkerUsage(t *testing.T) {
 	}
 }
 
-// usage with a name takes no --days, and without one takes no --repo.
-func TestSurfaceUsageFlagsByMode(t *testing.T) {
-	for name, args := range map[string][]string{
-		"days with a name":    {"w1", "--days", "7"},
-		"repo without a name": {"--repo", "."},
-	} {
-		t.Run(name, func(t *testing.T) {
-			cmd := newSurfaceUsageCmd(module.Deps{})
-			cmd.SetOut(&bytes.Buffer{})
-			cmd.SetErr(&bytes.Buffer{})
-			cmd.SetArgs(args)
-			if err := cmd.ExecuteContext(t.Context()); ExitCode(err) != exitUsage {
-				t.Fatalf("err = %v (exit %d), want exit %d", err, ExitCode(err), exitUsage)
-			}
-		})
+// usage takes exactly one worker name, and the removed --days is an unknown
+// flag rather than a total over nothing.
+func TestSurfaceUsageNeedsOneWorkerName(t *testing.T) {
+	run := func(args ...string) error {
+		cmd := newSurfaceUsageCmd(module.Deps{})
+		cmd.SetOut(&bytes.Buffer{})
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetArgs(args)
+		return cmd.ExecuteContext(t.Context())
+	}
+	for name, args := range map[string][]string{"no name": {}, "repo without a name": {"--repo", "."}, "two names": {"w1", "w2"}} {
+		if err := run(args...); ExitCode(err) != exitUsage || !strings.Contains(err.Error(), "give its name") {
+			t.Errorf("%s: err = %v (exit %d), want exit %d", name, err, ExitCode(err), exitUsage)
+		}
+	}
+	if err := run("w1", "--days", "7"); err == nil || !strings.Contains(err.Error(), "unknown flag: --days") {
+		t.Errorf("--days: err = %v, want an unknown flag", err)
 	}
 }

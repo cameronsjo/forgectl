@@ -11,36 +11,17 @@ import (
 	"time"
 )
 
-// RowDrain is the drain's stuck-hold row (derived from drain.json at read
-// time).
-const RowDrain = "drain"
-
 // Tiers: what a row earns on a glanceable surface (the notch). The policy
 // lives here, beside the costs, so every consumer reads the same answer.
 const (
 	// TierRaise rows may expand the surface once: a blocked worker, a
-	// waiting desk item, a stuck drain.
+	// waiting desk item.
 	TierRaise = "raise"
 	// TierCount rows are counted in a badge only.
 	TierCount = "count"
 	// TierHidden rows stay in the list and are not shown on the surface.
 	TierHidden = "hidden"
 )
-
-// DrainHold is the one drain fact the queue shows: since when a live drain's
-// claude launches have been held by a check that cannot answer. The caller
-// decides whether the drain is live and stuck; the row's text is fixed, so
-// nothing the drain wrote reaches it.
-type DrainHold struct {
-	Since time.Time
-}
-
-// drainText is the drain row's only text.
-const drainText = "drain: claude launches held, the claude-slots check cannot answer"
-
-func drainRow(h DrainHold) Row {
-	return Row{Kind: RowDrain, Tag: "slots-hold", Text: drainText, At: h.Since.UTC(), Cost: CostBlockedWorker, Origin: OriginOwn}
-}
 
 // KeyLen is the length of a row key in hex characters.
 const KeyLen = 16
@@ -60,8 +41,7 @@ func ValidKey(s string) bool { return keyRe.MatchString(s) }
 //     reused once done/ is emptied; the hash and time tell the two apart);
 //   - ask: the ask id (the store never reuses one);
 //   - worker: worker name and block;
-//   - pr: owner/repo#n;
-//   - drain: the constant "slots-hold".
+//   - pr: owner/repo#n.
 func RowKey(r Row) string {
 	var parts []string
 	switch r.Kind {
@@ -73,8 +53,6 @@ func RowKey(r Row) string {
 		parts = []string{r.Worker, r.Tag}
 	case RowPR:
 		parts = []string{r.Tag}
-	case RowDrain:
-		parts = []string{"slots-hold"}
 	default:
 		parts = []string{r.Tag, r.Session, strconv.Itoa(r.N), r.Text}
 	}
@@ -96,7 +74,7 @@ func RowKey(r Row) string {
 // raised, whatever its origin: any process of yours can append an ask.
 func RowTier(r Row) string {
 	switch r.Kind {
-	case RowDesk, RowWorker, RowDrain:
+	case RowDesk, RowWorker:
 		return TierRaise
 	case RowPR, RowAsk:
 		return TierCount

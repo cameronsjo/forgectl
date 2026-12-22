@@ -8,14 +8,13 @@ forgectl attention list --json               # {"rows": [...], "skipped": N, "so
 forgectl attention list --session ID --json  # one session's rows
 ```
 
-`forgectl attention` keeps one queue of everything on this machine that waits on you. `list` merges the desk's waiting items, the desk's open asks, the last `forgectl sweep` result and a stuck `surface drain`, one row per wait, and orders the rows by what a delay costs. Every source is read without writing. Unix only.
+`forgectl attention` keeps one queue of everything on this machine that waits on you. `list` merges the desk's waiting items, the desk's open asks and the last `forgectl sweep` result, one row per wait, and orders the rows by what a delay costs. Every source is read without writing. Unix only.
 
 ## Delay-cost order
 
 | Cost | Row | Why it is first |
 | ---: | --- | --- |
 | 1 | a blocked worker (`kind: worker`, or a desk row a worker is blocked on) | it is burning its usage block |
-| 1 | a stuck drain (`kind: drain`) | no worker can launch until you look |
 | 2 | a desk item waiting (`kind: desk`) | a script is staged and nothing runs until you do |
 | 3 | a `marker-clean` PR (`kind: pr`) | a review claim says it is clean; your reviewers still run before any merge |
 | 4 | an open desk ask (`kind: ask`) | an action only you can take: a login, an approval, a check on a phone |
@@ -29,8 +28,8 @@ Ties go oldest first.
 | Field | Meaning |
 | --- | --- |
 | `key` | a stable id for the wait: 16 hex characters of sha256 over the row's kind and the fields fixed when the wait was created (desk: item name, hash and `added_at`; ask: the ask id; worker: name and block; PR: `owner/repo#n`). A herdr read or a worker merge never changes it, so a consumer can tell a new wait from one it has seen. Two rows from one source with the same key are one wait, and only the first (lowest cost) is listed. The text view prints its first 6 characters. |
-| `tier` | what the wait earns on a glanceable surface: `raise` (desk item, blocked worker, stuck drain), `count` (marker-clean PR, ask) or `hidden`. An ask row never raises, whatever its `origin`: any process of yours can append an ask. |
-| `kind` | `desk`, `ask`, `worker`, `pr` or `drain` |
+| `tier` | what the wait earns on a glanceable surface: `raise` (desk item, blocked worker), `count` (marker-clean PR, ask) or `hidden`. An ask row never raises, whatever its `origin`: any process of yours can append an ask. |
+| `kind` | `desk`, `ask`, `worker` or `pr` |
 | `session` | the agent session id of the herdr pane or hc terminal a desk or worker row names, when herdr lists it or the live hc terminal carries an unambiguous `agent.session` label |
 | `pane` | where Jump goes on herdr 0.9: for a desk or worker row, the pane it names when herdr lists it. Absent when more than one herdr row claims that pane's session (see Ambiguous claims). |
 | `terminal` | where Jump goes on herdr-app: the hc terminal a desk item was queued from (its meta's `terminal`, shown only while `hc ls` lists that terminal live on the same hc core `HC_SESSION`, `HC_SOCKET`, XDG paths and `HOME` select) or a worker's live hc terminal corroborated by its `agent.worker` label. Never part of `key`. |
@@ -42,11 +41,11 @@ Ties go oldest first.
 | `text` | one line, at most 200 characters, with control, bidi and invisible characters removed |
 | `bucket` | an ask's bucket: `now`, `soon`, `optional` or `coming` |
 | `hash` | a desk item's sha256, first 12 hex characters |
-| `at` | when the wait began: the desk item's `added_at`, the ask's time, the sweep's `generatedAt`, or when the drain hold began |
+| `at` | when the wait began: the desk item's `added_at`, the ask's time, or the sweep's `generatedAt` |
 | `cost` | the delay cost above |
 | `origin` | `worker` for rows from a chief-of-staff worker; `own` otherwise |
 
-`skipped` counts asks log lines and sweep entries dropped as malformed. `sources` reports `desk`, `asks`, `herdr`, `core` (herdr-core, asked with `hc ls --json`), `sweep` and `drain` as `ok`, `absent` (nothing there yet), `error`, `malformed`, `unavailable` (herdr or herdr-core could not be asked) or, for `asks` only, `remote` (see Asks). `core` is asked when a desk item names a terminal, or when sweep workers or asks with a sender exist and an hc core socket already exists on disk (so `list` never auto-starts a stray hc server when no core is running). Otherwise `core` is `absent`. Every hc call goes through the same hardened hc runner every forgectl hc call uses. When herdr-core is unavailable, `coreDetail` says why. When herdr is unavailable, `herdrDetail` carries herdr's own error, cleaned and cut to 200 characters. When the sweep is `ok`, `sweepGeneratedAt` is when that sweep ran, so a reader can tell a stale sweep from an empty one.
+`skipped` counts asks log lines and sweep entries dropped as malformed. `sources` reports `desk`, `asks`, `herdr`, `core` (herdr-core, asked with `hc ls --json`) and `sweep` as `ok`, `absent` (nothing there yet), `error`, `malformed`, `unavailable` (herdr or herdr-core could not be asked) or, for `asks` only, `remote` (see Asks). `core` is asked when a desk item names a terminal, or when sweep workers or asks with a sender exist and an hc core socket already exists on disk (so `list` never auto-starts a stray hc server when no core is running). Otherwise `core` is `absent`. Every hc call goes through the same hardened hc runner every forgectl hc call uses. When herdr-core is unavailable, `coreDetail` says why. When herdr is unavailable, `herdrDetail` carries herdr's own error, cleaned and cut to 200 characters. When the sweep is `ok`, `sweepGeneratedAt` is when that sweep ran, so a reader can tell a stale sweep from an empty one. The queue is all clear when `rows` is empty and no source reads `error`, `malformed`, `unavailable` or `remote`. There is no `drain` source or `drain` row: they went with the work queue, and a reader that finds no `sources.drain` should treat it as having nothing to report.
 
 **Canonical `agent.*` labels on `herdr-core` (`hc`) terminals.** When `forgectl surface launch --surface hc` starts a terminal, it stamps the canonical `agent.*` labels alongside `forgectl.surface`:
 
@@ -71,7 +70,7 @@ Ties go oldest first.
 
 Ask text is untrusted: any process of yours can append to the log. The title is cleaned and cut like every other text (one line, at most 200 characters, control, bidi and invisible characters removed), an ask id that is not `ask-` and 8 hex digits gives no row, and a bucket outside the four names is dropped.
 
-When `FORGECTL_DESK_ASKS_HOST` is set and neither `DESK_DIR` nor `CLAUDE_DESK_DIR` names a local desk, the asks live on that host (`forgectl desk ask` runs there). `list` does not read them: `sources.asks` is `remote` and no ask rows are shown. Desk items, the sweep and the drain are still read locally.
+When `FORGECTL_DESK_ASKS_HOST` is set and neither `DESK_DIR` nor `CLAUDE_DESK_DIR` names a local desk, the asks live on that host (`forgectl desk ask` runs there). `list` does not read them: `sources.asks` is `remote` and no ask rows are shown. Desk items and the sweep are still read locally.
 
 ## The desk, read without writing
 
@@ -80,10 +79,6 @@ When `FORGECTL_DESK_ASKS_HOST` is set and neither `DESK_DIR` nor `CLAUDE_DESK_DI
 ## The sweep
 
 When `forgectl sweep` has written `$XDG_STATE_HOME/cadence/sweep.json` (schema 2), `list` adds its blocked workers and its `marker-clean` PRs. An absent file adds nothing. A file that is not a regular file, is over 4 MiB, is not JSON, or is not schema 2 counts as one skipped entry; a worker or PR entry with an invalid name, pane, repository or number is dropped and counted. `marker-clean` is a claim filter, not an authenticity check: any session can post a review marker.
-
-## The drain
-
-`list` reads `$XDG_STATE_HOME/forgectl/surface/drain.json` without writing or locking anything, and adds one `drain` row (tag `slots-hold`, key fixed, cost 1, tier `raise`) only when all of these hold: the file reads `running` and its last tick is fresh (not `stale`), a claude-slots check that cannot answer (a timeout or an exit other than 0 or 1, not a full cap) has held claude launches for 15 minutes, and the pid it names is still the same process (its start time matches, the check `surface drain stop` makes). A crashed drain, a stale tick, a paused drain or a full cap adds nothing. The row's text is fixed, so nothing the drain wrote reaches it, and `at` is when the hold began. The row leaves when the hold clears, the drain stops, or its ticks go stale. `sources.drain` is `absent` when no drain has run, `malformed` when drain.json does not parse.
 
 ## Config
 

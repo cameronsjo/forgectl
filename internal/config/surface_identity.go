@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// SurfaceIdentityConfig is [surface.identity]: the GitHub App drain workers
+// SurfaceIdentityConfig is [surface.identity]: the GitHub App workers will
 // act as (openspec/changes/worker-github-app). With no table, workers run as
 // the operator. With a table, every key but keychain_service is required, and
 // a bad value is refused rather than falling back to the operator: a fallback

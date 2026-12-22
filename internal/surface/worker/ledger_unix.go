@@ -196,14 +196,9 @@ func listNames(dir int) ([]string, error) {
 	return names, err
 }
 
-// readAt returns the file's contents, or nil when it does not exist.
+// readAt returns the file's contents, or nil when it does not exist. A file
+// larger than maxLedgerBytes is ErrLedgerUnreadable, never read in part.
 func readAt(dir int, name string) ([]byte, error) {
-	return readAtMax(dir, name, maxLedgerBytes)
-}
-
-// readAtMax is readAt with its own size cap: a file larger than limit is
-// ErrLedgerUnreadable, never read in part.
-func readAtMax(dir int, name string, limit int) ([]byte, error) {
 	f, err := openVerified(dir, name, unix.O_RDONLY)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -212,14 +207,14 @@ func readAtMax(dir int, name string, limit int) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close() //nolint:errcheck // read-only
-	data, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
+	data, err := io.ReadAll(io.LimitReader(f, maxLedgerBytes+1))
 	if err != nil {
 		// The reason alone, so the text reads as it did before the check
 		// moved to privdir: "<sentinel>: <name> is a symlink".
 		return nil, fmt.Errorf("%w: %s", ErrLedgerUnreadable, privdir.Reason(err))
 	}
-	if len(data) > limit {
-		return nil, fmt.Errorf("%w: %s is larger than %d bytes", ErrLedgerUnreadable, name, limit)
+	if len(data) > maxLedgerBytes {
+		return nil, fmt.Errorf("%w: %s is larger than %d bytes", ErrLedgerUnreadable, name, maxLedgerBytes)
 	}
 	return data, nil
 }

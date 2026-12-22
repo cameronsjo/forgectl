@@ -269,8 +269,7 @@ func TestRealCloseStepsMarkClosedRecordsClosedAt(t *testing.T) {
 }
 
 // TestCloseWorkerLedgerWriteFailure pins that a close whose ledger write
-// fails says so in its note and marks the result, which the drain's closers
-// read to leave the queue row reported.
+// fails says so in its note.
 func TestCloseWorkerLedgerWriteFailure(t *testing.T) {
 	stashed := cleanFacts
 	stashed.Stashes = 1
@@ -280,14 +279,14 @@ func TestCloseWorkerLedgerWriteFailure(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			res := closeWorker(context.Background(), launchedRow(t), false, time.Now(), fake.steps())
-			if !res.Closed || !res.ledgerFailed || !strings.Contains(res.Note, "disk full") || res.Forgotten {
-				t.Fatalf("result %+v; want closed, ledgerFailed, the error in the note, not forgotten", res)
+			if !res.Closed || !strings.Contains(res.Note, "disk full") || res.Forgotten {
+				t.Fatalf("result %+v; want closed, the error in the note, not forgotten", res)
 			}
 		})
 	}
 	ok := fakeClose{result: backend.NewCloseClosed(), facts: cleanFacts}
-	if res := closeWorker(context.Background(), launchedRow(t), false, time.Now(), ok.steps()); res.ledgerFailed {
-		t.Fatalf("a clean close reported a ledger failure: %+v", res)
+	if res := closeWorker(context.Background(), launchedRow(t), false, time.Now(), ok.steps()); res.Note != "" || !res.Forgotten {
+		t.Fatalf("a clean close: %+v; want the row forgotten and no note", res)
 	}
 }
 
