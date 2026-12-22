@@ -189,11 +189,11 @@ func worktreeHeld(run worker.GitRunner, session string) func(context.Context, wo
 		case wt.onDisk:
 			command, note, ok := surfaceCommand(id, "close", name, session)
 			if !ok {
-				return "still exists; " + note + "; save its work, then run " + git + "remove " + termsafe.QuotePath(path) + again, nil
+				return "still exists; " + note + "; save its work, ignored files included, then run " + git + "remove " + termsafe.QuotePath(path) + again, nil
 			}
 			return "still exists; run " + command + " once its work is saved" + note, nil
 		case wt.listed:
-			return "is gone from disk but git still lists it; run " + git + "prune" + again, nil
+			return "is gone from disk but git still lists it; run " + git + "remove " + termsafe.QuotePath(path) + again, nil
 		}
 		return "", nil
 	}

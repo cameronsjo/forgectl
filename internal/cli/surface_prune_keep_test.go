@@ -126,9 +126,9 @@ func TestSurfacePruneKeepsARowUnlessItsWorktreeIsProvenGone(t *testing.T) {
 		}
 		return ""
 	}
-	gitPrune := "git -C \"" + repo + "\" worktree prune, then forgectl surface prune again"
+	gitRemove := "git -C \"" + repo + "\" worktree remove \"" + listed + "\", then forgectl surface prune again"
 	for name, want := range map[string]string{
-		"listed":      "is gone from disk but git still lists it; run " + gitPrune,
+		"listed":      "is gone from disk but git still lists it; run " + gitRemove,
 		"kept":        "run forgectl surface close kept --repo \"" + repo + "\" once its work is saved",
 		"there-dated": "git does not list it as a worktree; look in \"" + worker.WorktreePath(repo, "there-dated") + "\" and remove it by hand",
 		"unmounted":   "the row stays until the repository is back at that path",
@@ -148,10 +148,20 @@ func TestSurfacePruneKeepsARowUnlessItsWorktreeIsProvenGone(t *testing.T) {
 		t.Errorf("output does not name the missing repository:\n%s", out)
 	}
 
-	// The advice for the listed worktree, followed, clears its row.
-	git("worktree", "prune")
+	// The advice for the listed worktree, followed, clears its row and leaves
+	// another worktree whose folder is away for now registered.
+	away := worker.WorktreePath(repo, "away")
+	git("worktree", "add", "-q", "-b", "worker/away", away)
+	if err := os.Rename(away, away+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	git("worktree", "remove", listed)
+	if err := os.Rename(away+".moved", away); err != nil {
+		t.Fatal(err)
+	}
+	git("-C", away, "status")
 	out = prune()
 	if got, want := left(), "kept,there-dated,there-undated,unfinished,unmounted"; got != want {
-		t.Errorf("after git worktree prune: rows left %s, want %s\n%s", got, want, out)
+		t.Errorf("after git worktree remove: rows left %s, want %s\n%s", got, want, out)
 	}
 }
