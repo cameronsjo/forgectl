@@ -86,9 +86,9 @@ func TestRecordHost_HostileRecordHostRefused(t *testing.T) {
 }
 
 // TestRecordHost_QueuedAndReservedRecordsKeepTheirHost: a record written
-// before the clean room exists (a `pr queue` entry, or a reserved slot) must
-// already name the PR's host. Drain and repair rebuild the Ref from that
-// record, so a queued PR from a URL on another host would otherwise be viewed,
+// before the clean room exists (a reserved slot, taken fresh or over a queued
+// record) must already name the PR's host. Repair rebuilds the Ref from that
+// record, so a PR from a URL on another host would otherwise be viewed,
 // cloned, and posted to on the configured host (#413).
 //
 // Mutation that turns it red: write `Host: ""` in Queue's record

@@ -40,7 +40,7 @@ review. A PR you've already marked reviewed is dimmed in the list and skipped
 at launch, so a bulk pick never re-opens a review you've finished. Bulk
 launches are capped at 4 concurrent reviews by default (override via [pr]
 max_concurrent in config.toml). pick launches what fits and names the PRs it
-did not start; it exits 1 when it started none. With both stdin and stdout
+did not start; it exits 1 when it had PRs to start and started none. With both stdin and stdout
 attached to terminals, pick uses the existing multiselect. Otherwise it writes sanitized owner/repo#N candidates
 to stdout and exits 1; each printed ref works with forgectl pr <ref>.`,
 		Args: cobra.NoArgs,

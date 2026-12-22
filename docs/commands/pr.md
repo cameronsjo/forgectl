@@ -5,7 +5,6 @@
 ```sh
 forgectl pr <ref>                        # prepare + launch an isolated, deny-by-default review (owner/repo#N, a PR URL, or a bare N)
 forgectl pr <ref> --dry-run              # resolve + print the plan, create nothing
-forgectl pr <ref> --queue                # defer to 'forgectl pr drain' instead of launching now
 forgectl pr prs                          # cross-repo open PRs (authored, assigned, review-requested); reviewed rows dimmed
 forgectl pr prs --json                   # machine-readable JSON (safe to pipe; notes go to stderr)
 forgectl pr dash                         # dashboard: active reviews, PRs awaiting you, your open PRs
@@ -16,8 +15,6 @@ forgectl pr reviewed sync                # prune reviewed marks for PRs that are
 forgectl pr list                         # list active clean-room review sessions
 forgectl pr attach <breadcrumb>          # jump to a review window (also: open <b>, teardown <b>)
                                           #   <breadcrumb> is the session path `pr list` prints
-forgectl pr queue                        # list reviews waiting for the drainer, oldest first
-forgectl pr drain                        # launch queued reviews as concurrency-cap slots free up
 forgectl pr keys                         # tmux cheatsheet for driving a review
 forgectl pr findings list                # list durable findings dirs from local reviews
 forgectl pr findings cleanup             # dry-run: findings dirs older than 30 days (--apply to delete)
@@ -100,7 +97,7 @@ These rows are also why a stale-only `pr list` makes no tmux calls at all: a mis
 
 Teardown refuses rather than guesses. It re-checks the breadcrumb's identity and exact contents, and re-confirms the workspace is still absent, immediately before unlinking; anything that changed underneath it — the file rewritten, replaced, or swapped for a symlink, the workspace reappearing — is a refusal that leaves the record in place. A record whose workspace exists but is not a forgectl sandbox is neither live nor cleanly missing, so it is left alone entirely: `pr list` skips it and teardown refuses it. That state means something unexpected wrote to the session-state dir, and deleting it on a guess would destroy the evidence. A refusal writes no audit line at all, because nothing happened; a teardown that started and then hit drift completes its line as `failed`, so a line with no completion beside it still means only one thing — a removal that died mid-way.
 
-Teardown kills the review window first, while it still holds the pr lifecycle lock, on purpose: the window is found by the review's name, so releasing the lock first would let a fresh launch of the same PR create a same-named window that the kill then takes out. The tmux work (find the review session, find the window, revalidate it, kill it) shares one 3-second budget, plus up to half a second for a child that outlives its parent and keeps the output pipes open. A healthy tmux answers in milliseconds, and the bound keeps a wedged tmux server from holding the lock: other `pr` verbs wait up to 10 seconds for it. Every other tmux read made under the lock has the same bound: the review-slot count behind `pr <ref>`, `pr pick` and `pr drain`, the window checks in `pr repair` and `pr repair --prune`, and the window lookup in `pr repair --adopt-window`. `pr attach` doesn't take the lock, but its window lookup gets the same bound, so a wedged tmux can't leave it waiting. When tmux doesn't answer in time, each one treats the window as possibly still running, the same as when tmux can't be read at all, so it refuses rather than guessing.
+Teardown kills the review window first, while it still holds the pr lifecycle lock, on purpose: the window is found by the review's name, so releasing the lock first would let a fresh launch of the same PR create a same-named window that the kill then takes out. The tmux work (find the review session, find the window, revalidate it, kill it) shares one 3-second budget, plus up to half a second for a child that outlives its parent and keeps the output pipes open. A healthy tmux answers in milliseconds, and the bound keeps a wedged tmux server from holding the lock: other `pr` verbs wait up to 10 seconds for it. Every other tmux read made under the lock has the same bound: the review-slot count behind `pr <ref>` and `pr pick`, the window checks in `pr repair` and `pr repair --prune`, and the window lookup in `pr repair --adopt-window`. `pr attach` doesn't take the lock, but its window lookup gets the same bound, so a wedged tmux can't leave it waiting. When tmux doesn't answer in time, each one treats the window as possibly still running, the same as when tmux can't be read at all, so it refuses rather than guessing.
 
 If two windows in the review session carry the review's name (tmux allows duplicate names), teardown doesn't pick one to kill. It kills none of them, parks the record in `needs-repair`, and keeps the workspace. Close the window that isn't the review, then run `pr teardown` again. `pr repair --adopt-window` refuses in the same case, and `pr attach` refuses too.
 
@@ -124,7 +121,7 @@ A review session is recorded before it is dispatched, not after, so a crash at a
 | `needs-repair` | A step could not prove its own outcome. Always carries a reason. | no |
 | `-` | A record written before phases existed. | no |
 
-The slot accounting is why `preparing`, `prepared`, and `launching` count: each has claimed capacity that no window reflects yet. `queued` has claimed nothing, and `needs-repair` is deliberately released so a crashed session cannot hold a slot forever — it is visible to `pr repair` and it is your call.
+The slot accounting is why `preparing`, `prepared`, and `launching` count: each has claimed capacity that no window reflects yet. `needs-repair` is deliberately released so a crashed session cannot hold a slot forever — it is visible to `pr repair` and it is your call.
 
 ## The concurrency cap on every launch path
 
@@ -133,13 +130,12 @@ The slot accounting is why `preparing`, `prepared`, and `launching` count: each 
 ```
 review cap reached (max 4, 4 running) — nothing prepared.
   see them:   forgectl pr list
-  queue it:   forgectl pr owner/repo#42 --queue   (then: forgectl pr drain --once)
   raise it:   [pr] max_concurrent in config.toml
 ```
 
-`forgectl pr <ref> --queue` sidesteps the cap check entirely: it writes a `queued` record (no workspace, no tmux, no dispatch-capability floor) and exits 0, printing the record's path. That record sits until `forgectl pr drain` (the drainer, forgectl#473) claims it, or until `pr teardown <breadcrumb>` discards it directly. `pr local` has no `--queue`: a local review's findings directory is never persisted to its breadcrumb, and `Launch` refuses a reloaded local session outright, so a queued local review could never be started later — review it now or not at all.
+`forgectl pr pick` extends the same rule to bulk: it launches what fits and names every PR it did not start, on stderr. It exits 0 when it started at least one review and 1 when it had PRs to start and started none.
 
-`forgectl pr pick` extends the same rule to bulk: PRs past the cap are **queued for the drainer, not discarded**. When every slot is already taken, the whole selection is queued; when only some fit, the truncated remainder is queued while the rest launch. Either way `pick` prints `N PR(s) queued by the concurrency cap (max M) — start them with 'forgectl pr drain --once'` and exits 0, because it did do something. `pr list` shows a queued entry with phase `queued`, not `workspace missing` — a queued record has no workspace by design, and that is the point, not damage.
+**Older `queued` records.** Earlier versions could defer a review to a queue (`pr <ref> --queue`, `pr queue`, `pr drain`). That queue is gone and nothing starts a deferred review now. A `queued` record still on disk shows in `pr list` with phase `queued`, holds no slot and blocks no launch. Launching the same PR takes the record over; `forgectl pr teardown <breadcrumb>` discards it.
 
 `forgectl pr repair` with no arguments lists every record in one of those unsettled phases, with the reason it carries, whether its derived window is live, and whether its clean room still exists. It exits 1 when anything needs settling — in both output shapes, so `--json` hears the same answer the human text gives — and 0 when nothing does.
 
@@ -169,47 +165,7 @@ forgectl pr repair --prune --older-than 7d --log-retention 30d
 
 `--prune` is the only repair arm that **unlinks** rather than renames, so it refuses in four directions, each per file rather than for the whole sweep: a record whose ref names a **live window**; every ref-bearing record when the **window list cannot be read at all** (a ref-less record names no window, so an unreadable list says nothing about it and it proceeds); a file that is **no longer a regular file**; and a file whose bytes **changed** between the enumeration and the re-read through the pinned directory handle. Off a terminal it requires `--yes` — except when there is nothing to do, which returns before the gate, and under `--dry-run`, which has nothing to confirm. Each removal writes its intent row, carrying the file's own bytes, **before** the unlink: once the file is gone that row is the only trace it ever existed.
 
-## The drainer
-
-`forgectl pr queue` lists every `queued` record, oldest first by `createdAt` — the exact order `forgectl pr drain` claims them in. Nothing there has a workspace or a tmux window yet.
-
-`forgectl pr drain` runs one pass by default: it takes the lifecycle lock, counts how many concurrency-cap slots are free, refuses the **whole pass** if any record could not be read, and otherwise claims the oldest queued records — up to however many slots are free — moving each to `preparing` under that one lock hold. The lock is released before anything slow happens: each claimed record is then prepared and launched through the identical `Prepare` → `Launch` path `forgectl pr <ref>` uses, cloning and dispatching outside the lock.
-
-```bash
-forgectl pr drain                 # one pass, then exit (the default)
-forgectl pr drain --watch         # keep draining every --interval (default 60s)
-forgectl pr drain --dry-run       # print what a pass would launch, create nothing
-forgectl pr drain --json          # emit the pass report as JSON
-forgectl pr drain --no-notify     # launch without the macOS notification
-```
-
-Every pass prints one line, because a default install discards the `slog` handler and a `--watch` operator needs to see it happening without one:
-
-```text
-pass=3 free=2 queued=5 launching=1 launched=2 failed=0 next=1m0s
-```
-
-`--dry-run` prints `N queued, M free — would launch owner/repo#41, owner/repo#42` instead, and claims, prepares, and launches nothing.
-
-**Each successful launch posts a macOS notification**, titled `Review started` with the `owner/repo#N` ref as its body, so a `--watch` drainer running in a background pane still tells you when a review is ready to look at. Nothing is sent on `--dry-run`, for a launch that failed, or on any platform but macOS, and `--no-notify` turns it off for the pass. A notification that fails to send is logged at warn level and never changes the pass report or the exit code: the review launched either way. It posts through `terminal-notifier` when that is on PATH (a click brings herdr-app forward), else `osascript`. The title and body reach either sender as their own arguments, never as script or shell text.
-
-**A launch failure is retried, not fatal.** It records `attempts`, `lastError`, and `lastAttemptAt` on the record and returns it to `queued` for a later pass to try again. At **3** failed attempts the record is parked in `needs-repair` with a reason naming the count and the last error (`drain: 3 attempts, last: …`), and no further pass claims it — `forgectl pr repair` is what settles it from there.
-
-**Resumability comes from the phase record, not from the drainer's own state.** A drainer killed mid-pass leaves `preparing` or `launching` records, which occupy their slots until `forgectl pr repair` settles them, so the next pass can never double-launch the same ref — proven by two `Client`s racing one queued record: exactly one of them launches it.
-
-Exit code for a single pass (the default): **0** when the queue was empty or every launch succeeded; **1** when the cap or a record could not be read, or any launch in the pass failed — the same "a script can ask this" contract `pr repair`'s inspect exit code follows, and `--json` hears the identical answer the human text gives. `--watch` runs until canceled and exits non-zero only after **three consecutive** whole-pass refusals; a per-record failure is logged and the loop continues. `--interval` without `--watch` refuses, since there is no loop for it to time.
-
-### Triage checklist when the queue looks stuck
-
-Work through these in order — each rules out the layer above it before you look at the one below:
-
-1. **Is the cap readable?** `forgectl pr drain --json` (or `pr repair --json`) — a `refusal` naming the tmux window count means nothing below this line can run yet; check `tmux list-windows -a` directly.
-2. **Is the lifecycle lock held by someone else?** A drain or repair that hangs rather than refusing is waiting on the lock; a concurrent `pr <ref>`, `pr pick`, or another `pr drain` holds it briefly by design, but a lock held past `lockWait` names the holder in its timeout error.
-3. **How many slots are `preparing`/`prepared`/`launching`?** `forgectl pr repair` (no `--apply`) lists every one of them — those are the slots a drain pass sees as occupied before it claims anything new.
-4. **Are any records unreadable?** `forgectl pr list`'s stderr note and `pr repair --json`'s `unreadable` rows both surface this — a single unreadable record blocks every launch, drain included, until `pr repair --apply --forget-if-absent` (or `--adopt-window`/`--rollback`, as the case warrants) settles it.
-5. **What's actually queued?** `forgectl pr queue` — the FIFO order a healthy drain pass will work through once the four checks above are clear.
-
-### The runbook
+## Repair runbook
 
 Gather the evidence first, in this order:
 

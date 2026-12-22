@@ -75,7 +75,6 @@ var uncappedAllowlist = map[string]struct {
 	"internal/cli/pr.go:newPrListCmd":                  {1, "pr list field 3 is fed to pr teardown (#832): a cut would rewrite the path"},
 	"internal/cli/pr_findings.go:newPrFindingsListCmd": {1, "findings list rows are tab-separated for scripts (#832): a cut would rewrite the path"},
 	"internal/cli/pr_findings.go:runPrFindingsCleanup": {2, "pruned/reclaimed paths are one per line for scripts (#832): a cut would rewrite the path"},
-	"internal/cli/pr_queue.go:newPrQueueCmd":           {1, "queue rows are tab-separated for scripts (#832): a cut would rewrite the path"},
 	"internal/cli/pr_repair.go:writePruneHuman":        {2, "prune's rows, --dry-run's included, name the set-aside records it unlinks and the log it rewrites; #832's design caps a path by default (QuotePath) and has a caller that must render the whole path quote it whole, and a path the operator approves destroying is one (#782)"},
 	"internal/cli/pr_repair.go:runRepairHistory":       {1, "a history row's record path is the recovery pointer for what a repair moved or removed; #832's design caps a path by default (QuotePath) and has a caller that must render the whole path quote it whole, so a cut cannot point recovery at the wrong file"},
 	"internal/cli/pr_repair.go:writeRepairHuman":       {1, "names the record each repair --apply would act on, shown before the operator applies it; #832's design caps a path by default (QuotePath) and has a caller that must render the whole path quote it whole, and this is one (#782)"},

@@ -9,8 +9,7 @@ package cli
 //       prepare, no launch — with a one-line skip note on stderr (decision 1)
 //   [x] Boundary: all selections dimmed → nothing launched, explanatory note
 //   [x] Boundary: selections exceed the concurrency cap → only the cap's worth
-//       prepared/launched, the rest queued for the drainer with a one-line
-//       note (decision 2, revised by #472 — queue, not defer)
+//       prepared/launched, the rest named on stderr as not started
 //   [x] Unhappy: the live tmux window count is unreadable → refuse the whole
 //       batch, fail-closed — no prepare (no clone) for anything
 //
@@ -501,10 +500,8 @@ func containsStr(ss []string, want string) bool {
 // TestLaunchPicked_RefusedAgentPairingCreatesNoState pins the gate ahead of the
 // batch reservation. Every picked ref is third-party, so an agent the gate
 // refuses for third-party content must refuse before a single slot is reserved
-// or a single queued record is written — on both the launch branch and the
-// free-zero queue branch. Without the gate the launch branch parked N
-// needs-repair records and the queue branch persisted a record the drainer
-// would refuse hours later.
+// — with free slots and without. Without the gate the launch branch parked N
+// needs-repair records.
 func TestLaunchPicked_RefusedAgentPairingCreatesNoState(t *testing.T) {
 	fakeCodexBin(t)
 	t.Setenv("FORGECTL_PR_AGENT", "codex")
