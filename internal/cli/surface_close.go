@@ -517,3 +517,22 @@ func hcRelabeledHint(ref backend.Ref, cr backend.CloseResult) string {
 	return "the terminal was sent hc kill, but its forgectl.surface label changed, so it was not removed; " +
 		"remove it with hc rm " + id.Terminal() + ", then run surface close again"
 }
+
+// ledgerRowChanged returns why the ledger's row named led.Name is no longer
+// led (worker.SameRow), or "" when it still is.
+func ledgerRowChanged(ledger interface{ Rows() ([]worker.Row, error) }, led worker.Row) string {
+	rows, err := ledger.Rows()
+	if err != nil {
+		return "the ledger could not be read again before the close: " + err.Error()
+	}
+	same := worker.SameRow(led)
+	for _, r := range rows {
+		if r.Name == led.Name {
+			if same(r) {
+				return ""
+			}
+			return "the ledger row changed since the closer read it (closed or relaunched by hand); the close waits for the next read"
+		}
+	}
+	return "the ledger row is gone since the closer read it"
+}

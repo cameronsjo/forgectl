@@ -12,7 +12,7 @@ import (
 )
 
 // Inside a drain worker, surface enqueue, surface launch, surface brief,
-// surface merge and the drain's start, stop and process refuse before doing
+// surface close, surface forget, surface merge and the drain's start, stop and process refuse before doing
 // anything, as intake does: a worker must not start or drive another worker,
 // or merge a PR, by accident (security review of cameronsjo/forgectl#1203;
 // independent review of cameronsjo/forgectl#1212; cameronsjo/forgectl#1205).
@@ -37,6 +37,9 @@ func TestWorkerStartingCommandsRefuseInADrainWorker(t *testing.T) {
 		// Nor close or dequeue a sibling (cameronsjo/forgectl#1215).
 		"surface close": func() error {
 			return runSurfaceClose(cmd, module.Deps{}, closeOptions{Repo: "/nonexistent", Name: "x"})
+		},
+		"surface forget": func() error {
+			return runSurfaceForget(cmd, module.Deps{}, forgetOptions{Repo: "/nonexistent", Name: "x"})
 		},
 		"surface dequeue": func() error {
 			return runSurfaceDequeue(cmd, "x", false)

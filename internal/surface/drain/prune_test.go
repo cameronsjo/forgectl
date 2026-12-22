@@ -2,7 +2,6 @@ package drain
 
 import (
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -70,7 +69,7 @@ func TestPlanPrune(t *testing.T) {
 			pqrow("reported-young", worker.QueueReported, young),
 			pqrow("queued-old", worker.QueueQueued, old),
 		},
-		Ledgers: []PruneLedger{{ID: pid, Rows: []worker.Row{
+		Ledgers: []worker.PruneLedger{{ID: pid, Rows: []worker.Row{
 			lrow("failed-live", "L-failed-live", worker.StageFailed, old, true),
 			lrow("failed-unknown", "L-failed-unknown", worker.StageFailed, old, true),
 			lrow("failed-gone", "L-failed-gone", worker.StageFailed, old, true),
@@ -105,10 +104,10 @@ func TestPlanPrune(t *testing.T) {
 			t.Errorf("%s kept for %q, want %q", name, got, want)
 		}
 	}
-	if got := reasonOf(t, p.Keep, PruneKindLedger, "running"); !strings.Contains(got, "stage launched") {
+	if got := reasonOf(t, p.Keep, worker.PruneKindLedger, "running"); !strings.Contains(got, "stage launched") {
 		t.Errorf("running kept for %q", got)
 	}
-	if got := reasonOf(t, p.Keep, PruneKindLedger, "kept-wt-young"); !strings.Contains(got, "not older than the cutoff") {
+	if got := reasonOf(t, p.Keep, worker.PruneKindLedger, "kept-wt-young"); !strings.Contains(got, "not older than the cutoff") {
 		t.Errorf("kept-wt-young kept for %q", got)
 	}
 }
@@ -116,61 +115,6 @@ func TestPlanPrune(t *testing.T) {
 func closedAt(r worker.Row, at time.Time) worker.Row {
 	r.ClosedAt = &at
 	return r
-}
-
-// TestPlanPruneClosedLedgerRows pins how closed ledger rows age: by
-// closed_at when they have one (a row started long ago but closed
-// yesterday stays), and with none only once their recorded worktree is gone.
-func TestPlanPruneClosedLedgerRows(t *testing.T) {
-	now := t0.Add(60 * 24 * time.Hour)
-	old := now.Add(-PruneAfter - time.Hour)
-	young := now.Add(-PruneAfter + time.Hour)
-	withWT := func(r worker.Row, path string) worker.Row { r.Worktree = path; return r }
-	asked := map[string]bool{}
-	in := PruneInput{Now: now, OlderThan: PruneAfter,
-		Ledgers: []PruneLedger{{ID: pid, Rows: []worker.Row{
-			withWT(closedAt(lrow("closed-yesterday", "", worker.StageClosed, old, false), young), "/wt/a"),
-			withWT(closedAt(lrow("closed-long-ago", "", worker.StageClosed, old, false), old), "/wt/b"),
-			withWT(closedAt(lrow("closed-long-ago-kept", "", worker.StageClosed, old, false), old), "/wt/present"),
-			withWT(lrow("untimed-gone", "", worker.StageClosed, old, false), "/wt/gone"),
-			withWT(lrow("untimed-present", "", worker.StageClosed, old, false), "/wt/present"),
-			withWT(lrow("untimed-unknown", "", worker.StageClosed, old, false), "/wt/unknown"),
-			lrow("untimed-no-path", "", worker.StageClosed, old, false),
-			withWT(lrow("untimed-young", "", worker.StageClosed, young, false), "/wt/gone-young"),
-		}}},
-		WorktreeGone: func(path string) (bool, error) {
-			asked[path] = true
-			switch path {
-			case "/wt/present":
-				return false, nil
-			case "/wt/unknown":
-				return false, errors.New("permission denied")
-			}
-			return true, nil
-		},
-	}
-	p := PlanPrune(in)
-	if got, want := planNames(p.Remove), "ledger:closed-long-ago,ledger:untimed-gone"; got != want {
-		t.Fatalf("remove %s, want %s", got, want)
-	}
-	for name, want := range map[string]string{
-		"closed-yesterday":     "not older than the cutoff",
-		"untimed-present":      "still exists",
-		"closed-long-ago-kept": "kept worktree /wt/present still exists",
-		"untimed-unknown":      "cannot be checked: permission denied",
-		"untimed-no-path":      "no recorded worktree path",
-		"untimed-young":        "has no closed_at, not older than the cutoff",
-	} {
-		if got := reasonOf(t, p.Keep, PruneKindLedger, name); !strings.Contains(got, want) {
-			t.Errorf("%s kept for %q, want %q", name, got, want)
-		}
-	}
-	if asked["/wt/a"] || asked["/wt/gone-young"] {
-		t.Fatalf("the worktree was checked for a row inside the cutoff: %v", asked)
-	}
-	if !asked["/wt/b"] {
-		t.Fatal("an old closed row's worktree was not checked before removing it")
-	}
 }
 
 // TestPlanPruneBadLedgerFileKeepsRows pins that while a ledger file cannot
@@ -204,7 +148,7 @@ func TestPlanPruneCutoffBoundary(t *testing.T) {
 	in := PruneInput{Now: now, OlderThan: PruneAfter, Queue: []worker.QueueRow{
 		pqrow("at", worker.QueueClosed, at),
 		pqrow("past", worker.QueueClosed, at.Add(-time.Second)),
-	}, Ledgers: []PruneLedger{{ID: pid, Rows: []worker.Row{
+	}, Ledgers: []worker.PruneLedger{{ID: pid, Rows: []worker.Row{
 		closedAt(lrow("l-at", "", worker.StageClosed, at, false), at),
 		closedAt(lrow("l-past", "", worker.StageClosed, at, false), at.Add(-time.Second)),
 	}}}}
@@ -223,7 +167,7 @@ func TestPlanPruneHerdrUnreadable(t *testing.T) {
 			pqrow("no-ledger", worker.QueueClosed, old),
 			pqrow("with-ws", worker.QueueFailed, old),
 		},
-		Ledgers: []PruneLedger{{ID: pid, Rows: []worker.Row{
+		Ledgers: []worker.PruneLedger{{ID: pid, Rows: []worker.Row{
 			lrow("with-ws", "L-with-ws", worker.StageFailed, old, true),
 			lrow("closed-old", "", worker.StageClosed, old, false),
 		}}},
@@ -236,7 +180,7 @@ func TestPlanPruneHerdrUnreadable(t *testing.T) {
 	if called {
 		t.Fatal("herdr was asked while unreadable")
 	}
-	if got := reasonOf(t, p.Keep, PruneKindLedger, "closed-old"); !strings.Contains(got, "herdr could not be read") {
+	if got := reasonOf(t, p.Keep, worker.PruneKindLedger, "closed-old"); !strings.Contains(got, "herdr could not be read") {
 		t.Fatalf("closed-old kept for %q", got)
 	}
 	if len(p.Notes) != 1 || !strings.Contains(p.Notes[0], "herdr session not running") {
@@ -248,7 +192,7 @@ func TestPlanPruneUnreadableLedger(t *testing.T) {
 	now := t0.Add(60 * 24 * time.Hour)
 	old := now.Add(-PruneAfter - time.Hour)
 	p := PlanPrune(PruneInput{Now: now, OlderThan: PruneAfter, Queue: []worker.QueueRow{pqrow("w", worker.QueueFailed, old)},
-		Ledgers: []PruneLedger{{ID: pid, Err: "hardlinked"}}})
+		Ledgers: []worker.PruneLedger{{ID: pid, Err: "hardlinked"}}})
 	if len(p.Remove) != 0 || !strings.Contains(reasonOf(t, p.Keep, PruneKindQueue, "w"), "ledger could not be read") {
 		t.Fatalf("%+v", p)
 	}

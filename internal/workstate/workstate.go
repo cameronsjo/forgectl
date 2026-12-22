@@ -16,8 +16,6 @@
 // is resolved only with evidence that its goal was met.
 package workstate
 
-import "strings"
-
 // Status is where a piece of work stands.
 type Status string
 
@@ -77,16 +75,4 @@ type Work struct {
 // delivered on them, or stalled with nobody named.
 func (w Work) NeedsOperator() bool {
 	return w.On == Operator || w.Status == Stalled
-}
-
-// chiefOfStaffBatch is the batch prefix the chief of staff gives the rows it
-// queues (`cos-<date>`), the only sign on a row that a session will verify
-// its report.
-const chiefOfStaffBatch = "cos-"
-
-func verifierFor(batch string) Party {
-	if strings.HasPrefix(batch, chiefOfStaffBatch) {
-		return ChiefOfStaff
-	}
-	return Operator
 }

@@ -1,0 +1,176 @@
+package worker
+
+import (
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+const pruneAge = 30 * 24 * time.Hour
+
+var (
+	pruneT0 = time.Date(2026, 10, 7, 12, 0, 0, 0, time.UTC)
+	pruneID = LedgerID{Repo: "/r", Session: "s1"}
+)
+
+func ledgerRow(name, launchID string, stage Stage, started time.Time, ref bool) Row {
+	r := Row{Name: name, LaunchID: launchID, Stage: stage, StartedAt: started}
+	if ref {
+		r.Ref = json.RawMessage(`{"ref":1}`)
+	}
+	return r
+}
+
+func closedRow(r Row, at time.Time) Row {
+	r.ClosedAt = &at
+	return r
+}
+
+func pruneNames(items []PruneItem) string {
+	out := make([]string, 0, len(items))
+	for _, it := range items {
+		out = append(out, it.Kind+":"+it.Name)
+	}
+	return strings.Join(out, ",")
+}
+
+func pruneReason(t *testing.T, items []PruneItem, kind, name string) string {
+	t.Helper()
+	for _, it := range items {
+		if it.Kind == kind && it.Name == name {
+			return it.Reason
+		}
+	}
+	t.Fatalf("no %s item %s in %s", kind, name, pruneNames(items))
+	return ""
+}
+
+// TestPlanPruneClosedLedgerRows pins how closed ledger rows age: by
+// closed_at when they have one (a row started long ago but closed
+// yesterday stays), and with none only once their recorded worktree is gone.
+func TestPlanPruneClosedLedgerRows(t *testing.T) {
+	now := pruneT0.Add(60 * 24 * time.Hour)
+	old := now.Add(-pruneAge - time.Hour)
+	young := now.Add(-pruneAge + time.Hour)
+	withWT := func(r Row, path string) Row { r.Worktree = path; return r }
+	asked := map[string]bool{}
+	in := PruneInput{Now: now, OlderThan: pruneAge,
+		Ledgers: []PruneLedger{{ID: pruneID, Rows: []Row{
+			withWT(closedRow(ledgerRow("closed-yesterday", "", StageClosed, old, false), young), "/wt/a"),
+			withWT(closedRow(ledgerRow("closed-long-ago", "", StageClosed, old, false), old), "/wt/b"),
+			withWT(closedRow(ledgerRow("closed-long-ago-kept", "", StageClosed, old, false), old), "/wt/present"),
+			withWT(ledgerRow("untimed-gone", "", StageClosed, old, false), "/wt/gone"),
+			withWT(ledgerRow("untimed-present", "", StageClosed, old, false), "/wt/present"),
+			withWT(ledgerRow("untimed-unknown", "", StageClosed, old, false), "/wt/unknown"),
+			ledgerRow("untimed-no-path", "", StageClosed, old, false),
+			withWT(ledgerRow("untimed-young", "", StageClosed, young, false), "/wt/gone-young"),
+		}}},
+		WorktreeGone: func(path string) (bool, error) {
+			asked[path] = true
+			switch path {
+			case "/wt/present":
+				return false, nil
+			case "/wt/unknown":
+				return false, errors.New("permission denied")
+			}
+			return true, nil
+		},
+	}
+	p := PlanPrune(in)
+	if got, want := pruneNames(p.Remove), "ledger:closed-long-ago,ledger:untimed-gone"; got != want {
+		t.Fatalf("remove %s, want %s", got, want)
+	}
+	for name, want := range map[string]string{
+		"closed-yesterday":     "not older than the cutoff",
+		"untimed-present":      "still exists",
+		"closed-long-ago-kept": "kept worktree /wt/present still exists",
+		"untimed-unknown":      "cannot be checked: permission denied",
+		"untimed-no-path":      "no recorded worktree path",
+		"untimed-young":        "has no closed_at, not older than the cutoff",
+	} {
+		if got := pruneReason(t, p.Keep, PruneKindLedger, name); !strings.Contains(got, want) {
+			t.Errorf("%s kept for %q, want %q", name, got, want)
+		}
+	}
+	if asked["/wt/a"] || asked["/wt/gone-young"] {
+		t.Fatalf("the worktree was checked for a row inside the cutoff: %v", asked)
+	}
+	if !asked["/wt/b"] {
+		t.Fatal("an old closed row's worktree was not checked before removing it")
+	}
+}
+
+// Only closed rows go: an old row at any other stage stays, and names its
+// stage.
+func TestPlanPruneKeepsRowsNotClosed(t *testing.T) {
+	now := pruneT0.Add(60 * 24 * time.Hour)
+	old := now.Add(-pruneAge - time.Hour)
+	p := PlanPrune(PruneInput{Now: now, OlderThan: pruneAge, Ledgers: []PruneLedger{{ID: pruneID, Rows: []Row{
+		ledgerRow("running", "", StageLaunched, old, true),
+		ledgerRow("failed", "", StageFailed, old, true),
+	}}}})
+	if len(p.Remove) != 0 {
+		t.Fatalf("remove %s", pruneNames(p.Remove))
+	}
+	for name, want := range map[string]string{"running": "stage launched", "failed": "stage failed"} {
+		if got := pruneReason(t, p.Keep, PruneKindLedger, name); !strings.Contains(got, want) {
+			t.Errorf("%s kept for %q, want %q", name, got, want)
+		}
+	}
+}
+
+// A ledger row or cache entry exactly at the cutoff stays; one second past
+// it goes, and the item carries the row or entry the caller removes.
+func TestPlanPruneLedgerAndCacheCutoffBoundary(t *testing.T) {
+	now := pruneT0.Add(60 * 24 * time.Hour)
+	at := now.Add(-pruneAge)
+	p := PlanPrune(PruneInput{Now: now, OlderThan: pruneAge,
+		Ledgers: []PruneLedger{{ID: pruneID, Rows: []Row{
+			closedRow(ledgerRow("at", "", StageClosed, at, false), at),
+			closedRow(ledgerRow("past", "", StageClosed, at, false), at.Add(-time.Second)),
+		}}},
+		Cache: []StatusCacheEntry{{Head: "head-at", ModTime: at}, {Head: "head-past", ModTime: at.Add(-time.Second)}},
+	})
+	if got := pruneNames(p.Remove); got != "ledger:past,status-cache:head-past" {
+		t.Fatalf("remove %s", got)
+	}
+	if id, row := p.Remove[0].LedgerRow(); id != pruneID || row.Name != "past" {
+		t.Fatalf("ledger item names %v %q", id, row.Name)
+	}
+	if e := p.Remove[1].CacheEntry(); e.Head != "head-past" {
+		t.Fatalf("cache item names %q", e.Head)
+	}
+}
+
+// With herdr unreadable no ledger row goes, and the plan says so; cache
+// entries do not depend on herdr and still go.
+func TestPlanPruneLedgerHerdrUnreadable(t *testing.T) {
+	now := pruneT0.Add(60 * 24 * time.Hour)
+	old := now.Add(-pruneAge - time.Hour)
+	p := PlanPrune(PruneInput{Now: now, OlderThan: pruneAge, HerdrErr: "herdr session not running",
+		Ledgers: []PruneLedger{{ID: pruneID, Rows: []Row{closedRow(ledgerRow("closed-old", "", StageClosed, old, false), old)}}},
+		Cache:   []StatusCacheEntry{{Head: "h", ModTime: old}},
+	})
+	if got := pruneNames(p.Remove); got != "status-cache:h" {
+		t.Fatalf("remove %s", got)
+	}
+	if got := pruneReason(t, p.Keep, PruneKindLedger, "closed-old"); !strings.Contains(got, "herdr could not be read") {
+		t.Fatalf("closed-old kept for %q", got)
+	}
+	if len(p.Notes) != 1 || !strings.Contains(p.Notes[0], "herdr session not running") {
+		t.Fatalf("notes %q", p.Notes)
+	}
+}
+
+// A ledger that could not be read is noted by repo and cause.
+func TestPlanPruneNotesAnUnreadableLedger(t *testing.T) {
+	p := PlanPrune(PruneInput{Now: pruneT0, OlderThan: pruneAge, Ledgers: []PruneLedger{{ID: pruneID, Err: "hardlinked"}}})
+	if len(p.Remove)+len(p.Keep) != 0 || !slices.ContainsFunc(p.Notes, func(n string) bool {
+		return strings.Contains(n, pruneID.Repo) && strings.Contains(n, "hardlinked")
+	}) {
+		t.Fatalf("%+v", p)
+	}
+}

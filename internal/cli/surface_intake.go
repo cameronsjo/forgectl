@@ -208,18 +208,6 @@ for a repository the gh account does not own).
 var errIntakeInWorker = errors.New("intake refuses to run inside a drain worker (" + launch.DrainWorkerEnv +
 	" is set): a worker must not queue work for another worker; run intake from your own terminal")
 
-// refuseInDrainWorker refuses verb inside a drain worker, the same courtesy
-// refusal intake makes, for the other commands that start a worker (surface
-// enqueue and surface launch), drive one (surface brief, the drain's start,
-// stop and process), close one or remove its queue row (surface close and
-// surface dequeue) or merge a PR (surface merge).
-func refuseInDrainWorker(getenv func(string) string, verb string) error {
-	if getenv(launch.DrainWorkerEnv) == "" {
-		return nil
-	}
-	return WithExitCode(fmt.Errorf("%s refuses to run inside a drain worker (%s is set): a worker must not start or drive another worker or merge a PR; run it from your own terminal", verb, launch.DrainWorkerEnv), exitUsage)
-}
-
 func runSurfaceIntakeGH(cmd *cobra.Command, d intakeDeps, opts intakeOptions) error {
 	getenv := d.getenv
 	if getenv == nil {

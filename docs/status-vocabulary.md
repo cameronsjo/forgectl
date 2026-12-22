@@ -6,7 +6,7 @@ Every `--json` row that tracks a piece of work carries a `work` object beside it
 "work": {"status": "blocked", "on": "operator", "reason": "failed: retry or drop"}
 ```
 
-`work` is computed on read and never stored. `queue.json` and `drain.json` decode strictly, so a renamed state value would make them unreadable to an older binary after a rollback. The mapping lives in one place, `internal/workstate`.
+`work` is computed on read and never stored. `queue.json` and `drain.json` decode strictly, so a renamed state value would make them unreadable to an older binary after a rollback. The vocabulary and the desk mapping live in `internal/workstate`; the queue and drain mapping lives in `internal/surface/drain/drainwork`.
 
 Today `work` is on `surface queue --json`, `surface enqueue --json`, `surface dequeue --json`, `surface drain status --json` (the drain itself and each `attention` row), and each item of `desk status --json`.
 
@@ -89,4 +89,4 @@ A done item that failed stays `blocked` until the operator reruns it or `desk pr
 
 ## Adding a surface
 
-Map the native state in `internal/workstate`, print the result as `work` beside the native field, and add the table here. Keep the native field: callers parse it, and JSON shapes change only additively (ADR-0008).
+Map the native state to `internal/workstate`'s words, in that package or in one beside the store that owns the state, print the result as `work` beside the native field, and add the table here. Keep the native field: callers parse it, and JSON shapes change only additively (ADR-0008).
