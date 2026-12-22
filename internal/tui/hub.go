@@ -30,7 +30,6 @@ type HubHeader struct {
 
 	HasReviews     bool
 	ReviewsRunning int
-	ReviewsQueued  int
 
 	HasDoctor    bool
 	DoctorResult string
@@ -55,8 +54,8 @@ func (h HubHeader) Line() string {
 	if h.HasTmux && h.TmuxSessions >= 0 {
 		parts = append(parts, fmt.Sprintf("%d tmux", h.TmuxSessions))
 	}
-	if h.HasReviews && h.ReviewsRunning >= 0 && h.ReviewsQueued >= 0 {
-		if phrase := reviewsPhrase(h.ReviewsRunning, h.ReviewsQueued); phrase != "" {
+	if h.HasReviews && h.ReviewsRunning >= 0 {
+		if phrase := reviewsPhrase(h.ReviewsRunning); phrase != "" {
 			parts = append(parts, phrase)
 		}
 	}
@@ -72,24 +71,17 @@ func (h HubHeader) Line() string {
 	return strings.Join(parts, " · ")
 }
 
-// reviewsPhrase renders the lifecycle store's counts in the mockup's words.
-func reviewsPhrase(running, queued int) string {
-	plural := func(n int) string {
-		if n == 1 {
-			return ""
-		}
-		return "s"
-	}
+// reviewsPhrase renders the lifecycle store's running count in the mockup's
+// words.
+func reviewsPhrase(running int) string {
 	switch {
-	case running > 0 && queued > 0:
-		return fmt.Sprintf("%d review%s running, %d queued", running, plural(running), queued)
-	case running > 0:
-		return fmt.Sprintf("%d review%s running", running, plural(running))
-	case queued > 0:
-		return fmt.Sprintf("%d review%s queued", queued, plural(queued))
+	case running == 1:
+		return "1 review running"
+	case running > 1:
+		return fmt.Sprintf("%d reviews running", running)
 	default:
-		// Nothing running or queued is the usual state, not news; the
-		// header spends no width on it (forgectl#1074).
+		// Nothing running is the usual state, not news; the header spends no
+		// width on it (forgectl#1074).
 		return ""
 	}
 }
@@ -144,7 +136,7 @@ type ArgSource func(ctx context.Context) []string
 // ArgvBuilder turns a picker choice into the argv that runs. The caller
 // supplies one that knows the live command tree (RunOptions.BuildArgv): it
 // must refuse a value that would dispatch to any command other than the one
-// the row names — a typed "drain" under `pr <ref>` is `forgectl pr drain`,
+// the row names — a typed "list" under `pr <ref>` is `forgectl pr list`,
 // not a ref. PickerArgv is the tree-blind default and the validation every
 // builder starts from.
 type ArgvBuilder func(prefix []string, arg string, optional bool) ([]string, error)

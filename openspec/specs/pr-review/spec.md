@@ -1,7 +1,7 @@
 # pr-review Specification
 
 ## Purpose
-`forgectl pr` prepares and launches isolated, deny-by-default clean-room reviews of pull requests and local commits in tmux windows, and manages their lifecycle: the concurrency cap, the queue and drainer, teardown, repair, and the durable findings of local reviews.
+`forgectl pr` prepares and launches isolated, deny-by-default clean-room reviews of pull requests and local commits in tmux windows, and manages their lifecycle: the concurrency cap, teardown, repair, and the durable findings of local reviews.
 
 ## Requirements
 
@@ -60,11 +60,19 @@ Each PR SHALL be viewed, cloned, and reviewed on its own host: the configured `[
 - **THEN** the window targets `ghe.example.com` with every gh token variable empty
 
 ### Requirement: Concurrency cap on every launch path
-`[pr] max_concurrent` (default 4; `<= 0` means 4) SHALL govern `pr <ref>`, `pr local`, `pr pick`, and `pr drain`. Records in `preparing`, `prepared`, `launching`, and `active` SHALL hold a slot; `queued` and `needs-repair` MUST NOT. At the cap, `pr <ref>` and `pr local` MUST refuse with nothing prepared. `pr <ref> --queue` SHALL write a `queued` record and exit 0; `pr pick` SHALL queue PRs past the cap and exit 0.
+`[pr] max_concurrent` (default 4; `<= 0` means 4) SHALL govern `pr <ref>`, `pr local`, and `pr pick`. Records in `preparing`, `prepared`, `launching`, and `active` SHALL hold a slot; `needs-repair` MUST NOT. At the cap, `pr <ref>` and `pr local` MUST refuse with nothing prepared. `pr pick` SHALL launch what fits, name each PR it did not start, exit 0 when it started at least one review, and exit 1 when it had PRs to start and started none.
 
 #### Scenario: Cap reached
 - **WHEN** 4 reviews hold slots and the operator runs `forgectl pr owner/repo#42`
-- **THEN** it prints `review cap reached (max 4, 4 running)` with the queue and config hints and creates no workspace
+- **THEN** it prints `review cap reached (max 4, 4 running)` with the list and config hints and creates no workspace
+
+#### Scenario: Pick past the cap
+- **WHEN** one slot is free and the operator picks three PRs
+- **THEN** one review launches, the other two are named as not started, and `pr pick` exits 0
+
+#### Scenario: Pick with no free slot
+- **WHEN** no slot is free and the operator picks a PR
+- **THEN** `pr pick` names it as not started, writes no record, and exits 1
 
 ### Requirement: Dispatch capability floor and verification
 Before any workspace exists, forgectl MUST check `tmux -V` is 2.2 or newer and refuse otherwise, creating no clean room, record, or tmux session. After dispatch it SHALL wait eight seconds, list windows once, and report any review whose window already vanished; an unreadable tmux MUST NOT be reported as a gone review. `--no-verify` SHALL skip only that wait and check.
@@ -113,19 +121,8 @@ Before any workspace exists, forgectl MUST check `tmux -V` is 2.2 or newer and r
 - **WHEN** a set-aside record's name stamp dates to 1970
 - **THEN** `pr repair --prune` lists it as undated and keeps it
 
-### Requirement: Queue drainer
-`pr queue` SHALL list queued records oldest first. `pr drain` SHALL run one pass by default, claim the oldest queued records up to the free slots under the lifecycle lock, and launch each through the same prepare and launch path as `pr <ref>`. A failed launch SHALL return the record to `queued`; at 3 failed attempts it MUST be parked in `needs-repair`. A pass SHALL exit 1 on refusal or any failed launch; `--watch` SHALL exit only after three consecutive whole-pass refusals.
-
-#### Scenario: Unreadable record blocks a pass
-- **WHEN** any session record cannot be read
-- **THEN** `pr drain` refuses the whole pass and exits 1
-
-#### Scenario: Interval without watch
-- **WHEN** the operator passes `--interval 30s` without `--watch`
-- **THEN** the command refuses
-
 ### Requirement: Offline local review and findings reclaim
-`pr local [path]` SHALL review the committed HEAD of a local repo in a clean-room worktree with no network CLI and one writable findings dir under the findings store; it SHALL have no `--queue`. `pr findings cleanup` SHALL be a dry run unless `--apply`, default `--older-than` to 720h, never offer a dir whose owning session record still exists, and MUST refuse when the store is not owned by the operator or is group- or world-writable.
+`pr local [path]` SHALL review the committed HEAD of a local repo in a clean-room worktree with no network CLI and one writable findings dir under the findings store. `pr findings cleanup` SHALL be a dry run unless `--apply`, default `--older-than` to 720h, never offer a dir whose owning session record still exists, and MUST refuse when the store is not owned by the operator or is group- or world-writable.
 
 #### Scenario: Dry-run cleanup
 - **WHEN** the operator runs `forgectl pr findings cleanup`
@@ -141,3 +138,10 @@ Before any workspace exists, forgectl MUST check `tmux -V` is 2.2 or newer and r
 #### Scenario: Headless pick
 - **WHEN** `forgectl pr pick` runs with stdout piped and several open PRs
 - **THEN** each PR is printed as `owner/repo#N` on stdout and the command exits 1
+
+### Requirement: Older queued records
+A session record in the `queued` phase, written by an earlier version, SHALL be listed by `pr list`, MUST NOT hold a slot or block a launch, and SHALL be discarded by `pr teardown`. Launching the same ref MUST replace it, so that no second record exists for the ref.
+
+#### Scenario: Launch of a queued PR
+- **WHEN** a `queued` record exists for `owner/repo#42` and the operator runs `forgectl pr owner/repo#42`
+- **THEN** the review starts and exactly one record exists for that ref

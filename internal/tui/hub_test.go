@@ -21,10 +21,10 @@ func TestHubHeaderLine_AllFields(t *testing.T) {
 	h := HubHeader{
 		Project: "cadence-ecosystem", Branch: "main",
 		HasTmux: true, TmuxSessions: 3,
-		HasReviews: true, ReviewsRunning: 1, ReviewsQueued: 2,
+		HasReviews: true, ReviewsRunning: 1,
 		HasDoctor: true, DoctorResult: "ok", DoctorAge: 2 * time.Hour,
 	}
-	want := "cadence-ecosystem @ main · 3 tmux · 1 review running, 2 queued · doctor ok (2h)"
+	want := "cadence-ecosystem @ main · 3 tmux · 1 review running · doctor ok (2h)"
 	if got := h.Line(); got != want {
 		t.Errorf("Line() = %q, want %q", got, want)
 	}
@@ -42,7 +42,7 @@ func TestHubHeaderLine_OmitsUnavailableFields(t *testing.T) {
 		{"tmux unavailable keeps its count out", HubHeader{Project: "p", TmuxSessions: 4}, "p"},
 		{"reviews unavailable", HubHeader{HasTmux: true, TmuxSessions: 1, ReviewsRunning: 3}, "1 tmux"},
 		{"reviews zero", HubHeader{HasReviews: true}, ""},
-		{"queued only", HubHeader{HasReviews: true, ReviewsQueued: 2}, "2 reviews queued"},
+		{"one running", HubHeader{HasReviews: true, ReviewsRunning: 1}, "1 review running"},
 		{"running only", HubHeader{HasReviews: true, ReviewsRunning: 2}, "2 reviews running"},
 		{"negative count dropped", HubHeader{HasTmux: true, TmuxSessions: -1, HasReviews: true, ReviewsRunning: -1}, ""},
 		{"doctor without a result", HubHeader{HasDoctor: true, DoctorAge: time.Hour}, ""},

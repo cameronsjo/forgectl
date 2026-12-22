@@ -47,11 +47,10 @@ func (p capProbe) check(t *testing.T, verb, text, marker string) {
 // cap and must print no more than the cap, keep the head, and say it cut.
 //
 // Mutations that turn it red, one per row: print the field through
-// termsafe.SafeLine instead of its helper (report.Refusal in writeDrainHuman,
-// it.Error in writeRepairHuman, p.Title in renderPRTable, it.Title in
+// termsafe.SafeLine instead of its helper (it.Error in writeRepairHuman, p.Title in renderPRTable, it.Title in
 // renderReviewTable, s.Cwd in printSessions, s.SessionID in printOutdated,
 // d.RelPath in printDocsList), or raise the helper's cap (textMaxRunes to
-// 100000 turns the pr drain row red).
+// 100000 turns the pr repair row red).
 func TestTextVerbsCapUntrustedFields(t *testing.T) {
 	store := func(t *testing.T) *pr.ReviewedStore {
 		return pr.LoadReviewed(filepath.Join(t.TempDir(), "reviewed.json"))
@@ -62,13 +61,6 @@ func TestTextVerbsCapUntrustedFields(t *testing.T) {
 	title := func(p capProbe) capProbe { p.cap = 256; return p }
 	label := func(p capProbe) capProbe { p.cap = 64; return p }
 	path := func(p capProbe) capProbe { p.cap = 512; return p }
-
-	t.Run("pr drain", func(t *testing.T) {
-		p := text(capProbe{field: "the refusal", r: 'α'})
-		var out bytes.Buffer
-		writeDrainHuman(&out, pr.DrainReport{Pass: 1, Refusal: p.long()}, false, 0)
-		p.check(t, "pr drain", out.String(), termsafe.TruncatedMarker)
-	})
 
 	t.Run("pr repair", func(t *testing.T) {
 		p := text(capProbe{field: "an item error", r: 'β'})

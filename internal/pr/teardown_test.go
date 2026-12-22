@@ -373,7 +373,7 @@ func TestTeardown_StaleAndRecordOnlyAlsoWriteRows(t *testing.T) {
 
 // TestTeardown_QueuedRecordRemovesFileCallsNoSandboxTeardown is Task 3's own
 // positive control on the #472 spine: `pr teardown` on a `queued` record
-// (no workspace, by construction — reserve.go/session.go's Queue) must land
+// (no workspace: an older build wrote it before any clone) must land
 // through discardRecordOnly, never through the live/stale sandbox path. The
 // seam is overridden to FAIL, so a stray call surfaces as a test failure
 // rather than a silent no-op success.

@@ -44,10 +44,7 @@ that — ` + "`gh pr checkout`" + ` puts someone else's commit in your own repo.
 
 The concurrency cap ([pr] max_concurrent in config.toml) governs this command
 too, alongside ` + "`pr <ref>`" + ` and ` + "`pr pick`" + `. At the cap it refuses with nothing
-prepared. There is no --queue here: a local session's findings are never
-persisted to its breadcrumb and a reloaded local session refuses to launch, so
-a queued local review could never be started by the drainer — review it now
-or not at all.`,
+prepared.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			path := "."
@@ -104,7 +101,7 @@ or not at all.`,
 			})
 			if err != nil {
 				if maxN, liveN, ok := pr.ReviewCapReached(err); ok {
-					return localReviewCapRefusal(maxN, liveN)
+					return reviewCapRefusal(maxN, liveN)
 				}
 				return err
 			}
@@ -137,16 +134,6 @@ or not at all.`,
 		"assert that you wrote the code under review; required for --agent codex, "+
 			"which permits the reviewer arbitrary shell and host-wide reads")
 	return cmd
-}
-
-// localReviewCapRefusal is `pr local`'s admission refusal at the cap. It has
-// no --queue line: `pr local` never accepts that flag, for the reason its
-// own Long text gives.
-func localReviewCapRefusal(maxN, liveN int) error {
-	return fmt.Errorf("review cap reached (max %d, %d running) — nothing prepared.\n"+
-		"  see them:   forgectl pr list\n"+
-		"  raise it:   [pr] max_concurrent in config.toml",
-		maxN, liveN)
 }
 
 // localProvenance maps the --operator-authored flag onto the provenance axis.

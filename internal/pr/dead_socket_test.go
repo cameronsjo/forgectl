@@ -118,7 +118,7 @@ func TestRepairRefusalOnAnExitedServerNamesTheRemedy(t *testing.T) {
 
 // TestExitedServerIsNeverGone is the other half. Every read that gates a
 // removal keeps failing closed on the same state: WindowsLive (repair's
-// rollback and forget, prune, drain's retry), VerifyDispatched (reports
+// rollback and forget, prune), VerifyDispatched (reports
 // reviews gone), and teardown (removes the workspace). A refused connect
 // proves no server listens now, not that a crashed server's panes died with
 // it (#746, #765).

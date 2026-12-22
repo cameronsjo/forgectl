@@ -19,14 +19,14 @@ func fixedSources() hubHeaderSources {
 	return hubHeaderSources{
 		git:     func(context.Context) (string, string, bool) { return "forgectl", "main", true },
 		tmux:    func(context.Context) (int, bool) { return 3, true },
-		reviews: func(context.Context) (int, int, bool) { return 1, 2, true },
+		reviews: func(context.Context) (int, bool) { return 1, true },
 	}
 }
 
 // TestGatherHubHeader_AllSourcesAvailable is the control: every field lands.
 func TestGatherHubHeader_AllSourcesAvailable(t *testing.T) {
 	h := gatherHubHeader(context.Background(), fixedSources(), time.Second)
-	if got, want := h.Line(), "forgectl @ main · 3 tmux · 1 review running, 2 queued"; got != want {
+	if got, want := h.Line(), "forgectl @ main · 3 tmux · 1 review running"; got != want {
 		t.Errorf("header = %q, want %q", got, want)
 	}
 }
@@ -42,12 +42,12 @@ func TestGatherHubHeader_OmitsUnavailableFields(t *testing.T) {
 	}{
 		{"git", func(s *hubHeaderSources) {
 			s.git = func(context.Context) (string, string, bool) { return "leak", "leak", false }
-		}, "3 tmux · 1 review running, 2 queued", "leak"},
+		}, "3 tmux · 1 review running", "leak"},
 		{"tmux", func(s *hubHeaderSources) {
 			s.tmux = func(context.Context) (int, bool) { return 99, false }
-		}, "forgectl @ main · 1 review running, 2 queued", "99"},
+		}, "forgectl @ main · 1 review running", "99"},
 		{"reviews", func(s *hubHeaderSources) {
-			s.reviews = func(context.Context) (int, int, bool) { return 7, 7, false }
+			s.reviews = func(context.Context) (int, bool) { return 7, false }
 		}, "forgectl @ main · 3 tmux", "7"},
 		{"none", func(s *hubHeaderSources) { *s = hubHeaderSources{} }, "", ""},
 	} {
@@ -167,10 +167,10 @@ func TestHubHeader_ReviewsReadWritesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := pr.New(&exec.FakeRunner{}, pr.WithSessionsDir(dir))
-	if _, err := client.Queue(context.Background(), pr.Ref{Owner: "cameronsjo", Repo: "forgectl", Number: 42}, pr.PrepareOpts{}); err != nil {
-		t.Fatalf("Queue: %v", err)
+	if _, err := client.Reserve(context.Background(), pr.Ref{Owner: "cameronsjo", Repo: "forgectl", Number: 42}, 4, pr.PrepareOpts{}); err != nil {
+		t.Fatalf("Reserve: %v", err)
 	}
-	// Queue took the lifecycle lock; remove its file so the gather is shown
+	// Reserve took the lifecycle lock; remove its file so the gather is shown
 	// not to create one.
 	if err := os.Remove(filepath.Join(dir, ".pr-session-lifecycle.lock")); err != nil {
 		t.Fatalf("remove setup lock: %v", err)
@@ -185,8 +185,8 @@ func TestHubHeader_ReviewsReadWritesNothing(t *testing.T) {
 	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
 		t.Errorf("the store holds %d entries after the gather, want only the record", len(entries))
 	}
-	if !h.HasReviews || h.ReviewsQueued != 1 || h.ReviewsRunning != 0 {
-		t.Errorf("header = %+v, want one queued review read from the store", h)
+	if !h.HasReviews || h.ReviewsRunning != 1 {
+		t.Errorf("header = %+v, want one running review read from the store", h)
 	}
 }
 
@@ -211,7 +211,7 @@ func TestHubHeader_EmptyStoreCountsZero(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := gatherHubHeader(context.Background(), liveHubHeaderSources(nil, pr.New(&exec.FakeRunner{}, pr.WithSessionsDir(dir))), time.Second)
-	if !h.HasReviews || h.ReviewsRunning != 0 || h.ReviewsQueued != 0 {
+	if !h.HasReviews || h.ReviewsRunning != 0 {
 		t.Errorf("header = %+v, want an available zero count", h)
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {

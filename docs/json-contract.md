@@ -11,8 +11,6 @@ Under `--json`, forgectl never writes its human error frame (the styled `ERROR` 
 
 A verdict can gain fields without changing its `state` or exit code. `surface ready`, `surface wait`, `surface list` and `surface watch` add `finished: true` and `exit_code` (`surface watch` also adds `removed` once the terminal leaves hc) for an hc worker whose program exited cleanly (exit 0 or 130, no signal); `state` stays `gone` and the exit code stays 1, so callers that test `state == "gone"` or the exit status keep working. The fields are absent for every other ending.
 
-A verb that streams several verdicts can hit both forms in one run. `pr drain --watch --json` writes one report per pass to stdout. If a later pass then fails before it can report, that pass's failure object goes to stderr, and the earlier reports stay on stdout.
-
 `--json` never changes an exit code. The same failure exits with the same code with or without it.
 
 Some failures happen before any verb starts: a `config.toml` that does not parse or cannot be read (exit 2), and an environment forgectl cannot resolve its directories from, such as an unset `$HOME` or a relative `$XDG_CONFIG_HOME` (exit 2). These follow the same rule. When the verb you ran declares `--json` and you passed it, stderr gets that verb's one failure object in place of the plain `forgectl: …` line: code `failed` for most verbs, and the family shapes below for `env check` and the docs verbs. `launch` declares no `--json`, because everything after `launch` goes to the harness, so a `launch` failure stays a plain line.

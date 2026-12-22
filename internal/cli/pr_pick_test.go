@@ -9,8 +9,7 @@ package cli
 //       prepare, no launch — with a one-line skip note on stderr (decision 1)
 //   [x] Boundary: all selections dimmed → nothing launched, explanatory note
 //   [x] Boundary: selections exceed the concurrency cap → only the cap's worth
-//       prepared/launched, the rest queued for the drainer with a one-line
-//       note (decision 2, revised by #472 — queue, not defer)
+//       prepared/launched, the rest named on stderr as not started
 //   [x] Unhappy: the live tmux window count is unreadable → refuse the whole
 //       batch, fail-closed — no prepare (no clone) for anything
 //
@@ -386,7 +385,7 @@ func TestLaunchPicked_AllReviewed_NothingLaunched(t *testing.T) {
 	}
 }
 
-func TestLaunchPicked_CapQueuesTruncatedRemainder(t *testing.T) {
+func TestLaunchPicked_CapNamesTheRemainderNotStarted(t *testing.T) {
 	fakeClaudeBin(t)
 
 	fake := prepareRunner()
@@ -412,30 +411,51 @@ func TestLaunchPicked_CapQueuesTruncatedRemainder(t *testing.T) {
 	if len(windows) != 2 {
 		t.Errorf("want exactly 2 launched windows under cap 2, got %d: %v", len(windows), windows)
 	}
-	if !strings.Contains(errOut.String(), "1 PR(s) queued by the concurrency cap (max 2) — start them with 'forgectl pr drain --once'") {
-		t.Errorf("want queued note on stderr, got %q", errOut.String())
+	if !strings.Contains(errOut.String(), "1 PR(s) not started, over the review cap (max 2):\n  cameronsjo/forgectl#3\n") {
+		t.Errorf("want the not-started note on stderr, got %q", errOut.String())
 	}
 
 	summaries, unreadable, err := client.List(context.Background())
 	if err != nil || unreadable != 0 {
 		t.Fatalf("List: %+v, %d, %v", summaries, unreadable, err)
 	}
-	queuedRef := pr.Ref{Owner: "cameronsjo", Repo: "forgectl", Number: 3}
-	found := false
-	for _, s := range summaries {
-		if s.Ref().String() == queuedRef.String() {
-			found = true
-			if s.Phase() != pr.PhaseQueued {
-				t.Errorf("queued remainder phase = %q, want %q", s.Phase(), pr.PhaseQueued)
-			}
-		}
-	}
-	if !found {
-		t.Errorf("truncated remainder %s was not queued; summaries=%+v", queuedRef.String(), summaries)
+	if len(summaries) != 2 {
+		t.Errorf("records = %d, want only the 2 launched; summaries=%+v", len(summaries), summaries)
 	}
 }
 
-func TestLaunchPicked_FreeZeroQueuesAllSelected(t *testing.T) {
+// A picked PR that already has a review running is refused as a duplicate. It
+// must not use up the free slot that the next picked PR can take.
+func TestLaunchPicked_RunningPRDoesNotUseUpAFreeSlot(t *testing.T) {
+	fakeClaudeBin(t)
+
+	ledger := newTmuxLedger("forgectl")
+	fake := ledger.runner()
+	client := verifyingClient(t, ledger, fake)
+	store := pr.LoadReviewed(filepath.Join(t.TempDir(), "pr-reviewed.json"))
+	cfg := config.Config{Pr: config.PrConfig{MaxConcurrent: 2}}
+
+	cmd, _, _ := newTestCmd()
+	if err := launchPicked(context.Background(), client, cfg, cmd, pickRefs(1), store, false); err != nil {
+		t.Fatalf("launch #1: %v", err)
+	}
+
+	cmd, out, errOut := newTestCmd()
+	if err := launchPicked(context.Background(), client, cfg, cmd, pickRefs(1, 2), store, false); err != nil {
+		t.Fatalf("launchPicked: %v; stderr=%q", err, errOut.String())
+	}
+	if !strings.Contains(out.String(), "launched clean-room review of cameronsjo/forgectl#2") {
+		t.Errorf("stdout = %q, want #2 launched", out.String())
+	}
+	if !strings.Contains(errOut.String(), "prepare cameronsjo/forgectl#1 failed") {
+		t.Errorf("stderr = %q, want #1 reported as a failed prepare", errOut.String())
+	}
+	if strings.Contains(errOut.String(), "not started") {
+		t.Errorf("stderr = %q, want no cap note: no PR was over the cap", errOut.String())
+	}
+}
+
+func TestLaunchPicked_FreeZeroStartsNothingAndExitsOne(t *testing.T) {
 	fakeClaudeBin(t)
 
 	ledger := newTmuxLedger("forgectl")
@@ -448,8 +468,9 @@ func TestLaunchPicked_FreeZeroQueuesAllSelected(t *testing.T) {
 
 	cmd, out, errOut := newTestCmd()
 	cfg := config.Config{Pr: config.PrConfig{MaxConcurrent: 1}}
-	if err := launchPicked(context.Background(), client, cfg, cmd, pickRefs(1, 2), store, false); err != nil {
-		t.Fatalf("launchPicked: %v", err)
+	err := launchPicked(context.Background(), client, cfg, cmd, pickRefs(1, 2), store, false)
+	if err == nil || ExitCode(err) != 1 {
+		t.Fatalf("launchPicked = %v, want exit 1: nothing was started", err)
 	}
 
 	if windows := tmuxWindows(fake.Calls); len(windows) != 0 {
@@ -458,22 +479,135 @@ func TestLaunchPicked_FreeZeroQueuesAllSelected(t *testing.T) {
 	if out.Len() != 0 {
 		t.Errorf("stdout = %q, want no launch lines when free == 0", out.String())
 	}
-	if !strings.Contains(errOut.String(), "2 PR(s) queued by the concurrency cap (max 1) — start them with 'forgectl pr drain --once'") {
-		t.Errorf("want queued note on stderr, got %q", errOut.String())
+	if !strings.Contains(errOut.String(), "2 PR(s) not started, over the review cap (max 1):\n  cameronsjo/forgectl#1\n  cameronsjo/forgectl#2\n") {
+		t.Errorf("want the not-started note on stderr, got %q", errOut.String())
 	}
 
 	summaries, unreadable, err := client.List(context.Background())
 	if err != nil || unreadable != 0 {
 		t.Fatalf("List: %+v, %d, %v", summaries, unreadable, err)
 	}
-	queued := 0
-	for _, s := range summaries {
-		if s.Phase() == pr.PhaseQueued {
-			queued++
+	if len(summaries) != 0 {
+		t.Errorf("records = %+v, want none — nothing was prepared", summaries)
+	}
+	for _, c := range fake.Calls {
+		args := gitenvtest.Strip(c.Args)
+		if (c.Name == "git" && len(args) > 0 && args[0] == "clone") ||
+			(c.Name == "gh" && len(args) > 1 && args[0] == "pr" && args[1] == "view") {
+			t.Errorf("a full cap must view and clone nothing; saw %s %v", c.Name, args)
 		}
 	}
-	if queued != 2 {
-		t.Errorf("queued records = %d, want 2; summaries=%+v", queued, summaries)
+}
+
+// A PR already under review is refused as a duplicate even when the cap is
+// full: neither a free slot nor a higher cap would start it.
+func TestLaunchPicked_FullCapRunningPRIsReportedAsDuplicate(t *testing.T) {
+	fakeClaudeBin(t)
+
+	ledger := newTmuxLedger("forgectl")
+	fake := ledger.runner()
+	client := verifyingClient(t, ledger, fake)
+	store := pr.LoadReviewed(filepath.Join(t.TempDir(), "pr-reviewed.json"))
+	cfg := config.Config{Pr: config.PrConfig{MaxConcurrent: 1}}
+
+	cmd, _, _ := newTestCmd()
+	if err := launchPicked(context.Background(), client, cfg, cmd, pickRefs(1), store, false); err != nil {
+		t.Fatalf("launch #1: %v", err)
+	}
+
+	cmd, _, errOut := newTestCmd()
+	err := launchPicked(context.Background(), client, cfg, cmd, pickRefs(1), store, false)
+	if err == nil || ExitCode(err) != 1 {
+		t.Fatalf("launchPicked = %v, want exit 1: nothing was started", err)
+	}
+	got := errOut.String()
+	if !strings.Contains(got, "prepare cameronsjo/forgectl#1 failed") || !strings.Contains(got, "already has a session record") {
+		t.Errorf("stderr = %q, want the duplicate refusal", got)
+	}
+	if strings.Contains(got, "not started") || strings.Contains(got, "max_concurrent") {
+		t.Errorf("stderr = %q, want no cap advice", got)
+	}
+}
+
+// A failed prepare gives its slot back after the PRs behind it were already
+// refused at the cap, so the advice must not be to tear a review down.
+func TestLaunchPicked_CapAdviceNeverSaysTeardown(t *testing.T) {
+	fakeClaudeBin(t)
+
+	ledger := newTmuxLedger("forgectl")
+	fake := ledger.runner()
+	inner := fake.RunFunc
+	fake.RunFunc = func(name string, args []string) (string, error) {
+		if name == "gh" && len(args) >= 3 && args[0] == "pr" && args[1] == "view" && args[2] == "1" {
+			return "", errors.New("gh: boom")
+		}
+		return inner(name, args)
+	}
+	client := verifyingClient(t, ledger, fake)
+	store := pr.LoadReviewed(filepath.Join(t.TempDir(), "pr-reviewed.json"))
+
+	cmd, _, errOut := newTestCmd()
+	cfg := config.Config{Pr: config.PrConfig{MaxConcurrent: 1}}
+	err := launchPicked(context.Background(), client, cfg, cmd, pickRefs(1, 2), store, false)
+	if err == nil || ExitCode(err) != 1 {
+		t.Fatalf("launchPicked = %v, want exit 1: nothing was started", err)
+	}
+	got := errOut.String()
+	if !strings.Contains(got, "prepare cameronsjo/forgectl#1 failed") ||
+		!strings.Contains(got, "1 PR(s) not started, over the review cap (max 1):\n  cameronsjo/forgectl#2\n") {
+		t.Fatalf("stderr = %q, want #1 failed and #2 over the cap", got)
+	}
+	if strings.Contains(got, "teardown") {
+		t.Errorf("stderr = %q, want no advice to tear a review down", got)
+	}
+	if !strings.Contains(got, "forgectl pr list") || !strings.Contains(got, "pick again once a slot is free") {
+		t.Errorf("stderr = %q, want the list and pick-again advice", got)
+	}
+}
+
+// Another launcher can take the last slot after pick's own count. The PR that
+// lost it is listed as not started, not as a failed prepare.
+func TestLaunchPicked_SlotTakenByAPeerIsListedAsNotStarted(t *testing.T) {
+	fakeClaudeBin(t)
+
+	ledger := newTmuxLedger("forgectl")
+	fake := ledger.runner()
+	sessionsDir := t.TempDir()
+	newClient := func(r *exec.FakeRunner) *pr.Client {
+		return pr.New(r, pr.WithSessionsDir(sessionsDir), pr.WithTmuxSession("forgectl"),
+			pr.WithDispatchWait(func(context.Context) error { return nil }))
+	}
+	peer := newClient(ledger.runner())
+	inner := fake.RunFunc
+	taken := false
+	fake.RunFunc = func(name string, args []string) (string, error) {
+		// tmux -V runs after the count and before the batch reservation.
+		if !taken && name == "tmux" && len(args) > 0 && args[0] == "-V" {
+			taken = true
+			ref := pr.Ref{Owner: "cameronsjo", Repo: "forgectl", Number: 9}
+			if _, err := peer.Reserve(context.Background(), ref, 1, pr.PrepareOpts{Agent: "claude"}); err != nil {
+				t.Errorf("peer reserve: %v", err)
+			}
+		}
+		return inner(name, args)
+	}
+	store := pr.LoadReviewed(filepath.Join(t.TempDir(), "pr-reviewed.json"))
+
+	cmd, _, errOut := newTestCmd()
+	cfg := config.Config{Pr: config.PrConfig{MaxConcurrent: 1}}
+	err := launchPicked(context.Background(), newClient(fake), cfg, cmd, pickRefs(1), store, false)
+	if !taken {
+		t.Fatal("the peer never reserved; the test set nothing up")
+	}
+	if err == nil || ExitCode(err) != 1 {
+		t.Fatalf("launchPicked = %v, want exit 1: nothing was started", err)
+	}
+	got := errOut.String()
+	if !strings.Contains(got, "1 PR(s) not started, over the review cap (max 1):\n  cameronsjo/forgectl#1\n") {
+		t.Errorf("stderr = %q, want #1 listed as not started", got)
+	}
+	if strings.Contains(got, "failed") {
+		t.Errorf("stderr = %q, want no failed-prepare line", got)
 	}
 }
 
@@ -516,10 +650,8 @@ func containsStr(ss []string, want string) bool {
 // TestLaunchPicked_RefusedAgentPairingCreatesNoState pins the gate ahead of the
 // batch reservation. Every picked ref is third-party, so an agent the gate
 // refuses for third-party content must refuse before a single slot is reserved
-// or a single queued record is written — on both the launch branch and the
-// free-zero queue branch. Without the gate the launch branch parked N
-// needs-repair records and the queue branch persisted a record the drainer
-// would refuse hours later.
+// — with free slots and without. Without the gate the launch branch parked N
+// needs-repair records.
 func TestLaunchPicked_RefusedAgentPairingCreatesNoState(t *testing.T) {
 	fakeCodexBin(t)
 	t.Setenv("FORGECTL_PR_AGENT", "codex")
@@ -529,10 +661,14 @@ func TestLaunchPicked_RefusedAgentPairingCreatesNoState(t *testing.T) {
 		cap  int
 	}{
 		{"launch branch", 2},
-		{"queue branch at free zero", 0},
+		{"no free slot", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fake := prepareRunner()
+			ledger := newTmuxLedger("forgectl")
+			if tc.name == "no free slot" {
+				ledger.live = append(ledger.live, ledgerWindow{id: "@0", name: "pr-already-running"})
+			}
+			fake := ledger.runner()
 			sessionsDir := t.TempDir()
 			client := pr.New(fake, pr.WithSessionsDir(sessionsDir), pr.WithTmuxSession("forgectl"),
 				pr.WithDispatchWait(func(context.Context) error { return nil }))

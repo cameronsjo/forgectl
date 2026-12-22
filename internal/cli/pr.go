@@ -16,7 +16,6 @@ import (
 	"github.com/cameronsjo/forgectl/internal/githubauth"
 	"github.com/cameronsjo/forgectl/internal/module"
 	netpkg "github.com/cameronsjo/forgectl/internal/net"
-	"github.com/cameronsjo/forgectl/internal/notify"
 	"github.com/cameronsjo/forgectl/internal/pr"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 	"github.com/cameronsjo/forgectl/internal/theme"
@@ -49,9 +48,6 @@ func newPrCmd(deps module.Deps) *cobra.Command {
 	client := pr.New(deps.Runner,
 		pr.WithApprovalTheme(deps.Theme),
 		pr.WithWindowEnv(func() ([]string, error) { return injectedWindowEnv(cfg) }),
-		// The drainer's review-started notification (#192). A no-op off
-		// macOS; `pr drain --no-notify` suppresses it per pass.
-		pr.WithNotifier(titledNotifier{notify.New(deps.Runner)}),
 		// Every PR-scoped gh call names its host explicitly and runs pinned
 		// to it (#413): the @me searches on the configured [github] host, and
 		// view/clone/post on the PR's own host (the configured one unless a
@@ -87,7 +83,6 @@ func newPrCmdForClient(cfg config.Config, client *pr.Client, netClient *netpkg.C
 		headless bool
 		dryRun   bool
 		noVerify bool
-		queue    bool
 	)
 
 	cmd := &cobra.Command{
@@ -102,16 +97,13 @@ human approval gate.
   forgectl pr owner/repo#42        prepare + launch a review
   forgectl pr 42                   same, resolving owner/repo from origin
   forgectl pr <ref> --dry-run      resolve + print the plan, create nothing
-  forgectl pr <ref> --queue        defer to the drainer instead of launching now
   forgectl pr local                offline review of local committed changes
   forgectl pr list                 list active review sessions
   forgectl pr attach <breadcrumb>  jump to a review window
   forgectl pr open <breadcrumb>    open a shell in the clean room
-  forgectl pr teardown <breadcrumb>  discard a session or queue entry
+  forgectl pr teardown <breadcrumb>  discard a session
   forgectl pr repair               settle sessions whose record and reality disagree
   forgectl pr cleanup <YYYY-MM-DD>   discard all sessions from a day
-  forgectl pr queue                 list reviews waiting for the drainer
-  forgectl pr drain                 launch queued reviews as cap slots free up
   forgectl pr findings list|cleanup  reclaim durable local-review findings
   forgectl pr keys                 tmux-review cheatsheet
 
@@ -121,8 +113,7 @@ remote's host). Fetched PR content is treated as hostile input.
 
 The concurrency cap ([pr] max_concurrent in config.toml) governs every launch
 path — this command, 'pr local', and 'pr pick' alike. At the cap this command
-refuses with nothing prepared; --queue writes a queued record instead and
-exits 0, to be started later by 'forgectl pr drain --once'.`,
+refuses with nothing prepared.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -149,19 +140,13 @@ exits 0, to be started later by 'forgectl pr drain --once'.`,
 				Provenance: pr.ReviewProvenanceThirdParty,
 			}
 
-			// Every pure policy refusal runs HERE, before any of the three
-			// branches below, because none of them needs I/O to decide it and
-			// all three owe the same answer.
-			//
-			// Ahead of --queue it closes the one gap where a queued record
-			// could store an agent/provenance pairing the immediate path
-			// refuses: the drainer would then hit the refusal hours later, on
-			// someone else's command, instead of here on the operator's.
-			// Ahead of Reserve it keeps the promise this command's own Long
-			// text makes — at the cap it "refuses with nothing prepared", and
-			// a refusal after Reserve would leave a `preparing` record holding
-			// a slot. Prepare and Launch both re-check; these are the fast
-			// fail, not the authoritative gate.
+			// Every pure policy refusal runs HERE, before either branch below,
+			// because none of them needs I/O to decide it and both owe the same
+			// answer. Ahead of Reserve it keeps the promise this command's own
+			// Long text makes — at the cap it "refuses with nothing prepared",
+			// and a refusal after Reserve would leave a `preparing` record
+			// holding a slot. Prepare and Launch both re-check; these are the
+			// fast fail, not the authoritative gate.
 			if err := pr.CheckAgentForReview(prepOpts.Agent, pr.EffectiveProvenance(ref, prepOpts.Provenance)); err != nil {
 				return err
 			}
@@ -180,23 +165,6 @@ exits 0, to be started later by 'forgectl pr drain --once'.`,
 				return nil
 			}
 
-			// --queue always defers to the drainer rather than attempting a
-			// launch now: it is an explicit choice, not merely a fallback the
-			// cap refusal below offers, so it never even attempts reserve —
-			// and never touches tmux at all, so it needs no dispatch-capability
-			// floor (the same reasoning `pr pick`'s cap-full branch already
-			// applies).
-			if queue {
-				path, err := client.Queue(ctx, ref, prepOpts)
-				if err != nil {
-					return err
-				}
-				_, _ = fmt.Fprintf(out, "queued %s\n", ref.String())
-				_, _ = fmt.Fprintf(out, "  record: %s\n", path)
-				_, _ = fmt.Fprintln(out, "  start it: forgectl pr drain --once")
-				return nil
-			}
-
 			if err := client.CheckDispatchCapability(ctx); err != nil {
 				return err
 			}
@@ -204,7 +172,7 @@ exits 0, to be started later by 'forgectl pr drain --once'.`,
 			recordPath, err := client.Reserve(ctx, ref, cfg.Pr.MaxConcurrent, prepOpts)
 			if err != nil {
 				if maxN, liveN, ok := pr.ReviewCapReached(err); ok {
-					return reviewCapRefusal(maxN, liveN, ref)
+					return reviewCapRefusal(maxN, liveN)
 				}
 				return err
 			}
@@ -239,7 +207,6 @@ exits 0, to be started later by 'forgectl pr drain --once'.`,
 	cmd.Flags().BoolVar(&headless, "headless", false, "stage only; never show the interactive approval gate or auto-post")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "resolve and print the plan without creating anything")
 	cmd.Flags().BoolVar(&noVerify, "no-verify", false, "skip the delayed post-dispatch window check")
-	cmd.Flags().BoolVar(&queue, "queue", false, "defer to 'forgectl pr drain' instead of launching now; writes a queued record and exits 0")
 
 	cmd.AddCommand(
 		newPrLocalCmd(client, cfg),
@@ -250,8 +217,6 @@ exits 0, to be started later by 'forgectl pr drain --once'.`,
 		newPrRepairCmd(client),
 		newPrHistoryCmd(client),
 		newPrCleanupCmd(client),
-		newPrQueueCmd(client),
-		newPrDrainCmd(client, cfg),
 		newPrFindingsCmd(client, th),
 		newPrKeysCmd(),
 		newPrPrsCmd(client, th),
@@ -280,16 +245,13 @@ func agentDisplayLabel(agent string) string {
 	return agent
 }
 
-// reviewCapRefusal is the three-line admission refusal `pr <ref>` and `pr
-// local` return at the cap: what's running, how to defer, how to raise it.
-// The wording is pinned by the design doc so a script or a human reading the
-// message finds the same two next steps every time.
-func reviewCapRefusal(maxN, liveN int, ref pr.Ref) error {
+// reviewCapRefusal is the admission refusal `pr <ref>` and `pr local` return
+// at the cap: what's running, and how to raise the cap.
+func reviewCapRefusal(maxN, liveN int) error {
 	return fmt.Errorf("review cap reached (max %d, %d running) — nothing prepared.\n"+
 		"  see them:   forgectl pr list\n"+
-		"  queue it:   forgectl pr %s --queue   (then: forgectl pr drain --once)\n"+
 		"  raise it:   [pr] max_concurrent in config.toml",
-		maxN, liveN, ref.String())
+		maxN, liveN)
 }
 
 // parkReservation settles a reservation whose prepare failed AFTER the slot
@@ -630,7 +592,7 @@ func newPrTeardownCmd(client *pr.Client) *cobra.Command {
 	// close are unrelated commands (forgectl#190). Do not re-add it.
 	return &cobra.Command{
 		Use:   "teardown <breadcrumb>",
-		Short: "Discard a review session or queue entry",
+		Short: "Discard a review session",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := client.Teardown(cmd.Context(), args[0]); err != nil {
@@ -761,10 +723,8 @@ const prKeysText = `clean-room review — tmux keys that matter
   forgectl pr
     pr attach <b>   jump to a review window by breadcrumb
     pr open <b>     open a shell in the clean-room workspace
-    pr teardown <b> discard a session or queue entry
+    pr teardown <b> discard a session
     pr repair       settle a session whose record and reality disagree
-    pr queue        list reviews waiting for the drainer
-    pr drain        launch queued reviews as cap slots free up
 
 Nothing is posted to the PR without passing forgectl's approval gate.
 `

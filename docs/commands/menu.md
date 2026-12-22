@@ -12,7 +12,7 @@ forgectl menu --json repos # one area: every command in it
 
 Bare `forgectl` opens the hub on a TTY. `forgectl menu` prints what that hub holds, so an agent or a script can read it without a terminal ([ADR-0008](../adr/0008-agent-contract.md)). It reads the same sources the hub reads and it lays out the same rows:
 
-- **The status line.** The current project and branch come from reading the checkout's `.git` files. The live tmux session count comes from `tmux list-sessions`. Running and queued PR reviews come from the review store. All of these are local reads under the hub's short time budget, and none of them uses the network.
+- **The status line.** The current project and branch come from reading the checkout's `.git` files. The live tmux session count comes from `tmux list-sessions`. Running PR reviews come from the review store. All of these are local reads under the hub's short time budget, and none of them uses the network.
 - **The sections.** First the pinned commands (`docs`, `pr`, `projects`, `tmux`, `sessions`). Then up to three recent commands, ranked by your shell history. Then every other command, sorted into four areas: `agents`, `repos`, `shell`, and `setup`.
 
 On a TTY the hub shows the pinned rows, the recent rows, and one row per area, so the whole first screen fits an 80×24 terminal. Enter on an area lists its commands. The keys:
@@ -40,7 +40,7 @@ The line under the list shows the exact `$ forgectl …` the selected row runs. 
     "project": "forgectl",
     "branch": "main",
     "tmux_sessions": 3,
-    "reviews": {"running": 1, "queued": 2}
+    "reviews": {"running": 1}
   },
   "first_run": false,
   "pinned":   [row, …],
@@ -49,13 +49,13 @@ The line under the list shows the exact `$ forgectl …` the selected row runs. 
 }
 ```
 
-Every key is always present. Fields may be added later, but existing fields do not change.
+Every key is always present. Fields may be added later, but existing fields do not change. (`header.reviews.queued` was removed with the review queue.)
 
 - **`header`.** These are the hub's status-line fields. A field whose source was unavailable or did not answer in time is `null`, never `0`. The review store is read only when it already exists.
   - **`project`** is the name of the checkout's directory. It is `null` outside a checkout. The value is escaped and capped at 200 characters.
   - **`branch`** is the checked-out branch, or `(detached)`. It is `null` when there is no project, and also when the name fails the ref-name check. That check is the one the hub header uses.
   - **`tmux_sessions`** is the number of live tmux sessions.
-  - **`reviews`** is `{"running", "queued"}` from the PR review store.
+  - **`reviews`** is `{"running"}` from the PR review store.
   - The doctor result the hub header can show is not included. `forgectl doctor` does not record its result yet.
 - **`first_run`** is `true` when there is no `config.toml` yet. In that case the hub shows a `forgectl init` row first.
 - **`pinned`, `recent`, `commands`** are the hub's three sections, in the order the hub shows them. Each is an array and is never `null`. `commands` lists the areas' commands area by area; each row's `group` names its area.
@@ -96,7 +96,7 @@ Bare `menu` lists commands only, one line each. A command with subverbs ends wit
 The text is plain, with no colour and no escapes, so it is safe to grep. Its shape can change between releases; `--json` is the stable surface.
 
 ```text
-forgectl · forgectl @ main · 3 tmux · 1 review running, 2 queued
+forgectl · forgectl @ main · 3 tmux · 1 review running
 
 pinned
   forgectl docs  Local markdown reader over loopback HTTP (6 subverbs)

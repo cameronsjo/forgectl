@@ -29,7 +29,7 @@ import (
 // reports it lands in a handler a default install discards: an older binary
 // reading a newer record, or a torn file, would otherwise vanish from the
 // listing silently, exit 0, and read as a torn-down session. `pr list` prints
-// the count; any arm that COUNTS records (admission, drain) refuses on a
+// the count; any arm that COUNTS records (admission) refuses on a
 // nonzero value rather than proceeding on a short count.
 //
 // It takes the lifecycle lock so it never reads a record mid-rename.
