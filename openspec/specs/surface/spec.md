@@ -19,14 +19,14 @@ The `surface` command group starts a harness (claude, codex, or pi) inside a her
 ### Requirement: Hidden invocation
 A launch MUST NOT pass the resolved harness path, its arguments, its environment, or a prompt to the terminal manager. The manager SHALL learn only the target directory and the command it types; the harness invocation is delivered to a private trampoline over a local socket after the workspace exists.
 
-#### Scenario: tmux sees no harness argv
-- **WHEN** a launch runs with `--surface tmux`
-- **THEN** the tmux command line carries no harness path, arguments, environment values, or prompt
+#### Scenario: hc sees no harness argv
+- **WHEN** a launch runs with `--surface hc`
+- **THEN** the hc command line carries no harness path, arguments, environment values, or prompt
 
 ### Requirement: Worker launch
-`--worktree <branch>` SHALL require `--surface herdr` or `--surface hc`, and `--name`. It SHALL create a git worktree at `<repo>/.claude/worktrees/<name>` with repository hooks disabled, give the worker its own herdr workspace or hc terminal labeled with forgectl's ownership marker, and record a ledger row. A new branch MUST start at the GitHub default branch head when origin is on github.com, else at `HEAD`; a failing GitHub call fails the launch. An existing branch is checked out as is.
+`--worktree <branch>` SHALL require `--surface hc`, and `--name`. It SHALL create a git worktree at `<repo>/.claude/worktrees/<name>` with repository hooks disabled, give the worker its own hc terminal labeled with forgectl's ownership marker, and record a ledger row. A new branch MUST start at the GitHub default branch head when origin is on github.com, else at `HEAD`; a failing GitHub call fails the launch. An existing branch is checked out as is.
 
-#### Scenario: Worktree without herdr
+#### Scenario: Worktree without hc
 - **WHEN** `--worktree` is given with `--surface tmux`
 - **THEN** the launch is refused
 

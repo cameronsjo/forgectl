@@ -253,8 +253,8 @@ terminal for is refused by hc before anything is created in hc.
 Without --dry-run, --json prints what the launch created as one object:
 {"surface","name","target","harness","ref","workspace_id","tab_id",
 "pane_id","terminal_id","worker"}. ref is the line a launch prints without
---json. The herdr ids are present for a herdr launch; terminal_id is read
-after the launch and left out when that read fails. worker is
+--json. terminal_id is the hc terminal's address; workspace_id, tab_id and pane_id
+are left out of an hc launch. worker is
 {"repo","worktree","branch","session_id","transcript","marker"} for
 --worktree and absent otherwise; marker is the first brief's REPORT marker.
 If a worker starts but its ledger row cannot be read back or completed, the
@@ -263,13 +263,6 @@ exits 1: check the exit code before trusting the empty fields.
 
 A claude worker is started with --name <worker name>, so its session is
 titled by the worker name, not a title Claude Code derives from the brief.
-
-A worker launch also shows the worker's name in herdr's sidebar: it sets the
-workspace token "forgectl_worker" (herdr workspace report-metadata), which a
-[ui.sidebar.spaces] row shows as $forgectl_worker (it was $worker before
-forgectl#1287), after the workspace ownership check. The workspace label
-stays the ownership marker. A failure to set it is a note on stderr, not a
-failed launch.
 
 --surface hc starts the worker in a herdr-core terminal: hc run --bg
 --outlive-parent --no-notify, named --name (hc's rules: 1-32 of a-z 0-9 - _ .,

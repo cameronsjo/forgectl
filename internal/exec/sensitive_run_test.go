@@ -823,7 +823,7 @@ func TestBuildEnv_RemovesEveryOccurrenceAndAppendsOnce(t *testing.T) {
 	runner := &OSSensitiveRunner{env: []string{
 		"PATH=/usr/bin",
 		"HERDR_CONFIG_PATH=/one",
-		"OTHER_TOKEN=untouched",
+		"HERDR_AUTH_TOKEN=untouched",
 		"HERDR_CONFIG_PATH=/two",
 		"TMUX=/tmp/a,1,0",
 		"BAREKEY",
@@ -834,7 +834,7 @@ func TestBuildEnv_RemovesEveryOccurrenceAndAppendsOnce(t *testing.T) {
 		muts = append(muts, m.toValidated())
 	}
 	env, set := runner.buildEnv(muts)
-	if want := []string{"PATH=/usr/bin", "OTHER_TOKEN=untouched", "BAREKEY"}; !slices.Equal(env, want) {
+	if want := []string{"PATH=/usr/bin", "HERDR_AUTH_TOKEN=untouched", "BAREKEY"}; !slices.Equal(env, want) {
 		t.Errorf("inherited env = %q, want %q", env, want)
 	}
 	wantSet := []sealed.EnvVar{
@@ -965,7 +965,7 @@ func (g *gatedReader) Read(p []byte) (int, error) {
 // Mutation that turns it red: drop the kind check in
 // SensitiveCommand.validated.
 func TestKeepHcSenderOnlyOnAnHcSend(t *testing.T) {
-	for _, k := range []CommandKind{KindHcKeys, KindHcCreate, KindHcReadiness, KindHcProbe} {
+	for _, k := range []CommandKind{KindHcKeys, KindHcCreate, KindHcReadiness, KindTmuxProbe} {
 		sc := helperCommand(k, "/bin/true", 4096, UnsetLauncherSessionHandlesKeepHcSender())
 		if _, err := sc.validated(); err == nil {
 			t.Errorf("kind %v took the keep-sender op", k)

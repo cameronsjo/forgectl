@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"io"
 	"strings"
 	"testing"
 
@@ -124,6 +125,37 @@ func TestSurfaceAdapterFor_RemovedNameReadsAsUnknown(t *testing.T) {
 		worker := checkWorkerSurface(name)
 		if !errors.Is(worker, errUnknownWorkerSurface) || !strings.Contains(worker.Error(), "hc") {
 			t.Errorf("checkWorkerSurface(%s) = %v, want the unknown-surface error naming hc", name, worker)
+		}
+	}
+}
+
+// TestSurfaceLaunchWorktree_RemovedNameReadsAsUnknown: a worker launch
+// refuses a removed surface name exactly as a name that never existed, with
+// and without --parent.
+//
+// Mutation that turns it red: list a removed name beside herdr and tmux in
+// runWorkerLaunch.
+func TestSurfaceLaunchWorktree_RemovedNameReadsAsUnknown(t *testing.T) {
+	launchErr := func(t *testing.T, name string, extra ...string) error {
+		t.Helper()
+		cmd := newSurfaceLaunchCmd(module.Deps{})
+		cmd.SetArgs(append([]string{".", "--surface", name, "--worktree", "f/x", "--name", "x"}, extra...))
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		err := cmd.Execute()
+		if err == nil {
+			t.Fatalf("launch --worktree --surface %s %v was accepted", name, extra)
+		}
+		return err
+	}
+	for _, extra := range [][]string{nil, {"--parent", "t7"}} {
+		unknown := launchErr(t, "screen", extra...)
+		for _, name := range []string{"cmux", "rex"} {
+			removed := launchErr(t, name, extra...)
+			if removed.Error() != unknown.Error() || ExitCode(removed) != ExitCode(unknown) {
+				t.Errorf("%s %v = %v (exit %d), an unknown name = %v (exit %d); want the same",
+					name, extra, removed, ExitCode(removed), unknown, ExitCode(unknown))
+			}
 		}
 	}
 }
