@@ -48,8 +48,8 @@ func newSurfaceCmd(deps module.Deps) *cobra.Command {
 		Use:   "surface",
 		Short: "Start a harness in a terminal manager, invocation hidden",
 		Long: `surface starts a harness (claude, codex, pi) inside a terminal manager —
-tmux, cmux, herdr, or hc (herdr-core) — without the manager ever
-seeing the harness invocation.
+hc (herdr-core) — without the manager ever seeing the harness
+invocation.
 
 A manager necessarily learns the target directory and the command it is asked
 to type, because it creates the workspace. What it does not learn is the
@@ -57,8 +57,8 @@ resolved harness path, its arguments, its environment, or a prompt: those are
 delivered to a private trampoline over a local socket after the workspace
 exists.
 
-  forgectl surface launch forgectl --surface tmux
-  forgectl surface launch ~/Projects/thing --surface tmux --name review
+  forgectl surface launch forgectl --surface hc
+  forgectl surface launch ~/Projects/thing --surface hc --name review
 
 The backend is always explicit. There is no default and no detection.
 
@@ -178,7 +178,7 @@ reads those settings only from the directory it starts in. The launch profile
 is still the target's. After a move, relative paths in a prompt resolve
 against the root; --here starts the session in the target itself.
 
-With --worktree <branch> (--surface herdr or hc, --name required) the launch starts a
+With --worktree <branch> (--surface hc, --name required) the launch starts a
 coordinator worker instead: a git worktree at <repo>/.claude/worktrees/<name>,
 created with repository hooks disabled, and a row in the worker ledger under
 $XDG_STATE_HOME/forgectl/surface. A branch that does not exist yet starts at
@@ -285,11 +285,10 @@ wait, brief, close, forget) take --surface hc to reach it; under hc, readiness
 needs hc's reported status and the harness's prompt on screen. forget drops a
 row whose terminal hc proves gone, such as one on a core whose state was wiped.
 
-  forgectl surface launch . --surface herdr --worktree feat/x --name x --harness codex
-  forgectl surface launch . --surface herdr --worktree fix/login --name fix-login --brief @brief.md
-  forgectl surface launch . --surface herdr --worktree fix/y --name y --profile work --model sonnet
-  forgectl surface launch . --surface herdr --worktree feat/x --name x --dry-run --json
+  forgectl surface launch . --surface hc --worktree feat/x --name x --harness codex
   forgectl surface launch . --surface hc --worktree fix/login --name fix-login --brief @brief.md
+  forgectl surface launch . --surface hc --worktree fix/y --name y --profile work --model sonnet
+  forgectl surface launch . --surface hc --worktree feat/x --name x --dry-run --json
   forgectl surface launch ~/Projects/notes --surface hc --name notes --brief @handoff.md`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -330,7 +329,7 @@ row whose terminal hc proves gone, such as one on a core whose state was wiped.
 	cmd.Flags().BoolVar(&allowPATH, "allow-path-binary", false,
 		"accept a harness found by searching $PATH rather than named in config")
 	cmd.Flags().StringVar(&worktree, "worktree", "",
-		"start a worker on this branch in its own git worktree under <repo>/.claude/worktrees/<name> (herdr or hc; --name required)")
+		"start a worker on this branch in its own git worktree under <repo>/.claude/worktrees/<name> (--surface hc; --name required)")
 	cmd.Flags().StringVar(&harness, "harness", "",
 		"run this harness instead of the one the directory's launch profile names (claude, codex, or pi)")
 	cmd.Flags().BoolVar(&here, "here", false,
@@ -432,7 +431,7 @@ func checkSurfaceLaunchCommon(opts surfaceLaunchOptions) error {
 	}
 	if opts.Backend == "" {
 		return WithExitCode(fmt.Errorf(
-			"--surface is required and has no default; pass --surface tmux"), 2)
+			"--surface is required and has no default; pass --surface hc"), 2)
 	}
 	if opts.ParentGiven && opts.Parent == "" {
 		return WithExitCode(errors.New("--parent is empty; pass an hc terminal address such as t7 ($HC_TERMINAL_ID is set only inside an hc terminal), or leave --parent off"), exitUsage)
@@ -685,9 +684,9 @@ func validHcSocketPath(v string) bool {
 	return true
 }
 
-// rexServerEnv are the REX_ variables a surface launch keeps: they name a
-// Rex server and its bin directory, which the launcher and the new surface
-// share when forgectl itself is run from inside Rex.
+// rexServerEnv are the REX_ variables a surface launch keeps. They name a
+// Rex server and its bin directory, not the launcher's session or block.
+// Keeping them is unchanged behavior from when forgectl could launch in Rex.
 var rexServerEnv = []string{"REX_SERVER", "REX_BIN_DIR"}
 
 // hcSessionEnv selects an hc core. It crosses into an hc worker from the
@@ -736,10 +735,9 @@ func validPaneIdentity(v string) bool {
 // pane that had focus at the keypress as its default target.
 //
 // Rex's REX_ variables go too (exec.IsRexBlockKey, forgectl#1459), except
-// the two that name the server and its binaries (rexServerEnv), which the
-// launcher and the new surface share, as HERDR_SOCKET_PATH stays. REX_SESSION
-// and REX_BLOCK name the launcher's block, so a worker would act on it. An
-// unknown REX_ variable goes by default.
+// the two that name a server and its binaries (rexServerEnv), which a launch
+// has always kept. REX_SESSION and REX_BLOCK name the launcher's block, so a
+// worker would act on it. An unknown REX_ variable goes by default.
 //
 // exec.IsLaunchStripKey is the one list shared with hc calls. hc calls drop
 // every REX_ variable too: through exec.UnsetRexHandles in the hc adapter,

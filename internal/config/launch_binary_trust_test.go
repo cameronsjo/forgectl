@@ -149,7 +149,7 @@ func TestDescribe_RecordsTheBinaryVerdict(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg, _ := describeFile(path)
-	if cfg.Launch.Defaults.BinaryFileError("claude") == nil || cfg.ExecChoiceFileError() == nil {
+	if cfg.Launch.Defaults.BinaryFileError("claude") == nil {
 		t.Error("the resolved config view dropped the verdict a launch would refuse on")
 	}
 }
