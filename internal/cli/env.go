@@ -256,7 +256,7 @@ func readDocument(target envpkg.Target) (*envpkg.Document, error) {
 	defer f.Close()
 	doc, err := envpkg.Parse(f)
 	if err != nil {
-		return nil, fmt.Errorf("parse %s: %w", termsafe.QuotePath(target.Rel()), termsafe.Error(err))
+		return nil, fmt.Errorf("parse %s: %w", target.Quoted(), termsafe.Error(err))
 	}
 	return doc, nil
 }
@@ -300,7 +300,7 @@ func newEnvKeysCmd(file *string, anyFile *bool, th theme.Theme) *cobra.Command {
 			}
 			defer target.Close()
 			if !target.Exists {
-				return fmt.Errorf("env file %s not found", termsafe.QuotePath(target.Rel()))
+				return fmt.Errorf("env file %s not found", target.Quoted())
 			}
 			doc, err := readDocument(target)
 			if err != nil {
@@ -489,6 +489,7 @@ func runEnvSetSops(cmd *cobra.Command, sopsClient sopsSetter, clip *clippkg.Clie
 		// append a plaintext KEY=value line to an encrypted file, so the
 		// clipboard is read directly here and handed to the sops driver.
 		value, err = clip.Paste(cmd.Context())
+		value = envpkg.StripPastedCR(value)
 	} else {
 		value, err = resolveSetValue(cmd)
 	}
@@ -811,7 +812,7 @@ func newEnvRedactCmd(file *string, anyFile *bool, th theme.Theme) *cobra.Command
 			}
 			defer target.Close()
 			if !target.Exists {
-				return fmt.Errorf("env file %s not found", termsafe.QuotePath(target.Rel()))
+				return fmt.Errorf("env file %s not found", target.Quoted())
 			}
 			doc, err := readDocument(target)
 			if err != nil {

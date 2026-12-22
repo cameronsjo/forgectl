@@ -82,11 +82,15 @@ When stdin and stdout are both terminals, `projects`, `projects pick`, `clone` a
 - **THEN** clone prints that path and clones nothing
 
 ### Requirement: Wing discovery is structural
-Any directory directly under the projects root that holds at least one git repo SHALL be walked as a wing for discovery, configured or not. A wing name MUST be validated as a hostname path segment, and a wing colliding with the configured GitHub host MUST fail config load.
+Any directory directly under the projects root that holds at least one git repo SHALL be walked as a wing for discovery, configured or not. A child that the directory's `.gitmodules` declares as a submodule path MUST NOT count as a wing member, so neither discovery nor a bare-name lookup lists it as its own project. A wing name MUST be validated as a hostname path segment, and a wing colliding with the configured GitHub host MUST fail config load.
 
 #### Scenario: Unconfigured wing
 - **WHEN** `<projects>/tools/cli` is a git repo and `tools` is not in the wings table
 - **THEN** `projects list` includes it
+
+#### Scenario: Submodule of a flat repo
+- **WHEN** `<projects>/super` is a git repo whose `.gitmodules` declares the submodule `libfoo`
+- **THEN** `projects list` includes `super` and not `libfoo`, and `projects pull-all` does not pull `libfoo`
 
 ### Requirement: Owner scope and GitHub host pin
 GitHub inventory SHALL be scoped to `[projects] owners`, or the authenticated login when unset or empty. Owner values MUST be validated and deduplicated before becoming gh arguments; one malformed entry means zero queries. Every gh call MUST be pinned to `[github] host` (default `github.com`), overriding an ambient `GH_HOST`, and on a non-default host MUST scrub `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`.

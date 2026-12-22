@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/config"
@@ -103,7 +104,8 @@ func (w Watching) Refs() []Ref {
 }
 
 // parseWatch turns watch.json into Watching, dropping any session id or ref
-// that does not parse.
+// that does not parse. A ref written before refs were folded to lower case
+// reads as its folded form.
 func parseWatch(f watchFile) Watching {
 	w := Watching{}
 	for sid, refs := range f.Sessions {
@@ -111,12 +113,31 @@ func parseWatch(f watchFile) Watching {
 			continue
 		}
 		for _, raw := range refs {
-			if r, err := ParseRef(raw); err == nil && r.String() == raw {
+			r, err := ParseRef(raw)
+			if err == nil && strings.EqualFold(r.String(), raw) && !slices.Contains(w[sid], r) {
 				w[sid] = append(w[sid], r)
 			}
 		}
 	}
 	return w
+}
+
+// foldCase rekeys snapshots written before refs were folded to lower case,
+// so they read under their folded ref. When two spellings of one PR both
+// have a snapshot, the later poll wins.
+func (st *stateFile) foldCase() {
+	for k, snap := range st.PRs {
+		ref, err := ParseRef(k)
+		if err != nil || ref.String() == k {
+			continue
+		}
+		delete(st.PRs, k)
+		snap.Repo = strings.ToLower(snap.Repo)
+		if have, ok := st.PRs[ref.String()]; ok && have.PolledAt >= snap.PolledAt {
+			continue
+		}
+		st.PRs[ref.String()] = snap
+	}
 }
 
 func (w Watching) file() watchFile {

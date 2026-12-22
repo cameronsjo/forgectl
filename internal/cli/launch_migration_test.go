@@ -1090,3 +1090,78 @@ func TestMigrationTransaction_RefusalCreatesNoConfigDirectory(t *testing.T) {
 		t.Errorf("config parent %q was created despite the refusal — a declined migration must leave nothing behind", filepath.Dir(b.ConfigPath))
 	}
 }
+
+// TestMigrationMerge_BacksUpConfigTomlBeforeTheRewrite pins #1696: the merge
+// path re-renders config.toml's [launch] tables, which drops the operator's
+// comments there, so the exact pre-rewrite bytes are kept as config.toml.bak
+// (0600) before the rewrite, the notice names it, and an existing
+// config.toml.bak is never overwritten.
+//
+// Mutation: drop the configBackup call in migrateLocked and no backup exists.
+func TestMigrationMerge_BacksUpConfigTomlBeforeTheRewrite(t *testing.T) {
+	base := t.TempDir()
+	b := transactionBoundary(t, base, []byte("[defaults]\npermission_mode = \"plan\"\n"))
+	if err := os.MkdirAll(filepath.Dir(b.ConfigPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	original := []byte("# my launch defaults\n[launch.defaults]\nmodel = \"opus\"\n# [[launch.project]]\n# match = \"~/src/x\"\n")
+	if err := os.WriteFile(b.ConfigPath, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	occupied := b.ConfigPath + ".bak"
+	if err := os.WriteFile(occupied, []byte("an older backup\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	result := migrateLegacyAutomatically(b, config.LoadPath(b.ConfigPath), nativeMigrationTxnOps())
+	if result.Err != nil || result.Action != configWritten {
+		t.Fatalf("result=%+v", result)
+	}
+	if got, err := os.ReadFile(occupied); err != nil || string(got) != "an older backup\n" { //nolint:gosec // G304: a fixture this test created
+		t.Fatalf("existing config.toml.bak = %q, %v; want it untouched", got, err)
+	}
+	if result.ConfigBackupPath == "" || result.ConfigBackupPath == occupied {
+		t.Fatalf("ConfigBackupPath = %q, want a fresh name beside %q", result.ConfigBackupPath, occupied)
+	}
+	got, err := os.ReadFile(result.ConfigBackupPath)
+	if err != nil || string(got) != string(original) {
+		t.Fatalf("config backup = %q, %v; want the exact pre-rewrite bytes %q", got, err, original)
+	}
+	info, err := os.Stat(result.ConfigBackupPath)
+	if err != nil || info.Mode().Perm()&^0o600 != 0 {
+		t.Fatalf("config backup mode = %v, %v; want no broader than 0600", info, err)
+	}
+	if !strings.Contains(result.Notice, filepath.Base(result.ConfigBackupPath)) {
+		t.Fatalf("notice %q does not name the config backup", result.Notice)
+	}
+}
+
+// TestMigrationMerge_ConfigBackupFailureLeavesConfigUntouched pins the
+// failure half of #1696: no backup, no rewrite.
+func TestMigrationMerge_ConfigBackupFailureLeavesConfigUntouched(t *testing.T) {
+	base := t.TempDir()
+	b := transactionBoundary(t, base, []byte("[defaults]\npermission_mode = \"plan\"\n"))
+	if err := os.MkdirAll(filepath.Dir(b.ConfigPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	original := []byte("# keep me\n[launch.defaults]\nmodel = \"opus\"\n")
+	if err := os.WriteFile(b.ConfigPath, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ops := nativeMigrationTxnOps()
+	ops.configBackup = func(string, []byte) (string, error) { return "", errors.New("injected backup failure") }
+
+	result := migrateLegacyAutomatically(b, config.LoadPath(b.ConfigPath), ops)
+	if result.Err == nil || result.Commit != commitNone || result.Retirement != retirementSourceRetained {
+		t.Fatalf("result=%+v", result)
+	}
+	if result.Effective.Defaults.Model != "opus" {
+		t.Fatalf("effective model = %q, want config.toml's own opus", result.Effective.Defaults.Model)
+	}
+	if got, err := os.ReadFile(b.ConfigPath); err != nil || string(got) != string(original) {
+		t.Fatalf("config.toml = %q, %v; want it unchanged", got, err)
+	}
+	if _, err := os.Lstat(b.LegacyPath); err != nil {
+		t.Fatalf("legacy source gone after a refused merge: %v", err)
+	}
+}

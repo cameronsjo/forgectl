@@ -19,8 +19,8 @@
 //     reported for visibility but Classify never reads it.
 //  2. A branch an OPEN PR is based on must never be deleted underneath it —
 //     Prune refuses anything Classify didn't mark SafeToDelete, and Classify
-//     marks any branch with an open PR Blocked before it even looks at merge
-//     state.
+//     marks any branch that is an open PR's head or base Blocked before it
+//     even looks at merge state.
 //  3. `git worktree remove` MUST run (and succeed) BEFORE `git branch
 //     -d`/`-D` for a worktree-attached branch — deleteLocal enforces that
 //     order unconditionally; attempting the reverse fails git itself
@@ -43,8 +43,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/url"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -52,14 +55,17 @@ import (
 	"github.com/cameronsjo/forgectl/internal/gitenv"
 	"github.com/cameronsjo/forgectl/internal/pr"
 	"github.com/cameronsjo/forgectl/internal/sandbox"
+	"github.com/cameronsjo/forgectl/internal/surface/worker"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
-// defaultRemoteName and defaultBranchName are New's built-in defaults, both
-// overridable via Option and per-call via EnumerateOptions/PruneOptions.
+// defaultRemoteName is New's built-in remote, overridable via Option and
+// per-call via EnumerateOptions/PruneOptions. fallbackDefaultBranch is the
+// protected branch Enumerate assumes only when no default branch was given
+// and detectDefaultBranch could not read one (#1686).
 const (
-	defaultRemoteName = "origin"
-	defaultBranchName = "main"
+	defaultRemoteName     = "origin"
+	fallbackDefaultBranch = "main"
 )
 
 // ghListLimit bounds every `gh pr list` query so a very active repo doesn't
@@ -89,8 +95,9 @@ func WithRemoteName(name string) Option {
 	return func(c *Client) { c.remoteName = name }
 }
 
-// WithDefaultBranch overrides the default (protected) branch New assumes
-// ("main") when a call doesn't specify its own.
+// WithDefaultBranch pins the default (protected) branch when a call doesn't
+// specify its own. Without it, Enumerate detects the repository's default
+// branch (detectDefaultBranch).
 func WithDefaultBranch(name string) Option {
 	return func(c *Client) { c.defaultBranch = name }
 }
@@ -98,9 +105,8 @@ func WithDefaultBranch(name string) Option {
 // New builds a Client over the given Runner.
 func New(run exec.Runner, opts ...Option) *Client {
 	c := &Client{
-		run:           run,
-		remoteName:    defaultRemoteName,
-		defaultBranch: defaultBranchName,
+		run:        run,
+		remoteName: defaultRemoteName,
 	}
 	for _, opt := range opts {
 		opt(c)
@@ -117,7 +123,7 @@ type EnumerateOptions struct {
 	// RemoteName overrides the Client's configured remote for this call.
 	RemoteName string
 	// DefaultBranch overrides the Client's configured default (protected)
-	// branch for this call.
+	// branch for this call. When neither names one, Enumerate detects it.
 	DefaultBranch string
 	// IncludeGone additionally surfaces upstream-gone branches that have no
 	// server-confirmed merge (NeedsAttention). Without it, a branch that is
@@ -135,6 +141,9 @@ func (c *Client) Enumerate(ctx context.Context, opts EnumerateOptions) (Report, 
 	if err := sandbox.RejectOptionLike("remote", remoteName); err != nil {
 		return Report{}, err
 	}
+	if defaultBranch == "" {
+		defaultBranch = c.detectDefaultBranch(ctx, remoteName)
+	}
 	if err := sandbox.RejectOptionLike("default-branch", defaultBranch); err != nil {
 		return Report{}, err
 	}
@@ -145,15 +154,23 @@ func (c *Client) Enumerate(ctx context.Context, opts EnumerateOptions) (Report, 
 	if err != nil {
 		return Report{}, err
 	}
+	currentTop := c.currentWorktree(ctx)
 
 	openRows, err := c.prHeadsByState(ctx, "open")
+	openPRsUnknown := err != nil
 	if err != nil {
-		slog.Warn("Failed to list open PRs; open-PR blocking may be incomplete.", "error", err)
+		slog.Warn("Failed to list open PRs; open-PR blocking may be incomplete, and pruning is refused.", "error", err)
 		openRows = nil
 	}
 	openByHead := make(map[string]int, len(openRows))
+	// An open PR's base branch must stay too: deleting it closes the PR,
+	// which is how a stack's upper PR dies once the lower one merges (#1689).
+	openByBase := make(map[string]int, len(openRows))
 	for _, r := range openRows {
 		openByHead[r.HeadRefName] = r.Number
+		if r.BaseRefName != "" {
+			openByBase[r.BaseRefName] = r.Number
+		}
 	}
 	mergedRows, err := c.prHeadsByState(ctx, "merged")
 	if err != nil {
@@ -231,7 +248,14 @@ func (c *Client) Enumerate(ctx context.Context, opts EnumerateOptions) (Report, 
 		info.MergedLocally = mergedLocally[name]
 		info.MergedOnServer = c.mergedOnServer(ctx, name, tips[name], mergedHeads[name])
 		info.OpenPRNumber = openByHead[name]
+		info.OpenPRBaseNumber = openByBase[name]
 		info.WorktreePath = worktreeByBranch[name]
+		info.CurrentWorktree = info.WorktreePath != "" && sameDir(info.WorktreePath, currentTop)
+		if info.WorktreePath != "" && info.MergedOnServer && info.OpenPRNumber == 0 && info.OpenPRBaseNumber == 0 && !info.CurrentWorktree && !info.Protected {
+			// Only a branch that would otherwise be safe to delete pays for
+			// the status: nothing else reaches the remove.
+			info.WorktreeKeeps = c.worktreeKeeps(ctx, info.WorktreePath)
+		}
 
 		if info.UpstreamGone && !info.MergedOnServer && !opts.IncludeGone {
 			slog.Debug("Skipping gone-but-unconfirmed branch (pass --include-gone to surface it).", "branch", name)
@@ -241,6 +265,7 @@ func (c *Client) Enumerate(ctx context.Context, opts EnumerateOptions) (Report, 
 	}
 
 	report := ClassifyAll(toClassify)
+	report.OpenPRsUnknown = openPRsUnknown
 	slog.Info("Successfully enumerated branches.", "total", len(toClassify), "safeToDelete", len(report.SafeToDelete), "blocked", len(report.Blocked), "needsAttention", len(report.NeedsAttention))
 	return report, nil
 }
@@ -313,13 +338,23 @@ func (c *Client) Prune(ctx context.Context, items []Classification, opts PruneOp
 // right ORDER, unconditionally, is this function's entire job.
 func (c *Client) deleteLocal(ctx context.Context, info Info) error {
 	if info.WorktreePath != "" {
+		// Checked again here, not only at Enumerate: the confirm prompt can
+		// sit open while files land in the worktree (#1685).
+		if keeps := c.worktreeKeeps(ctx, info.WorktreePath); keeps != "" {
+			slog.Error("Failed to remove worktree: it holds files the remove would delete.", "branch", info.Name, "worktree", info.WorktreePath, "reason", keeps)
+			return fmt.Errorf("keep worktree %s of branch %s: %s", termsafe.QuotePath(info.WorktreePath), termsafe.QuoteTextMax(info.Name, branchEchoMaxRunes), keeps)
+		}
 		slog.Debug("Preparing to remove worktree before deleting branch.", "branch", info.Name, "worktree", info.WorktreePath)
 		// Unfiltered (#977): worktree remove's dirty check runs status in the
 		// worktree, which re-hashes a stat-dirty file through the filter
 		// driver its config names, the worktree's own config.worktree
 		// included. A listing failure refuses the remove, and the branch
 		// stays.
-		if _, err := gitenv.RunUnfilteredAlso(ctx, c.run, gitenv.Bin, "", []string{info.WorktreePath}, "worktree", "remove", "--", info.WorktreePath); err != nil {
+		//
+		// The remove's own check obeys status.showUntrackedFiles, and no
+		// would let it delete untracked files; it is pinned to all, as
+		// surface close pins it (internal/surface/worker/removal.go).
+		if _, err := gitenv.RunUnfilteredAlso(ctx, c.run, gitenv.Bin, "", []string{info.WorktreePath}, "-c", "status.showUntrackedFiles=all", "worktree", "remove", "--", info.WorktreePath); err != nil {
 			slog.Error("Failed to remove worktree.", "branch", info.Name, "worktree", info.WorktreePath, "error", err)
 			// Categorical cause (#717): git's stderr is not echoed; the path
 			// and name are quoted so a control or bidi rune stays inert.
@@ -341,6 +376,43 @@ func (c *Client) deleteLocal(ctx context.Context, info Info) error {
 	}
 	slog.Info("Successfully deleted local branch.", "branch", info.Name)
 	return nil
+}
+
+// worktreeKeeps says why the worktree at path must be kept, or "" when
+// removing it loses nothing git status would show. git worktree remove
+// deletes ignored files without asking, obeys status.showUntrackedFiles
+// (no lets it delete untracked files), and never looks at an edit to a
+// skip-worktree or assume-unchanged file (#1685). This mirrors surface
+// close's checks (internal/surface/worker/removal.go). A check that fails
+// keeps the worktree.
+//
+// status runs unfiltered, as the remove does (#977): it re-hashes a
+// stat-dirty file through any filter driver the worktree's config names.
+// --no-optional-locks keeps it from rewriting the index on a dry run.
+func (c *Client) worktreeKeeps(ctx context.Context, path string) string {
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		// Nothing on disk to lose; the remove only prunes git's record.
+		return ""
+	}
+	status, err := gitenv.RunUnfiltered(ctx, c.run, gitenv.Bin, path, "-c", "status.showUntrackedFiles=all", "--no-optional-locks", "status", "--porcelain", "--ignored", "--untracked-files=all", "--ignore-submodules=dirty")
+	if err != nil {
+		slog.Warn("Failed to read worktree status; keeping the worktree.", "worktree", path, "error", err)
+		return "its status could not be read, so uncommitted, untracked, or ignored files cannot be ruled out"
+	}
+	if strings.TrimSpace(status) != "" {
+		return "it has uncommitted, untracked, or ignored files (git status --porcelain --ignored is not empty), which removing the worktree would delete"
+	}
+	hidden, err := worker.HiddenEdits(ctx, path, func(args ...string) (string, error) {
+		return gitenv.Run(ctx, c.run, gitenv.Local, append([]string{"-C", path}, args...)...)
+	})
+	if err != nil {
+		slog.Warn("Failed to check for hidden edits; keeping the worktree.", "worktree", path, "error", err)
+		return "its skip-worktree and assume-unchanged files could not be checked"
+	}
+	if len(hidden) > 0 {
+		return fmt.Sprintf("it has %d edited file(s) marked skip-worktree or assume-unchanged, which git status does not show and removing the worktree would delete", len(hidden))
+	}
+	return ""
 }
 
 // deleteRemote deletes the remote-tracking branch and verifies the deletion
@@ -632,6 +704,34 @@ func (c *Client) worktrees(ctx context.Context) (map[string]string, error) {
 	return result, nil
 }
 
+// currentWorktree returns the top of the worktree forgectl runs in, or ""
+// when the working directory is in none (a bare repository's directory, or
+// git failed). Prune must never remove that worktree: every later git call
+// would run from a deleted directory (#1688).
+func (c *Client) currentWorktree(ctx context.Context) string {
+	out, err := gitenv.Run(ctx, c.run, gitenv.Local, "rev-parse", "--show-toplevel")
+	if err != nil {
+		slog.Debug("No current worktree found; none is excluded from pruning.", "error", err)
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+// sameDir reports whether a and b name the same directory, as written or
+// once symlinks are resolved: git can print a worktree's path and
+// --show-toplevel in different forms (macOS's /var and /private/var).
+func sameDir(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	return errA == nil && errB == nil && ra == rb
+}
+
 // mergedLocally returns the set of branch names `git branch --merged
 // <defaultBranch>` reports — the LOCAL-ancestry-only signal gotcha #1 warns
 // against trusting alone. Note deliberately no "--" separator before
@@ -656,12 +756,56 @@ func (c *Client) mergedLocally(ctx context.Context, defaultBranch string) (map[s
 	return set, nil
 }
 
+// detectDefaultBranch returns the repository's default branch, so the branch
+// Enumerate protects is the real one and not an assumed "main" (#1686). It
+// reads the remote's HEAD symref first (`git symbolic-ref
+// refs/remotes/<remote>/HEAD`, set by clone and `git remote set-head`), then
+// asks gh for the repository's defaultBranchRef, and falls back to "main".
+// Each answer must look like a branch name (usableBranchName) or the next
+// source is tried, so nothing odd reaches git argv or the protected check.
+func (c *Client) detectDefaultBranch(ctx context.Context, remoteName string) string {
+	slog.Debug("Preparing to detect the default branch.", "remote", remoteName)
+	ref := "refs/remotes/" + remoteName + "/HEAD"
+	if out, err := gitenv.Run(ctx, c.run, gitenv.Local, "symbolic-ref", "--quiet", "--short", ref); err == nil {
+		name := strings.TrimPrefix(strings.TrimSpace(out), remoteName+"/")
+		if usableBranchName(name) {
+			slog.Debug("Successfully detected the default branch from the remote HEAD.", "branch", name)
+			return name
+		}
+	}
+	if out, err := c.run.Run(ctx, "gh", "repo", "view", "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"); err == nil {
+		name := strings.TrimSpace(out)
+		if usableBranchName(name) {
+			slog.Debug("Successfully detected the default branch from gh.", "branch", name)
+			return name
+		}
+	}
+	slog.Warn("Failed to detect the default branch; protecting the fallback.", "branch", fallbackDefaultBranch)
+	return fallbackDefaultBranch
+}
+
+// usableBranchName reports whether s can be a git branch name: non-empty,
+// not option-like, and free of whitespace, control runes and the characters
+// git refuses in a ref (git check-ref-format).
+func usableBranchName(s string) bool {
+	if s == "" || strings.HasPrefix(s, "-") || strings.Contains(s, "..") {
+		return false
+	}
+	for _, r := range s {
+		if r <= ' ' || r == 0x7f || strings.ContainsRune("~^:?*[\\", r) {
+			return false
+		}
+	}
+	return true
+}
+
 // ghPRRow is the on-the-wire shape of one `gh pr list --json` row this
 // package needs.
 type ghPRRow struct {
 	Number      int    `json:"number"`
 	HeadRefName string `json:"headRefName"`
 	HeadRefOid  string `json:"headRefOid"`
+	BaseRefName string `json:"baseRefName"`
 }
 
 // prHeadsByState runs `gh pr list --state <state>` and returns its rows.
@@ -670,7 +814,7 @@ type ghPRRow struct {
 func (c *Client) prHeadsByState(ctx context.Context, state string) ([]ghPRRow, error) {
 	out, err := c.run.Run(ctx, "gh", "pr", "list",
 		"--state", state,
-		"--json", "number,headRefName,headRefOid",
+		"--json", "number,headRefName,headRefOid,baseRefName",
 		"--limit", ghListLimit)
 	if err != nil {
 		// Categorical cause (#658): gh's stderr is host-chosen text.

@@ -265,6 +265,7 @@ func (s *Store) State(ref Ref) (snap PRState, ok bool, err error) {
 		if err := readJSON(dir, stateName, &st); err != nil {
 			return err
 		}
+		st.foldCase()
 		got, found := st.PRs[ref.String()]
 		if found && got.Validate() == nil && got.Ref() == ref {
 			snap, ok = got, true
@@ -293,6 +294,7 @@ func (s *Store) Record(now time.Time, snaps []PRState) ([]Event, error) {
 		if st.PRs == nil {
 			st.PRs = map[string]PRState{}
 		}
+		st.foldCase()
 		feeds := map[string][]Event{}
 		finished := false
 		for _, snap := range snaps {

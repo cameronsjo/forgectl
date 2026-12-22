@@ -76,6 +76,12 @@ type Line struct {
 	// comment boundary, so any trailing "#…" is absorbed into Value instead.
 	Inline string
 
+	// unterminated marks the KindMalformed region parseLine builds for a
+	// quote that never closes before EOF. Set refuses a Document holding one
+	// (#1693): the region swallows every line after the quote, so a pair
+	// appended there would be invisible to Get and Keys.
+	unterminated bool
+
 	// dirty is set by Set. A dirty Line is re-rendered from Export/Key/Value
 	// via encode rather than emitted from Raw — Raw may be stale (or, for an
 	// appended Line, empty) once dirty is true.
@@ -267,7 +273,7 @@ func parseLine(data []byte, pos int) (Line, int) {
 			terms = append(terms, tm)
 			cursor = n
 		}
-		return Line{Kind: KindMalformed, Raw: rawLines, term: terms}, len(data)
+		return Line{Kind: KindMalformed, Raw: rawLines, term: terms, unterminated: true}, len(data)
 	}
 
 	// Walk physical lines from pos until the one containing closeIdx —
@@ -496,7 +502,8 @@ func (d *Document) Get(key string) (string, bool) {
 // refused outright — deny-by-default, since silently editing one of two
 // occurrences would leave the file lying about what "the" value is; the
 // error names every line the key was found on so the caller can resolve it
-// by hand.
+// by hand. A Document holding an unterminated-quote region is refused too,
+// naming the line the quote opens on (#1693).
 //
 // Setting an existing pair clears its Quote/Inline — those describe the
 // OLD raw encoding, which Bytes no longer consults once the line is dirty,
@@ -516,6 +523,17 @@ func (d *Document) Get(key string) (string, bool) {
 func (d *Document) Set(key, value string) error {
 	if !ValidKey(key) {
 		return errors.New("invalid key")
+	}
+
+	// An unterminated quote makes the rest of the file one malformed region
+	// (see parseLine). A pair appended after it lands inside that region, so
+	// Get, Keys and check never see it, and a key already written below the
+	// stray quote survives as a second line other loaders read. Refuse, and
+	// name only the line number: the region's text may be a secret.
+	for i, l := range d.Lines {
+		if l.unterminated {
+			return fmt.Errorf("line %d opens a quote that never closes, so everything after it reads as one malformed value; close the quote and retry", d.lineNumber(i))
+		}
 	}
 
 	var idxs []int

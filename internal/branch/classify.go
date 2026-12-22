@@ -5,11 +5,15 @@
 //   - An open PR ALWAYS blocks — even a merged-on-server, worktree-attached
 //     branch is Blocked if a PR is still open against it (gotcha #2 wins over
 //     gotcha #1/#3).
+//   - An open PR's BASE branch blocks the same way: deleting it would close
+//     a stacked PR (#1689).
 //   - MergedOnServer + no worktree -> SafeToDelete.
 //   - MergedOnServer + worktree attached -> SafeToDelete (WorktreePath carried
 //     through so Prune knows to remove the worktree before the branch), never
 //     NeedsAttention — the worktree-then-branch order is Prune's job, not a
 //     reason to punt to a human.
+//   - MergedOnServer + a worktree holding files the remove would delete
+//     (ignored, untracked, uncommitted, or hidden edits) -> NeedsAttention.
 //   - MergedLocally=true but MergedOnServer=false must NEVER classify
 //     SafeToDelete — Classify does not even read MergedLocally as a delete
 //     signal (gotcha #1/#5): it exists on Info purely as a reported, informational
@@ -18,6 +22,8 @@
 //     SafeToDelete — a gone upstream is not proof of a merge (could be a
 //     force-push, a closed-without-merge PR, or a deleted-then-recreated
 //     branch).
+//   - A branch checked out in the worktree forgectl runs in -> Blocked, even
+//     when merged: removing it deletes the process's own working directory.
 //   - A branch with none of the above (no PR record at all, upstream still
 //     live) -> Blocked, "appears active" — never silently dropped from the
 //     report.
@@ -81,11 +87,27 @@ type Info struct {
 	// branch — deleting the branch would break that PR (gotcha #2).
 	OpenPRNumber int
 
+	// OpenPRBaseNumber is nonzero when an OPEN PR's baseRefName matches
+	// this branch — a stacked PR targets it, and deleting the branch would
+	// close that PR (gotcha #2).
+	OpenPRBaseNumber int
+
 	// WorktreePath is nonempty when this branch is checked out in a worktree
 	// (from `git worktree list --porcelain`). Prune must remove the worktree
 	// before deleting the branch (gotcha #3) — Classify does not downgrade
 	// such a branch to NeedsAttention just because a worktree is attached.
 	WorktreePath string
+
+	// CurrentWorktree marks a branch whose worktree is the one forgectl runs
+	// in. Removing it would delete the working directory of every later git
+	// call, so the branch is Blocked (#1688).
+	CurrentWorktree bool
+
+	// WorktreeKeeps, when nonempty, says why WorktreePath must be kept:
+	// it holds ignored, untracked, or uncommitted files, or hidden edits,
+	// that git worktree remove would delete (#1685). Enumerate reads it only
+	// for a branch that would otherwise be SafeToDelete.
+	WorktreeKeeps string
 
 	// Protected marks the repo's default branch (or any branch the caller has
 	// otherwise pinned) — always Blocked.
@@ -106,6 +128,12 @@ type Report struct {
 	SafeToDelete   []Classification
 	Blocked        []Classification
 	NeedsAttention []Classification
+
+	// OpenPRsUnknown is true when the open-PR listing failed, so no branch
+	// was checked against open PRs (gotcha #2). The report is still worth
+	// showing, but nothing in it may be pruned (#1690). Enumerate and Prune
+	// do not enforce this: a caller must check it before calling Prune.
+	OpenPRsUnknown bool
 }
 
 // Classify is pure: given everything Enumerate learned about a branch, it
@@ -122,7 +150,28 @@ func Classify(info Info) Classification {
 			Reason: fmt.Sprintf("open PR #%d is based on this branch — deleting it would break the PR", info.OpenPRNumber),
 		}
 	}
+	if info.CurrentWorktree {
+		return Classification{
+			Info:   info,
+			Group:  Blocked,
+			Reason: "checked out in the current directory — run from another worktree to delete it",
+		}
+	}
+	if info.OpenPRBaseNumber > 0 {
+		return Classification{
+			Info:   info,
+			Group:  Blocked,
+			Reason: fmt.Sprintf("open PR #%d targets this branch as its base — deleting it would close the PR", info.OpenPRBaseNumber),
+		}
+	}
 	if info.MergedOnServer {
+		if info.WorktreePath != "" && info.WorktreeKeeps != "" {
+			return Classification{
+				Info:   info,
+				Group:  NeedsAttention,
+				Reason: fmt.Sprintf("merged (server-confirmed via gh pr list --state merged), but its worktree at %s must be kept: %s", info.WorktreePath, info.WorktreeKeeps),
+			}
+		}
 		if info.WorktreePath != "" {
 			return Classification{
 				Info:  info,

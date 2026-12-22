@@ -2,6 +2,7 @@ package resume
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -262,6 +263,11 @@ func TestScan_Liveness(t *testing.T) {
 	if got[0].Live {
 		t.Error("dead pid reported Live")
 	}
+	// A stale <pid>.json left by a crash names a pid nothing runs as, and
+	// `resume ls --json` promises pid only for a live session (#1707).
+	if got[0].Pid != 0 {
+		t.Errorf("dead session Pid = %d, want 0 — a pid is reported only while live", got[0].Pid)
+	}
 
 	// IncludeLive surfaces it so the caller can refuse it by name.
 	got, err = Scan(f.Paths, Opts{IncludeLive: true})
@@ -313,6 +319,40 @@ func TestScan_FilterFindsBeyondThePrefilterPool(t *testing.T) {
 	if len(got) != 1 || got[0].ID != wantedID {
 		t.Fatalf("filter found %d session(s) (%q), want the one outside the pool — a bounded miss must not read as absent",
 			len(got), firstID(got))
+	}
+}
+
+// TestScan_FilterWithOneMatchInThePoolStillFindsTheRest covers the partial
+// version of the miss above (forgectl#1706): one match inside the pool and
+// another past it came back as a single match, which `forgectl resume`
+// treats as unambiguous and execs straight into without the picker.
+func TestScan_FilterWithOneMatchInThePoolStillFindsTheRest(t *testing.T) {
+	f := newFixture(t)
+	base := time.Now()
+	const n = DefaultLimit*prefilterFactor + 10
+	var newer, older string
+	for i := range n {
+		id := fmt.Sprintf("cafe0000-0000-0000-0000-%012x", i)
+		cwd := "/work/haystack"
+		switch i {
+		case 5:
+			cwd, newer = "/work/needle-new", id
+		case n - 5:
+			cwd, older = "/work/needle-old", id
+		}
+		f.history(id, cwd, "noise", base.Add(-time.Duration(i)*time.Minute))
+	}
+
+	got, err := Scan(f.Paths, Opts{Filter: "needle"})
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if len(got) != 2 || got[0].ID != newer || got[1].ID != older {
+		ids := make([]string, len(got))
+		for i, s := range got {
+			ids[i] = s.ID
+		}
+		t.Fatalf("filter found %v, want [%s %s] — a match past the pool must not be dropped", ids, newer, older)
 	}
 }
 
@@ -718,6 +758,55 @@ func TestReadTranscript_SurvivesAnOverlongLine(t *testing.T) {
 	}
 	if title != "found-after-the-blob" {
 		t.Errorf("title = %q, want it read from past the over-long line", title)
+	}
+}
+
+// TestReadTranscript_ReportsTheCurrentBranch pins the branch to the LAST
+// gitBranch in the transcript, not the first (forgectl#1705): a session that
+// started on main and switched to a feature branch is on the feature branch.
+// The second case pads the transcript past the tail window so the branch only
+// appears near the start, and the third puts the switch past it.
+func TestReadTranscript_ReportsTheCurrentBranch(t *testing.T) {
+	const id = "dddd5555-0000-0000-0000-000000000001"
+	pad := `{"type":"assistant","message":"` + strings.Repeat("y", 1000) + `"}`
+	padding := strings.Repeat(pad+"\n", 2*transcriptTailSize/len(pad))
+	cases := []struct {
+		name, body, want string
+	}{
+		{
+			name: "switched branch",
+			body: `{"type":"user","gitBranch":"main"}` + "\n" +
+				`{"type":"ai-title","aiTitle":"t","sessionId":"` + id + `"}` + "\n" +
+				`{"type":"user","gitBranch":"feat/x"}` + "\n",
+			want: "feat/x",
+		},
+		{
+			name: "branch only before the tail",
+			body: `{"type":"user","gitBranch":"main"}` + "\n" +
+				`{"type":"ai-title","aiTitle":"t","sessionId":"` + id + `"}` + "\n" + padding,
+			want: "main",
+		},
+		{
+			name: "switch inside the tail of a long transcript",
+			body: `{"type":"user","gitBranch":"main"}` + "\n" +
+				`{"type":"ai-title","aiTitle":"t","sessionId":"` + id + `"}` + "\n" + padding +
+				`{"type":"user","gitBranch":"feat/late"}` + "\n" + pad + "\n",
+			want: "feat/late",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			cwd := t.TempDir()
+			f.write(filepath.Join(f.Paths.projectsDir(), claudeproject.Slug(cwd), id+".jsonl"), tc.body)
+			branch, title := readTranscript(f.Paths, id, cwd, nil)
+			if branch != tc.want {
+				t.Errorf("branch = %q, want %q", branch, tc.want)
+			}
+			if title != "t" {
+				t.Errorf("title = %q, want %q", title, "t")
+			}
+		})
 	}
 }
 

@@ -134,7 +134,8 @@ var ErrHomeUnresolved = errors.New("launch: the home directory cannot be resolve
 // pure resolution against the launch config. A match path that cannot be
 // resolved is matched lexically and warned about, never dropped silently. A
 // match path that goes through a symlink inside a git worktree is not followed:
-// that block does not apply, and a warning names the symlink (physicalMatch).
+// that block does not apply. A warning names the symlink only when following
+// it would have put the cwd under the block (physicalMatch).
 //
 // The cwd's symlinks are resolved without that check, on purpose: the session
 // runs in the physical directory, so the posture is chosen for where it really
@@ -174,7 +175,7 @@ func resolveMatched(lc config.LaunchConfig, cwd string, userHome func() (string,
 // so a block written through a symlink still matches the physical cwd; a block
 // physical refuses (ok false) is skipped. A nil physical keeps the comparison
 // lexical — the pure resolve core the profile tests exercise directly.
-func matchProject(lc config.LaunchConfig, cwd, home string, physical func(string) (string, bool)) *config.LaunchProject {
+func matchProject(lc config.LaunchConfig, cwd, home string, physical func(path, cwd string) (string, bool)) *config.LaunchProject {
 	best := -1
 	var win *config.LaunchProject
 	for i := range lc.Projects {
@@ -184,11 +185,11 @@ func matchProject(lc config.LaunchConfig, cwd, home string, physical func(string
 		m := filepath.Clean(expandTilde(lc.Projects[i].Match, home))
 		if physical != nil {
 			var ok bool
-			if m, ok = physical(m); !ok {
+			if m, ok = physical(m, cwd); !ok {
 				continue
 			}
 		}
-		if cwd == m || strings.HasPrefix(cwd, m+string(filepath.Separator)) {
+		if covers(m, cwd) {
 			if len(m) > best {
 				best = len(m)
 				win = &lc.Projects[i]
@@ -196,6 +197,12 @@ func matchProject(lc config.LaunchConfig, cwd, home string, physical func(string
 		}
 	}
 	return win
+}
+
+// covers reports whether a block matching dir applies in cwd: dir itself or
+// anything below it. The filesystem root covers only itself.
+func covers(dir, cwd string) bool {
+	return cwd == dir || strings.HasPrefix(cwd, dir+string(filepath.Separator))
 }
 
 // physicalMatch resolves a project match path's symlinks best-effort.
@@ -207,16 +214,29 @@ func matchProject(lc config.LaunchConfig, cwd, home string, physical func(string
 // why a symlinked match did not take.
 //
 // A path that goes through a symlink inside a git worktree is refused (ok
-// false) and warned about, naming the symlink: the block does not apply.
+// false): the block does not apply. The warning naming the symlink, and the
+// one for a worktree check that failed, fire only when following it would
+// have put cwd under the block, so a launch the block could never cover
+// stays quiet (forgectl#1571).
 // Content a repository can commit must not choose what a block covers — a
 // committed `scratch -> ..` would otherwise widen a block written for
 // `<repo>/scratch` (say with allow_danger) to the whole repo (forgectl#1042).
 // A symlink outside every worktree, such as a moved `~/src`, is followed.
-func physicalMatch(path string) (string, bool) {
+func physicalMatch(path, cwd string) (string, bool) {
+	if !filepath.IsAbs(path) {
+		// Never matches the absolute cwd; say so rather than let a block
+		// that tightens posture silently not apply (forgectl#1700).
+		slog.Warn("launch: project match path is relative and never matches; write it absolute or starting with ~/",
+			"path", termsafe.QuotePath(path))
+		return "", false
+	}
 	resolved, err := resolveMatchPath(path)
 	if err != nil {
 		var inRepo *repoSymlinkError
 		if errors.As(err, &inRepo) {
+			if !wouldCover(path, cwd) {
+				return "", false
+			}
 			if inRepo.cause != nil {
 				slog.Warn("launch: project match path goes through a symlink that may be inside a git worktree; not following it, so the block does not apply",
 					"path", termsafe.QuotePath(path),
@@ -235,6 +255,18 @@ func physicalMatch(path string) (string, bool) {
 		return path, true
 	}
 	return resolved, true
+}
+
+// wouldCover reports whether following path's symlinks would put cwd under
+// it: whether a refused block would have applied to this launch. A path the
+// kernel cannot resolve counts as covering, so the warning errs toward
+// showing.
+func wouldCover(path, cwd string) bool {
+	followed, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return true
+	}
+	return covers(followed, cwd)
 }
 
 // maxMatchSymlinks bounds the symlinks one match path may follow, so a link
@@ -294,7 +326,7 @@ func resolveMatchPath(path string) (string, error) {
 			cur = next
 			continue
 		}
-		wt, inRepo, err := enclosingWorktree(cur)
+		wt, inRepo, err := findWorktree(cur)
 		if err != nil {
 			// Cannot tell whether a repo holds this link: refuse it.
 			return "", &repoSymlinkError{link: next, cause: err}
@@ -325,6 +357,10 @@ func resolveMatchPath(path string) (string, error) {
 func splitPath(p string) []string {
 	return strings.Split(p, string(filepath.Separator))
 }
+
+// findWorktree is enclosingWorktree, swappable so a test can make the check
+// fail without filesystem permissions it may not be able to drop.
+var findWorktree = enclosingWorktree
 
 // enclosingWorktree reports the nearest directory at or above dir that holds
 // a .git entry (a directory in a clone, a file in a linked worktree or
@@ -556,6 +592,23 @@ func builtinModelForHarness(harness string) string {
 // dispatches claude regardless of the user's ambient profile and so cannot
 // carry a Codex model id across.
 func DefaultModelFor(harness string) string { return builtinModelForHarness(harness) }
+
+// RelativeMatches returns every non-empty [[launch.project]] match that is
+// neither absolute nor ~-relative (`~` or `~/…`), in config order. Such a
+// match is compared against the absolute working directory and never matches,
+// so the block it guards never applies; `launch doctor` fails on each one.
+// `~user/…` is listed too: the launcher does not expand another user's home.
+func RelativeMatches(lc config.LaunchConfig) []string {
+	var out []string
+	for _, p := range lc.Projects {
+		m := p.Match
+		if m == "" || m == "~" || strings.HasPrefix(m, "~/") || filepath.IsAbs(m) {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}
 
 // expandTilde expands a leading ~ or ~/ to the home directory. A bare "~user"
 // form is left untouched (the launcher does not resolve other users' homes).

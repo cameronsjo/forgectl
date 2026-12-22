@@ -244,10 +244,6 @@ type deskFrame struct {
 	// history puts the finished-runs panel (h) where the timeline panel sits
 	// by default.
 	history bool
-	// allHidden marks a frame in which some item a would run fails y's test
-	// (focusShownFor): a refuses there, so the footer does not offer it
-	// (CAM-1130).
-	allHidden bool
 	// roomy is set by layout for a frame with room to spare: the header
 	// splits, panels stack with a blank line between and the timeline spaces
 	// its entries. It is never an input.
@@ -290,29 +286,6 @@ func (f deskFrame) focusShownFor(name string) bool {
 	rows := deskRows(f.snap, f.now)
 	c := min(max(f.cursor, 0), max(len(rows)-1, 0))
 	return len(rows) > 0 && rows[c].item.Name == name && f.focusShown()
-}
-
-// focusShownForEach is focusShownFor for every name, each measured with the
-// cursor on that item's row: y's test, applied to each item a would run
-// (CAM-1130). A name with no row, or no name at all, fails, so a caller
-// that got the set wrong refuses rather than runs.
-func (f deskFrame) focusShownForEach(names []string) bool {
-	if len(names) == 0 {
-		return false
-	}
-	rows := deskRows(f.snap, f.now)
-	for _, name := range names {
-		i := slices.IndexFunc(rows, func(r queueRow) bool { return r.item.Name == name })
-		if i < 0 {
-			return false
-		}
-		g := f
-		g.cursor = i
-		if !g.focusShownFor(name) {
-			return false
-		}
-	}
-	return true
 }
 
 // layout builds the frame's lines and reports whether the selected row's
@@ -951,12 +924,23 @@ func (f deskFrame) queuePanel(st theme.Styles, width int, rows []queueRow, curso
 			st.Muted.Render("Claude queues scripts with forgectl desk add; they appear here"),
 		}
 	} else {
-		start := 0
-		if cursor >= lines {
-			start = cursor - lines + 1
+		// When rows are cut, the last line says how many, as the timeline's
+		// does, so a held or lost item below the fold is not silently hidden
+		// (#1487). The window still follows the cursor.
+		slots := lines
+		if len(rows) > lines && lines > 1 {
+			slots = lines - 1
 		}
-		for i := start; i < len(rows) && i < start+lines; i++ {
+		start := 0
+		if cursor >= slots {
+			start = cursor - slots + 1
+		}
+		end := min(len(rows), start+slots)
+		for i := start; i < end; i++ {
 			content = append(content, f.queueLine(st, width, rows[i], i == cursor))
+		}
+		if hidden := len(rows) - (end - start); hidden > 0 && slots < lines {
+			content = append(content, st.Muted.Render(fmt.Sprintf("  … %d more · j/k to move", hidden)))
 		}
 	}
 	return strings.Split(deskPanel(st, width, width, "queue", strip, content), "\n")
@@ -1614,12 +1598,10 @@ func (f deskFrame) hints(st theme.Styles, width int, canRun bool) string {
 	if len(rows) > 0 {
 		sel = rows[min(max(f.cursor, 0), len(rows)-1)]
 	}
-	n, _, _ := f.waiting()
 	return deskKeys(st, width, keyState{
 		rows:    len(rows) > 0,
 		run:     canRun && len(rows) > 0 && sel.kind == rowWaiting,
 		skip:    len(rows) > 0 && (sel.kind == rowWaiting || sel.kind == rowHeld || sel.kind == rowRefused || sel.kind == rowLost),
-		waiting: n > 0 && !f.allHidden,
 		undo:    f.canUndo,
 		logs:    f.snap != nil && len(f.snap.Done)+len(f.snap.Running) > 0 && (len(rows) == 0 || rowHasLog(sel)),
 		runs:    f.snap != nil && len(f.snap.Done)+len(f.snap.Running)+len(f.snap.Skipped) > 0,
@@ -1636,8 +1618,8 @@ func rowHasLog(r queueRow) bool { return tlEntry{row: r}.hasRun() }
 
 // keyState is what the keys can act on now.
 type keyState struct {
-	rows, run, skip, waiting bool
-	undo, logs, runs         bool
+	rows, run, skip, undo bool
+	logs, runs            bool
 	// history is true when h has finished runs to show, or is showing them.
 	history bool
 	// tlNew is the timeline's new-entry count, shown on the t hint.
@@ -1658,7 +1640,6 @@ var deskBindings = []deskBinding{
 	{"s", "skip", "skip the selected item (u undoes it), or clear a lost run (asks first)", 3},
 	{"u", "undo", "undo the last skip (repeat for earlier ones)", 7},
 	{"v", "view", "view the selected item's script: the bytes y runs", 5},
-	{"a", "all", "run every waiting item on screen (asks first, listing each full sha256)", 6},
 	{"l", "log", "view the selected run's log", 4},
 	{"r", "run view", "open the run view: flow, events, replay", 8},
 	{"t", "timeline", "open the timeline: what needs you, then everything on the desk by day, in plain words", 8},
@@ -1674,7 +1655,7 @@ var deskBindings = []deskBinding{
 // ? help until the window is very narrow (#1108). u shows only with a skip
 // to undo, l and r only once something has run.
 func deskKeys(st theme.Styles, width int, s keyState) string {
-	gated := map[string]bool{"y": s.run, "s": s.skip, "u": s.undo, "v": s.rows, "a": s.waiting, "l": s.logs, "r": s.runs, "t": s.rows || s.runs, "h": s.history, "j/k": s.rows}
+	gated := map[string]bool{"y": s.run, "s": s.skip, "u": s.undo, "v": s.rows, "l": s.logs, "r": s.runs, "t": s.rows || s.runs, "h": s.history, "j/k": s.rows}
 	var hints []string
 	var shown []deskBinding
 	for _, b := range deskBindings {

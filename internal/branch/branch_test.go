@@ -398,8 +398,8 @@ func TestPrune_WorktreeRemovedBeforeLocalBranchDelete(t *testing.T) {
 	}
 	first, second := calls[0], calls[1]
 	first.Args, second.Args = gitenvtest.Strip(first.Args), gitenvtest.Strip(second.Args)
-	if first.Name != "git" || first.Args[0] != "worktree" || first.Args[1] != "remove" {
-		t.Errorf("call[0] = %+v, want `git worktree remove`", first)
+	if first.Name != "git" || len(first.Args) < 4 || first.Args[0] != "-c" || first.Args[1] != "status.showUntrackedFiles=all" || first.Args[2] != "worktree" || first.Args[3] != "remove" {
+		t.Errorf("call[0] = %+v, want `git -c status.showUntrackedFiles=all worktree remove` (#1685: showUntrackedFiles=no lets the remove delete untracked files)", first)
 	}
 	if !contains(first.Args, "/tmp/wt") {
 		t.Errorf("call[0] args %v do not include the worktree path", first.Args)
@@ -422,7 +422,7 @@ func TestPrune_WorktreeRemoveFails_BranchDeleteNeverAttempted(t *testing.T) {
 	fake := &exec.FakeRunner{
 		RunFunc: func(name string, args []string) (string, error) {
 			args = gitenvtest.Strip(args)
-			if name == "git" && len(args) > 0 && args[0] == "worktree" {
+			if name == "git" && contains(args, "worktree") {
 				return "", errors.New("fatal: '/tmp/wt' contains modified or untracked files, use --force")
 			}
 			return "", nil
@@ -989,7 +989,7 @@ func TestPrune_ErrIsTerminalSafeByConstruction(t *testing.T) {
 		{"worktree remove fails", PruneOptions{Local: true}, Info{Name: hostile, LocalExists: true, WorktreePath: wtPath},
 			func(name string, args []string) (string, error) {
 				args = gitenvtest.Strip(args)
-				if name == "git" && args[0] == "worktree" {
+				if name == "git" && contains(args, "worktree") {
 					return "", subprocessFailure(name, args)
 				}
 				return "", nil
@@ -1132,6 +1132,142 @@ func TestPrune_RemoteDelete_SeveralPushURLsCannotVerify(t *testing.T) {
 	for _, call := range fake.Calls {
 		if call.Name == "gh" {
 			t.Fatalf("gh ran (%q) though the remote has two push URLs", call.Args)
+		}
+	}
+}
+
+// defaultBranchFixture answers Enumerate for a repo whose default branch is
+// master: a local master behind a merged fork PR from contributor:master, so
+// only the default-branch check keeps it from SafeToDelete. symref answers
+// `git symbolic-ref refs/remotes/origin/HEAD`; ghDefault answers `gh repo
+// view`. An empty answer fails that call.
+func defaultBranchFixture(symref, ghDefault string) *exec.FakeRunner {
+	return &exec.FakeRunner{
+		RunFunc: func(name string, args []string) (string, error) {
+			args = gitenvtest.Strip(args)
+			fail := &exec.CommandError{Name: name, Args: args, ExitCode: 1, Err: errors.New("exit status 1")}
+			switch {
+			case name == "git" && len(args) > 0 && args[0] == "symbolic-ref":
+				if symref == "" {
+					return "", fail
+				}
+				return symref + "\n", nil
+			case name == "gh" && len(args) > 1 && args[0] == "repo" && args[1] == "view":
+				if ghDefault == "" {
+					return "", fail
+				}
+				return ghDefault + "\n", nil
+			case name == "git" && len(args) > 0 && args[0] == "for-each-ref" && contains(args, "refs/heads"):
+				return "master\t\t\t" + squashedTip + "\n", nil
+			case name == "git" && len(args) > 0 && args[0] == "branch" && contains(args, "--merged"):
+				return "master\n", nil
+			case name == "gh" && len(args) > 1 && args[0] == "pr" && args[1] == "list" && contains(args, "merged"):
+				return `[{"number":4,"headRefName":"master","headRefOid":"` + squashedTip + `"}]`, nil
+			case name == "gh":
+				return "[]", nil
+			}
+			return "", nil
+		},
+	}
+}
+
+// TestEnumerate_DetectedDefaultBranchIsProtected (#1686): with no default
+// branch pinned, Enumerate detects the repository's own default, from the
+// remote HEAD or else from gh, and protects it. A master-default repo's
+// master must never classify SafeToDelete because "main" was assumed.
+func TestEnumerate_DetectedDefaultBranchIsProtected(t *testing.T) {
+	cases := []struct {
+		name, symref, ghDefault string
+	}{
+		{"remote HEAD", "origin/master", ""},
+		{"gh fallback", "", "master"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := defaultBranchFixture(tc.symref, tc.ghDefault)
+			report, err := New(fake).Enumerate(context.Background(), EnumerateOptions{Local: true})
+			if err != nil {
+				t.Fatalf("Enumerate: %v", err)
+			}
+			if group, _ := groupOf(t, report, "master"); group != Blocked {
+				t.Fatalf("master group = %v; the detected default branch must be Blocked", group)
+			}
+			for _, call := range fake.Calls {
+				args := gitenvtest.Strip(call.Args)
+				if call.Name == "git" && len(args) > 0 && args[0] == "branch" && contains(args, "--merged") && !contains(args, "master") {
+					t.Errorf("--merged ran against another branch than the detected default: %v", args)
+				}
+			}
+		})
+	}
+}
+
+// TestEnumerate_DefaultBranchFallsBackToMainAndHonorsOption: an undetectable
+// default protects "main", and WithDefaultBranch skips detection entirely.
+func TestEnumerate_DefaultBranchFallsBackToMainAndHonorsOption(t *testing.T) {
+	fake := defaultBranchFixture("", "")
+	if _, err := New(fake).Enumerate(context.Background(), EnumerateOptions{Local: true}); err != nil {
+		t.Fatalf("Enumerate: %v", err)
+	}
+	var sawMain bool
+	for _, call := range fake.Calls {
+		args := gitenvtest.Strip(call.Args)
+		if call.Name == "git" && len(args) > 2 && args[0] == "branch" && args[1] == "--merged" {
+			sawMain = args[2] == "main"
+		}
+	}
+	if !sawMain {
+		t.Fatalf("an undetectable default must fall back to main; calls: %+v", fake.Calls)
+	}
+
+	fake = defaultBranchFixture("origin/trunk", "trunk")
+	report, err := New(fake, WithDefaultBranch("master")).Enumerate(context.Background(), EnumerateOptions{Local: true})
+	if err != nil {
+		t.Fatalf("Enumerate: %v", err)
+	}
+	if group, _ := groupOf(t, report, "master"); group != Blocked {
+		t.Fatalf("master group = %v; WithDefaultBranch must still protect it", group)
+	}
+	for _, call := range fake.Calls {
+		args := gitenvtest.Strip(call.Args)
+		if (call.Name == "git" && len(args) > 0 && args[0] == "symbolic-ref") || (call.Name == "gh" && len(args) > 0 && args[0] == "repo") {
+			t.Errorf("detection ran despite WithDefaultBranch: %s %v", call.Name, args)
+		}
+	}
+}
+
+// TestEnumerate_BaseOfOpenStackedPRIsBlocked (#1689): feat/x squash-merged,
+// and an open PR from feat/y still targets feat/x. Deleting feat/x would
+// close that PR, so it is Blocked however merged it is, and the open-PR
+// query asks for each PR's base.
+func TestEnumerate_BaseOfOpenStackedPRIsBlocked(t *testing.T) {
+	fake := &exec.FakeRunner{
+		RunFunc: func(name string, args []string) (string, error) {
+			args = gitenvtest.Strip(args)
+			switch {
+			case name == "git" && len(args) > 0 && args[0] == "for-each-ref" && contains(args, "refs/heads"):
+				return "main\t\t\t" + mainTip + "\nfeat/x\t\t\t" + squashedTip + "\n", nil
+			case name == "git" && len(args) > 0 && args[0] == "branch" && contains(args, "--merged"):
+				return "main\n", nil
+			case name == "gh" && len(args) > 1 && args[0] == "pr" && args[1] == "list" && contains(args, "open"):
+				return `[{"number":12,"headRefName":"feat/y","headRefOid":"` + reusedTip + `","baseRefName":"feat/x"}]`, nil
+			case name == "gh" && len(args) > 1 && args[0] == "pr" && args[1] == "list" && contains(args, "merged"):
+				return `[{"number":11,"headRefName":"feat/x","headRefOid":"` + squashedTip + `","baseRefName":"main"}]`, nil
+			}
+			return "", nil
+		},
+	}
+	report, err := New(fake, WithDefaultBranch("main")).Enumerate(context.Background(), EnumerateOptions{Local: true})
+	if err != nil {
+		t.Fatalf("Enumerate: %v", err)
+	}
+	if group, _ := groupOf(t, report, "feat/x"); group != Blocked {
+		t.Fatalf("feat/x group = %v; the base of an open PR must be Blocked", group)
+	}
+	for _, call := range fake.Calls {
+		args := gitenvtest.Strip(call.Args)
+		if call.Name == "gh" && contains(args, "open") && !contains(args, "number,headRefName,headRefOid,baseRefName") {
+			t.Errorf("open-PR query does not ask for baseRefName: %v", args)
 		}
 	}
 }

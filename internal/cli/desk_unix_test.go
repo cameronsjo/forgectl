@@ -1234,3 +1234,18 @@ func TestFollowDeskRun_FinishedBeforeRunEndReportsItsRC(t *testing.T) {
 		}
 	}
 }
+
+// desk ui without a terminal names its own fallbacks, not the dashboard's
+// (#1095).
+func TestDeskUI_RefusesWithoutATerminalNamingItsOwnFallbacks(t *testing.T) {
+	newDeskDir(t)
+	prev := deskHasTerminal
+	deskHasTerminal = func() bool { return false }
+	t.Cleanup(func() { deskHasTerminal = prev })
+	_, _, err := deskRun(t, deskDeps(), "ui")
+	wantExit(t, err, deskExitUsage)
+	msg := err.Error()
+	if !strings.Contains(msg, "desk ui --frame") || !strings.Contains(msg, "desk asks") || strings.Contains(msg, "dashboard") {
+		t.Errorf("err = %q, want desk ui's own refusal naming desk ui --frame and desk asks", msg)
+	}
+}

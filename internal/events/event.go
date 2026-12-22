@@ -64,14 +64,16 @@ var ErrBadSession = errors.New("not a session id: letters, digits, '.', '_' and 
 
 // Ref names one pull request.
 type Ref struct {
-	Repo   string // owner/name
+	Repo   string // owner/name, lower case
 	Number int
 }
 
 // String is the ref's canonical owner/repo#N form, the key the store uses.
 func (r Ref) String() string { return r.Repo + "#" + strconv.Itoa(r.Number) }
 
-// ParseRef reads owner/repo#N or https://github.com/owner/repo/pull/N.
+// ParseRef reads owner/repo#N or https://github.com/owner/repo/pull/N. It
+// folds owner/repo to lower case: GitHub names are case-insensitive, so one
+// PR has one ref, one watch entry and one snapshot however it was typed.
 func ParseRef(s string) (Ref, error) {
 	s = strings.TrimSpace(s)
 	m := refRe.FindStringSubmatch(s)
@@ -85,7 +87,7 @@ func ParseRef(s string) (Ref, error) {
 	if err != nil || n <= 0 {
 		return Ref{}, ErrBadRef
 	}
-	return Ref{Repo: m[1] + "/" + m[2], Number: n}, nil
+	return Ref{Repo: strings.ToLower(m[1] + "/" + m[2]), Number: n}, nil
 }
 
 // ValidSession reports whether id may name a feed.

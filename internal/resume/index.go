@@ -36,6 +36,7 @@ import (
 
 	"github.com/cameronsjo/forgectl/internal/claudeproject"
 	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/surface/mail"
 	"github.com/cameronsjo/forgectl/internal/surface/worker"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
@@ -55,9 +56,11 @@ type Paths struct {
 }
 
 // DefaultPaths resolves the real locations. It is the one place in the package
-// that touches the environment; every other function takes Paths.
+// that touches the environment; every other function takes Paths. Claude Code
+// keeps its sessions under $CLAUDE_CONFIG_DIR when that is set, else
+// ~/.claude (forgectl#1703).
 func DefaultPaths() (Paths, error) {
-	home, err := os.UserHomeDir()
+	claudeHome, err := mail.ClaudeConfigDir(os.Getenv)
 	if err != nil {
 		return Paths{}, termsafe.Error(err)
 	}
@@ -66,7 +69,7 @@ func DefaultPaths() (Paths, error) {
 		return Paths{}, termsafe.Error(err)
 	}
 	return Paths{
-		ClaudeHome: filepath.Join(home, ".claude"),
+		ClaudeHome: claudeHome,
 		StoreDir:   store,
 		NoPrune:    os.Getenv(noPruneEnv) != "",
 	}, nil
@@ -124,7 +127,8 @@ type Opts struct {
 	// one on purpose; see the sort in Scan.
 	Limit int
 	// Filter, when non-empty, keeps only sessions whose repo, name, or cwd
-	// contains it (case-insensitive). Applied before the limit cut.
+	// contains it (case-insensitive). Applied before the limit cut, and over
+	// every session whenever the pre-cut pool does not fill Limit.
 	Filter string
 	// IncludeLive keeps sessions whose registry pid is still alive. The
 	// picker wants them (shown, then refused with a clear reason); a
@@ -219,7 +223,14 @@ func Scan(p Paths, opts Opts) ([]Session, error) {
 			}
 		}
 		if e, ok := reg[s.ID]; ok {
-			s.Pid, s.Version, s.Live = e.Pid, e.Version, e.Live
+			s.Version, s.Live = e.Version, e.Live
+			// A pid is reported only while it is live. A stale <pid>.json
+			// left by a crash names a process that is gone (or a reused
+			// pid that is someone else's), and `resume ls --json` promises
+			// pid absent unless live.
+			if e.Live {
+				s.Pid = e.Pid
+			}
 			if e.Cwd != "" {
 				s.Cwd, s.Repo = e.Cwd, repoName(e.Cwd)
 			}
@@ -276,13 +287,14 @@ func Scan(p Paths, opts Opts) ([]Session, error) {
 
 	out := collect(p, sessions[:pool], opts)
 
-	// A bounded search that finds nothing is not the same as nothing being
-	// there, and the caller's error text ("no session matched") cannot tell
-	// the difference. So when the pool comes back empty, widen to everything
-	// before reporting a miss. This costs a full enrichment pass only on the
-	// rare path where the cheap answer was "not found" — exactly when being
-	// wrong is most expensive.
-	if len(out) == 0 && opts.Filter != "" && pool < len(sessions) {
+	// A bounded search that comes back short is not the same as nothing
+	// more being there. When the pool does not fill the page, a match past it
+	// is missing, not absent: an empty pool read as "no session matched", and
+	// a pool holding one match of several read as an unambiguous hit that
+	// `forgectl resume` execs straight into without the picker (#1706). So
+	// widen to everything whenever the pool comes back short. Sessions the
+	// pool already enriched are not read again.
+	if len(out) < opts.Limit && opts.Filter != "" && pool < len(sessions) {
 		out = collect(p, sessions, opts)
 	}
 	return out, nil
@@ -474,6 +486,11 @@ type transcriptRecord struct {
 // we want lives on one.
 const transcriptBufSize = 64 << 10 // 64 KiB
 
+// transcriptTailSize is how much of a transcript's end readTranscript reads
+// for the current git branch. Every user and assistant record carries
+// gitBranch, so the last one sits within the final few records.
+const transcriptTailSize = 256 << 10 // 256 KiB
+
 // historyLineMax bounds one history.jsonl line. A history record carries its
 // pasted prompt inline, so lines run to megabytes and each one is a session we
 // must not drop. The bound caps how much of one line is buffered: a longer
@@ -542,16 +559,19 @@ func forEachLineUpTo(r io.Reader, limit int, fn func(line []byte) (stop bool)) {
 	}
 }
 
-// readTranscript pulls the git branch and the ai-title out of a session's
-// transcript.
+// readTranscript pulls the current git branch and the ai-title out of a
+// session's transcript.
 //
 // It STREAMS rather than reading the file whole, and that is the point: a
-// transcript is tens of megabytes, both fields appear within the first handful
-// of records, and Scan calls this once per candidate session — up to
-// Limit*prefilterFactor of them when a filter is set. Reading each file into
-// memory first made the early exit below decorative: the I/O had already
-// happened. Streaming makes it real, so the common case touches a few kilobytes
-// per session instead of the whole file.
+// transcript is tens of megabytes and Scan calls this once per candidate
+// session — up to Limit*prefilterFactor of them when a filter is set. The
+// title appears within the first handful of records, so the forward pass
+// stops there. The branch is the LAST gitBranch, since a session that
+// switched branches is on the one it switched to (#1705), and that record
+// sits near the end; so the branch comes from the final transcriptTailSize
+// bytes, and the forward pass reads the whole file for it only when the tail
+// held none. Either way the common case touches a few hundred kilobytes per
+// session instead of the whole file.
 //
 // The substring pre-filter is the second half: a transcript is almost entirely
 // message bodies, and only a small minority of lines carry either field, so
@@ -567,25 +587,72 @@ func readTranscript(p Paths, id, cwd string, idx *projectIndex) (branch, title s
 	}
 	defer func() { _ = f.Close() }()
 
+	fi, err := f.Stat()
+	if err != nil {
+		return "", ""
+	}
+	branch = lastBranch(f, fi.Size())
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return branch, ""
+	}
+	// When the tail held no branch, and did not already cover the whole
+	// file, the forward pass keeps the last branch it sees instead.
+	scanBranch := branch == "" && fi.Size() > transcriptTailSize
+
 	forEachLine(f, func(line []byte) bool {
-		wantsBranch := branch == "" && bytes.Contains(line, []byte(`"gitBranch"`))
+		hasBranch := scanBranch && bytes.Contains(line, []byte(`"gitBranch"`))
 		wantsTitle := title == "" && bytes.Contains(line, []byte(`"ai-title"`))
-		if !wantsBranch && !wantsTitle {
+		if !hasBranch && !wantsTitle {
 			return false
 		}
 		var rec transcriptRecord
 		if json.Unmarshal(line, &rec) != nil {
 			return false
 		}
-		if wantsBranch && rec.GitBranch != "" {
+		if hasBranch && rec.GitBranch != "" {
 			branch = rec.GitBranch
 		}
 		if wantsTitle && rec.Type == "ai-title" && rec.AITitle != "" {
 			title = rec.AITitle
 		}
-		return branch != "" && title != ""
+		return !scanBranch && title != ""
 	})
 	return branch, title
+}
+
+// lastBranch returns the last gitBranch recorded in the final
+// transcriptTailSize bytes of f, or "" when none is there. A read that starts
+// mid-file drops the partial line it lands in.
+func lastBranch(f *os.File, size int64) string {
+	off := max(size-transcriptTailSize, 0)
+	if _, err := f.Seek(off, io.SeekStart); err != nil {
+		return ""
+	}
+	r := bufio.NewReaderSize(f, transcriptBufSize)
+	if off > 0 {
+		// Drain the partial line the read began in, however long it is.
+		for {
+			_, err := r.ReadSlice('\n')
+			if err == nil {
+				break
+			}
+			if !errors.Is(err, bufio.ErrBufferFull) {
+				return ""
+			}
+		}
+	}
+	branch := ""
+	forEachLine(r, func(line []byte) bool {
+		if !bytes.Contains(line, []byte(`"gitBranch"`)) {
+			return false
+		}
+		var rec transcriptRecord
+		if json.Unmarshal(line, &rec) == nil && rec.GitBranch != "" {
+			branch = rec.GitBranch
+		}
+		return false
+	})
+	return branch
 }
 
 // transcriptPath locates <projects>/<slug>/<id>.jsonl. The slug is the cwd

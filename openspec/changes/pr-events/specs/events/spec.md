@@ -7,6 +7,13 @@
 - **WHEN** an agent passes `--session ../x`
 - **THEN** nothing is recorded and the exit code is 2
 
+### Requirement: Refs fold case
+A PR's owner and repository SHALL be folded to lower case, so every spelling of one PR is one watch entry and one snapshot. Watch lists and snapshots written with another case SHALL read under the folded ref.
+
+#### Scenario: Two spellings of one PR
+- **WHEN** a session watches `Owner/Repo#12` and an agent runs `events state owner/repo#12` after a poll
+- **THEN** the snapshot is printed, and the PR was read once
+
 ### Requirement: Poll records typed events
 `events poll` SHALL read every watched PR from GitHub and, for each change since its last snapshot, record one event of kind `pr.pushed`, `pr.checks`, `pr.review`, `pr.ready`, `pr.citl`, `pr.merged` or `pr.closed`. A PR that cannot be read SHALL be skipped and keep its last snapshot.
 
@@ -15,11 +22,15 @@
 - **THEN** one `pr.merged` event is recorded and the PR comes off every watch list
 
 ### Requirement: First snapshot is not news
-A PR's first snapshot SHALL record no event.
+A PR's first snapshot SHALL record no event, unless the PR is already merged or closed: then it SHALL record one `pr.merged` or `pr.closed` event as the PR comes off every watch list.
 
 #### Scenario: New watch
 - **WHEN** a session watches an open PR with green checks and the poller reads it for the first time
 - **THEN** no event is recorded
+
+#### Scenario: Merged before the first poll
+- **WHEN** a session watches a PR that merges before the poller first reads it
+- **THEN** one `pr.merged` event is recorded and the PR comes off every watch list
 
 ### Requirement: Check events
 A check rollup SHALL make a `pr.checks` event only when it is `SUCCESS`, `FAILURE` or `ERROR` and differs from the last one or the head moved.

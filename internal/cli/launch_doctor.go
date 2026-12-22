@@ -57,6 +57,11 @@ func newLaunchDoctorCmd(boundary *config.LegacyMigrationBoundary, cfg config.Con
 				healthy = false
 				rec.add("profile", doctor.StateFail, "launch profile cannot be resolved: "+safeText(homeErr.Error()))
 			}
+			for _, m := range launch.RelativeMatches(lc) {
+				healthy = false
+				rec.add("profile", doctor.StateFail, "[[launch.project]] match "+termsafe.QuotePath(m)+
+					" is relative and never matches; write it absolute or starting with ~/")
+			}
 			if err := profile.Validate(); err != nil {
 				healthy = false
 				rec.add("profile", doctor.StateFail, "launch profile invalid: "+safeText(err.Error()))
@@ -125,6 +130,13 @@ func newLaunchDoctorCmd(boundary *config.LegacyMigrationBoundary, cfg config.Con
 				}
 			default:
 				rec.add("config", doctor.StateOK, fmt.Sprintf("launch config: %s (%d project profile(s))", termsafe.QuotePath(src), len(lc.Projects)))
+			}
+
+			// An ignored key under [launch] applies the built-in value in its
+			// place, so doctor must not call that config healthy (#1699).
+			if warn := cfg.LaunchUnknownKeysWarning(); warn != "" {
+				healthy = false
+				rec.add("config", doctor.StateFail, warn)
 			}
 
 			if !rec.usageStats(usageEnabled) {

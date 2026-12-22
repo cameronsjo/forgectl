@@ -157,7 +157,6 @@ type confirmKind int
 const (
 	confirmNone confirmKind = iota
 	confirmSkip             // clear a lost run; a plain skip does not ask
-	confirmAll
 )
 
 // deskPager is the v / l viewer: inert lines and a scroll offset.
@@ -168,6 +167,9 @@ type deskPager struct {
 	// keys marks a key list (?): v and l, which close the script and log
 	// pagers, leave it open, since in the run view l and h step the replay.
 	keys bool
+	// indent is where a key list's help text starts, so a wrapped line
+	// continues under it.
+	indent int
 }
 
 type deskModel struct {
@@ -192,13 +194,7 @@ type deskModel struct {
 	message string // the last result, already inert and styled
 
 	confirm confirmKind
-	targets []target // what a confirmed skip or run-all acts on
-	// page is the a prompt's page; shown marks each target whose full hash
-	// has been on screen. y runs the set only once every one has (#1098).
-	page    int
-	shown   []bool
-	refused bool // the last y in the a prompt did not run: not every page seen
-	anchor  int  // the target the a prompt's page starts at, kept on a resize
+	targets []target // what a confirmed skip acts on
 	// runStarted is the item the last "started X" line names, and startedLine
 	// that line, so it can turn into the outcome once the run ends (#1107).
 	runStarted, startedLine string
@@ -405,7 +401,6 @@ func (m deskModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch t := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = t.Width, t.Height
-		m.markShown()
 		m.syncTimeline()
 		return m, nil
 	case tea.BackgroundColorMsg:
@@ -782,8 +777,6 @@ func (m deskModel) updateKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.askSkip()
 	case "u":
 		return m.undo()
-	case "a":
-		return m.askAll()
 	case "v":
 		return m, m.view()
 	case "l":
@@ -797,7 +790,7 @@ func (m deskModel) updateKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "?":
 		// The key list, from the table the footer is drawn from (#1108).
-		m.pager = &deskPager{title: "keys", lines: deskKeyLines(), keys: true}
+		m.pager = &deskPager{title: "keys", lines: deskKeyLines(), keys: true, indent: 5}
 		return m, nil
 	}
 	return m, nil
@@ -855,7 +848,9 @@ func (m deskModel) run() (tea.Model, tea.Cmd) {
 		m.landed = ""
 	}
 	if !m.dashboard().focusShownFor(r.item.Name) {
-		m.message = st.Warn.Render(safeMessage("not run: enlarge the window to see " + itemLabel(r.item.Name) + "'s sha256, what and why"))
+		// Short enough for a 66-column footer, which cut the longer form
+		// (#1490).
+		m.message = st.Warn.Render("not run: enlarge window to show the sha256")
 		return m, nil
 	}
 	m.busy = true
@@ -961,143 +956,6 @@ func skipCmd(d deskBackend, t target) tea.Cmd {
 	}
 }
 
-// askAll captures every runnable item on screen now, at the hash shown. TTY
-// items need the pane, so they are left for y; refused items cannot run.
-// What arrives after this moment is not in the set.
-func (m deskModel) askAll() (tea.Model, tea.Cmd) {
-	if m.busy {
-		return m, nil
-	}
-	ts := m.allTargets()
-	if len(ts) == 0 {
-		m.message = m.styles().Warn.Render("nothing to run: a TTY item runs with y, one at a time")
-		return m, nil
-	}
-	if allPages(m.styles(), ts, m.screenWidth(), m.screenHeight()) == nil {
-		m.message = m.styles().Warn.Render("not run: the window is too small to show a full sha256 · enlarge it, or run items one at a time with y")
-		return m, nil
-	}
-	if !m.dashboard().focusShownForEach(targetNames(ts)) {
-		// y's test for every item a would run (CAM-1130): where y would
-		// refuse an item because the frame cannot show its short sha256,
-		// what and why, a refuses the whole set rather than run it.
-		m.message = m.styles().Warn.Render(allFocusRefusal)
-		return m, nil
-	}
-	m.confirm, m.targets, m.page, m.anchor, m.refused = confirmAll, ts, 0, 0, false
-	m.shown = make([]bool, len(ts))
-	m.markShown()
-	return m, nil
-}
-
-// allFocusRefusal is a's one line when y would refuse an item it would run.
-const allFocusRefusal = "not run: enlarge the window to see each item's sha256, what and why"
-
-// allFocusShownWithoutPrompt is askAll's test, re-run on y for each of the
-// a prompt's targets that is still a waiting row: the dashboard as it is
-// drawn with no prompt in the footer, at the window's size now. A target a
-// rescan has taken off the queue is left to Claim, which refuses it at the
-// hash captured (changed, or no longer waiting), as runAll reports.
-func (m deskModel) allFocusShownWithoutPrompt() bool {
-	var names []string
-	for _, t := range m.targets {
-		if slices.ContainsFunc(m.rows, func(r queueRow) bool { return r.runnable() && r.item.Name == t.name }) {
-			names = append(names, t.name)
-		}
-	}
-	if len(names) == 0 {
-		return true
-	}
-	g := m
-	g.confirm, g.message = confirmNone, ""
-	return g.dashboard().focusShownForEach(names)
-}
-
-// allTargets is what a would run now: every waiting item on screen but the
-// TTY ones, at the hash shown.
-func (m deskModel) allTargets() []target {
-	var ts []target
-	for _, r := range m.rows {
-		if r.runnable() && !r.item.TTY {
-			ts = append(ts, target{name: r.item.Name, sha: r.item.Meta.SHA256})
-		}
-	}
-	return ts
-}
-
-func targetNames(ts []target) []string {
-	names := make([]string, len(ts))
-	for i, t := range ts {
-		names[i] = t.name
-	}
-	return names
-}
-
-// allPages splits the a prompt's items into pages that fit under its
-// header line in the footer room of a width x height window, each item
-// whole: its name and every line of its full hash. nil means some item does
-// not fit at all, so the prompt cannot show every hash it would run.
-func allPages(st theme.Styles, ts []target, width, height int) [][]int {
-	room := deskPromptRoom(height) - 1
-	var pages [][]int
-	var page []int
-	used := 0
-	for i, t := range ts {
-		block := allBlock(st, t, width)
-		for _, l := range block[1:] { // the hash lines; the label may be cut
-			if ansi.StringWidth(l) > width {
-				return nil
-			}
-		}
-		if len(block) > room {
-			return nil
-		}
-		if used+len(block) > room {
-			pages, page, used = append(pages, page), nil, 0
-		}
-		page, used = append(page, i), used+len(block)
-	}
-	return append(pages, page)
-}
-
-// allBlock is one item in the a prompt: its label, cut to width, then its
-// full sha256.
-func allBlock(st theme.Styles, t target, width int) []string {
-	return append([]string{cut("  "+st.Fg.Render(itemLabel(t.name)), width)}, hashLines(st, t.sha, width)...)
-}
-
-// markShown records the a prompt's current page as shown, at the window
-// size it will be drawn at. The page is the one holding the anchor target,
-// so a resize that re-pages keeps the operator's place in the list.
-func (m *deskModel) markShown() {
-	if m.confirm != confirmAll {
-		return
-	}
-	pages := allPages(m.styles(), m.targets, m.screenWidth(), m.screenHeight())
-	if pages == nil {
-		return
-	}
-	m.page = 0
-	for p, page := range pages {
-		if slices.Contains(page, m.anchor) {
-			m.page = p
-		}
-	}
-	for _, i := range pages[m.page] {
-		m.shown[i] = true
-	}
-}
-
-// allShown reports whether every target's full hash has been on screen.
-func (m deskModel) allShown() bool {
-	for _, s := range m.shown {
-		if !s {
-			return false
-		}
-	}
-	return len(m.shown) > 0
-}
-
 // screenWidth and screenHeight are the window everything is drawn in: the
 // last size the terminal reported, or 80x24 until it reports one.
 func (m deskModel) screenWidth() int {
@@ -1114,105 +972,15 @@ func (m deskModel) screenHeight() int {
 	return m.height
 }
 
-// allPageKey turns the a prompt's page when it has more than one; it
-// reports false for any other key, and for every key on a single page,
-// where the prompt says any other key cancels.
-func (m *deskModel) allPageKey(key string) bool {
-	pages := allPages(m.styles(), m.targets, m.screenWidth(), m.screenHeight())
-	if len(pages) < 2 {
-		return false
-	}
-	page := m.page
-	switch key {
-	case "space", "f", "pgdown", "j", "down":
-		page++
-	case "b", "pgup", "k", "up":
-		page--
-	default:
-		return false
-	}
-	m.anchor = pages[min(max(page, 0), len(pages)-1)][0]
-	m.refused = false
-	m.markShown()
-	return true
-}
-
 func (m deskModel) confirmKey(key string) (tea.Model, tea.Cmd) {
-	if m.confirm == confirmAll {
-		if allPages(m.styles(), m.targets, m.screenWidth(), m.screenHeight()) == nil {
-			// The window shrank below one hash and the prompt says any key
-			// cancels: y does too, whatever was shown before.
-			key = "cancel"
-		}
-		if m.allPageKey(key) {
-			return m, nil
-		}
-		if key == "y" && !m.allFocusShownWithoutPrompt() {
-			// The window shrank since a asked: y would now refuse one of
-			// these items, so a does too, whatever was shown (CAM-1130).
-			m.confirm, m.targets, m.shown, m.page, m.anchor, m.refused = confirmNone, nil, nil, 0, 0, false
-			m.message = m.styles().Warn.Render(allFocusRefusal)
-			return m, nil
-		}
-		if key == "y" && !m.allShown() {
-			// y never runs a hash the operator has not had on screen.
-			m.refused = true
-			return m, nil
-		}
-	}
-	kind, ts := m.confirm, m.targets
-	m.confirm, m.targets, m.shown, m.page, m.anchor, m.refused = confirmNone, nil, nil, 0, 0, false
+	ts := m.targets
+	m.confirm, m.targets = confirmNone, nil
 	if key != "y" {
 		m.message = m.styles().Muted.Render("cancelled")
 		return m, nil
 	}
 	m.busy = true
-	d := m.d
-	switch kind {
-	case confirmSkip:
-		return m, skipCmd(d, ts[0])
-	default:
-		return m, func() tea.Msg { return runAll(d, ts) }
-	}
-}
-
-// runAll starts exactly ts, each at the hash it had on screen. An item that
-// changed since is not run (Claim moves it to skipped/), and one another
-// desk took, or that a rescan already moved to skipped/, counts as no
-// longer waiting. One whose hash on screen is not its queued hash is not
-// run either, but stays waiting, so it is counted apart from changed
-// (ErrWrongSHA also matches ErrChanged, so it is checked first).
-func runAll(d deskBackend, ts []target) deskResultMsg {
-	var started, changed, stale, gone int
-	var errs []error
-	var resolved []watched
-	for _, t := range ts {
-		_, err := launch(d, t)
-		switch {
-		case err == nil:
-			started++
-			resolved = append(resolved, watched{t.name, t.sha})
-		case errors.Is(err, desk.ErrWrongSHA):
-			stale++
-		case errors.Is(err, desk.ErrChanged):
-			changed++
-		case errors.Is(err, desk.ErrClaimed):
-			gone++
-		default:
-			errs = append(errs, err)
-		}
-	}
-	text := fmt.Sprintf("started %d", started)
-	if changed > 0 {
-		text += fmt.Sprintf(" · %d changed, not run", changed)
-	}
-	if stale > 0 {
-		text += fmt.Sprintf(" · %d stale on screen, still waiting", stale)
-	}
-	if gone > 0 {
-		text += fmt.Sprintf(" · %d no longer waiting", gone)
-	}
-	return deskResultMsg{text: text, err: errors.Join(errs...), resolved: resolved}
+	return m, skipCmd(m.d, ts[0])
 }
 
 func (m deskModel) undo() (tea.Model, tea.Cmd) {
@@ -1359,10 +1127,40 @@ func pagerRows(lines []string, width int) []string {
 	return rows
 }
 
+// rows is the pager's lines laid out at width. A key list wraps at spaces,
+// with each continuation under the key's text, so a word is never split
+// (#1490); a script or log keeps pagerRows' exact-bytes wrap.
+func (p *deskPager) rows(width int) []string {
+	if !p.keys {
+		return pagerRows(p.lines, width)
+	}
+	indent := strings.Repeat(" ", p.indent)
+	if width-len(indent) < 8 {
+		// Too narrow to indent and still fit a word: wrap flush left, so
+		// no row is wider than the window.
+		indent = ""
+	}
+	width = max(width, 1)
+	var rows []string
+	for _, l := range p.lines {
+		if ansi.StringWidth(l) <= width {
+			rows = append(rows, l)
+			continue
+		}
+		head := strings.Split(ansi.Wrap(l, width, ""), "\n")
+		rows = append(rows, head[0])
+		rest := strings.TrimLeft(strings.TrimPrefix(l, head[0]), " ")
+		for _, r := range strings.Split(ansi.Wrap(rest, width-len(indent), ""), "\n") {
+			rows = append(rows, indent+r)
+		}
+	}
+	return rows
+}
+
 func (m *deskModel) pagerKey(key string) {
 	p := m.pager
 	page := max(m.height-2, 1)
-	last := max(len(pagerRows(p.lines, m.width))-page, 0)
+	last := max(len(p.rows(m.width))-page, 0)
 	switch key {
 	case "q", "esc", "?":
 		m.pager = nil
@@ -1433,44 +1231,7 @@ func (m deskModel) dashboard() deskFrame {
 		cursor: m.cursor, footer: m.footer(), confirming: m.confirm != confirmNone, canUndo: len(m.skips) > 0,
 		tlNew: m.tlNewCount(), history: m.history,
 	}
-	if f.footer == "" {
-		// The hints are drawn: offer a only where askAll would open its
-		// prompt (CAM-1130). The hints are one line either way, so the
-		// layout measured here is the one drawn.
-		if ts := m.allTargets(); len(ts) > 0 {
-			f.allHidden = !f.focusShownForEach(targetNames(ts))
-		}
-	}
 	return f
-}
-
-// hashLines renders a full sha256 for the a prompt: "sha256 <64 hex>" on
-// one line when it fits, else in equal chunks of 32, 16 or 8 characters, one
-// per line, so the whole hash is on screen at width. A window too narrow for
-// 8 gets lines wider than width, which allPages refuses. A hash that is not
-// 64 hex characters is never drawn.
-func hashLines(st theme.Styles, sha string, width int) []string {
-	if !desk.ValidSHA256(sha) {
-		return []string{"    " + st.Danger.Render("no valid hash recorded")}
-	}
-	const label = "    sha256 "
-	chunk := 8
-	for _, c := range []int{64, 32, 16} {
-		if len(label)+c <= width {
-			chunk = c
-			break
-		}
-	}
-	pad := strings.Repeat(" ", len(label))
-	var out []string
-	for i := 0; i < len(sha); i += chunk {
-		lead := pad
-		if i == 0 {
-			lead = st.Muted.Render(label)
-		}
-		out = append(out, lead+st.Fg.Render(sha[i:i+chunk]))
-	}
-	return out
 }
 
 // footer is the prompt, or the last result; "" leaves the key hints.
@@ -1481,31 +1242,6 @@ func (m deskModel) footer() string {
 		// Only a lost run asks (a plain skip acts at once): it already ran,
 		// or part of it did, so "skip" is the wrong word.
 		return " " + st.Warn.Render("clear lost run "+itemLabel(m.targets[0].name)+"?") + st.Muted.Render("  y clear · any other key cancels")
-	case confirmAll:
-		width := m.screenWidth()
-		pages := allPages(st, m.targets, width, m.screenHeight())
-		if pages == nil {
-			// The window shrank below one item since a was pressed.
-			return " " + st.Warn.Render("too small for a full sha256; any key cancels")
-		}
-		// Each header puts what to do first and fits 80 columns.
-		head := " " + st.Warn.Render(fmt.Sprintf("run these %d?", len(m.targets)))
-		page := fmt.Sprintf("  page %d/%d · ", m.page+1, len(pages))
-		switch {
-		case len(pages) == 1:
-			head += st.Muted.Render("  y run · any other key cancels")
-		case m.refused:
-			head += st.Muted.Render(page) + st.Warn.Render("not run: see every page first (space)")
-		case m.allShown():
-			head += st.Muted.Render(page + "y run · space/b page · esc cancels")
-		default:
-			head += st.Muted.Render(page + "space next · y after the last page · esc cancels")
-		}
-		lines := []string{cut(head, width)}
-		for _, i := range pages[min(m.page, len(pages)-1)] {
-			lines = append(lines, allBlock(st, m.targets[i], width)...)
-		}
-		return strings.Join(lines, "\n")
 	}
 	if m.message != "" {
 		return " " + m.message
@@ -1517,7 +1253,7 @@ func (m deskModel) pagerView(width, height int) string {
 	st := m.styles()
 	p := m.pager
 	rows := max(height-2, 1)
-	all := pagerRows(p.lines, width)
+	all := p.rows(width)
 	pos := fmt.Sprintf("%d-%d/%d", min(p.offset+1, len(all)), min(p.offset+rows, len(all)), len(all))
 	lines := []string{cut(st.Header.Render(p.title)+st.Muted.Render("  "+pos), width)}
 	for i := p.offset; i < len(all) && i < p.offset+rows; i++ {

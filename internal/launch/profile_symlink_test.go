@@ -2,6 +2,7 @@ package launch
 
 import (
 	"bytes"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -215,6 +216,88 @@ func TestResolve_RepoSymlinkDoesNotWiden(t *testing.T) {
 	}
 }
 
+// TestResolve_RepoSymlinkWarnsOnlyWhereTheBlockWouldApply pins forgectl#1571
+// item 3: a refused in-repo symlink warns only on a launch the followed
+// block would have covered, not on every launch from anywhere.
+func TestResolve_RepoSymlinkWarnsOnlyWhereTheBlockWouldApply(t *testing.T) {
+	base := symlinkFixture(t)
+	repo := filepath.Join(base, "src", "foo")
+	other := filepath.Join(base, "elsewhere")
+	mkdirs(t, filepath.Join(repo, ".git"), other)
+	symlink(t, "..", filepath.Join(repo, "scratch"))
+	lc := config.LaunchConfig{Projects: []config.LaunchProject{{Match: filepath.Join(repo, "scratch")}}}
+
+	buf := captureSlog(t)
+	if _, proj, err := resolveMatched(lc, other, os.UserHomeDir); err != nil || proj != nil {
+		t.Fatalf("resolve from %s = %v, %v; want no block", other, proj, err)
+	}
+	if logged := buf.String(); strings.Contains(logged, "symlink inside a git worktree") {
+		t.Errorf("a launch the block could never cover warned: %q", logged)
+	}
+	if _, proj, err := resolveMatched(lc, repo, os.UserHomeDir); err != nil || proj != nil {
+		t.Fatalf("resolve from %s = %v, %v; want no block", repo, proj, err)
+	}
+	if logged := buf.String(); !strings.Contains(logged, "symlink inside a git worktree") {
+		t.Errorf("a launch the followed block would cover did not warn: %q", logged)
+	}
+}
+
+// TestResolve_RepoSymlinkToRootWarnsOnlyAtRoot pins the root edge of
+// forgectl#1571 item 3: a block matching "/" applies only in "/" itself, so a
+// refused link to it is quiet everywhere else.
+func TestResolve_RepoSymlinkToRootWarnsOnlyAtRoot(t *testing.T) {
+	base := symlinkFixture(t)
+	repo := filepath.Join(base, "src", "foo")
+	mkdirs(t, filepath.Join(repo, ".git"))
+	root := string(filepath.Separator)
+	symlink(t, root, filepath.Join(repo, "scratch"))
+	lc := config.LaunchConfig{Projects: []config.LaunchProject{{Match: filepath.Join(repo, "scratch")}}}
+
+	buf := captureSlog(t)
+	if _, proj, err := resolveMatched(lc, repo, os.UserHomeDir); err != nil || proj != nil {
+		t.Fatalf("resolve from %s = %v, %v; want no block", repo, proj, err)
+	}
+	if logged := buf.String(); strings.Contains(logged, "symlink inside a git worktree") {
+		t.Errorf("a refused link to the root warned below it: %q", logged)
+	}
+	if _, proj, err := resolveMatched(lc, root, os.UserHomeDir); err != nil || proj != nil {
+		t.Fatalf("resolve from %s = %v, %v; want no block", root, proj, err)
+	}
+	if logged := buf.String(); !strings.Contains(logged, "symlink inside a git worktree") {
+		t.Errorf("a refused link to the root did not warn at the root: %q", logged)
+	}
+}
+
+// TestResolve_FailedWorktreeCheckWarnsOnlyWhereTheBlockWouldApply pins the
+// other branch of forgectl#1571 item 3: when the worktree check itself fails,
+// the refusal warns only on a launch the followed block would have covered.
+func TestResolve_FailedWorktreeCheckWarnsOnlyWhereTheBlockWouldApply(t *testing.T) {
+	base := symlinkFixture(t)
+	dir := filepath.Join(base, "src", "foo")
+	other := filepath.Join(base, "elsewhere")
+	mkdirs(t, dir, other)
+	symlink(t, "..", filepath.Join(dir, "scratch"))
+	orig := findWorktree
+	findWorktree = func(string) (string, bool, error) { return "", false, errors.New("probe failed") }
+	t.Cleanup(func() { findWorktree = orig })
+	lc := config.LaunchConfig{Projects: []config.LaunchProject{{Match: filepath.Join(dir, "scratch")}}}
+
+	const warning = "may be inside a git worktree"
+	buf := captureSlog(t)
+	if _, proj, err := resolveMatched(lc, other, os.UserHomeDir); err != nil || proj != nil {
+		t.Fatalf("resolve from %s = %v, %v; want no block", other, proj, err)
+	}
+	if logged := buf.String(); strings.Contains(logged, warning) {
+		t.Errorf("a launch the block could never cover warned: %q", logged)
+	}
+	if _, proj, err := resolveMatched(lc, dir, os.UserHomeDir); err != nil || proj != nil {
+		t.Fatalf("resolve from %s = %v, %v; want no block", dir, proj, err)
+	}
+	if logged := buf.String(); !strings.Contains(logged, warning) {
+		t.Errorf("a launch the followed block would cover did not warn: %q", logged)
+	}
+}
+
 // TestResolve_RepoSymlinkCannotChooseBlockThroughCWD pins the cwd side
 // (attack shape 2): the cwd is matched physically, so a repo under a loose
 // block that commits `prod -> <strict dir>` gets the strict dir's posture when
@@ -293,10 +376,50 @@ func TestResolveMatchPath_LoopErrors(t *testing.T) {
 		t.Fatal("a symlink loop resolved")
 	}
 	buf := captureSlog(t)
-	if got, ok := physicalMatch(filepath.Join(base, "l1")); !ok || got != filepath.Join(base, "l1") {
+	if got, ok := physicalMatch(filepath.Join(base, "l1"), base); !ok || got != filepath.Join(base, "l1") {
 		t.Errorf("physicalMatch(loop) = %q, %v; want the path, true", got, ok)
 	}
 	if !strings.Contains(buf.String(), "cannot be resolved") {
 		t.Errorf("no warning for a symlink loop; log = %q", buf.String())
+	}
+}
+
+// TestResolve_RelativeMatchWarns pins forgectl#1700: a relative match such as
+// `Projects/foo` is compared against the absolute cwd and never matches. A
+// block that tightens posture would then silently never apply, so the launch
+// warns, naming the match.
+func TestResolve_RelativeMatchWarns(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lc := config.LaunchConfig{
+		Projects: []config.LaunchProject{{Match: "Projects/foo", Model: "sonnet"}},
+	}
+	var buf bytes.Buffer
+	orig := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(orig) })
+
+	if _, proj, err := resolveMatched(lc, base, os.UserHomeDir); err != nil || proj != nil {
+		t.Fatalf("resolveMatched = %v, %v; want no match and no error", proj, err)
+	}
+	if !strings.Contains(buf.String(), "relative") || !strings.Contains(buf.String(), "Projects/foo") {
+		t.Errorf("no warning naming the relative match; log = %q", buf.String())
+	}
+}
+
+// TestRelativeMatches lists exactly the matches that can never prefix an
+// absolute cwd: not absolute and not ~-relative. `~user` is not expanded, so
+// it is relative too.
+func TestRelativeMatches(t *testing.T) {
+	lc := config.LaunchConfig{Projects: []config.LaunchProject{
+		{Match: "/abs/path"}, {Match: "~"}, {Match: "~/work"},
+		{Match: ""}, {Match: "Projects/foo"}, {Match: "~other/x"}, {Match: "./here"},
+	}}
+	got := RelativeMatches(lc)
+	want := []string{"Projects/foo", "~other/x", "./here"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("RelativeMatches = %q; want %q", got, want)
 	}
 }

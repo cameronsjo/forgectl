@@ -89,9 +89,8 @@ type Target struct {
 	// repository actually resolves, rendered relative to the typed path's
 	// directory (never absolute, forgectl#481) and shown after the typed
 	// argument, because the two differ (a symlink, a "..", a symlinked
-	// directory). A human approving
-	// --any-file, or reading a refusal, must see the file actually opened,
-	// not only the name that led to it.
+	// directory). A human approving --any-file, or reading a refusal, must
+	// see the file actually opened, not only the name that led to it.
 	resolvedNote string
 
 	// readOnly marks a target from ResolveReadTarget. Such a target never
@@ -345,9 +344,9 @@ func resolveTarget(fileFlag, cwd string, contained bool) (Target, error) {
 	dir, derr := pinDir(filepath.Dir(resolved))
 	if derr != nil {
 		if errors.Is(derr, errIsSymlink) {
-			return Target{}, fmt.Errorf("refusing %s: its directory is not the one that was resolved", termsafe.QuotePath(t.Rel()))
+			return Target{}, fmt.Errorf("refusing %s: its directory is not the one that was resolved", t.Quoted())
 		}
-		return Target{}, fmt.Errorf("open directory of %s: %w", termsafe.QuotePath(t.Rel()), termsafe.Error(derr))
+		return Target{}, fmt.Errorf("open directory of %s: %w", t.Quoted(), termsafe.Error(derr))
 	}
 	t.dir = dir
 
@@ -355,7 +354,7 @@ func resolveTarget(fileFlag, cwd string, contained bool) (Target, error) {
 		_, regular, present, serr := dir.lstat(t.base)
 		if serr != nil {
 			dir.close()
-			return Target{}, fmt.Errorf("stat %s: %w", termsafe.QuotePath(t.Rel()), termsafe.Error(serr))
+			return Target{}, fmt.Errorf("stat %s: %w", t.Quoted(), termsafe.Error(serr))
 		}
 		// A regular-file check here is a resolution-time snapshot; the opens
 		// downstream re-assert it against the descriptor, because a FIFO or a
@@ -367,7 +366,7 @@ func resolveTarget(fileFlag, cwd string, contained bool) (Target, error) {
 		// file would refuse with the wrong reason.
 		if present && !regular {
 			dir.close()
-			return Target{}, fmt.Errorf("refusing %s: not a regular file", termsafe.QuotePath(t.Rel()))
+			return Target{}, fmt.Errorf("refusing %s: not a regular file", t.Quoted())
 		}
 	}
 

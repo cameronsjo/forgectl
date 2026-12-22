@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/cameronsjo/forgectl/internal/config"
 )
 
 // proxySentinel is a value no display surface has any reason to carry, so a
@@ -80,5 +82,74 @@ func TestBuildInvocation_InjectedProxyReachesTheExecEnvOnly(t *testing.T) {
 	}
 	if banner.Len() == 0 {
 		t.Error("the banner rendered nothing, so its leak assertion passed vacuously")
+	}
+}
+
+// TestBuildInvocation_ProfileProxyOverridesBothInjectedSpellings pins
+// forgectl#1701. The proxy layer injects each variable in both spellings, and
+// curl and most libraries read the lower-case one first, so a profile value
+// for one spelling must replace both injected spellings. Replacing only the
+// matching name left the injected lower-case proxy in charge.
+func TestBuildInvocation_ProfileProxyOverridesBothInjectedSpellings(t *testing.T) {
+	target := projectDir(t)
+	const mine = "http://mine.example:8080"
+
+	built, err := BuildInvocation(InvocationRequest{
+		Config: config.LaunchConfig{Defaults: config.LaunchDefaults{Env: map[string]string{
+			"HTTPS_PROXY": mine,
+			"no_proxy":    "corp.example",
+		}}},
+		CWD:     target,
+		BaseEnv: []string{"PATH=/bin"},
+		InjectedEnv: map[string]string{
+			"HTTPS_PROXY": proxySentinel,
+			"https_proxy": proxySentinel,
+			"NO_PROXY":    "localhost",
+			"no_proxy":    "localhost",
+			"HTTP_PROXY":  proxySentinel,
+			"http_proxy":  proxySentinel,
+		},
+		Resolve: fixedResolver(ResolvedBinary{Path: "/stub/claude", Source: BinaryPATH}),
+	})
+	if err != nil {
+		t.Fatalf("BuildInvocation: %v", err)
+	}
+
+	got := envMap(t, built.Invocation.Env)
+	for key, want := range map[string]string{
+		"HTTPS_PROXY": mine,
+		"https_proxy": mine,
+		"NO_PROXY":    "corp.example",
+		"no_proxy":    "corp.example",
+		// A variable the profile does not name keeps the injected value.
+		"HTTP_PROXY": proxySentinel,
+		"http_proxy": proxySentinel,
+	} {
+		if got[key] != want {
+			t.Errorf("env %s = %q, want %q", key, got[key], want)
+		}
+	}
+}
+
+// TestBuildInvocation_ProfileSettingBothProxySpellingsKeepsEach pins that the
+// #1701 fold never overrides a spelling the profile set itself.
+func TestBuildInvocation_ProfileSettingBothProxySpellingsKeepsEach(t *testing.T) {
+	target := projectDir(t)
+	built, err := BuildInvocation(InvocationRequest{
+		Config: config.LaunchConfig{Defaults: config.LaunchDefaults{Env: map[string]string{
+			"HTTPS_PROXY": "http://upper.example:1",
+			"https_proxy": "http://lower.example:2",
+		}}},
+		CWD:         target,
+		BaseEnv:     []string{"PATH=/bin"},
+		InjectedEnv: map[string]string{"HTTPS_PROXY": proxySentinel, "https_proxy": proxySentinel},
+		Resolve:     fixedResolver(ResolvedBinary{Path: "/stub/claude", Source: BinaryPATH}),
+	})
+	if err != nil {
+		t.Fatalf("BuildInvocation: %v", err)
+	}
+	got := envMap(t, built.Invocation.Env)
+	if got["HTTPS_PROXY"] != "http://upper.example:1" || got["https_proxy"] != "http://lower.example:2" {
+		t.Errorf("profile spellings were not kept as written: HTTPS_PROXY=%q https_proxy=%q", got["HTTPS_PROXY"], got["https_proxy"])
 	}
 }

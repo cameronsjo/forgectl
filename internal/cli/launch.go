@@ -209,6 +209,9 @@ func launchExec(boundary *config.LegacyMigrationBoundary, cfg config.Config, arg
 	if notice != "" {
 		fmt.Fprintln(os.Stderr, "forgectl: "+safeText(notice))
 	}
+	if warn := cfg.LaunchUnknownKeysWarning(); warn != "" {
+		fmt.Fprintln(os.Stderr, "forgectl: "+warn)
+	}
 	cfg.Launch = effLaunch
 	lc, _ := resolveLaunchConfig(boundary, cfg, effFrom)
 

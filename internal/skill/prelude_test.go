@@ -140,6 +140,22 @@ func TestPrelude_QuoteKeepsExitCodeAndDropsControlBytes(t *testing.T) {
 	}
 }
 
+// TestPrelude_QuoteSplitsRedrawsOnCarriageReturn pins forgectl#1552: a lone
+// carriage return (a progress bar redrawing its line) starts a new line, and
+// one that ends a line (CRLF output) is dropped, never joined into one line.
+func TestPrelude_QuoteSplitsRedrawsOnCarriageReturn(t *testing.T) {
+	r := runPrelude(t, "C", `quote printf '10%%\r50%%\r100%%\r\ndone\r\n'`)
+	if want := "      | 10%\n      | 50%\n      | 100%\n      | done\n"; r.stdout != want {
+		t.Errorf("stdout %q, want %q", r.stdout, want)
+	}
+	// CR CR LF: every carriage return at a line's end goes, so no blank
+	// quoted line appears.
+	r = runPrelude(t, "C", `quote printf 'a\r\r\nb\n'`)
+	if want := "      | a\n      | b\n"; r.stdout != want {
+		t.Errorf("CR CR LF: stdout %q, want %q", r.stdout, want)
+	}
+}
+
 func TestPrelude_ColorFollowsNoColorAndDeskColor(t *testing.T) {
 	if r := runPrelude(t, "C", `ok x`, "DESK_COLOR=1"); !strings.Contains(r.stdout, "\033[32m") {
 		t.Errorf("DESK_COLOR=1 should force color, got %q", r.stdout)

@@ -14,7 +14,7 @@ A bare `forgectl launch` or `forgectl launch <args>` MUST resolve the profile an
 - **AND** no picker or prompt is shown first
 
 ### Requirement: Longest-prefix profile resolution
-The launch profile SHALL be `[launch.defaults]` merged with the `[[launch.project]]` whose `match` (with `~` expanded) is the longest path prefix of the physical working directory. Scalars set on the project win, `env` maps merge with the project winning on collisions, and `add_dir` lists concatenate without duplicates. With no match, defaults apply alone.
+The launch profile SHALL be `[launch.defaults]` merged with the `[[launch.project]]` whose `match` (with `~` expanded) is the longest path prefix of the physical working directory. Scalars set on the project win, `env` maps merge with the project winning on collisions, and `add_dir` lists concatenate without duplicates. With no match, defaults apply alone. A `match` that is neither absolute nor `~`-relative never matches: a launch SHALL warn naming it, and `launch doctor` MUST fail naming it.
 
 #### Scenario: Nested project blocks
 - **WHEN** blocks match both `~/Projects` and `~/Projects/minute` and the cwd is inside `~/Projects/minute`
@@ -120,6 +120,14 @@ forgectl SHALL choose the harness binary from the environment override (`FORGECT
 - **THEN** `injected_env_keys` lists proxy variable names
 - **AND** no proxy value appears in the output
 
+### Requirement: Unknown launch keys are named
+A key under `[launch]` that forgectl does not read MUST NOT pass silently. `forgectl launch` and `forgectl launch which` (with or without `--json`) SHALL name each such key on stderr and still run, and `forgectl launch doctor` MUST report a failing `config` check naming the keys and exit non-zero.
+
+#### Scenario: Misspelled allow_danger
+- **WHEN** `[launch.defaults]` sets `allow_dangr = false` and the operator runs `forgectl launch doctor`
+- **THEN** a failing check names `launch.defaults.allow_dangr`
+- **AND** doctor exits non-zero
+
 ### Requirement: Claude workers classify every shell command
 Every claude worker's `--settings` MUST carry `autoMode.classifyAllShell: true`, so an `auto` worker sends every shell command to Claude Code's classifier, including one an allow rule matches.
 
@@ -165,6 +173,14 @@ On Unix, an automatic migration MUST refuse a `claunch.conf` that carries keys t
 - **WHEN** `claunch.conf` holds a key with no `[launch]` field and the operator runs `forgectl launch migrate`
 - **THEN** the command names the key and exits non-zero
 - **AND** `claunch.conf` is left unchanged
+
+### Requirement: Legacy merge backs up config.toml before rewriting it
+A migration that merges into an existing `[launch]` table MUST first keep the previous `config.toml` bytes as `config.toml.bak`, never overwriting an existing one, and MUST leave `config.toml` and `claunch.conf` unchanged when it cannot.
+
+#### Scenario: Merge into an existing launch table
+- **WHEN** `config.toml` has a commented `[launch.defaults]` table and `claunch.conf` adds a key it lacks
+- **THEN** the previous `config.toml` is kept as `config.toml.bak` before the rewrite
+- **AND** the notice names that backup
 
 ### Requirement: Worker settings file merges into a claude worker's settings
 When `[launch.worker] settings` names a file (absolute, or `~/`-relative), a claude worker launch MUST read it as JSON and merge it into the worker's `--settings` document. A key forgectl already sets SHALL keep forgectl's value, and deny rules SHALL be the union of both lists. Codex and pi workers MUST NOT read the file.
@@ -232,7 +248,7 @@ A claude worker launch MUST set `FAMILIAR_QUESTION_AUTO_OPEN=0` in the harness e
 - **THEN** forgectl adds no `FAMILIAR_QUESTION_AUTO_OPEN`
 
 ### Requirement: Match symlinks resolve outside repositories only
-A `[[launch.project]]` `match` written through a symlink SHALL resolve to its target when the symlink lies outside every git worktree. A `match` that goes through a symlink whose parent directory lies inside a git worktree MUST NOT apply, and forgectl SHALL warn naming that symlink. A `match` that cannot be resolved SHALL be compared as written, with a warning. The working directory SHALL be compared physically.
+A `[[launch.project]]` `match` written through a symlink SHALL resolve to its target when the symlink lies outside every git worktree. A `match` that goes through a symlink whose parent directory lies inside a git worktree MUST NOT apply. A `match` that cannot be resolved SHALL be compared as written, with a warning. The working directory SHALL be compared physically.
 
 #### Scenario: Symlink above a repository
 - **WHEN** `~/src` is a symlink to `/Volumes/x/src`, outside any git worktree, and a block matches `~/src/foo`
@@ -241,7 +257,17 @@ A `[[launch.project]]` `match` written through a symlink SHALL resolve to its ta
 #### Scenario: Symlink committed inside a repository
 - **WHEN** the repository `~/src/foo` commits `scratch -> ..` and a block with `allow_danger` matches `~/src/foo/scratch`
 - **THEN** the block does not apply anywhere in `~/src/foo`
-- **AND** a warning names `~/src/foo/scratch` as a symlink inside a git worktree
+
+### Requirement: A refused match symlink warns only where its block would apply
+When a `match` is refused for a symlink inside a git worktree, forgectl SHALL warn naming that symlink if following it would have put the working directory under the block, or if the followed path cannot be resolved. Forgectl MUST NOT warn about it otherwise.
+
+#### Scenario: Launch the block would have covered
+- **WHEN** the repository `~/src/foo` commits `scratch -> ..`, a block matches `~/src/foo/scratch`, and the launch runs from `~/src/foo`
+- **THEN** a warning names `~/src/foo/scratch` as a symlink inside a git worktree
+
+#### Scenario: Launch the block could not cover
+- **WHEN** the same block is configured and the launch runs from `~/other`, which is not under `~/src`
+- **THEN** no warning names `~/src/foo/scratch`
 
 ### Requirement: Per-launch switch turns allow_danger off
 `forgectl launch` MUST accept a leading forgectl-owned `--no-danger` flag, `forgectl resume` and `forgectl surface launch` MUST accept a `--no-danger` flag, and all three MUST read `FORGECTL_LAUNCH_NO_DANGER`, as a switch that withholds `--allow-dangerously-skip-permissions` from every posture of that launch, whatever `allow_danger` says.

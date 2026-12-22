@@ -172,6 +172,23 @@ func TestWatchNotifiesOnceOnIdle(t *testing.T) {
 	}
 }
 
+// TestApplyEventStoresStateAtInUTC pins #1194: the roster's state_at is
+// written in UTC even when the clock reports another zone.
+func TestApplyEventStoresStateAtInUTC(t *testing.T) {
+	s, c := newTestService(t, &fakeAdapter{})
+	c.t = c.t.In(time.FixedZone("UTC-5", -5*60*60))
+	if _, err := s.ApplyEvent(context.Background(), Event{Worker: "pi-1", State: StateBusy}); err != nil {
+		t.Fatal(err)
+	}
+	pi, err := s.Roster.Get("pi-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pi.StateAt.Location() != time.UTC || !pi.StateAt.Equal(c.t) {
+		t.Fatalf("state_at = %v, want %v in UTC", pi.StateAt, c.t)
+	}
+}
+
 func TestApplyEventRecordsCodexThread(t *testing.T) {
 	s, _ := newTestService(t, &fakeAdapter{})
 	ctx := context.Background()

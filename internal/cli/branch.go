@@ -127,6 +127,10 @@ func runBranch(cmd *cobra.Command, client *branchpkg.Client, opts branchRunOptio
 	printBranchGroup(out, "blocked", report.Blocked)
 	printBranchGroup(out, "needs-attention", report.NeedsAttention)
 
+	if report.OpenPRsUnknown {
+		_, _ = fmt.Fprintln(out, "\nwarning: the open-PR listing failed, so no branch was checked against open PRs; --apply is refused until it works")
+	}
+
 	if !opts.apply {
 		if len(report.SafeToDelete) > 0 {
 			fmt.Fprintf(out, "\n%d branch(es) safe to delete — re-run with --apply to delete them\n", len(report.SafeToDelete))
@@ -134,12 +138,18 @@ func runBranch(cmd *cobra.Command, client *branchpkg.Client, opts branchRunOptio
 		return nil
 	}
 
+	// Fail closed (#1690): without the open-PR listing, a safe-to-delete
+	// branch may still back an open PR.
+	if report.OpenPRsUnknown {
+		return errors.New("refusing to --apply: the open-PR listing failed, so no branch was checked against open PRs; re-run once `gh pr list` works")
+	}
+
 	if len(report.SafeToDelete) == 0 {
 		fmt.Fprintln(out, "\nnothing to prune")
 		return nil
 	}
 
-	ok, err := confirm(th, fmt.Sprintf("Delete %d branch(es) classified safe-to-delete?", len(report.SafeToDelete)))
+	ok, err := confirmFn(th, fmt.Sprintf("Delete %d branch(es) classified safe-to-delete?", len(report.SafeToDelete)))
 	if err != nil {
 		return err
 	}
@@ -155,6 +165,18 @@ func runBranch(cmd *cobra.Command, client *branchpkg.Client, opts branchRunOptio
 
 	fmt.Fprintln(out)
 	printPruneResults(out, results)
+	// A failed delete must not exit 0 (#1687): a scripted caller reading
+	// only the exit code would take the run for a success. Each failure was
+	// printed above; this is the aggregate signal, as clean's passes give.
+	failed := 0
+	for _, r := range results {
+		if r.Err != nil {
+			failed++
+		}
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d branch(es) failed to delete", failed)
+	}
 	return nil
 }
 
@@ -192,6 +214,9 @@ type branchReportJSON struct {
 	SafeToDelete   []branchJSON `json:"safe_to_delete"`
 	Blocked        []branchJSON `json:"blocked"`
 	NeedsAttention []branchJSON `json:"needs_attention"`
+	// OpenPRsUnknown is true when the open-PR listing failed, so no branch
+	// was checked against open PRs and none is safe to delete (#1690).
+	OpenPRsUnknown bool `json:"open_prs_unknown"`
 }
 
 func newBranchReportJSON(r branchpkg.Report) branchReportJSON {
@@ -210,6 +235,7 @@ func newBranchReportJSON(r branchpkg.Report) branchReportJSON {
 		SafeToDelete:   conv(r.SafeToDelete),
 		Blocked:        conv(r.Blocked),
 		NeedsAttention: conv(r.NeedsAttention),
+		OpenPRsUnknown: r.OpenPRsUnknown,
 	}
 }
 

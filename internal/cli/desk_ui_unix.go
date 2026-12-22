@@ -20,6 +20,11 @@ import (
 
 var errDeskUIDumbTerminal = tui.DumbTerminalError("desk ui", "desk ui --frame for one frame, or desk asks")
 
+// errDeskUINeedsTerminal is desk ui's refusal without a terminal. It names
+// desk ui's own fallbacks; the dashboard's message points at desk status,
+// which lists scripts, not asks (#1095).
+var errDeskUINeedsTerminal = errors.New("desk ui: needs a terminal on stdin and stdout; use desk ui --frame for one frame, or desk asks")
+
 func newDeskUICmd(dir *string, deps module.Deps) *cobra.Command {
 	var frame bool
 	cmd := &cobra.Command{
@@ -51,7 +56,7 @@ Scripts are not run here; run or skip them from the dashboard (forgectl desk).`,
 
 func runDeskUI(cmd *cobra.Command, deps module.Deps, dirFlag string, frame bool) error {
 	if !frame && !deskHasTerminal() {
-		return WithExitCode(tui.ErrDeskNeedsTerminal, deskExitUsage)
+		return WithExitCode(errDeskUINeedsTerminal, deskExitUsage)
 	}
 	if !frame && termIsDumb() {
 		return WithExitCode(errDeskUIDumbTerminal, deskExitUsage)
