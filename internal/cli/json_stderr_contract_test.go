@@ -12,16 +12,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/charmbracelet/fang"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
-	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/module"
-	"github.com/cameronsjo/forgectl/internal/pr"
 	"github.com/cameronsjo/forgectl/internal/theme"
 )
 
@@ -287,7 +284,6 @@ func TestJSONStderr_FailedBeforeEmitting_OneObject(t *testing.T) {
 	}{
 		{name: "launch stats: bad window", args: []string{"launch", "stats", "soon", "--json"}, wantCode: jsonCodeFailed, wantExit: 1},
 		{name: "launch which: stray argument", args: []string{"launch", "which", "extra", "--json"}, wantCode: jsonCodeUsage, wantExit: 2, wantMsg: "takes no arguments"},
-		{name: "pr drain: once with watch", args: []string{"pr", "drain", "--once", "--watch", "--json"}, wantCode: jsonCodeFailed, wantExit: 1, wantMsg: "cannot be combined"},
 		{name: "status: non-positive timeout", args: []string{"status", "--json", "--timeout", "0s"}, wantCode: jsonCodeFailed, wantExit: 1, wantMsg: "--timeout"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -402,11 +398,6 @@ func TestJSONStderr_VerdictEmitted_SilentExit(t *testing.T) {
 				map[string]error{"broken": errors.New("conflict")})
 			cmd := newProjectsPullAllCmd(client)
 			return cmd, []string{cmd.Name(), "--json"}
-		}},
-		{name: "pr drain: a launch failed", stderrFree: true, build: func(t *testing.T) (*cobra.Command, []string) {
-			client, dir := drainCmdClient(t, prDrainRunner(map[int]error{1: errors.New("boom: agent refused")}))
-			seedQueuedFixture(t, dir, pr.Ref{Owner: "cameronsjo", Repo: "forgectl", Number: 1}, time.Now().UTC())
-			return newPrDrainCmd(client, config.Config{}), []string{"drain", "--json"}
 		}},
 		{name: "status: strict with a failed section", stderrFree: true, build: func(t *testing.T) (*cobra.Command, []string) {
 			return newStatusCmdForSources(failingStatusSources(t), theme.Theme{}), []string{"status", "--json", "--strict", "--timeout", "50ms"}

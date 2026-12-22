@@ -1,4 +1,4 @@
-forgectl · forgectl @ main · 3 tmux · 1 review running, 2 queued
+forgectl · forgectl @ main · 3 tmux · 1 review running
 
 pinned
   forgectl pr <ref>  review a pull request (3 subverbs)

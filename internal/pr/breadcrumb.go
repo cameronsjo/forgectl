@@ -95,8 +95,8 @@ type Breadcrumb struct {
 	// RepairReason names the expectation that broke, written at the throw
 	// site. Required exactly when Phase is needs-repair.
 	RepairReason string `json:"repairReason,omitempty"`
-	// Attempts, LastError, and LastAttempt record drain launch attempts on a
-	// queued record so a poison entry stops consuming passes.
+	// Attempts, LastError, and LastAttempt are written by older builds that
+	// retried queued reviews. They stay so those records still decode.
 	Attempts    int       `json:"attempts,omitempty"`
 	LastError   string    `json:"lastError,omitempty"`
 	LastAttempt time.Time `json:"lastAttemptAt,omitzero"`

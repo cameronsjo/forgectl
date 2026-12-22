@@ -57,7 +57,7 @@ func childTokens(root, cmd *cobra.Command) []string {
 // Important 1, derived from the tree rather than a name list: for every
 // command the picker can open on, a value naming any of its children — or
 // any of launch's own verbs — is refused, so it can never dispatch to that
-// child. `pr drain`, `pr repair`, `pr local`, and the resume children are
+// child. `pr cleanup`, `pr repair`, `pr local`, and the resume children are
 // all in here, and a subcommand added tomorrow will be too.
 func TestHubPickerArgv_RefusesEveryChildOfEveryPickerCommand(t *testing.T) {
 	root := newRoot(module.Deps{Runner: &exec.FakeRunner{}})
@@ -90,12 +90,12 @@ func TestHubPickerArgv_RefusesEveryChildOfEveryPickerCommand(t *testing.T) {
 			t.Errorf("picker argv %q for %q dispatches elsewhere", argv, strings.Join(prefix, " "))
 		}
 	}
-	for _, must := range [][]string{{"pr", "drain"}, {"pr", "repair"}, {"pr", "local"}, {"resume", "outdated"}, {"launch", "stats"}} {
+	for _, must := range [][]string{{"pr", "cleanup"}, {"pr", "repair"}, {"pr", "local"}, {"resume", "outdated"}, {"launch", "stats"}} {
 		if _, err := build(must[:1], must[1], true); !errors.Is(err, errPickerSubcommand) {
 			t.Errorf("picker for %q accepted %q (err %v)", must[0], must[1], err)
 		}
 	}
-	if checked < 20 {
+	if checked < 15 {
 		t.Fatalf("checked only %d child tokens; the enumeration is broken", checked)
 	}
 }
@@ -156,8 +156,8 @@ func TestHubRunOptions_WiresTheTreeAwareBuilder(t *testing.T) {
 	if opts.BuildArgv == nil {
 		t.Fatal("hubRunOptions left BuildArgv nil; the picker would fall back to tree-blind argv")
 	}
-	if _, err := opts.BuildArgv([]string{"pr"}, "drain", false); !errors.Is(err, errPickerSubcommand) {
-		t.Errorf("the wired builder accepted `pr drain` (err %v)", err)
+	if _, err := opts.BuildArgv([]string{"pr"}, "cleanup", false); !errors.Is(err, errPickerSubcommand) {
+		t.Errorf("the wired builder accepted `pr cleanup` (err %v)", err)
 	}
 }
 

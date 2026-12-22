@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -38,9 +39,9 @@ concurrently (same-repo checkouts serialized) and each launches a clean-room
 review. A PR you've already marked reviewed is dimmed in the list and skipped
 at launch, so a bulk pick never re-opens a review you've finished. Bulk
 launches are capped at 4 concurrent reviews by default (override via [pr]
-max_concurrent in config.toml). PRs past the cap are queued for 'forgectl pr
-drain', not discarded. With both stdin and stdout attached to terminals,
-pick uses the existing multiselect. Otherwise it writes sanitized owner/repo#N candidates
+max_concurrent in config.toml). pick launches what fits and names the PRs it
+did not start; it exits 1 when it had PRs to start and started none. With both stdin and stdout
+attached to terminals, pick uses the existing multiselect. Otherwise it writes sanitized owner/repo#N candidates
 to stdout and exits 1; each printed ref works with forgectl pr <ref>.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -175,51 +176,43 @@ func launchPicked(ctx context.Context, client *pr.Client, cfg config.Config, cmd
 	// is third-party by construction — bulk is the route where an unnoticed
 	// escalation would be widest, and it is declared here rather than left to
 	// the zero value so the intent is legible.
-	//
-	// One value, built once, and used by BOTH dispositions a ref can get:
-	// prepared now, or queued for the drainer. A queue path with its own
-	// hardcoded agent and provenance would store a pairing the launch path
-	// never agreed to the day this batch gains an --agent flag.
 	batchOpts := pr.PrepareOpts{
 		Agent:      resolveAgent(""),
 		Provenance: pr.ReviewProvenanceThirdParty,
 	}
 	// Same fast fail `pr <ref>` runs before its reservation. Every picked ref
 	// is third-party, so a pairing the gate refuses would otherwise reserve N
-	// slots and park N needs-repair records on the launch branch, or persist a
-	// queued record the drainer refuses hours later on the queue branch.
+	// slots and park N needs-repair records.
 	if err := pr.CheckAgentForReview(batchOpts.Agent, batchOpts.Provenance); err != nil {
 		return err
 	}
 
-	maxN, _, free, ok := client.Admit(ctx, cfg.Pr.MaxConcurrent)
+	maxN, _, _, ok := client.Admit(ctx, cfg.Pr.MaxConcurrent)
 	if !ok {
 		return fmt.Errorf("cannot read the tmux review window count — refusing to launch %d review(s); "+
 			"never mass-launch on an unreadable count. Check `tmux list-windows -a`, then retry", len(refs))
-	}
-	if free == 0 {
-		queuePickedRefs(ctx, client, refs, batchOpts, maxN, errOut)
-		return nil
-	}
-	var overflow []pr.Ref
-	if len(refs) > free {
-		overflow = refs[free:]
-		refs = refs[:free]
 	}
 	if err := client.CheckDispatchCapability(ctx); err != nil {
 		return err
 	}
 
-	// The cap is re-read inside PrepareMany's single lock hold, where the
-	// reservations are written. The Admit call above is what decides how many
-	// refs to attempt; the reservation is what actually claims the slots, and
-	// only it is race-free against a peer launcher.
+	// Every ref goes to PrepareMany, which re-reads the cap inside its single
+	// lock hold and checks for a duplicate first, so a PR that already has a
+	// review takes no slot from the PRs behind it and is reported as a duplicate
+	// even at a full cap. The Admit call above only refuses on an unreadable
+	// window count; the reservation is what claims the slots, and only it is
+	// race-free against a peer launcher.
 	results := client.PrepareMany(ctx, refs, cfg.Pr.MaxConcurrent, batchOpts)
 	launched := 0
 	prepareFailed := 0
 	launchFailed := 0
 	dispatches := make([]pr.Dispatch, 0, len(results))
+	var overflow []pr.Ref
 	for _, r := range results {
+		if _, _, capped := pr.ReviewCapReached(r.Err); capped {
+			overflow = append(overflow, r.Ref)
+			continue
+		}
 		if r.Err != nil {
 			fmt.Fprintf(errOut, "prepare %s failed: %v\n", r.Ref.String(), r.Err)
 			prepareFailed++
@@ -235,9 +228,8 @@ func launchPicked(ctx context.Context, client *pr.Client, cfg config.Config, cmd
 		fmt.Fprintf(out, "launched clean-room review of %s\n", r.Ref.String())
 		launched++
 	}
-	queued := 0
 	if len(overflow) > 0 {
-		queued = queuePickedRefs(ctx, client, overflow, batchOpts, maxN, errOut)
+		writeNotStarted(errOut, overflow, maxN)
 	}
 	// A launch failure leaves a prepared clean room (workspace + breadcrumb) on
 	// disk — Phase 1 keeps it so the review is retryable/tearable. In bulk these
@@ -246,30 +238,25 @@ func launchPicked(ctx context.Context, client *pr.Client, cfg config.Config, cmd
 		fmt.Fprintf(errOut, "%d review(s) prepared but failed to launch — their clean rooms remain; discard via 'forgectl pr list' then 'pr teardown <breadcrumb>'\n", launchFailed)
 	}
 	verification := verifyReviewDispatches(ctx, client, dispatches, noVerify)
-	slog.Info("Successfully completed bulk launch.", "launched", launched, "prepareFailed", prepareFailed, "launchFailed", launchFailed, "skipped", skipped, "queued", queued, "verify", dispatchVerificationLogValue(verification.State), "gone", len(verification.Gone))
+	slog.Info("Successfully completed bulk launch.", "launched", launched, "prepareFailed", prepareFailed, "launchFailed", launchFailed, "skipped", skipped, "overCap", len(overflow), "verify", dispatchVerificationLogValue(verification.State), "gone", len(verification.Gone))
+	if launched == 0 {
+		return nothingStartedError()
+	}
 	return dispatchVerificationError(verification)
 }
 
-// queuePickedRefs writes a `queued` record for every ref past the
-// concurrency cap — either the whole batch (free == 0) or the truncated
-// remainder — and prints the one-line summary the design names. It reports
-// per-ref queue failures (e.g. a duplicate from an earlier pick) without
-// aborting the rest, and returns how many actually landed.
-//
-// opts is the batch's own PrepareOpts, passed in rather than rebuilt: a queued
-// record is the drainer's input, so it must carry exactly the agent and
-// provenance the same batch would have launched with.
-func queuePickedRefs(ctx context.Context, client *pr.Client, refs []pr.Ref, opts pr.PrepareOpts, maxN int, errOut io.Writer) int {
-	n := 0
+// writeNotStarted names every picked PR the concurrency cap kept from
+// starting, so none is lost silently.
+func writeNotStarted(errOut io.Writer, refs []pr.Ref, maxN int) {
+	_, _ = fmt.Fprintf(errOut, "%d PR(s) not started, over the review cap (max %d):\n", len(refs), maxN)
 	for _, ref := range refs {
-		if _, err := client.Queue(ctx, ref, opts); err != nil {
-			_, _ = fmt.Fprintf(errOut, "queue %s failed: %v\n", ref.String(), err)
-			continue
-		}
-		n++
+		_, _ = fmt.Fprintf(errOut, "  %s\n", ref.String())
 	}
-	if n > 0 {
-		_, _ = fmt.Fprintf(errOut, "%d PR(s) queued by the concurrency cap (max %d) — start them with 'forgectl pr drain --once'\n", n, maxN)
-	}
-	return n
+	_, _ = fmt.Fprintln(errOut, "see running reviews with 'forgectl pr list', pick again once a slot is free, or raise [pr] max_concurrent in config.toml")
+}
+
+// nothingStartedError is pick's exit when it was given reviews to start and
+// started none of them.
+func nothingStartedError() error {
+	return WithExitCode(errors.New("no review was started"), exitFailed)
 }

@@ -76,19 +76,16 @@ func TestResumeSession_DryRunExecLineIsWhole(t *testing.T) {
 	}
 }
 
-// TestPrDrainAndRepair_EscapeRecordFields is #928 item 1: a queue record's
-// ref and phases are disk text, and pr drain and pr repair printed them raw.
-// Each now reaches the terminal escaped.
+// TestPrRepair_EscapeRecordFields is #928 item 1: a record's ref and phases
+// are disk text, and pr repair printed them raw. Each now reaches the terminal
+// escaped.
 //
-// Mutations that turn it red, one per sink: print it.Ref, it.FromPhase or
-// it.ToPhase raw in writeDrainHuman; append it.Ref raw to the dry-run refs;
-// print it.Ref raw in writeDrainRefusedItems; print it.FromPhase raw in
+// Mutation that turns it red: print it.Ref or it.FromPhase raw in
 // writeRepairHuman.
-func TestPrDrainAndRepair_EscapeRecordFields(t *testing.T) {
+func TestPrRepair_EscapeRecordFields(t *testing.T) {
 	ref := "o/r#1\x1b]0;ref\a"
 	from := "queued\x1b[2Kfrom"
-	to := "launching\u202eto"
-	wants := []string{`o/r#1\x1b]0;ref\a`, `queued\x1b[2Kfrom`, `launching\u202eto`}
+	wants := []string{`o/r#1\x1b]0;ref\a`, `queued\x1b[2Kfrom`}
 
 	check := func(t *testing.T, sink, text string, want ...string) {
 		t.Helper()
@@ -103,22 +100,6 @@ func TestPrDrainAndRepair_EscapeRecordFields(t *testing.T) {
 				t.Errorf("%s = %q, want the escaped %q", sink, text, w)
 			}
 		}
-	}
-
-	var failed bytes.Buffer
-	writeDrainHuman(&failed, pr.DrainReport{Queued: 1, Failed: 1, Items: []pr.DrainItem{
-		{Ref: ref, FromPhase: from, ToPhase: to, Outcome: "failed", Error: "e"},
-	}}, false, 0)
-	check(t, "pr drain", failed.String(), wants...)
-
-	var dry bytes.Buffer
-	writeDrainHuman(&dry, pr.DrainReport{Queued: 2, Items: []pr.DrainItem{
-		{Ref: ref, Outcome: "would-launch"},
-		{Ref: ref, Outcome: "refused", Error: "local"},
-	}}, true, 0)
-	check(t, "pr drain --dry-run", dry.String(), wants[0])
-	if strings.Count(dry.String(), wants[0]) != 2 {
-		t.Errorf("pr drain --dry-run = %q, want the ref escaped in the would-launch list and the refused row", dry.String())
 	}
 
 	var rep bytes.Buffer

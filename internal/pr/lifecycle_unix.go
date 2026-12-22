@@ -78,7 +78,7 @@ func readLockHolder(f *os.File) string {
 //     its own, so a nested acquisition from inside fn blocks until the bounded
 //     wait expires and then fails. Every verb that takes the lock is therefore
 //     split into a locked shell and an unlocked *Locked core, and a composite
-//     verb (repair, drain, cleanup) takes the lock ONCE and calls the cores.
+//     verb (repair, cleanup) takes the lock ONCE and calls the cores.
 //   - SHORT HOLDS ONLY. The lock covers record reads and writes and the
 //     admission decision. It is never held across network work (a clone, a gh
 //     call) or a tmux new-window; the phase record is what bridges those.
@@ -97,7 +97,7 @@ func readLockHolder(f *os.File) string {
 //     a full budget and the first actual timeout skips the remaining live
 //     sessions), and from `pr repair --rollback` and `--forget-if-absent`;
 //     the occupancy read (reviewWindowSnapshot) in
-//     admit, reserve, PrepareMany's batch reserve, and drain's claim; the
+//     admit, reserve, PrepareMany's batch reserve; the
 //     liveness read (WindowsLive, WindowLive) in `pr repair`'s inspect,
 //     undecodable set-aside, rollback and forget arms and in `pr repair
 //     --prune`'s screenLiveWindows; and `pr repair --adopt-window`'s

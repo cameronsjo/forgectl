@@ -2,7 +2,6 @@ package pr
 
 import (
 	"context"
-	"errors"
 	"strconv"
 	"strings"
 	"testing"
@@ -12,16 +11,18 @@ import (
 	"github.com/cameronsjo/forgectl/internal/tmux"
 )
 
-// TestSettleDrainFailure_AnEscapeDenseErrorStillParks is #963 A: a drain
-// failure whose error text is escape-dense must still park the record once
-// its attempts are exhausted. Before the fix, LastError and the
-// exhausted-attempts RepairReason each kept 1280 runes of '<', which
+// TestParkFailedReservation_AnEscapeDenseErrorStillParks is #963 A: a
+// failure whose error text is escape-dense must still park the record. Before
+// the fix, the free-text fields each kept 1280 runes of '<', which
 // json.MarshalIndent writes as six bytes apiece, so the record passed
-// maxBreadcrumbRecordBytes, the park returned claim-failure, and the record
-// stayed in preparing.
+// maxBreadcrumbRecordBytes, the park failed, and the record stayed in
+// preparing.
+//
+// The seeded record already carries the longest workspace path and a full
+// LastError, so only a capped reason still fits beside them.
 //
 // Mutation that turns it red: make breadcrumbText return recordText(s).
-func TestSettleDrainFailure_AnEscapeDenseErrorStillParks(t *testing.T) {
+func TestParkFailedReservation_AnEscapeDenseErrorStillParks(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		cause string
@@ -31,21 +32,22 @@ func TestSettleDrainFailure_AnEscapeDenseErrorStillParks(t *testing.T) {
 		{"control escapes", strings.Repeat("\x1b", 5000)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
+			c := testClient(t, ghViewRunner())
 			ref := testRef(6)
-			c := drainClient(t, dir, drainLaunchRunner(nil)) // no window
-			path := seedPhaseRecord(t, c, ref, PhasePreparing, "")
+			path, err := writeBreadcrumb(c.SessionsDir(), ref, Breadcrumb{
+				Workspace: "/" + strings.Repeat("w", 4094), Ref: ref.String(), Agent: "claude",
+				CreatedAt: time.Now().UTC(), Version: breadcrumbVersion, Phase: PhasePreparing, Revision: 1,
+				LastError: strings.Repeat("e", breadcrumbTextMaxBytes),
+			})
+			if err != nil {
+				t.Fatalf("seed record: %v", err)
+			}
 
-			outcome, toPhase := c.settleDrainFailure(context.Background(), ref, path, 2, 3, errors.New(tc.cause))
-			if outcome != drainOutcomeNeedsRepair || toPhase != string(PhaseNeedsRepair) {
-				t.Fatalf("outcome = %q/%q, want needs-repair: an escape-dense error must not overflow the record", outcome, toPhase)
+			if err := c.ParkFailedReservation(context.Background(), path, tc.cause); err != nil {
+				t.Fatalf("park: %v — an escape-dense error must not overflow the record", err)
 			}
-			bc := readRecord(t, path)
-			if bc.Phase != PhaseNeedsRepair || bc.Attempts != 3 {
-				t.Fatalf("record = phase %q attempts %d, want needs-repair/3", bc.Phase, bc.Attempts)
-			}
-			if !strings.HasPrefix(bc.RepairReason, "drain: 3 attempts, last: ") {
-				t.Errorf("repairReason = %.60q…; want the attempts summary kept", bc.RepairReason)
+			if bc := readRecord(t, path); bc.Phase != PhaseNeedsRepair || bc.RepairReason == "" {
+				t.Fatalf("record = phase %q reason %.60q, want needs-repair with a reason", bc.Phase, bc.RepairReason)
 			}
 		})
 	}

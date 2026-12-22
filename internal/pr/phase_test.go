@@ -276,11 +276,11 @@ func TestReserve_RefusesARefThatAlreadyHasARecord(t *testing.T) {
 	c := New(capRunner(), WithSessionsDir(t.TempDir()), WithFindingsDir(t.TempDir()),
 		WithTmuxSession("forgectl"), WithLockWait(time.Second))
 	ref := Ref{Owner: "o", Repo: "r", Number: 1}
-	existing := seedPhaseRecord(t, c, ref, PhaseQueued, "")
+	existing := seedPhaseRecord(t, c, ref, PhasePreparing, "")
 
 	_, err := c.reserve(context.Background(), ref, 4, PrepareOpts{Agent: "claude"})
 	if err == nil {
-		t.Fatal("expected a refusal: the ref already has a queued record")
+		t.Fatal("expected a refusal: the ref already has a record")
 	}
 	if !strings.Contains(err.Error(), existing) {
 		t.Errorf("refusal %q does not name the existing record %q", err, existing)

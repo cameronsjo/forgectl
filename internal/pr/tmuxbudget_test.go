@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/tmux"
 )
@@ -119,21 +118,6 @@ func TestLockedTmuxReads_AreBoundedAndFailClosed(t *testing.T) {
 		}
 		if got := readRecord(t, path).Phase; got != PhaseLaunching {
 			t.Errorf("a refused adopt moved the record to %q", got)
-		}
-	})
-
-	t.Run("drain claim counts occupancy", func(t *testing.T) {
-		c, _ := newClient(t)
-		path := seedPhaseRecord(t, c, ref, PhaseQueued, "")
-		var report DrainReport
-		var claimed []SessionSummary
-		runBounded(t, "drain claim", func() { report, claimed = c.claimQueuedPass(context.Background(), config.Config{}, DrainOpts{}) })
-		if report.Refusal == "" || len(claimed) != 0 {
-			t.Errorf("refusal %q, claimed %d: a drain pass must refuse, claiming nothing, when tmux never answered",
-				report.Refusal, len(claimed))
-		}
-		if got := readRecord(t, path).Phase; got != PhaseQueued {
-			t.Errorf("a refused claim moved the record to %q", got)
 		}
 	})
 

@@ -112,7 +112,6 @@ type menuHeaderJSON struct {
 
 type menuReviewsJSON struct {
 	Running int `json:"running"`
-	Queued  int `json:"queued"`
 }
 
 // menuRowJSON is one hub row or drill-down leaf. Argv is the command path
@@ -243,8 +242,8 @@ func menuHeader(h tui.HubHeader) menuHeaderJSON {
 		n := h.TmuxSessions
 		out.TmuxSessions = &n
 	}
-	if h.HasReviews && h.ReviewsRunning >= 0 && h.ReviewsQueued >= 0 {
-		out.Reviews = &menuReviewsJSON{Running: h.ReviewsRunning, Queued: h.ReviewsQueued}
+	if h.HasReviews && h.ReviewsRunning >= 0 {
+		out.Reviews = &menuReviewsJSON{Running: h.ReviewsRunning}
 	}
 	return out
 }
