@@ -27,7 +27,7 @@ Each check SHALL report a `state` of `ok`, `warn`, `fail`, or `skip`. `skip` MUS
 - **THEN** the exit status is 1 and the closing line reads `doctor found 1 problem: gh (each row's hint names the fix)`
 
 #### Scenario: Warnings only
-- **WHEN** tmux is missing (a `warn`) and nothing fails
+- **WHEN** ghostty is missing (a `warn`) and nothing fails
 - **THEN** the exit status is 0
 
 ### Requirement: JSON report survives a failure

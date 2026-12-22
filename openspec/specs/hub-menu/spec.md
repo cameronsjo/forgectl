@@ -6,7 +6,7 @@ The hub is the menu bare `forgectl` opens on a terminal, and `forgectl menu` pri
 ## Requirements
 
 ### Requirement: Hub layout
-On a terminal, bare `forgectl` SHALL open the hub: a status line, then the pinned commands (`docs`, `pr`, `projects`, `tmux`, `sessions`) in that order, then up to three recent commands ranked by shell history, then one row per area (`agents`, `repos`, `shell`, `setup`). When no `config.toml` exists, a `forgectl init` row MUST show first.
+On a terminal, bare `forgectl` SHALL open the hub: a status line, then the pinned commands (`pr`, `projects`, `sessions`) in that order, then up to three recent commands ranked by shell history, then one row per area (`agents`, `repos`, `shell`, `setup`). When no `config.toml` exists, a `forgectl init` row MUST show first.
 
 #### Scenario: First run
 - **WHEN** bare `forgectl` opens on a terminal with no `config.toml`
@@ -17,7 +17,7 @@ Keys `1` to `9` SHALL open the pinned rows and then the areas, in order. A keyed
 
 #### Scenario: Press 1 on the hub
 - **WHEN** the operator presses `1` on the top hub screen
-- **THEN** the `docs` row opens its subcommands and nothing runs
+- **THEN** the `pr` row opens its subcommands and nothing runs
 
 #### Scenario: Digits inside an area
 - **WHEN** the operator presses `3` inside an area
@@ -58,13 +58,6 @@ Below 20 columns by 8 rows the hub SHALL say the terminal is too small instead o
 - **WHEN** `forgectl menu | cat` is run
 - **THEN** the hub's contents are printed as plain lines and the exit status is 0
 
-### Requirement: menu reads only local sources
-The status line SHALL come from the checkout's `.git` files, `tmux list-sessions`, and the PR review store, all read locally under the hub's short time budget. `menu` MUST NOT use the network, and the review store MUST be read only when it already exists.
-
-#### Scenario: tmux unavailable
-- **WHEN** tmux is not installed, so `tmux list-sessions` fails
-- **THEN** `menu --json` reports `header.tmux_sessions` as `null`, never `0`
-
 ### Requirement: menu --json shape
 `menu --json` SHALL emit `{"header","first_run","pinned","recent","commands"}` with every key always present and the three sections as arrays, never null. Each row MUST carry `command`, `group`, `argv`, `description`, `usage`, `needs_args` and `leaves`, nested to any depth. Fields MAY be added and existing fields MUST NOT change.
 
@@ -93,3 +86,10 @@ The recent rows SHALL hold command paths only, each resolved against the registe
 #### Scenario: Unknown group
 - **WHEN** `forgectl menu --json nosuch` is run
 - **THEN** stdout is empty, stderr holds one object with code `usage_error`, and the exit status is 1
+
+### Requirement: menu reads only git files and the review store
+The status line SHALL come from the checkout's `.git` files and the PR review store, both read locally under the hub's short time budget. `menu` MUST NOT use the network, and the review store MUST be read only when it already exists.
+
+#### Scenario: No review store yet
+- **WHEN** no review was ever started, so there is no review store
+- **THEN** `menu --json` reports `header.reviews` as `null`, never a zero count, and no store is created

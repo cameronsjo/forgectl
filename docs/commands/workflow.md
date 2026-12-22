@@ -18,7 +18,7 @@ forgectl workflow trust rebuild           # rebuild a lost or corrupt trust stor
 forgectl workflow trust list              # show the anchor and the enrolled keys (--json)
 ```
 
-`workflow` is the composition layer: a declarative TOML step list that forgectl parses, plans, and executes through the same seams the hand-run verbs use (git, launch, tmux). The design record is [ADR-0001](../adr/0001-workflow-dsl-toml-step-list.md) (the step list), [ADR-0002](../adr/0002-workflow-execution-model-and-verifier-seam.md) (the execution model), [ADR-0006](../adr/0006-workflow-blessing-user-presence-signing.md) (blessing), and [ADR-0007](../adr/0007-workflow-checkpoint-resume.md) (checkpoint and resume).
+`workflow` is the composition layer: a declarative TOML step list that forgectl parses, plans, and executes through the same seams the hand-run verbs use (git, launch, herdr-core). The design record is [ADR-0001](../adr/0001-workflow-dsl-toml-step-list.md) (the step list), [ADR-0002](../adr/0002-workflow-execution-model-and-verifier-seam.md) (the execution model), [ADR-0006](../adr/0006-workflow-blessing-user-presence-signing.md) (blessing), and [ADR-0007](../adr/0007-workflow-checkpoint-resume.md) (checkpoint and resume).
 
 ## Where workflows come from
 
