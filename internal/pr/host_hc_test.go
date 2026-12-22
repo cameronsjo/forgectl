@@ -162,6 +162,40 @@ func TestHcTeardown_LeavesANewerReviewOfTheSamePRRunning(t *testing.T) {
 	}
 }
 
+// TestHcRepair_AParkedRecordDoesNotShowItsNeighborsState: the review of a parked
+// record is gone while a newer review of the same PR runs. Showing the parked
+// one as live would send the operator to the wrong record.
+func TestHcRepair_AParkedRecordDoesNotShowItsNeighborsState(t *testing.T) {
+	ctx := context.Background()
+	host := &fakeHost{}
+	c := hostClient(t, host)
+	parked := seedHc(t, c, hcRef, PhaseNeedsRepair, fakeWorkspace(t), testHcID(1, false))
+	seedActive(t, c, host, hcRef, StateLive)
+
+	report, err := c.Repair(ctx, RepairOpts{})
+	if err != nil || len(report.Items) != 1 || report.Items[0].RecordPath != parked {
+		t.Fatalf("Repair = %+v, %v; want the parked record alone", report.Items, err)
+	}
+	if live := report.Items[0].WindowLive; live == nil || *live {
+		t.Errorf("WindowLive = %v, want not running", live)
+	}
+
+	records, _, err := c.List(ctx)
+	if err != nil || len(records) != 2 {
+		t.Fatalf("List = %+v, %v", records, err)
+	}
+	states, _ := c.WindowsLiveForListing(ctx, records)
+	for _, r := range records {
+		want := StateLive
+		if r.Path() == parked {
+			want = StateGone
+		}
+		if states[r.Path()] != want {
+			t.Errorf("%s record = %d, want %d", r.Phase(), states[r.Path()], want)
+		}
+	}
+}
+
 // TestHcTeardown_EndsAReviewWhoseWorkspaceIsGone: herdr-core keeps a finished
 // terminal, so dropping only the record would leave it with nothing pointing at
 // it.
@@ -193,21 +227,19 @@ func TestHcListing_OneUnreadableReviewDoesNotHideTheOthers(t *testing.T) {
 	host := &fakeHost{}
 	c := hostClient(t, host)
 	want := map[Ref]ReviewState{}
-	var refs []Ref
 	for n, state := range []ReviewState{StateLive, StateFinished, StateUnknown, StateGone} {
 		ref := Ref{Owner: "o", Repo: "r", Number: n + 1}
 		seedActive(t, c, host, ref, state)
 		want[ref] = state
-		refs = append(refs, ref)
 	}
 	records, _, err := c.List(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	states, _ := c.WindowsLiveForListing(ctx, refs, records)
-	for ref, state := range want {
-		if states[ref] != state {
-			t.Errorf("%s = %d, want %d", ref, states[ref], state)
+	states, _ := c.WindowsLiveForListing(ctx, records)
+	for _, r := range records {
+		if got, state := states[r.Path()], want[r.Ref()]; got != state {
+			t.Errorf("%s = %d, want %d", r.Ref(), got, state)
 		}
 	}
 }
@@ -226,8 +258,8 @@ func TestHcRecordedIDs_AreKeyedByName(t *testing.T) {
 	if err != nil || len(records) != 1 {
 		t.Fatalf("List = %v, %v", records, err)
 	}
-	if states := c.WindowsLive(ctx, []Ref{hcRef}, records); states[hcRef] != StateUnknown {
-		t.Errorf("state = %d, want could not tell: the host was not given the recorded identity", states[hcRef])
+	if states := c.WindowsLive(ctx, records); states[records[0].Path()] != StateUnknown {
+		t.Errorf("state = %d, want could not tell: the host was not given the recorded identity", states[records[0].Path()])
 	}
 }
 
@@ -266,6 +298,13 @@ func TestRawRecord_AnUnreadableIdentityIsNotAMissingOne(t *testing.T) {
 // TestOlderReview_IsFoundOnTmuxAndOnlyThere drives a record an older forgectl
 // wrote on a client whose new reviews run on herdr-core.
 func TestOlderReview_IsFoundOnTmuxAndOnlyThere(t *testing.T) {
+	// An active record holds a tmux window id, which parking has to clear.
+	for phase, id := range map[Phase]string{PhaseLaunching: "", PhaseActive: tmuxWindowID("123", "456", "@5")} {
+		t.Run(string(phase), func(t *testing.T) { olderReviewIsFoundOnTmux(t, phase, id) })
+	}
+}
+
+func olderReviewIsFoundOnTmux(t *testing.T, phase Phase, id string) {
 	ctx := context.Background()
 	host := &fakeHost{}
 	name := mustWindowName(t, hcRef)
@@ -286,13 +325,19 @@ func TestOlderReview_IsFoundOnTmuxAndOnlyThere(t *testing.T) {
 	}
 
 	ws := fakeWorkspace(t)
-	path := seedPhaseRecord(t, c, hcRef, PhaseLaunching, ws)
+	path, err := writeBreadcrumb(c.SessionsDir(), hcRef, Breadcrumb{
+		Workspace: ws, Ref: hcRef.String(), Agent: "claude", CreatedAt: time.Now().UTC(),
+		Version: breadcrumbVersion, Phase: phase, Revision: 1, WindowID: id,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	records, _, err := c.List(ctx)
 	if err != nil || len(records) != 1 || !records[0].StartedByOlderForgectl() {
 		t.Fatalf("List = %+v, %v; want one record from an older forgectl", records, err)
 	}
-	if states, _ := c.WindowsLiveForListing(ctx, []Ref{hcRef}, records); states[hcRef] != StateLive {
-		t.Errorf("state = %d, want live from tmux", states[hcRef])
+	if states, _ := c.WindowsLiveForListing(ctx, records); states[path] != StateLive {
+		t.Errorf("state = %d, want live from tmux", states[path])
 	}
 	if _, live, _, ok := c.Admit(ctx, 4); !ok || live != 1 {
 		t.Errorf("Admit = live %d, ok %v; want the older review to hold a slot", live, ok)

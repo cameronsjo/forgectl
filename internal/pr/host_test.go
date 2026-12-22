@@ -506,29 +506,35 @@ func TestHostUnknown_CountsAndIsNeverListedAsGone(t *testing.T) {
 		if err != nil {
 			t.Fatalf("List: %v", err)
 		}
-		if states, _ := c.WindowsLiveForListing(ctx, []Ref{ref}, records); states[ref] != StateUnknown {
+		if states, _ := c.WindowsLiveForListing(ctx, records); states[records[0].Path()] != StateUnknown {
 			t.Errorf("WindowsLiveForListing = %v, want could not tell", states)
 		}
 	})
 
-	// An active record is not inspected itself. A parked record of the same
-	// PR is, and it must not read as gone while the active one cannot be seen.
+	// An active record is not inspected itself. A parked record of the same PR
+	// is, for its own review: unknown while the host cannot see that one, and not
+	// running when it holds no identity, which proves it started nothing.
 	t.Run("repair inspect", func(t *testing.T) {
 		host := &fakeHost{}
 		c := hostClient(t, host)
 		unseenActive(t, c, host, ref)
-		if _, err := writeBreadcrumb(c.SessionsDir(), ref, Breadcrumb{
-			Ref: ref.String(), Agent: "claude", CreatedAt: time.Now().UTC(),
-			Version: breadcrumbVersion, Phase: PhaseNeedsRepair, Revision: 1, RepairReason: "parked", TerminalHost: terminalHostHc,
-		}); err != nil {
-			t.Fatalf("seed parked record: %v", err)
-		}
+		unseen := seedHc(t, c, ref, PhaseNeedsRepair, "", testHcID(7, false))
+		neverStarted := seedHc(t, c, ref, PhaseNeedsRepair, "", "")
 		report, err := c.Repair(ctx, RepairOpts{})
-		if err != nil || len(report.Items) != 1 {
-			t.Fatalf("Repair = (%+v, %v), want the parked record alone", report.Items, err)
+		if err != nil || len(report.Items) != 2 {
+			t.Fatalf("Repair = (%+v, %v), want the two parked records", report.Items, err)
 		}
-		if live := report.Items[0].WindowLive; live != nil {
-			t.Errorf("WindowLive = %v, want unknown", *live)
+		for _, item := range report.Items {
+			switch live := item.WindowLive; item.RecordPath {
+			case unseen:
+				if live != nil {
+					t.Errorf("WindowLive = %v, want unknown", *live)
+				}
+			case neverStarted:
+				if live == nil || *live {
+					t.Errorf("WindowLive = %v for a review that never started, want not running", live)
+				}
+			}
 		}
 	})
 

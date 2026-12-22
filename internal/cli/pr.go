@@ -17,6 +17,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/module"
 	netpkg "github.com/cameronsjo/forgectl/internal/net"
 	"github.com/cameronsjo/forgectl/internal/pr"
+	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 	"github.com/cameronsjo/forgectl/internal/theme"
 )
@@ -342,7 +343,8 @@ func unreadableRecordsNote(n int) string {
 
 // prListReviews is what `pr list` read about its reviews.
 type prListReviews struct {
-	states map[pr.Ref]pr.ReviewState
+	// states is keyed by record path, so two records of one PR each show their own.
+	states map[string]pr.ReviewState
 	// noTmuxServer: tmux has exited and left its socket behind
 	// (tmux.ErrServerExited). No window is live, but the strict reads refuse to
 	// call any of them gone on that evidence (#746, #765), so the row says what
@@ -359,7 +361,7 @@ const olderReviewNote = "started by an older forgectl"
 
 // reviewStatus renders one session's review state.
 func reviewStatus(s pr.SessionSummary, live prListReviews) string {
-	switch live.states[s.Ref()] {
+	switch live.states[s.Path()] {
 	case pr.StateLive:
 		return "live"
 	case pr.StateFinished:
@@ -403,6 +405,8 @@ type prListRowJSON struct {
 	RepairReason string `json:"repair_reason"`
 	// Note is olderReviewNote, or "".
 	Note string `json:"note"`
+	// Address is the review's hc terminal, the operand `hc read` takes, or "".
+	Address string `json:"address"`
 }
 
 func newPrListCmd(client *pr.Client) *cobra.Command {
@@ -412,7 +416,7 @@ func newPrListCmd(client *pr.Client) *cobra.Command {
 		Short: "List active clean-room review sessions",
 		Long: `list prints one tab-separated row per recorded review session:
 
-  REF   CREATED   PATH   STATUS   PHASE   REASON   NOTE
+  REF   CREATED   PATH   STATUS   PHASE   REASON   NOTE   ADDRESS
 
 STATUS is what herdr-core reports RIGHT NOW — live, finished, terminal gone,
 or ? when it could not tell about that review, such as when no herdr-core is
@@ -430,7 +434,11 @@ repair, capped as 'forgectl pr dash' caps it, and empty on every other row.
 
 NOTE is field 7: 'started by an older forgectl' on a review an earlier version
 started in tmux, and empty otherwise. Its status is what tmux reports (live,
-window gone, no tmux server, or ?), and teardown ends it like any other.`,
+window gone, no tmux server, or ?), and teardown ends it like any other.
+
+ADDRESS is field 8: the review's hc terminal, such as t7, and empty when the
+record holds none. 'hc read --lines ` + hcadapter.HistoryLines + ` <address>' prints the whole
+review, as 'forgectl pr attach' does once the review has finished.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			summaries, unreadable, err := client.List(cmd.Context())
@@ -477,16 +485,16 @@ window gone, no tmux server, or ?), and teardown ends it like any other.`,
 				// row that is not needs-repair, and the same capped text
 				// `pr dash` shows (repairReasonLine, which also strips tabs and
 				// newlines, so it cannot add or split a column).
-				_, _ = fmt.Fprintf(out, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+				_, _ = fmt.Fprintf(out, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 					s.Ref().String(), s.CreatedAt().Format(time.RFC3339),
 					termsafe.QuotePathIfUnsafe(s.Path()),
 					sessionStatus(s, live),
-					phaseLabel(s), repairReasonLine(s.RepairReason()), reviewNote(s))
+					phaseLabel(s), repairReasonLine(s.RepairReason()), reviewNote(s), s.TerminalAddress())
 			}
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, `emit [{"ref":...,"created_at":...,"path":...,"status":...,"phase":...,"repair_reason":...,"note":...}] to stdout`)
+	cmd.Flags().BoolVar(&asJSON, "json", false, `emit [{"ref":...,"created_at":...,"path":...,"status":...,"phase":...,"repair_reason":...,"note":...,"address":...}] to stdout`)
 	return cmd
 }
 
@@ -494,16 +502,16 @@ window gone, no tmux server, or ?), and teardown ends it like any other.`,
 // host, for both the human table and the --json rows. A stale-only list asks
 // nothing.
 func prListLiveness(ctx context.Context, client *pr.Client, summaries []pr.SessionSummary) prListReviews {
-	refs := make([]pr.Ref, 0, len(summaries))
+	asked := make([]pr.SessionSummary, 0, len(summaries))
 	for _, s := range summaries {
 		if s.IsWorkspaceLive() {
-			refs = append(refs, s.Ref())
+			asked = append(asked, s)
 		}
 	}
-	if len(refs) == 0 {
+	if len(asked) == 0 {
 		return prListReviews{}
 	}
-	states, noServer := client.WindowsLiveForListing(ctx, refs, summaries)
+	states, noServer := client.WindowsLiveForListing(ctx, asked)
 	return prListReviews{states: states, noTmuxServer: noServer}
 }
 
@@ -524,6 +532,7 @@ func writePrListJSON(out io.Writer, summaries []pr.SessionSummary, live prListRe
 
 			RepairReason: repairReasonLine(s.RepairReason()),
 			Note:         reviewNote(s),
+			Address:      s.TerminalAddress(),
 		})
 	}
 	enc := termsafe.JSONEncoder(out)
@@ -536,7 +545,13 @@ func newPrAttachCmd(client *pr.Client) *cobra.Command {
 		Use:   "attach <breadcrumb>",
 		Short: "Show a review in this terminal",
 		Long: `attach runs hc attach on the review's terminal, in this terminal. A review an
-older forgectl started in tmux has its window selected instead.`,
+older forgectl started in tmux has its window selected instead.
+
+Once the review has finished there is nothing left to attach to, so attach
+prints everything it wrote, and needs no terminal to do it. This is what it runs,
+with the address 'forgectl pr list' shows:
+
+  hc read --lines ` + hcadapter.HistoryLines + ` <address>`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return client.Attach(cmd.Context(), args[0])
@@ -730,14 +745,16 @@ const prKeysText = `clean-room review — commands that matter
 
   forgectl pr
     pr list         sessions, with each breadcrumb and its status
-    pr attach <b>   show a review in this terminal (runs hc attach)
+    pr attach <b>   show a running review here, or print a finished one
     pr open <b>     open a shell in the clean-room workspace
     pr teardown <b> end the review and discard the session
     pr repair       settle a session whose record and reality disagree
 
   herdr-core
     hc ls --all     every terminal, finished ones included
-    hc read <t7>    a review's output, without attaching
+    hc read --lines ` + hcadapter.HistoryLines + ` <t7>
+                    a whole review, without attaching; without --lines, only
+                    the last screen (pr list shows the address)
 
 Nothing is posted to the PR without passing forgectl's approval gate.
 `

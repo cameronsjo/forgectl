@@ -162,6 +162,21 @@ func (at reviewAt) unreadable() bool {
 	}
 }
 
+// names reports whether a row the host listed under this review's name is the
+// recorded review. tmux knows only the name. A herdr-core row must carry the
+// recorded identity, or the tag that one recorded before the start holds.
+func (at reviewAt) names(id string) bool {
+	if at.terminalHost == "" || id == at.id {
+		return true
+	}
+	recorded, err := ParseHcReviewID(at.id)
+	if err != nil || !recorded.Pending {
+		return false
+	}
+	listed, err := ParseHcReviewID(id)
+	return err == nil && listed.Ref.Tag() == recorded.Ref.Tag()
+}
+
 func (at reviewAt) words() hostWords { return wordsFor(at.terminalHost) }
 
 // hostWords is what messages call a host and the thing it holds.

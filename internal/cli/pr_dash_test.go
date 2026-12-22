@@ -329,7 +329,7 @@ func TestSessionSinks_AgreeAcrossWorkspaceAndPhase(t *testing.T) {
 				}
 			}
 
-			st := sessionStatus(s, prListReviews{states: map[pr.Ref]pr.ReviewState{s.Ref(): pr.StateLive}})
+			st := sessionStatus(s, prListReviews{states: map[string]pr.ReviewState{s.Path(): pr.StateLive}})
 			pl := phaseLabel(s)
 			ws := workspaceState(s)
 			var buf bytes.Buffer

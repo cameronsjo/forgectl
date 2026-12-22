@@ -436,11 +436,11 @@ func TestWindowsLive_MixedSet_OneListWindowsCall(t *testing.T) {
 	)
 	c := New(fake, WithTmuxSession("forgectl"))
 
-	got := c.WindowsLive(context.Background(), []Ref{liveRef, goneRef, otherSessionRef}, nil)
+	got := c.WindowsLive(context.Background(), []SessionSummary{olderRecord(liveRef), olderRecord(goneRef), olderRecord(otherSessionRef)})
 	want := map[Ref]ReviewState{liveRef: StateLive, goneRef: StateGone, otherSessionRef: StateGone}
 	for ref, wantLive := range want {
-		if got[ref] != wantLive {
-			t.Errorf("WindowsLive()[%s] = %v, want %v", ref, got[ref], wantLive)
+		if state := got[olderRecord(ref).Path()]; state != wantLive {
+			t.Errorf("WindowsLive()[%s] = %v, want %v", ref, state, wantLive)
 		}
 	}
 	if len(got) != len(want) {
@@ -458,6 +458,11 @@ func TestWindowsLive_MixedSet_OneListWindowsCall(t *testing.T) {
 	}
 }
 
+// olderRecord is a record of ref whose review runs in tmux.
+func olderRecord(ref Ref) SessionSummary {
+	return SessionSummary{ref: ref, path: ref.String(), phase: PhaseActive}
+}
+
 func TestWindowsLive_ListWindowsErrors_Unknown(t *testing.T) {
 	fake := &exec.FakeRunner{RunFunc: func(name string, args []string) (string, error) {
 		if name == "tmux" && len(args) > 0 && args[0] == "list-windows" {
@@ -467,7 +472,7 @@ func TestWindowsLive_ListWindowsErrors_Unknown(t *testing.T) {
 	}}
 	c := New(fake, WithTmuxSession("forgectl"))
 	ref := Ref{Owner: "o", Repo: "r", Number: 1}
-	if got := c.WindowsLive(context.Background(), []Ref{ref}, nil); got[ref] != StateUnknown || len(got) != 1 {
+	if got := c.WindowsLive(context.Background(), []SessionSummary{olderRecord(ref)}); got[olderRecord(ref).Path()] != StateUnknown || len(got) != 1 {
 		t.Errorf("WindowsLive() = %v on a list-windows error, want unknown — anything else would read as gone", got)
 	}
 }

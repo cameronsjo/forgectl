@@ -29,7 +29,7 @@ type SessionSummary struct {
 	phase        Phase
 	repairReason string
 	// windowID is the record's host identity, or "". It is only for asking the
-	// host about the review and is never printed.
+	// host about the review; only the address in it is ever shown.
 	windowID string
 	// terminalHost is Breadcrumb.TerminalHost.
 	terminalHost string
@@ -40,6 +40,23 @@ type SessionSummary struct {
 // record that never reached a launch is not one, whoever wrote it.
 func (s SessionSummary) StartedByOlderForgectl() bool {
 	return s.terminalHost == "" && mayHaveStarted(s.phase)
+}
+
+// TerminalAddress is the hc address of the review's terminal, such as t7, or ""
+// when the record holds none: it runs in tmux, or never got that far.
+func (s SessionSummary) TerminalAddress() string {
+	if s.terminalHost != terminalHostHc {
+		return ""
+	}
+	id, err := ParseHcReviewID(s.windowID)
+	if err != nil || id.Pending {
+		return ""
+	}
+	term, err := id.Ref.HcIdentity()
+	if err != nil {
+		return ""
+	}
+	return term.Terminal()
 }
 
 // mayHaveStarted reports whether a record in phase p may have a review behind

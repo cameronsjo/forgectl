@@ -141,23 +141,24 @@ func (c *Client) recordedReviewState(ctx context.Context, ref Ref, at reviewAt) 
 	return review.State, nil
 }
 
-// WindowsLive gives every ref a state from ONE listing per host — the shape
-// `pr repair` needs, where a per-ref probe would fork a process per session.
-// StateUnknown means "could not tell", and is never folded into gone: a review
-// that cannot be read affects its own ref and no other.
+// WindowsLive gives every record's review a state, by the record's path, from
+// ONE listing per host — the shape `pr repair` needs, where a per-record probe
+// would fork a process per session. StateUnknown means "could not tell", and is
+// never folded into gone: a review that cannot be read affects its own record
+// and no other.
 //
-// records are the caller's session records, which say what host holds each
-// review and under what identity. They are required because leaving them out
-// would read a review its host cannot see as gone.
+// Two records of one PR are told apart, because their reviews are: a parked
+// record beside a running review must not read as live. tmux knows only the
+// name, so there two records do share an answer.
 //
 // It reads the STRICT listing: an exited tmux server is unknown here, not "no
 // window is live" (#786; the same-server proof of #746). WindowsLiveForListing
 // is the display-only variant.
-func (c *Client) WindowsLive(ctx context.Context, refs []Ref, records []SessionSummary) map[Ref]ReviewState {
-	views := c.reviewViews(ctx, refs, c.recordedReviews(records))
-	states := make(map[Ref]ReviewState, len(views))
-	for ref, view := range views {
-		states[ref] = view.state
+func (c *Client) WindowsLive(ctx context.Context, records []SessionSummary) map[string]ReviewState {
+	views := c.recordViews(ctx, records)
+	states := make(map[string]ReviewState, len(views))
+	for path, view := range views {
+		states[path] = view.state
 	}
 	return states
 }
@@ -171,25 +172,62 @@ func (c *Client) WindowsLive(ctx context.Context, refs []Ref, records []SessionS
 // "no tmux server" rather than "window gone" (forgectl#805): the strict reads
 // refuse to reach "gone" on the same evidence, and the harsher label sends an
 // operator to teardown. Only a review an older forgectl started can be on tmux.
-func (c *Client) WindowsLiveForListing(ctx context.Context, refs []Ref, records []SessionSummary) (states map[Ref]ReviewState, hostExited bool) {
-	views := c.reviewViews(ctx, refs, c.recordedReviews(records))
-	states = make(map[Ref]ReviewState, len(views))
-	for ref, view := range views {
-		states[ref] = view.state
+func (c *Client) WindowsLiveForListing(ctx context.Context, records []SessionSummary) (states map[string]ReviewState, hostExited bool) {
+	views := c.recordViews(ctx, records)
+	states = make(map[string]ReviewState, len(views))
+	for path, view := range views {
+		states[path] = view.state
 		if view.state == StateUnknown && errors.Is(view.err, ErrReviewHostExited) {
-			states[ref], hostExited = StateGone, true
+			states[path], hostExited = StateGone, true
 		}
 	}
 	return states, hostExited
 }
 
+// recordViews reads each host's strict listing once and gives every record the
+// state of its own review.
+func (c *Client) recordViews(ctx context.Context, records []SessionSummary) map[string]reviewView {
+	names := make([]string, 0, len(records))
+	for _, r := range records {
+		if name, err := ReviewWindowName(r.ref); err == nil {
+			names = append(names, name)
+		}
+	}
+	keys, _ := c.reviewKeys(names, c.recordedReviews(records))
+	listed := c.listReviews(ctx, keys)
+	out := make(map[string]reviewView, len(records))
+	for _, r := range records {
+		view := reviewView{state: StateGone}
+		name, err := ReviewWindowName(r.ref)
+		at, asked := c.placeOf(r)
+		switch {
+		case err != nil || !asked || at.neverStarted():
+		case at.unreadable():
+			view = reviewView{state: StateUnknown, err: errReviewStateUnknown}
+		default:
+			for _, row := range listed[at.terminalHost] {
+				if row.name == name && at.names(row.id) && stateClaim(row.state) > stateClaim(view.state) {
+					view = row.reviewView
+				}
+			}
+		}
+		out[r.path] = view
+	}
+	return out
+}
+
+// placeOf is where a record says its review is. ok is false for a tmux record
+// that never reached a launch, once new reviews run elsewhere: nothing was
+// started, and a machine with no older review must never run tmux.
+func (c *Client) placeOf(r SessionSummary) (at reviewAt, ok bool) {
+	return reviewAt{terminalHost: r.terminalHost, id: r.windowID},
+		r.terminalHost != "" || c.terminalHost == "" || mayHaveStarted(r.phase)
+}
+
 // recordedReviews is where the caller's records say their reviews are, by
 // review NAME: two refs that differ only in GitHub host share one name, and so
 // one review slot, so a key that told them apart would lose an identity. A name
-// can have more than one record.
-//
-// A tmux record that never reached a launch is left out once new reviews run
-// elsewhere, so a machine with no older review never runs tmux.
+// can have more than one record. One that placeOf rules out is left out.
 func (c *Client) recordedReviews(records []SessionSummary) map[string][]reviewAt {
 	out := make(map[string][]reviewAt, len(records))
 	for _, r := range records {
@@ -198,8 +236,8 @@ func (c *Client) recordedReviews(records []SessionSummary) map[string][]reviewAt
 			continue
 		}
 		ats := out[name]
-		if r.terminalHost != "" || c.terminalHost == "" || mayHaveStarted(r.phase) {
-			ats = append(ats, reviewAt{terminalHost: r.terminalHost, id: r.windowID})
+		if at, ok := c.placeOf(r); ok {
+			ats = append(ats, at)
 		}
 		out[name] = ats // present even when empty: the name has a record
 	}
@@ -237,10 +275,45 @@ func (c *Client) reviewKeys(names []string, recorded map[string][]reviewAt) (key
 	return keys, unknown
 }
 
-// reviewView is one ref's state, with the reason when it is unknown.
+// reviewView is one review's state, with the reason when it is unknown.
 type reviewView struct {
 	state ReviewState
 	err   error
+}
+
+// listedReview is one row of a host's listing.
+type listedReview struct {
+	name, id string
+	reviewView
+}
+
+// listReviews reads each host's strict listing once. A host that could not be
+// read gives every key asked of it an unknown row, with the error.
+//
+// Each read is bounded by lockedTmuxBudget: repair and prune call this under
+// the lifecycle lock, and a timeout is an error — "unknown", which every
+// caller already treats as a review that may be running.
+func (c *Client) listReviews(ctx context.Context, keys map[string][]ReviewKey) map[string][]listedReview {
+	out := make(map[string][]listedReview, len(keys))
+	for terminalHost, known := range keys {
+		tctx, done := c.boundedTmux(ctx)
+		rows, err := c.hostFor(terminalHost).List(tctx, known)
+		done()
+		if err != nil {
+			rows = unknownRows(known)
+		}
+		for _, row := range rows {
+			view := reviewView{state: row.State}
+			if stateClaim(row.State) == stateClaim(StateUnknown) {
+				view = reviewView{state: StateUnknown, err: errReviewStateUnknown}
+				if err != nil {
+					view.err = err
+				}
+			}
+			out[terminalHost] = append(out[terminalHost], listedReview{name: row.Name, id: row.ID, reviewView: view})
+		}
+	}
+	return out
 }
 
 // reviewViews reads each host's strict listing once and gives every ref a
@@ -249,10 +322,6 @@ type reviewView struct {
 // that could not be read leaves the refs recorded on it unknown, and only them.
 //
 // The name comparison is exact, against ReviewWindowName(ref).
-//
-// Each read is bounded by lockedTmuxBudget: repair and prune call this under
-// the lifecycle lock, and a timeout is an error — "unknown", which every
-// caller already treats as a review that may be running.
 func (c *Client) reviewViews(ctx context.Context, refs []Ref, recorded map[string][]reviewAt) map[Ref]reviewView {
 	names := make(map[Ref]string, len(refs))
 	ordered := make([]string, 0, len(refs))
@@ -280,22 +349,9 @@ func (c *Client) reviewViews(ctx context.Context, refs []Ref, recorded map[strin
 	for _, row := range unknown {
 		claim(row.Name, reviewView{state: StateUnknown, err: errReviewStateUnknown})
 	}
-	for terminalHost, known := range keys {
-		tctx, done := c.boundedTmux(ctx)
-		rows, err := c.hostFor(terminalHost).List(tctx, known)
-		done()
-		if err != nil {
-			rows = unknownRows(known)
-		}
+	for _, rows := range c.listReviews(ctx, keys) {
 		for _, row := range rows {
-			view := reviewView{state: row.State}
-			if stateClaim(row.State) == stateClaim(StateUnknown) {
-				view = reviewView{state: StateUnknown, err: errReviewStateUnknown}
-				if err != nil {
-					view.err = err
-				}
-			}
-			claim(row.Name, view)
+			claim(row.name, row.reviewView)
 		}
 	}
 	out := make(map[Ref]reviewView, len(refs))

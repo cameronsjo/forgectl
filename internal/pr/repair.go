@@ -192,13 +192,11 @@ func (c *Client) repairInspectLocked(ctx context.Context) (RepairReport, error) 
 		return RepairReport{}, err
 	}
 	var candidates []SessionSummary
-	refs := make([]Ref, 0, len(summaries))
 	for _, s := range summaries {
 		if !isRepairPhase(s.Phase()) {
 			continue
 		}
 		candidates = append(candidates, s)
-		refs = append(refs, s.Ref())
 	}
 	report := RepairReport{Items: make([]RepairItem, 0, len(candidates)+len(unreadable))}
 	// An unreadable record is the MOST urgent row, not an aside. Every arm that
@@ -219,14 +217,14 @@ func (c *Client) repairInspectLocked(ctx context.Context) (RepairReport, error) 
 	if len(candidates) == 0 {
 		return report, nil
 	}
-	states := c.WindowsLive(ctx, refs, summaries)
+	states := c.WindowsLive(ctx, candidates)
 	for _, s := range candidates {
 		bc, _, lerr := loadBreadcrumbRecord(s.Path(), c.sessionsDir)
 		item := RepairItem{
 			Ref:             s.Ref().String(),
 			RecordPath:      s.Path(),
 			FromPhase:       string(s.Phase()),
-			WindowLive:      observedWindow(states[s.Ref()]),
+			WindowLive:      observedWindow(states[s.Path()]),
 			WorkspaceExists: boolPtr(s.IsWorkspaceLive()),
 			Outcome:         "inspect",
 		}
