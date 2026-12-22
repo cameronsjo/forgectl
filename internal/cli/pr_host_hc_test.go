@@ -457,9 +457,8 @@ func TestHcReviewHost_IgnoresOtherMachinesTerminals(t *testing.T) {
 }
 
 // TestHcReviewHost_FindsTheSpaceBeforeTheLaunch: the record says "launching"
-// from Target's return until hc has the terminal, and a teardown in that gap
-// reads the review as gone. The space lookup can take seconds, so it is done by
-// then.
+// from right before Start until hc has the terminal, and a teardown in that gap
+// reads the review as gone. The space lookup can take seconds, so Target does it.
 func TestHcReviewHost_FindsTheSpaceBeforeTheLaunch(t *testing.T) {
 	ctx := context.Background()
 	b := newHcBench(t)
@@ -565,7 +564,7 @@ func TestHcLaunch_MatchesTheTmuxLaunchSettingBySetting(t *testing.T) {
 				"HOME": home, "GH_TOKEN": "gho_callers", "GH_ENTERPRISE_TOKEN": "ghe_callers", "ANTHROPIC_API_KEY": "sk-callers",
 				"XDG_CONFIG_HOME": "relative/unusable", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "0", "CLAUDE_CODE_SESSION_ID": "the-callers",
 				"CLAUDECODE": "1", "HC_TERMINAL_ID": "t99", "FORGECTL_WORKER": "me", "FORGECTL_INBOX": "/in", "FORGECTL_LEDGER": "/led",
-				"FORGECTL_DRAIN_WORKER": "1", "PWD": "/callers",
+				"FORGECTL_DRAIN_WORKER": "1", "PWD": "/callers", "GIT_CONFIG_GLOBAL": os.DevNull,
 			} {
 				t.Setenv(k, v)
 			}
@@ -573,6 +572,8 @@ func TestHcLaunch_MatchesTheTmuxLaunchSettingBySetting(t *testing.T) {
 			// repository. None of it may reach the reviewer.
 			launchers := []string{
 				"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_KEY_7", "GIT_EXTERNAL_DIFF",
+				"GIT_EXEC_PATH", "GIT_ATTR_SOURCE", "GIT_NAMESPACE", "GIT_DIFF_OPTS",
+				"GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS",
 				"OSC7577_TOKEN", "HC_SESSION", "HC_SOCKET", "HC_SCOPE", "HC_TERMINAL_SOCKET",
 				"HERDR_ENV", "HERDR_SOCKET_PATH", "HERDR_SESSION", "HERDR_PANE_ID", "CMUX_SOCKET_PATH", "TMUX", "TMUX_PANE",
 				"REX_SESSION", "REX_SERVER", "REX_BIN_DIR",
@@ -676,7 +677,7 @@ func TestHcLaunch_MatchesTheTmuxLaunchSettingBySetting(t *testing.T) {
 			// The rest comes from the caller's shell, and only from there.
 			for k, v := range map[string]string{
 				"PATH": os.Getenv("PATH"), "HOME": home, "GH_TOKEN": "gho_callers", "ANTHROPIC_API_KEY": "sk-callers",
-				"FORGECTL_DRAIN_WORKER": "1", "PWD": hcSess.Workspace,
+				"FORGECTL_DRAIN_WORKER": "1", "PWD": hcSess.Workspace, "GIT_CONFIG_GLOBAL": os.DevNull,
 			} {
 				if env[k] != v {
 					t.Errorf("%s = %q, want the caller's %q", k, env[k], v)

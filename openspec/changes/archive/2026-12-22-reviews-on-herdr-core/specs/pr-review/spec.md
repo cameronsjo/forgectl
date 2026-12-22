@@ -8,7 +8,7 @@ Every review SHALL start in a herdr-core (`hc`) terminal that outlives the launc
 - **THEN** the review keeps running
 
 ### Requirement: Reviewer environment
-The reviewer's environment SHALL be the calling shell's, with the review's settings applied and then its removals. It MUST NOT hold a variable that describes the launching session or its terminal, or one that points git at another repository or configures it. The Claude reviewer SHALL keep the caller's model provider and login variables. A review setting MUST win over any kept variable.
+The reviewer's environment SHALL be the calling shell's, with the review's settings applied and then its removals. It MUST NOT name the Claude Code, Codex, pi, herdr-core, herdr, cmux, tmux, Rex or forgectl session it was launched from, or point git at another repository or change what git reads there; `GIT_CONFIG_GLOBAL` is kept on purpose. The Claude reviewer SHALL keep the caller's model provider and login variables. A review setting MUST win over any kept variable.
 
 #### Scenario: Token in the calling shell
 - **WHEN** `GH_TOKEN` is set in the shell that runs `forgectl pr owner/repo#42` for a github.com PR
@@ -17,6 +17,10 @@ The reviewer's environment SHALL be the calling shell's, with the review's setti
 #### Scenario: Launch from a git alias
 - **WHEN** `forgectl pr owner/repo#42` runs with `GIT_DIR` set to another repository
 - **THEN** the reviewer's environment holds no `GIT_DIR`
+
+#### Scenario: Operator's own git configuration
+- **WHEN** `GIT_CONFIG_GLOBAL` is set in the calling shell
+- **THEN** the reviewer has it, because it names the operator's own file and not one from the PR
 
 #### Scenario: Launch from an hc terminal
 - **WHEN** the calling shell holds `OSC7577_TOKEN`, `HC_SESSION` and `FORGECTL_SESSIONS_DSN`

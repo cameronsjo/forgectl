@@ -105,8 +105,8 @@ func (h *hcReviewHost) Check(ctx context.Context) error {
 
 // Target names the core a review will start on and the tag its terminal will
 // carry. It also looks up the space to show it in: the caller records the
-// review as launching as soon as this returns, and a teardown between that and
-// `hc run` finds no terminal, so nothing slow may be left for Start.
+// review as launching right before Start, and a teardown between that and
+// `hc run` finds no terminal, so the slow lookup is not left for Start.
 func (h *hcReviewHost) Target(ctx context.Context) (string, error) {
 	a, err := h.open()
 	if err != nil {
@@ -219,6 +219,15 @@ func reviewDrops(key string) bool {
 		slices.ContainsFunc(reviewDropPrefixes, func(p string) bool { return strings.HasPrefix(key, p) })
 }
 
+// reviewGitDrops are git variables gitenv.Local leaves alone, because none names
+// a repository: they choose the programs git runs, the attributes and refs it
+// reads, and how it takes a path or prints a diff. A git alias exports
+// GIT_EXEC_PATH, and the others when git was given the matching option.
+var reviewGitDrops = []string{
+	"GIT_EXTERNAL_DIFF", "GIT_EXEC_PATH", "GIT_ATTR_SOURCE", "GIT_NAMESPACE", "GIT_DIFF_OPTS",
+	"GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS",
+}
+
 // reviewEnvironment is the reviewer's whole environment: the calling shell's
 // without what describes the session it runs in, then the spec's Env, then its
 // Unset. hc hands a program nothing, so what is missing here is missing for the
@@ -227,14 +236,14 @@ func reviewDrops(key string) bool {
 // The variables that point git at a repository or configure it go as well. A
 // git alias or hook exports them for its own repository, and with GIT_DIR set
 // the reviewer's git would read that one instead of the workspace.
-// GIT_EXTERNAL_DIFF is not in gitenv's list: it names a program, not a
-// repository.
+// gitenv's list covers those, and reviewGitDrops the rest that change what git
+// reads. GIT_CONFIG_GLOBAL stays: it names the operator's own configuration.
 func reviewEnvironment(environ []string, spec pr.ReviewSpec) []string {
 	env := slices.DeleteFunc(slices.Clone(environ), func(entry string) bool {
 		key, _, _ := strings.Cut(entry, "=")
 		return reviewDrops(key) && !slices.Contains(spec.Keep, key)
 	})
-	env = launch.StripEnv(env, append(gitenv.Unset(gitenv.Local, env), "GIT_EXTERNAL_DIFF"))
+	env = launch.StripEnv(env, slices.Concat(gitenv.Unset(gitenv.Local, env), reviewGitDrops))
 	set := map[string]string{"PWD": spec.Dir}
 	for _, entry := range spec.Env {
 		k, v, _ := strings.Cut(entry, "=")
