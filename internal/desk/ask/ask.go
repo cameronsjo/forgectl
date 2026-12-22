@@ -28,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -144,6 +145,9 @@ type Ask struct {
 	// one. Like every check on this desk it stops a mistake by a
 	// cooperative agent, not a same-user process that sets the variable.
 	Asker string `json:"asker,omitempty"`
+	// UntilMerged are the pull requests (OWNER/REPO#N) whose merge makes
+	// the ask moot: desk tidy withdraws it once every one has merged.
+	UntilMerged []string `json:"until_merged,omitempty"`
 	// Notify is a terminal address told about each response, or "".
 	Notify string `json:"notify,omitempty"`
 	Allow  []Kind `json:"allow"`
@@ -229,10 +233,12 @@ const (
 	MaxTitle = 200
 	MaxSteps = 16 << 10
 	MaxLinks = 12
-	MaxURL   = 2048
-	MaxLabel = 120
-	MaxFrom  = 120
-	MaxReply = 4000
+	// MaxUntilMerged caps the pull requests one ask waits on.
+	MaxUntilMerged = 5
+	MaxURL         = 2048
+	MaxLabel       = 120
+	MaxFrom        = 120
+	MaxReply       = 4000
 	// MaxReason caps a withdrawal's reason, one line.
 	MaxReason = 500
 	MaxSnooze = 30 * 24 * time.Hour
@@ -411,6 +417,14 @@ func Normalize(a Ask) (Ask, error) {
 			return a, invalid("link %d's label must be one line of at most %d characters", i+1, MaxLabel)
 		}
 		a.Links[i] = l
+	}
+	if len(a.UntilMerged) > MaxUntilMerged {
+		return a, invalid("more than %d --until-merged pull requests", MaxUntilMerged)
+	}
+	for _, ref := range a.UntilMerged {
+		if _, _, ok := ParsePR(ref); !ok {
+			return a, invalid("--until-merged %q is not OWNER/REPO#NUMBER", clip(ref, 60))
+		}
 	}
 	a.From = strings.TrimSpace(a.From)
 	if utf8.RuneCountInString(a.From) > MaxFrom || !oneLine(a.From) {
@@ -653,6 +667,25 @@ type WithdrawRequest struct {
 	// FromOther allows withdrawing an ask this caller did not make, or one
 	// with no stored asker token. It is recorded on the withdrawal.
 	FromOther bool
+	// Merged withdraws on the asker's own standing word: every pull request
+	// in its UntilMerged has merged. The caller has checked them on GitHub.
+	// Reason, Token and FromOther are not used, and an ask that names no
+	// pull request is refused.
+	Merged bool
+}
+
+// ViaTidy marks a withdrawal desk tidy recorded.
+const ViaTidy = "tidy"
+
+var prRefRe = regexp.MustCompile(`^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100})#([1-9][0-9]{0,8})$`)
+
+// ParsePR splits OWNER/REPO#N into the repository and the number.
+func ParsePR(ref string) (repo, number string, ok bool) {
+	m := prRefRe.FindStringSubmatch(ref)
+	if m == nil || strings.HasSuffix(m[1], "/.") || strings.HasSuffix(m[1], "/..") {
+		return "", "", false
+	}
+	return m[1], m[2], true
 }
 
 // NormalizeReason trims a withdrawal reason and checks it is one line of
@@ -675,6 +708,12 @@ func NormalizeReason(reason string) (string, error) {
 func CheckWithdraw(it Item, w WithdrawRequest) (Response, error) {
 	if it.State.Terminal() {
 		return Response{}, fmt.Errorf("%w: %s", ErrClosed, it.Ask.ID)
+	}
+	if w.Merged {
+		if len(it.Ask.UntilMerged) == 0 {
+			return Response{}, invalid("%s names no --until-merged pull request", it.Ask.ID)
+		}
+		return Response{Ask: it.Ask.ID, Kind: KindWithdrawn, Text: "merged: " + strings.Join(it.Ask.UntilMerged, ", "), Via: ViaTidy}, nil
 	}
 	reason, err := NormalizeReason(w.Reason)
 	if err != nil {

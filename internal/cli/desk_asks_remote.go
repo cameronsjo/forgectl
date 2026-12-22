@@ -190,6 +190,9 @@ func askRemoteWords(o deskAskOpts, from string, withSteps bool) []string {
 	for _, l := range o.links {
 		w = append(w, "--link="+l)
 	}
+	for _, ref := range o.untilMerged {
+		w = append(w, "--until-merged="+ref)
+	}
 	if from != "" {
 		w = append(w, "--from="+from)
 	}

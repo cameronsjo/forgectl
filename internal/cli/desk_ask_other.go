@@ -22,6 +22,10 @@ func runDeskRespond(*cobra.Command, module.Deps, string, []string, deskRespondOp
 	return errDeskUnsupported()
 }
 
+func runDeskTidy(*cobra.Command, module.Deps, string, bool) error {
+	return errDeskUnsupported()
+}
+
 func runDeskWithdraw(*cobra.Command, module.Deps, string, string, deskWithdrawOpts) error {
 	return errDeskUnsupported()
 }
