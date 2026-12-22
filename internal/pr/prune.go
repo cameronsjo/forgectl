@@ -745,9 +745,9 @@ func (c *Client) screenLiveWindows(ctx context.Context, candidates []*asideCandi
 	if len(refs) == 0 {
 		return eligible
 	}
-	// The same strict read as WindowsLive, with the error kept so the refusal
-	// can name its remedy (forgectl#805).
-	live, listErr := c.windowsLive(ctx, refs, c.tmuxClient.ListWindows)
+	// The strict listing, with the error kept so the refusal can name its
+	// remedy (forgectl#805).
+	states, listErr := c.reviewStates(ctx, refs, nil)
 	var out []*asideCandidate
 	for _, cand := range eligible {
 		switch {
@@ -756,7 +756,13 @@ func (c *Client) screenLiveWindows(ctx context.Context, candidates []*asideCandi
 		case listErr != nil:
 			cand.item.Outcome = pruneOutcomeRefused
 			cand.item.Reason = windowListUnreadable(listErr)
-		case live[cand.ref]:
+		case states[cand.ref] == StateUnknown:
+			cand.item.Outcome = pruneOutcomeRefused
+			cand.item.Reason = windowListUnreadable(errReviewStateUnknown)
+		case states[cand.ref] == StateFinished:
+			cand.item.Outcome = pruneOutcomeRefused
+			cand.item.Reason = fmt.Sprintf("it names %s, and %s", cand.refString(), finishedReviewRemains)
+		case states[cand.ref] == StateLive:
 			cand.item.Outcome = pruneOutcomeRefused
 			cand.item.Reason = fmt.Sprintf("it names %s, whose review window is still live — "+
 				"the build that can read this record is the one that should settle it", cand.refString())

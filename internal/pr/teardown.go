@@ -14,7 +14,6 @@ import (
 
 	"github.com/cameronsjo/forgectl/internal/quarantine"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
-	"github.com/cameronsjo/forgectl/internal/tmux"
 )
 
 // sandboxTeardown is the workspace-removal seam. Production wires the real
@@ -669,20 +668,20 @@ const windowAmbiguousReason = "more than one review window carries this review's
 // AND sit under the review session's native id — and the kill revalidates
 // that before issuing. Only a CONFIRMED absence means there is nothing of ours
 // to kill: the pinned server answered cleanly and the review session or the
-// window was not in its listing (windowConfirmedAbsent). That is the ordinary
+// window was not in its listing (ErrReviewGone). That is the ordinary
 // case after the reviewer exits; it must never widen into killing whatever
 // tmux would have matched. The kill step is held to the same standard: its
 // revalidation re-reads the window list, and a failure there or in
 // kill-window itself is gone only when it is a confirmed absence, tmux's
 // exact "can't find window" for the revalidated id, or a server generation
-// change (windowGoneAtKill); every other kill failure is unsettled too.
+// change (tmuxHost.End answers all three with ErrReviewGone); every other kill failure is unsettled too.
 //
 // Three outcomes are NOT "nothing to kill", and the caller fails closed on
 // each (forgectl#702):
 //
 //   - timedOut: tmux did not answer within the budget (or the caller
 //     cancelled), so the window may be live.
-//   - unsettled wrapping tmux.ErrAmbiguousWindow: more than one window in the
+//   - unsettled wrapping ErrReviewAmbiguous: more than one window in the
 //     review session carries this review's name (tmux allows that), so
 //     resolution refused to pick one and at least one of them is live.
 //   - unsettled wrapping ErrWindowStateUnreadable: tmux answered, but not with
@@ -709,7 +708,8 @@ const windowAmbiguousReason = "more than one review window carries this review's
 // that far before tmux stopped answering (see unknownWindow).
 //
 // The bounded context is used ONLY here; the caller's own ctx continues on.
-func (c *Client) killReviewWindow(ctx context.Context, ref Ref, budget *tmuxBudget) (timedOut bool, window string, unsettled error) {
+func (c *Client) killReviewWindow(ctx context.Context, sess Session, budget *tmuxBudget) (timedOut bool, window string, unsettled error) {
+	ref := sess.Ref
 	name, err := ReviewWindowName(ref)
 	if err != nil {
 		slog.Debug("No review window to kill (no derivable window name).", "ref", ref.String(), "error", err)
@@ -717,18 +717,18 @@ func (c *Client) killReviewWindow(ctx context.Context, ref Ref, budget *tmuxBudg
 	}
 	tctx, done := budget.bound(ctx)
 	defer done()
-	resolved, err := c.resolveReviewWindow(tctx, ref)
+	resolved, err := c.resolveReviewWindow(tctx, ref, sess.windowID)
 	if err != nil {
 		if tctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
 			slog.Warn("Timed out resolving the review window under the lifecycle lock.", "budget", budget.limit)
 			return true, unknownWindow(ref, ""), nil
 		}
-		if errors.Is(err, tmux.ErrAmbiguousWindow) {
+		if errors.Is(err, ErrReviewAmbiguous) {
 			slog.Warn("More than one review window carries this review's name; refusing to pick one.",
 				"ref", ref.String(), "error", err)
 			return false, "", err
 		}
-		if windowConfirmedAbsent(err) {
+		if errors.Is(err, ErrReviewGone) {
 			slog.Debug("No review window to kill (already gone).", "window", name, "error", err)
 			return false, "", nil
 		}
@@ -736,66 +736,38 @@ func (c *Client) killReviewWindow(ctx context.Context, ref Ref, budget *tmuxBudg
 			"window", name, "error", err)
 		return false, unknownWindow(ref, ""), fmt.Errorf("%w: %w", ErrWindowStateUnreadable, err)
 	}
-	if err := c.tmuxClient.KillWindow(tctx, resolved); err != nil {
+	if err := c.host.End(tctx, resolved); err != nil {
 		if tctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
 			slog.Warn("Timed out killing the review window under the lifecycle lock.",
-				"window_id", resolved.ID, "budget", budget.limit)
-			return true, unknownWindow(ref, resolved.ID), nil
+				"window_id", resolved.Label, "budget", budget.limit)
+			return true, unknownWindow(ref, resolved.Label), nil
 		}
-		if windowGoneAtKill(err) {
-			slog.Debug("Review window was already gone at kill time.", "window_id", resolved.ID, "error", err)
+		if errors.Is(err, ErrReviewGone) {
+			slog.Debug("Review window was already gone at kill time.", "window_id", resolved.Label, "error", err)
 			return false, "", nil
 		}
 		slog.Warn("Could not kill the review window; refusing to treat it as gone.",
-			"window_id", resolved.ID, "error", err)
-		return false, unknownWindow(ref, resolved.ID), fmt.Errorf("%w: %w", ErrWindowStateUnreadable, err)
+			"window_id", resolved.Label, "error", err)
+		return false, unknownWindow(ref, resolved.Label), fmt.Errorf("%w: %w", ErrWindowStateUnreadable, err)
 	}
 	return false, "", nil
-}
-
-// windowGoneAtKill reports whether a KillWindow failure means the resolved
-// window is gone: a clean listing without it (windowConfirmedAbsent), tmux's
-// exact "can't find window" answer to the kill of the id just revalidated,
-// confirmed by a re-read showing the same server generation (ErrObjectGone,
-// forgectl#746), or a generation change — the socket now
-// answers from a different server, and the old one's windows are gone or
-// unreachable. "Unreachable" is the blind spot: an old server whose socket was
-// unlinked and replaced keeps its windows running where no command can reach
-// them, which the resolve step's ErrSessionNotFound shares. Anything else — an
-// unreadable list, a pin mismatch (ErrSelectorChanged), a reparented window
-// (ErrWrongParent), kill-window itself failing for another reason — leaves the
-// window possibly live (forgectl#702).
-func windowGoneAtKill(err error) bool {
-	return windowConfirmedAbsent(err) || errors.Is(err, tmux.ErrGenerationChanged)
-}
-
-// windowConfirmedAbsent reports whether a resolve failure is a clean answer
-// that the review window does not exist, as opposed to a failure to find out.
-// Only two verdicts qualify, and both come from a listing the selected server
-// returned without error (an absent server lists as empty, which surfaces as
-// ErrSessionNotFound): no session carries the review session's exact name, or
-// that session holds no window with the review's exact name. Everything else —
-// ErrServerUnreadable, ErrUnpinnedCommand, ErrNoServer, a parse failure, a
-// malformed id — is not an answer, so it must never read as "already gone".
-func windowConfirmedAbsent(err error) bool {
-	return errors.Is(err, tmux.ErrSessionNotFound) || errors.Is(err, tmux.ErrObjectGone)
 }
 
 // unknownWindow names a review window whose state a teardown could not settle,
 // for the needs-repair reason and the error (forgectl#648). The record schema
 // allows a windowId only on an active record, so the park carries the window
 // in its reason — the pointer completeLaunch leaves for the same situation.
-// The derived name is always known; nativeID is the "@N" when resolution got
+// The derived name is always known; label is the host's "@N" when resolution got
 // that far, and is omitted otherwise rather than guessed.
-func unknownWindow(ref Ref, nativeID string) string {
+func unknownWindow(ref Ref, label string) string {
 	name, err := ReviewWindowName(ref)
 	if err != nil {
 		name = "<no derivable identity>"
 	}
-	if nativeID == "" {
+	if label == "" {
 		return fmt.Sprintf("review window %s", name)
 	}
-	return fmt.Sprintf("review window %s (%s)", name, nativeID)
+	return fmt.Sprintf("review window %s (%s)", name, label)
 }
 
 // parkForUnknownWindow fails a live teardown closed: it parks the record in
@@ -851,7 +823,7 @@ func (c *Client) discard(ctx context.Context, sess Session, budget *tmuxBudget) 
 	// stops the teardown BEFORE anything is removed. Failing closed here means parking the record in
 	// needs-repair with the workspace intact: the record and the clean room are
 	// what let the operator find and finish this later.
-	timedOut, window, unsettled := c.killReviewWindow(ctx, sess.Ref, budget)
+	timedOut, window, unsettled := c.killReviewWindow(ctx, sess, budget)
 	if timedOut {
 		// The window is named in both the parked reason and the error, so it is
 		// recorded even when the park itself fails (a failed write): the
@@ -859,7 +831,7 @@ func (c *Client) discard(ctx context.Context, sess Session, budget *tmuxBudget) 
 		return c.parkForUnknownWindow(sess, windowKillTimeoutReason+"; "+window+" may still be running",
 			fmt.Errorf("%w: %s may still be running", ErrWindowKillTimedOut, window))
 	}
-	if errors.Is(unsettled, tmux.ErrAmbiguousWindow) {
+	if errors.Is(unsettled, ErrReviewAmbiguous) {
 		return c.parkForUnknownWindow(sess, windowAmbiguousReason,
 			fmt.Errorf("refusing to tear down %s, nothing was removed: %w", sess.Ref.String(), unsettled))
 	}

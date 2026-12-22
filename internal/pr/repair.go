@@ -14,7 +14,6 @@ import (
 	"github.com/cameronsjo/forgectl/internal/keymap"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 	"github.com/cameronsjo/forgectl/internal/theme"
-	"github.com/cameronsjo/forgectl/internal/tmux"
 )
 
 // Repair modes. Exactly one applies per `--apply`; the CLI refuses zero or
@@ -338,15 +337,19 @@ func (c *Client) repairUndecodableLocked(ctx context.Context, opts RepairOpts, m
 	}
 	if refKnown {
 		item.Ref = ref.String()
-		live, err := c.windowLiveErr(ctx, ref)
+		state, err := c.reviewStateErr(ctx, ref, "")
 		if err != nil {
 			return item, fmt.Errorf("refusing to set %s aside: %s", member.displayPath, windowListUnreadable(err))
 		}
-		item.WindowLive = &live
-		if live {
+		item.WindowLive = boolPtr(state == StateLive)
+		if state == StateLive {
 			return item, fmt.Errorf("refusing to set %s aside: it names %s, whose review window is still live — "+
 				"this record was written by a build that reads a record format this one does not, so the session is "+
 				"running and only that build can settle it", member.displayPath, ref.String())
+		}
+		if state != StateGone {
+			return item, fmt.Errorf("refusing to set %s aside: it names %s, and %s",
+				member.displayPath, ref.String(), finishedReviewRemains)
 		}
 	}
 
@@ -519,7 +522,7 @@ func (c *Client) repairAdoptLocked(ctx context.Context, member breadcrumbMember,
 	// bound's state is read BEFORE done(): done cancels the context, after
 	// which Err() is non-nil whether or not tmux ever timed out.
 	tctx, done := c.boundedTmux(ctx)
-	window, err := c.resolveReviewWindow(tctx, ref)
+	window, err := c.resolveReviewWindow(tctx, ref, bc.WindowID)
 	timedOut := err != nil && (tctx.Err() != nil || errors.Is(err, context.DeadlineExceeded))
 	done()
 	if timedOut {
@@ -527,12 +530,12 @@ func (c *Client) repairAdoptLocked(ctx context.Context, member breadcrumbMember,
 		return item, fmt.Errorf("refusing to adopt %s: tmux did not answer within %s, so whether its review window "+
 			"exists is unknown — retry once tmux responds: %w", ref.String(), c.tmuxBudgetLimit(), err)
 	}
-	if errors.Is(err, tmux.ErrAmbiguousWindow) {
+	if errors.Is(err, ErrReviewAmbiguous) {
 		item.Outcome = repairOutcomeRefused
 		return item, fmt.Errorf("refusing to adopt %s: %w — close the window that is not this review, then retry",
 			ref.String(), err)
 	}
-	if err != nil && !windowConfirmedAbsent(err) {
+	if err != nil && !errors.Is(err, ErrReviewGone) {
 		item.Outcome = repairOutcomeRefused
 		return item, fmt.Errorf("refusing to adopt %s: tmux could not say whether its review window exists "+
 			"(an unreadable window list is not an absent window) — check `tmux list-windows -a`, then retry: %w",
@@ -548,13 +551,13 @@ func (c *Client) repairAdoptLocked(ctx context.Context, member breadcrumbMember,
 			"(a window with that name under another session is not this review's): %w",
 			ref.String(), name, c.tmuxSession, err)
 	}
-	adopted := newDispatch(ref, window)
+	adopted := dispatchOf(ref, window)
 	if !validWindowID(adopted.WindowID) {
 		item.Outcome = repairOutcomeRefused
 		return item, fmt.Errorf("refusing to adopt %s: the resolved window identity %s is not generation-qualified",
 			ref.String(), termsafe.QuotePath(adopted.WindowID))
 	}
-	item.WindowLive = boolPtr(true)
+	item.WindowLive = boolPtr(window.State == StateLive)
 	item.ToPhase = string(PhaseActive)
 	if dryRun {
 		item.Outcome = "would-adopt"
@@ -575,7 +578,7 @@ func (c *Client) repairAdoptLocked(ctx context.Context, member breadcrumbMember,
 	c.completeRepairRow(rowID, row, nil)
 	item.Outcome = "adopted"
 	slog.Info("Successfully adopted a live review window into its session record.",
-		"ref", ref.String(), "path", member.path, "window", nativeWindowID(adopted.WindowID))
+		"ref", ref.String(), "path", member.path, "window", adopted.windowLabel())
 	return item, nil
 }
 
@@ -641,17 +644,21 @@ func (c *Client) convertLegacyRecordLocked(path string, bc Breadcrumb, to Phase,
 // record is gone, the log line is the only pointer left to the clean room.
 func (c *Client) repairRollbackLocked(ctx context.Context, opts RepairOpts, member breadcrumbMember, ref Ref, item RepairItem, avail workspaceAvailability) (RepairItem, error) {
 	bc := member.breadcrumb
-	live, err := c.windowLiveErr(ctx, ref)
+	state, err := c.reviewStateErr(ctx, ref, bc.WindowID)
 	if err != nil {
 		item.Outcome = repairOutcomeRefused
 		return item, fmt.Errorf("refusing to roll back %s: %s", ref.String(), windowListUnreadable(err))
 	}
-	item.WindowLive = &live
-	if live {
+	item.WindowLive = boolPtr(state == StateLive)
+	if state == StateLive {
 		item.Outcome = repairOutcomeRefused
 		return item, fmt.Errorf("refusing to roll back %s: its review window is still live — "+
 			"adopt it with 'forgectl pr repair %s --apply %s', or close the window first",
 			ref.String(), member.displayPath, RepairModeAdoptWindow)
+	}
+	if state != StateGone {
+		item.Outcome = repairOutcomeRefused
+		return item, fmt.Errorf("refusing to roll back %s: %s", ref.String(), finishedReviewRemains)
 	}
 	// Teardown refuses a workspace that is neither a live sandbox nor cleanly
 	// absent, so establish that here rather than discovering it after the intent
@@ -764,16 +771,20 @@ func confirmRemovalForm(prompt string, th theme.Theme, ok *bool) *huh.Form {
 // subject is already gone. Like rollback, every refusal precedes the intent row.
 func (c *Client) repairForgetLocked(ctx context.Context, opts RepairOpts, member breadcrumbMember, ref Ref, item RepairItem, avail workspaceAvailability) (RepairItem, error) {
 	bc := member.breadcrumb
-	live, err := c.windowLiveErr(ctx, ref)
+	state, err := c.reviewStateErr(ctx, ref, bc.WindowID)
 	if err != nil {
 		item.Outcome = repairOutcomeRefused
 		return item, fmt.Errorf("refusing to forget %s: %s", ref.String(), windowListUnreadable(err))
 	}
-	item.WindowLive = &live
-	if live {
+	item.WindowLive = boolPtr(state == StateLive)
+	if state == StateLive {
 		item.Outcome = repairOutcomeRefused
 		return item, fmt.Errorf("refusing to forget %s: its review window still exists — "+
 			"adopt it with 'forgectl pr repair %s --apply %s'", ref.String(), member.displayPath, RepairModeAdoptWindow)
+	}
+	if state != StateGone {
+		item.Outcome = repairOutcomeRefused
+		return item, fmt.Errorf("refusing to forget %s: %s", ref.String(), finishedReviewRemains)
 	}
 	// Forget's whole claim is that nothing is left behind. Live means a clean
 	// room is; Invalid means SOMETHING is at that path and this build cannot say
@@ -878,15 +889,20 @@ func baseName(path string) string {
 	return path
 }
 
+// finishedReviewRemains is the refusal reason for a review that has finished
+// but that its host still holds. Repair and prune drop a record only when
+// nothing is left for it to point at. tmux never gets here.
+const finishedReviewRemains = "its review has finished but its window is still there — close it, then retry"
+
 // windowListUnreadable is the refusal reason repair gives when the strict
 // window read failed. An exited server's leftover socket
-// (tmux.ErrServerExited) gets its own remedy (forgectl#805): the generic
+// (ErrReviewHostExited) gets its own remedy (forgectl#805): the generic
 // "check tmux list-windows" only prints "no server running", which is no next
 // step at all. It stays a refusal either way — a refused connect proves no
 // server listens now, not that a crashed server's panes died with it (#746,
 // #765), which is why the remedy is conditioned on the agent being gone.
 func windowListUnreadable(err error) string {
-	if errors.Is(err, tmux.ErrServerExited) {
+	if errors.Is(err, ErrReviewHostExited) {
 		return "the tmux server has exited and left its socket behind, and a refused connect is not an absent window — " +
 			"once no review agent is still running, start any tmux session to clear the socket, then retry"
 	}

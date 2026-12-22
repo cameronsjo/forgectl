@@ -2,6 +2,7 @@ package pr
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -15,7 +16,6 @@ import (
 	"github.com/cameronsjo/forgectl/internal/sandbox"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 	"github.com/cameronsjo/forgectl/internal/theme"
-	"github.com/cameronsjo/forgectl/internal/tmux"
 )
 
 // reviewPrompt seeds the inline (agent A) review. It is intentionally
@@ -43,16 +43,13 @@ func remoteReviewPrompt(host string, ref Ref) string {
 type Dispatch struct {
 	Ref      Ref
 	WindowID string
+	// label is HostedReview.Label, the short form for messages.
+	label string
 }
 
-// newDispatch serializes the already-validated tmux identity into the opaque
-// key VerifyDispatched compares with ListWindows rows.
-func newDispatch(ref Ref, window tmux.WindowIdentity) Dispatch {
-	return Dispatch{Ref: ref, WindowID: strings.Join([]string{
-		window.Generation.PID,
-		window.Generation.StartTime,
-		window.ID,
-	}, tmux.FieldSep)}
+// dispatchOf is the Dispatch for a review the host started or found.
+func dispatchOf(ref Ref, review HostedReview) Dispatch {
+	return Dispatch{Ref: ref, WindowID: review.ID, label: review.Label}
 }
 
 // localReviewPrompt seeds a local (offline) review — there is no PR to post
@@ -133,47 +130,36 @@ func refWindowName(ref Ref, role nameRole) (string, error) {
 	return name, nil
 }
 
-// ensureSession resolves the review session by exact name, creating it if it
-// does not exist, and returns its generation-qualified identity.
+// resolveReviewWindow finds ref's review on the host by its derived name.
+// recordedID is the identity the caller's record holds, or "".
 //
-// The name never reaches a `-t` operand — every window command below targets
-// the returned native id. The predecessor here built `=forgectl:` by hand and
-// relied on that spelling being exactly right; the "=" alone was not enough
-// (see internal/tmux/target.go for the measured resolution table), and getting
-// it wrong deposited review windows into whatever session prefix-matched.
-func (c *Client) ensureSession(ctx context.Context) (tmux.SessionIdentity, error) {
-	session, err := c.tmuxClient.EnsureSession(ctx, c.tmuxSession, "")
-	if err != nil {
-		return tmux.SessionIdentity{}, fmt.Errorf("resolve review session %q: %w", c.tmuxSession, err)
-	}
-	return session, nil
-}
-
-// resolveReviewWindow finds the review window for ref inside the review
-// session, by exact name under that session's native id.
-//
-// Resolution happens on use rather than from the breadcrumb: breadcrumbs
-// predate native ids and carry none, and an id persisted across a tmux server
-// restart would name a different window anyway. What the breadcrumb supplies is
-// the NAME to look for; the identity is rebuilt from the live server every time.
+// A nil error means the host still holds the review, live or finished.
+// ErrReviewGone is the only error that means it does not. A host that answers
+// with a state instead of an error is held to the same rule here.
 //
 // It adds NO deadline of its own: a caller under the lifecycle lock passes a
 // ctx already bounded by its tmuxBudget (killReviewWindow, and `pr repair
 // --adopt-window` through boundedTmux), so the bound covers the resolve AND
 // whatever the caller does with the window as one unit. `pr attach` runs
-// outside the lock and passes its own ctx. Two windows with the name refuse
-// with tmux.ErrAmbiguousWindow rather than resolving to either.
-func (c *Client) resolveReviewWindow(ctx context.Context, ref Ref) (tmux.WindowIdentity, error) {
+// outside the lock and passes its own ctx. Two reviews with the name refuse
+// with ErrReviewAmbiguous rather than resolving to either.
+func (c *Client) resolveReviewWindow(ctx context.Context, ref Ref, recordedID string) (HostedReview, error) {
 	name, err := ReviewWindowName(ref)
 	if err != nil {
-		return tmux.WindowIdentity{}, err
+		return HostedReview{}, err
 	}
-	t := c.tmuxClient
-	session, err := t.ResolveSessionExact(ctx, c.tmuxSession)
+	review, err := c.host.Find(ctx, ReviewKey{Name: name, ID: recordedID})
 	if err != nil {
-		return tmux.WindowIdentity{}, fmt.Errorf("resolve review session %q: %w", c.tmuxSession, err)
+		return HostedReview{}, err
 	}
-	return t.ResolveWindowExact(ctx, session, name)
+	switch review.State {
+	case StateLive, StateFinished:
+		return review, nil
+	case StateGone:
+		return HostedReview{}, ErrReviewGone
+	default:
+		return HostedReview{}, errReviewStateUnknown
+	}
 }
 
 // Launch dispatches the review agent for sess into a fresh tmux window under
@@ -301,23 +287,20 @@ func (c *Client) completeLaunch(ctx context.Context, sess Session, dispatch Disp
 	if err == nil {
 		return nil
 	}
-	reason := fmt.Sprintf("rename after window created: %v; window %s exists", err, nativeWindowID(dispatch.WindowID))
+	reason := fmt.Sprintf("rename after window created: %v; window %s exists", err, dispatch.windowLabel())
 	slog.Error("A review window exists but the session record could not be moved to active.",
-		"ref", sess.Ref.String(), "path", sess.Path, "window", nativeWindowID(dispatch.WindowID), "error", err)
+		"ref", sess.Ref.String(), "path", sess.Path, "window", dispatch.windowLabel(), "error", err)
 	c.parkNeedsRepair(ctx, sess, reason)
 	return fmt.Errorf("review window for %s was created but the record could not be updated: %w", sess.Ref.String(), err)
 }
 
-// nativeWindowID pulls the "@N" out of a newDispatch identity for a human
-// message. It never becomes a tmux operand — every action re-resolves by
-// derived name — so an unsplittable value degrades to the whole string rather
-// than failing.
-func nativeWindowID(id string) string {
-	parts := strings.Split(id, tmux.FieldSep)
-	if len(parts) == 3 {
-		return parts[2]
+// windowLabel names the dispatched window in a human message. It never becomes
+// an operand: every action finds the window again by its derived name.
+func (d Dispatch) windowLabel() string {
+	if d.label == "" {
+		return d.WindowID
 	}
-	return id
+	return d.label
 }
 
 // parkNeedsRepair is best-effort by construction: it runs on a path that is
@@ -334,8 +317,9 @@ func (c *Client) parkNeedsRepair(ctx context.Context, sess Session, reason strin
 	}
 }
 
-// CheckDispatchCapability refuses unsupported or unidentifiable tmux before a
-// caller creates any review workspace or breadcrumb.
+// CheckDispatchCapability refuses a review host that cannot start a review (for
+// tmux, an unsupported or unidentifiable one) before a caller creates any
+// review workspace or breadcrumb.
 func (c *Client) CheckDispatchCapability(ctx context.Context) error {
 	// The window env is resolved here too, so a config the dispatch would
 	// refuse (a bad launch profile, a URL with credentials or a query string)
@@ -344,8 +328,7 @@ func (c *Client) CheckDispatchCapability(ctx context.Context) error {
 	if _, err := c.resolveWindowEnv(); err != nil {
 		return err
 	}
-	_, err := c.tmuxClient.CheckGenerationCapability(ctx)
-	return err
+	return c.host.Check(ctx)
 }
 
 // launchCodex dispatches `codex exec` under Codex's native sandbox. Remote PR
@@ -428,28 +411,29 @@ func (c *Client) launchCodex(ctx context.Context, sess Session, cfg config.Confi
 	if err := c.CheckDispatchCapability(ctx); err != nil {
 		return Dispatch{}, err
 	}
-	session, err := c.ensureSession(ctx)
-	if err != nil {
-		return Dispatch{}, err
-	}
 	name, err := ReviewWindowName(sess.Ref)
 	if err != nil {
 		return Dispatch{}, err
 	}
-	command := append([]string{codexPath}, codexArgs...)
 	// Same environment as the Claude half — see the note there. Two reviewers
 	// reaching the network by different paths would be a posture nobody chose.
 	windowEnv, err := c.reviewWindowEnv(sess)
 	if err != nil {
 		return Dispatch{}, err
 	}
-	window, err := c.tmuxClient.NewWindowWithEnv(ctx, session, name, sess.Workspace, windowEnv, command...)
+	review, err := c.host.Start(ctx, ReviewSpec{
+		Name: name, Dir: sess.Workspace, Env: windowEnv,
+		Command: append([]string{codexPath}, codexArgs...),
+	})
+	if errors.Is(err, ErrReviewNotStarted) {
+		return Dispatch{}, err
+	}
 	if err != nil {
 		return Dispatch{}, fmt.Errorf("open Codex review window: %w", err)
 	}
 	slog.Info("Successfully dispatched Codex clean-room review.",
-		"ref", sess.Ref.String(), "session_id", session.ID, "window", name)
-	return newDispatch(sess.Ref, window), nil
+		"ref", sess.Ref.String(), "window_id", review.Label, "window", name)
+	return dispatchOf(sess.Ref, review), nil
 }
 
 // A same-name/different-key collision is NOT probed for before creating a
@@ -748,30 +732,28 @@ func (c *Client) launchInline(ctx context.Context, sess Session, cfg config.Conf
 	if err := c.CheckDispatchCapability(ctx); err != nil {
 		return Dispatch{}, err
 	}
-	session, err := c.ensureSession(ctx)
-	if err != nil {
-		return Dispatch{}, err
-	}
 	name, err := ReviewWindowName(sess.Ref)
 	if err != nil {
 		return Dispatch{}, err
 	}
-	slog.Debug("Preparing to dispatch review into tmux window.",
-		"session_id", session.ID, "window", name, "workspace", sess.Workspace)
-	command, err := unsetEnvCommand(relocUnset, append([]string{claudePath}, claudeArgs...))
-	if err != nil {
-		return Dispatch{}, fmt.Errorf("refusing to dispatch the Claude reviewer: %w", err)
-	}
 	// From here a window may exist even when the call below fails, and its
-	// claude would be using tmpDir, so it stays for teardown to remove.
+	// claude would be using tmpDir, so it stays for teardown to remove. Only
+	// ErrReviewNotStarted proves otherwise.
 	windowOpening = true
-	window, err := c.tmuxClient.NewWindowWithEnv(ctx, session, name, sess.Workspace, windowEnv, command...)
+	review, err := c.host.Start(ctx, ReviewSpec{
+		Name: name, Dir: sess.Workspace, Env: windowEnv, Unset: relocUnset,
+		Command: append([]string{claudePath}, claudeArgs...),
+	})
+	if errors.Is(err, ErrReviewNotStarted) {
+		windowOpening = false
+		return Dispatch{}, err
+	}
 	if err != nil {
 		return Dispatch{}, fmt.Errorf("open review window: %w", err)
 	}
 	slog.Info("Successfully dispatched clean-room review.",
-		"ref", sess.Ref.String(), "session_id", session.ID, "window", name)
-	return newDispatch(sess.Ref, window), nil
+		"ref", sess.Ref.String(), "window_id", review.Label, "window", name)
+	return dispatchOf(sess.Ref, review), nil
 }
 
 // PostReview posts review to the PR — but ONLY after the human approval gate

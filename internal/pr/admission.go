@@ -7,8 +7,6 @@ import (
 	"log/slog"
 	"strings"
 	"time"
-
-	"github.com/cameronsjo/forgectl/internal/tmux"
 )
 
 // DefaultMaxConcurrentReviews is the review-window cap applied when
@@ -29,60 +27,42 @@ func MaxConcurrentReviews(cfgMax int) int {
 	return cfgMax
 }
 
-// countableWindows is ListWindows for COUNTING review windows: a tmux server
-// that has exited and left its socket behind (tmux.ErrServerExited — tmux 3.4
-// leaves one on every exit, including when the last review window closes) has
-// no windows, so it counts as zero rather than as an unreadable server
-// (forgectl#786). Every other failure stays an error.
+// countableWindows is the host's listing for COUNTING reviews: a host that has
+// exited (ErrReviewHostExited — tmux 3.4 leaves its socket behind on every
+// exit, including when the last review window closes) holds no reviews, so it
+// counts as zero rather than as an unreadable host (forgectl#786). Every other
+// failure stays an error.
 //
 // It is for counts and for listings shown to an operator ONLY. It must never
 // feed a "gone" verdict or anything that destroys state: a refused connect
 // proves no server listens now, not that a crashed server's panes died with
-// it (#746, #765). WindowsLive — which gates repair's rollback and forget,
+// it (#746, #765). reviewStates — which gates repair's rollback and forget,
 // and prune — and VerifyDispatched, which reports reviews
-// gone, keep the strict ListWindows for exactly that reason.
-func (c *Client) countableWindows(ctx context.Context) ([]tmux.Window, error) {
-	wins, err := c.tmuxClient.ListWindows(ctx)
-	if errors.Is(err, tmux.ErrServerExited) {
+// gone, keep the strict listing for exactly that reason.
+func (c *Client) countableWindows(ctx context.Context) ([]HostedReview, error) {
+	reviews, err := c.host.List(ctx, nil)
+	if errors.Is(err, ErrReviewHostExited) {
 		return nil, nil
 	}
-	return wins, err
+	return reviews, err
 }
 
-// LiveReviews counts tmux windows across ALL sessions whose session matches
-// the client's exactly and whose name starts with reviewWindowPrefix — the
-// live count of in-flight review launches. ok is false only when the window
-// count genuinely could not be read (list-windows erroring for a reason
-// other than a proven absent default socket, or an exited server's leftover
-// one — see countableWindows); a server with no matching windows is a
-// legitimate zero, not a failure.
+// mayBeRunning reports whether a listed row can hold a review slot. A finished
+// review does not: its command has exited. One whose state the host could not
+// tell does.
+func mayBeRunning(r HostedReview) bool {
+	return r.State != StateFinished && r.State != StateGone
+}
+
+// LiveReviews counts the reviews the host holds whose name starts with
+// reviewWindowPrefix and that have not finished — the live count of in-flight
+// review launches. ok is false only when the count genuinely could not be read
+// (see countableWindows); a host with no matching review is a legitimate zero,
+// not a failure.
 //
-// ListWindows is the SOLE discriminator, deliberately — it lists every
-// window's session verbatim (no `-t` targeting involved), so the count above
-// is an exact string comparison against ground truth. An earlier version of
-// this function gated the count behind tmux.Client.HasSession(c.tmuxSession)
-// first ("skip ListWindows if the session doesn't exist"). That call goes
-// through tmux's OWN `-t` resolution, which matches exact name, then
-// fnmatch, then PREFIX — so has-session -t forgectl reports true against an
-// unrelated session merely named forgectl-review. That fuzziness gated
-// nothing useful (the exact-match count below runs the same either way,
-// since a window that landed in the wrongly-resolved session was never
-// countable under c.tmuxSession regardless of whether HasSession's check
-// ran), but it DID mean any transport-level tmux failure — a broken or
-// missing binary — surfaced through HasSession's swallowed error as "session
-// absent, zero windows" (ok=true) instead of "unreadable" (ok=false),
-// letting the cap fail OPEN and grant a full batch on every invocation. Now
-// that path runs through ListWindows directly, so the same failure surfaces
-// as ok=false and the caller refuses the batch before any clone.
-//
-// CLOSED by forgectl#237, and recorded because this comment previously named
-// it as an open residual: Launch used to pass a bare, unqualified session name
-// to `tmux new-window -t`, so a sibling session that merely prefix-matched
-// c.tmuxSession could absorb review windows indefinitely — invisibly to this
-// exact-match count, regardless of how LiveReviews itself is implemented.
-// Launch now targets the session's native id via newWindowTarget (launch.go),
-// so no name reaches tmux's resolver and every window it creates is countable
-// here. Do not reintroduce a name target on that path.
+// The host's listing is the sole input, deliberately: an earlier version asked
+// tmux "does the session exist" first, which swallowed a transport failure as
+// "absent, zero windows" and let the cap fail OPEN (see tmuxHost.List).
 //
 // One residual IS accepted here, deliberately conservative: a user-named
 // "pr-*" window unrelated to a review gets counted too, which only makes
@@ -94,7 +74,7 @@ func (c *Client) LiveReviews(ctx context.Context) (n int, ok bool) {
 	}
 	count := 0
 	for _, w := range wins {
-		if w.Session == c.tmuxSession && strings.HasPrefix(w.Name, reviewWindowPrefix) {
+		if mayBeRunning(w) && strings.HasPrefix(w.Name, reviewWindowPrefix) {
 			count++
 		}
 	}
@@ -116,54 +96,56 @@ func (c *Client) LiveReviews(ctx context.Context) (n int, ok bool) {
 // `pr list` — which reads breadcrumbs only — reports the session as active
 // forever. This is the read that tells the truth.
 func (c *Client) WindowLive(ctx context.Context, ref Ref) (live bool, ok bool) {
-	live, err := c.windowLiveErr(ctx, ref)
-	return live, err == nil
+	state, err := c.reviewStateErr(ctx, ref, "")
+	return state == StateLive, err == nil
 }
 
-// windowLiveErr is WindowLive with the reason kept, for a refusal that must
-// tell the operator what to do next: an exited server's leftover socket
-// (tmux.ErrServerExited) has a remedy an unreadable tmux in general does not
-// (forgectl#805). It reads the same strict list, so it is exactly as
-// fail-closed as WindowLive.
-func (c *Client) windowLiveErr(ctx context.Context, ref Ref) (bool, error) {
-	m, err := c.windowsLive(ctx, []Ref{ref}, c.tmuxClient.ListWindows)
+// reviewStateErr is one review's state from the strict listing, with a review
+// the host could not settle returned as an error. It keeps the reason, for a
+// refusal that must tell the operator what to do next: an exited host
+// (ErrReviewHostExited) has a remedy an unreadable one in general does not
+// (forgectl#805). With a nil error the state is live, finished or gone, and
+// only gone means nothing is left on the host. recordedID is the identity the
+// caller's record holds, or "".
+func (c *Client) reviewStateErr(ctx context.Context, ref Ref, recordedID string) (ReviewState, error) {
+	states, err := c.reviewStates(ctx, []Ref{ref}, map[Ref]string{ref: recordedID})
 	if err != nil {
-		return false, err
+		return StateUnknown, err
 	}
-	return m[ref], nil
+	if states[ref] == StateUnknown {
+		return StateUnknown, errReviewStateUnknown
+	}
+	return states[ref], nil
 }
 
-// WindowsLive answers WindowLive for a whole set of refs from ONE ListWindows
-// call — the shape `pr list` needs, where a per-ref probe would fork a tmux
-// process per session. ok is false when the window list could not be read;
-// the returned map is nil in that case, never a map of falses.
+// WindowsLive answers WindowLive for a whole set of refs from ONE listing —
+// the shape `pr repair` needs, where a per-ref probe would fork a tmux
+// process per session. ok is false when the listing could not be read or the
+// host could not settle one of the refs; the returned map is nil in that case,
+// never a map of falses. A finished review is not live.
 //
-// It reads the STRICT window list: an exited server's leftover socket is
-// ok=false here, not "no window is live", because repair's rollback and
-// forget, and prune read not-live as permission to remove or
-// re-create (#786; the same-server proof of #746). WindowsLiveForListing is
-// the display-only variant.
-//
-// What is shared with LiveReviews is the exact SESSION comparison
-// (w.Session == c.tmuxSession) and ListWindows as the sole discriminator —
-// the load-bearing part. The window test differs by design: LiveReviews
-// counts the whole review family with a HasPrefix on reviewWindowPrefix,
-// where this needs one specific window, so it compares w.Name against
-// ReviewWindowName(ref) exactly. has-session and `display-message
-// -t` both route through tmux's own `-t` resolution — exact, then fnmatch,
-// then PREFIX — which reports a sibling session as a match; see the
-// LiveReviews doc comment above for the full trace of why that fuzziness is
-// unsafe here.
-//
-// The read is bounded by lockedTmuxBudget: repair and prune call this under
-// the lifecycle lock, and a timeout reads as ok=false — "unknown", which every
-// caller already treats as a window that may exist.
+// It reads the STRICT listing: an exited host is ok=false here, not "no window
+// is live" (#786; the same-server proof of #746). WindowsLiveForListing is the
+// display-only variant.
 func (c *Client) WindowsLive(ctx context.Context, refs []Ref) (map[Ref]bool, bool) {
-	m, err := c.windowsLive(ctx, refs, c.tmuxClient.ListWindows)
+	states, err := c.reviewStates(ctx, refs, nil)
 	if err != nil {
 		return nil, false
 	}
-	return m, true
+	return liveFrom(states)
+}
+
+// liveFrom reduces states to live or not live, and refuses (nil, false) when
+// any of them is unknown, because a bool cannot say so.
+func liveFrom(states map[Ref]ReviewState) (map[Ref]bool, bool) {
+	live := make(map[Ref]bool, len(states))
+	for ref, state := range states {
+		if state == StateUnknown {
+			return nil, false
+		}
+		live[ref] = state == StateLive
+	}
+	return live, true
 }
 
 // WindowsLiveForListing is WindowsLive for `pr list`'s display: an exited
@@ -176,8 +158,8 @@ func (c *Client) WindowsLive(ctx context.Context, refs []Ref) (map[Ref]bool, boo
 // the strict reads refuse to reach "gone" on the same evidence, and the
 // harsher label sends an operator to teardown.
 func (c *Client) WindowsLiveForListing(ctx context.Context, refs []Ref) (live map[Ref]bool, ok bool, serverExited bool) {
-	m, err := c.windowsLive(ctx, refs, c.tmuxClient.ListWindows)
-	if errors.Is(err, tmux.ErrServerExited) {
+	states, err := c.reviewStates(ctx, refs, nil)
+	if errors.Is(err, ErrReviewHostExited) {
 		none := make(map[Ref]bool, len(refs))
 		for _, ref := range refs {
 			none[ref] = false
@@ -187,44 +169,82 @@ func (c *Client) WindowsLiveForListing(ctx context.Context, refs []Ref) (live ma
 	if err != nil {
 		return nil, false, false
 	}
-	return m, true, false
+	live, ok = liveFrom(states)
+	return live, ok, false
 }
 
-func (c *Client) windowsLive(ctx context.Context, refs []Ref, list func(context.Context) ([]tmux.Window, error)) (map[Ref]bool, error) {
-	tctx, done := c.boundedTmux(ctx)
-	wins, err := list(tctx)
-	done()
-	if err != nil {
-		return nil, err
-	}
-	inSession := make(map[string]bool, len(wins))
-	for _, w := range wins {
-		if w.Session == c.tmuxSession {
-			inSession[w.Name] = true
-		}
-	}
-	out := make(map[Ref]bool, len(refs))
+// reviewStates reads the strict listing once and gives every ref a state. A
+// ref with no row is gone, because List reports any doubt itself; two rows
+// with one name give the state that claims the most (stateClaim).
+//
+// The name comparison is exact, against ReviewWindowName(ref). recorded holds
+// the identities the caller's records carry, which the host needs to say it
+// cannot settle one; a ref missing from it has none.
+//
+// The read is bounded by lockedTmuxBudget: repair and prune call this under
+// the lifecycle lock, and a timeout is an error — "unknown", which every
+// caller already treats as a window that may exist.
+func (c *Client) reviewStates(ctx context.Context, refs []Ref, recorded map[Ref]string) (map[Ref]ReviewState, error) {
+	names := make(map[Ref]string, len(refs))
+	known := make([]ReviewKey, 0, len(refs))
 	for _, ref := range refs {
 		name, err := ReviewWindowName(ref)
 		if err != nil {
 			// A ref with no derivable identity has no window to be live in.
-			// Reporting it as not-live is correct AND safe: liveness only ever
-			// widens what the UI shows and what teardown offers, never what it
-			// destroys, and the ref will fail closed at the seam that acts on it.
+			// Reporting it as gone is correct AND safe: launch derives the same
+			// name, so no window of ours can carry it, and the ref will fail
+			// closed at the seam that acts on it.
 			slog.Debug("Skipping liveness for a ref with no derivable session identity.",
 				"ref", ref.String(), "error", err)
-			out[ref] = false
 			continue
 		}
-		out[ref] = inSession[name]
+		names[ref] = name
+		known = append(known, ReviewKey{Name: name, ID: recorded[ref]})
+	}
+	tctx, done := c.boundedTmux(ctx)
+	rows, err := c.host.List(tctx, known)
+	done()
+	if err != nil {
+		return nil, err
+	}
+	byName := make(map[string]ReviewState, len(rows))
+	for _, row := range rows {
+		if seen, ok := byName[row.Name]; !ok || stateClaim(row.State) > stateClaim(seen) {
+			byName[row.Name] = row.State
+		}
+	}
+	out := make(map[Ref]ReviewState, len(refs))
+	for _, ref := range refs {
+		out[ref] = StateGone
+		if name, ok := names[ref]; ok {
+			if state, listed := byName[name]; listed {
+				out[ref] = state
+			}
+		}
 	}
 	return out, nil
 }
 
+// stateClaim orders states by how much they stop a caller from removing.
+func stateClaim(s ReviewState) int {
+	switch s {
+	case StateLive:
+		return 3
+	case StateFinished:
+		return 1
+	case StateGone:
+		return 0
+	default:
+		return 2
+	}
+}
+
 // VerifyDispatched performs one delayed window snapshot for a whole launch
-// batch and returns dispatches whose generation, session, and name no longer
-// match. Errors leave liveness unknown and never fabricate gone reviews, and
-// that includes an exited server's leftover socket (tmux.ErrServerExited):
+// batch and returns the dispatches that are no longer running: no live row
+// carries both their identity and their name. A review that already finished
+// is one of them. Errors leave liveness unknown and never fabricate gone
+// reviews, and that includes an exited server's leftover socket
+// (ErrReviewHostExited):
 // reading it as "no windows" would report every dispatch gone on the strength
 // of a refused connect alone (#786, #765).
 func (c *Client) VerifyDispatched(ctx context.Context, dispatches []Dispatch) ([]Dispatch, error) {
@@ -234,34 +254,40 @@ func (c *Client) VerifyDispatched(ctx context.Context, dispatches []Dispatch) ([
 	if err := c.dispatchWait(ctx); err != nil {
 		return nil, fmt.Errorf("wait to verify review dispatches: %w", err)
 	}
-	windows, err := c.tmuxClient.ListWindows(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("verify review dispatches: %w", err)
-	}
-	type liveKey struct{ id, session, name string }
-	live := make(map[liveKey]bool, len(windows))
-	for _, window := range windows {
-		// tmux.FieldSep, not a re-hardcoded "\x1f": this key is rebuilt from a
-		// list-windows row and compared against an identity Launch captured with
-		// tmux.IdentityFormat. A drift between the two joins is silent — every
-		// live dispatch would miss and be reported gone.
-		live[liveKey{
-			id:      strings.Join([]string{window.ServerPID, window.ServerStart, window.ID}, tmux.FieldSep),
-			session: window.Session,
-			name:    window.Name,
-		}] = true
-	}
-	var gone []Dispatch
+	// Every ref here was keyable at launch, so a failure to derive a name now is
+	// a real fault, not a gone review. Erroring the batch leaves liveness
+	// unknown, which the contract above requires; reporting it gone would
+	// fabricate one.
+	keys := make([]ReviewKey, 0, len(dispatches))
 	for _, dispatch := range dispatches {
-		// Every ref here was keyable at launch, so a failure now is a real fault,
-		// not a gone review. Erroring the batch leaves liveness unknown, which the
-		// contract above requires; reporting it gone would fabricate one.
 		name, err := ReviewWindowName(dispatch.Ref)
 		if err != nil {
 			return nil, fmt.Errorf("verify review dispatches: %w", err)
 		}
-		key := liveKey{id: dispatch.WindowID, session: c.tmuxSession, name: name}
-		if !live[key] {
+		keys = append(keys, ReviewKey{Name: name, ID: dispatch.WindowID})
+	}
+	rows, err := c.host.List(ctx, keys)
+	if err != nil {
+		return nil, fmt.Errorf("verify review dispatches: %w", err)
+	}
+	live := make(map[ReviewKey]bool, len(rows))
+	unknown := make(map[string]bool)
+	for _, row := range rows {
+		switch row.State {
+		case StateLive:
+			live[ReviewKey{Name: row.Name, ID: row.ID}] = true
+		case StateFinished, StateGone:
+		default:
+			unknown[row.Name] = true
+		}
+	}
+	var gone []Dispatch
+	for i, dispatch := range dispatches {
+		switch {
+		case live[keys[i]]:
+		case unknown[keys[i].Name]:
+			return nil, fmt.Errorf("verify review dispatches: %s: %w", dispatch.Ref.String(), errReviewStateUnknown)
+		default:
 			gone = append(gone, dispatch)
 		}
 	}
@@ -470,7 +496,9 @@ func (c *Client) reviewWindowSnapshot(ctx context.Context) (live int, names map[
 	}
 	names = make(map[string]bool, len(wins))
 	for _, w := range wins {
-		if w.Session != c.tmuxSession {
+		// A finished row must not stand in for a new launch of the same ref:
+		// its record has to keep counting until its own window exists.
+		if !mayBeRunning(w) {
 			continue
 		}
 		names[w.Name] = true

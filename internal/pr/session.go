@@ -41,6 +41,11 @@ type Session struct {
 	// always the EFFECTIVE value (EffectiveProvenance applied), never the raw
 	// declaration, so nothing downstream has to remember to normalize it.
 	Provenance ReviewProvenance
+
+	// windowID is the host identity the record held when loadSession read it
+	// (Breadcrumb.WindowID), for the host to find the review with. It is ""
+	// for a record that holds none and for a Session that was never loaded.
+	windowID string
 }
 
 // PrepareOpts are the knobs for one Prepare call.

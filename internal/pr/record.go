@@ -12,12 +12,10 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/termsafe"
-	"github.com/cameronsjo/forgectl/internal/tmux"
 )
 
 // breadcrumbVersion is the record schema this build writes when it writes a
@@ -173,14 +171,6 @@ func encodeBreadcrumb(bc Breadcrumb) ([]byte, error) {
 	}
 	return data, nil
 }
-
-// widestWindowID is the longest WindowID newDispatch writes: a tmux server
-// pid and start time and a window id, each at most a decimal int64.
-var widestWindowID = strings.Join([]string{
-	strconv.Itoa(math.MaxInt64),
-	strconv.Itoa(math.MaxInt64),
-	"@" + strconv.Itoa(math.MaxInt64),
-}, tmux.FieldSep)
 
 // checkParkHeadroom refuses a record that fits now but could overflow
 // maxBreadcrumbRecordBytes later in its life (#974). Prepare writes the
