@@ -681,8 +681,11 @@ func TestLaunchPicked_RefusedAgentPairingCreatesNoState(t *testing.T) {
 			cfg := config.Config{Pr: config.PrConfig{MaxConcurrent: tc.cap}}
 
 			err := launchPicked(context.Background(), client, cfg, cmd, selected, store, false)
-			if err == nil {
-				t.Fatal("want the agent gate to refuse a codex review of third-party content")
+			// The gate's own refusal, not just any error: at a full cap the launch
+			// fails for want of a slot whether or not the gate ran.
+			want := pr.CheckAgentForReview("codex", pr.ReviewProvenanceThirdParty)
+			if err == nil || want == nil || err.Error() != want.Error() {
+				t.Fatalf("launchPicked = %v, want the agent gate's refusal of a codex review of third-party content", err)
 			}
 			entries, readErr := os.ReadDir(sessionsDir)
 			if readErr != nil {

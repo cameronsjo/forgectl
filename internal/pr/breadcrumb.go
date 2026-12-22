@@ -17,7 +17,6 @@ import (
 	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/sandbox"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
-	"github.com/cameronsjo/forgectl/internal/tmux"
 )
 
 const maxBreadcrumbRecordBytes = 8 << 10
@@ -86,11 +85,11 @@ type Breadcrumb struct {
 	Phase Phase `json:"phase,omitempty"`
 	// Revision is the compare-and-write counter, starting at 1.
 	Revision int `json:"revision,omitempty"`
-	// WindowID is the exact string newDispatch produces — server pid, server
-	// start, and native window id joined by tmux.FieldSep. Required on an
-	// active record, forbidden elsewhere. It is NEVER authority for a tmux
-	// action on its own; every consumer revalidates by derived name under the
-	// client's session.
+	// WindowID is the review host's own identity for the review
+	// (HostedReview.ID), stored and compared but never read inside here; for
+	// tmux it is what tmuxWindowID spells. Required on an active record,
+	// forbidden elsewhere. It is NEVER authority for an action on its own;
+	// every consumer finds the review by its derived name first.
 	WindowID string `json:"windowId,omitempty"`
 	// RepairReason names the expectation that broke, written at the throw
 	// site. Required exactly when Phase is needs-repair.
@@ -533,24 +532,6 @@ func validateLifecycleFields(bc Breadcrumb) error {
 		return fmt.Errorf("repairReason is only valid on a needs-repair record (phase is %q)", string(bc.Phase))
 	}
 	return nil
-}
-
-// validWindowID accepts exactly the spelling newDispatch (launch.go) produces:
-// three non-empty fields joined by tmux.FieldSep, the first two numeric (server
-// pid, server start time) and the third a native window id "@N". A bare "@N"
-// is refused because it names a different window after a server restart.
-func validWindowID(id string) bool {
-	parts := strings.Split(id, tmux.FieldSep)
-	if len(parts) != 3 {
-		return false
-	}
-	for _, p := range parts[:2] {
-		if p == "" || strings.Trim(p, "0123456789") != "" {
-			return false
-		}
-	}
-	w := parts[2]
-	return len(w) > 1 && w[0] == '@' && strings.Trim(w[1:], "0123456789") == ""
 }
 
 // validateWorkspace confirms workspace is an existing directory whose base

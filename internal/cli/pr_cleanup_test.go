@@ -100,7 +100,7 @@ func TestPrCleanup_NamesEverySessionItDidNotDiscard(t *testing.T) {
 // teardown refused because two windows carry the review's name parks the
 // record like a timeout does, and its line must say so, or that it could not.
 func TestCleanupFailureLine_AmbiguousWindowSaysWhetherTheRecordWasParked(t *testing.T) {
-	refused := fmt.Errorf("refusing to tear down o/r#1, nothing was removed: %w", tmux.ErrAmbiguousWindow)
+	refused := fmt.Errorf("refusing to tear down o/r#1, nothing was removed: %w: %w", pr.ErrReviewAmbiguous, tmux.ErrAmbiguousWindow)
 	for _, tc := range []struct {
 		name string
 		err  error

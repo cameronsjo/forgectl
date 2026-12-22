@@ -19,7 +19,6 @@ import (
 	"github.com/cameronsjo/forgectl/internal/pr"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 	"github.com/cameronsjo/forgectl/internal/theme"
-	"github.com/cameronsjo/forgectl/internal/tmux"
 )
 
 // prAgentEnv is the environment override for the review agent, honored when
@@ -490,7 +489,7 @@ func prListLiveness(ctx context.Context, client *pr.Client, summaries []pr.Sessi
 	}
 	// Display only: an exited tmux server's leftover socket reads as no live
 	// window here, not "?" (forgectl#786), and is labeled as such (#805).
-	live, ok, serverExited := client.WindowsLiveForListing(ctx, refs)
+	live, ok, serverExited := client.WindowsLiveForListing(ctx, refs, summaries...)
 	switch {
 	case !ok:
 		return nil, tmuxUnreadable
@@ -580,7 +579,7 @@ func windowKillTimeoutNote(target string, parked bool) string {
 // that names no single failure.
 func noteTeardownRefusal(cmd *cobra.Command, err error, target string) {
 	if errors.Is(err, pr.ErrWindowKillTimedOut) || errors.Is(err, pr.ErrWindowStateUnreadable) ||
-		errors.Is(err, tmux.ErrAmbiguousWindow) {
+		errors.Is(err, pr.ErrReviewAmbiguous) {
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), refusalLine(pr.CleanupFailure{Path: target, Err: err}, false))
 	}
 }
@@ -649,7 +648,7 @@ func refusalLine(f pr.CleanupFailure, withCause bool) string {
 			safePath(f.Path))
 	case errors.Is(f.Err, pr.ErrWindowKillTimedOut):
 		return windowKillTimeoutNote(f.Path, !errors.Is(f.Err, pr.ErrRecordNotParked))
-	case errors.Is(f.Err, tmux.ErrAmbiguousWindow):
+	case errors.Is(f.Err, pr.ErrReviewAmbiguous):
 		state := "the record is parked as needs-repair"
 		if errors.Is(f.Err, pr.ErrRecordNotParked) {
 			state = "the record could not be parked as needs-repair and was left as it was"

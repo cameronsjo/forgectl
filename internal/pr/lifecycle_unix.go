@@ -98,7 +98,7 @@ func readLockHolder(f *os.File) string {
 //     sessions), and from `pr repair --rollback` and `--forget-if-absent`;
 //     the occupancy read (reviewWindowSnapshot) in
 //     admit, reserve, PrepareMany's batch reserve; the
-//     liveness read (WindowsLive, WindowLive) in `pr repair`'s inspect,
+//     liveness read (reviewStates) in `pr repair`'s inspect,
 //     undecodable set-aside, rollback and forget arms and in `pr repair
 //     --prune`'s screenLiveWindows; and `pr repair --adopt-window`'s
 //     resolveReviewWindow.

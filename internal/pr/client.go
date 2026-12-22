@@ -19,11 +19,15 @@ import (
 // WithTmuxSession.
 const defaultTmuxSession = "forgectl"
 
-// Client is the ops-layer entry point for `forgectl pr`. It drives gh, git,
-// and tmux through the exec.Runner seam and gates every review-post behind an
-// injectable human approval function.
+// Client is the ops-layer entry point for `forgectl pr`. It drives gh and git
+// through the exec.Runner seam, runs reviews on a ReviewHost, and gates every
+// review-post behind an injectable human approval function.
 type Client struct {
-	run        exec.Runner
+	run exec.Runner
+
+	// host is where reviews run (host.go). New builds the tmux host from
+	// tmuxClient and tmuxSession unless WithReviewHost supplied one.
+	host       ReviewHost
 	tmuxClient *tmux.Client
 
 	// githubHost is the configured [github] host: what an empty Ref.Host
@@ -228,7 +232,14 @@ func WithTmuxSession(name string) Option {
 	return func(c *Client) { c.tmuxSession = tmux.StoredSessionName(name) }
 }
 
-// WithTmuxClient supplies the tmux boundary used by every pr operation. It is
+// WithReviewHost supplies the host reviews run on. nil leaves tmux in place;
+// anything else makes WithTmuxSession and WithTmuxClient irrelevant, in
+// whatever order the options are given.
+func WithReviewHost(host ReviewHost) Option {
+	return func(c *Client) { c.host = host }
+}
+
+// WithTmuxClient supplies the tmux boundary the default host uses. It is
 // primarily the injection point for a socket-pinned client; nil leaves the
 // runner-backed environmental client in place.
 func WithTmuxClient(client *tmux.Client) Option {
@@ -335,6 +346,10 @@ func New(run exec.Runner, opts ...Option) *Client {
 	}
 	for _, opt := range opts {
 		opt(c)
+	}
+	// Built after options, which may have replaced either half of it.
+	if c.host == nil {
+		c.host = &tmuxHost{client: c.tmuxClient, session: c.tmuxSession}
 	}
 	// The default gate is installed after options so it can read the theme one
 	// of them may have supplied. WithApprover still wins: an approver it set is

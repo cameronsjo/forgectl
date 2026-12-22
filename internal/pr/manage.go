@@ -10,7 +10,6 @@ import (
 	"sort"
 
 	"github.com/cameronsjo/forgectl/internal/termsafe"
-	"github.com/cameronsjo/forgectl/internal/tmux"
 )
 
 // List returns a presentation row for every review session recorded in the
@@ -126,7 +125,7 @@ func (c *Client) loadSummary(path string) (SessionSummary, error) {
 	// (allowsEmptyWorkspace), so there is nothing to classify.
 	if bc.Workspace == "" {
 		return SessionSummary{ref: ref, path: path, createdAt: bc.CreatedAt,
-			availability: workspaceAvailabilityNone, phase: bc.Phase, repairReason: bc.RepairReason}, nil
+			availability: workspaceAvailabilityNone, phase: bc.Phase, repairReason: bc.RepairReason, windowID: bc.WindowID}, nil
 	}
 	// Live and missing are both presentable, so their errors are discarded on
 	// purpose — classifyWorkspace returns the typed missing error alongside a
@@ -138,7 +137,7 @@ func (c *Client) loadSummary(path string) (SessionSummary, error) {
 	default:
 		return SessionSummary{}, fmt.Errorf("breadcrumb %s: %w", termsafe.QuotePath(path), err)
 	}
-	return SessionSummary{ref: ref, path: path, createdAt: bc.CreatedAt, availability: avail, phase: bc.Phase, repairReason: bc.RepairReason}, nil
+	return SessionSummary{ref: ref, path: path, createdAt: bc.CreatedAt, availability: avail, phase: bc.Phase, repairReason: bc.RepairReason, windowID: bc.WindowID}, nil
 }
 
 // refFromRecord restores the Ref a breadcrumb records. Locality cannot ride
@@ -201,6 +200,7 @@ func (c *Client) loadSession(path string) (Session, error) {
 		Path:       path,
 		CreatedAt:  bc.CreatedAt,
 		Provenance: EffectiveProvenance(ref, provenanceFromRecord(bc)),
+		windowID:   bc.WindowID,
 	}, nil
 }
 
@@ -239,18 +239,18 @@ func (c *Client) Attach(ctx context.Context, path string) error {
 	// same bound the locked reads use; the select below is the interactive
 	// jump itself and stays on the caller's ctx.
 	tctx, done := c.boundedTmux(ctx)
-	window, err := c.resolveReviewWindow(tctx, sess.Ref)
+	window, err := c.resolveReviewWindow(tctx, sess.Ref, sess.windowID)
 	timedOut := err != nil && (tctx.Err() != nil || errors.Is(err, context.DeadlineExceeded))
 	done()
 	if timedOut {
 		return fmt.Errorf("select review window %q: tmux did not answer within %s; retry once tmux responds: %w",
 			name, c.tmuxBudgetLimit(), err)
 	}
-	if errors.Is(err, tmux.ErrAmbiguousWindow) {
+	if errors.Is(err, ErrReviewAmbiguous) {
 		return fmt.Errorf("select review window %q: %w — more than one window carries this review's name; "+
 			"close the ones that are not the review, then settle the record with 'forgectl pr repair'", name, err)
 	}
-	if err != nil && !windowConfirmedAbsent(err) {
+	if err != nil && !errors.Is(err, ErrReviewGone) {
 		return fmt.Errorf("select review window %q: tmux could not say whether it exists, so nothing was selected: %w",
 			name, err)
 	}
@@ -258,8 +258,7 @@ func (c *Client) Attach(ctx context.Context, path string) error {
 		return fmt.Errorf("select review window %q: %w — the window may predate a "+
 			"forgectl upgrade that renamed review windows; relaunch the review with `pr <ref>`", name, err)
 	}
-	slog.Debug("Attaching to review window.", "window_id", window.ID, "session_id", window.SessionID, "name", name)
-	if err := c.tmuxClient.SelectWindow(ctx, window); err != nil {
+	if err := c.host.Focus(ctx, window); err != nil {
 		return fmt.Errorf("select review window %q: %w", name, err)
 	}
 	return nil
@@ -274,14 +273,6 @@ func (c *Client) Open(ctx context.Context, path string) error {
 		return remediateMissingWorkspace(path, err)
 	}
 	slog.Debug("Opening workspace window.", "workspace", sess.Workspace)
-	// A review session was already dispatched to reach this breadcrumb, so the
-	// review session should already exist — ensureSession is a cheap exact
-	// lookup in the common case, and a safety net if it was killed out from
-	// under a still-valid breadcrumb.
-	session, err := c.ensureSession(ctx)
-	if err != nil {
-		return err
-	}
 	// A shell window is NOT the review — it is a second, non-authoritative
 	// window under the same key, distinguished by its role in the digest rather
 	// than by a "-shell" suffix on the review's name. A suffix was both losable
@@ -291,6 +282,5 @@ func (c *Client) Open(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
-	_, err = c.tmuxClient.NewWindow(ctx, session, name, sess.Workspace)
-	return err
+	return c.host.OpenShell(ctx, name, sess.Workspace)
 }

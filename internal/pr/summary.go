@@ -28,6 +28,9 @@ type SessionSummary struct {
 	availability workspaceAvailability
 	phase        Phase
 	repairReason string
+	// windowID is the record's host identity, "" unless it is active. It is
+	// only for asking the host about the review and is never printed.
+	windowID string
 }
 
 // Ref is the reviewed pull request.
