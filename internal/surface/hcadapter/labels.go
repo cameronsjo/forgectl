@@ -167,6 +167,9 @@ func SocketCandidates(getenv func(string) string) []string {
 		session = s
 	}
 	name := session + ".sock"
+	// hc 0.1.23 keeps a session's socket in a directory of its own (measured on
+	// macOS). The flat paths beside it are older candidates.
+	inOwnDir := filepath.Join("herdr-core", session, name)
 	var out []string
 	add := func(p string) {
 		if p == "" {
@@ -186,9 +189,11 @@ func SocketCandidates(getenv func(string) string) []string {
 		add(filepath.Join(dir, "herdr-core", name))
 	}
 	if dir := getenv("XDG_STATE_HOME"); dir != "" {
+		add(filepath.Join(dir, inOwnDir))
 		add(filepath.Join(dir, "herdr-core", name))
 	}
 	if home := getenv("HOME"); home != "" {
+		add(filepath.Join(home, ".local", "state", inOwnDir))
 		add(filepath.Join(home, ".local", "state", "herdr-core", name))
 		add(filepath.Join(home, "Library", "Application Support", "herdr-core", name))
 		add(filepath.Join(home, "Library", "Caches", "herdr-core", name))

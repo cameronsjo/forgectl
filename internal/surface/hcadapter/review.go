@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/surface/backend"
@@ -118,7 +119,9 @@ func (a *Adapter) core(ctx context.Context) (backend.ServerID, error) {
 
 // Reviews lists every review terminal on the core that answers, live and
 // finished, and says which core that is. Shells opened beside a review are not
-// reviews and are left out.
+// reviews and are left out. So are the terminals of connected machines, which
+// `hc ls` lists too, as machine/t7: a review runs on this machine, and no
+// record here names one that does not.
 //
 // Each listed address is read with `hc get`, so a row rests on the same record
 // every other identity check in this package reads.
@@ -149,6 +152,9 @@ func (a *Adapter) Reviews(ctx context.Context) (backend.ServerID, []ReviewTermin
 	for _, row := range listing.Terminals {
 		if row.Address == "" {
 			return backend.ServerID{}, nil, fmt.Errorf("%w: hc ls listed a terminal with no address", ErrUnreadable)
+		}
+		if strings.Contains(row.Address, "/") {
+			continue
 		}
 		t, state, _ := a.get(ctx, row.Address)
 		switch {
