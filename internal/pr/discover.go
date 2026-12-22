@@ -355,7 +355,7 @@ func (c *Client) PrepareMany(ctx context.Context, refs []Ref, cfgMax int, opts P
 				// The reservation is now a `preparing` record with no clean
 				// room behind it, which would hold its slot forever. Park it so
 				// `pr repair` can settle it rather than leaking the slot.
-				if merr := c.markNeedsRepair(ctx, refOpts.RecordPath, "prepare failed: "+err.Error()); merr != nil {
+				if merr := c.markNeedsRepair(ctx, refOpts.RecordPath, "prepare failed: "+err.Error(), reviewAt{}); merr != nil {
 					slog.Error("Failed to park a reservation whose prepare failed; its slot stays reserved.",
 						"ref", ref.String(), "path", refOpts.RecordPath, "error", merr)
 				}

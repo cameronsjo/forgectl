@@ -202,7 +202,7 @@ func defaultStatusSources(deps module.Deps) statusSources {
 			return newStatusGit(client.ProjectsDir(), found), nil, nil
 		},
 		PRs: func(ctx context.Context) (prDashJSON, []string, error) {
-			client := pr.New(deps.Runner, prGitHubHostOption(deps.Runner, deps.Cfg.Github.Host))
+			client := newPrClient(deps.Runner, prGitHubHostOption(deps.Runner, deps.Cfg.Github.Host))
 			dash, notes, err := client.Dash(ctx)
 			if err != nil {
 				return prDashJSON{}, nil, err

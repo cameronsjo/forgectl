@@ -48,6 +48,9 @@ func seedPhaseRecord(t *testing.T, c *Client, ref Ref, phase Phase, workspace st
 		Workspace: workspace, Ref: ref.String(), Agent: "claude",
 		CreatedAt: time.Now().UTC(), Version: breadcrumbVersion, Phase: phase, Revision: 1,
 	}
+	if phase == PhasePreparing || phase == PhasePrepared {
+		bc.TerminalHost = c.terminalHost // this build's own, about to launch
+	}
 	path, err := writeBreadcrumb(c.SessionsDir(), ref, bc)
 	if err != nil {
 		t.Fatalf("seed %s record: %v", phase, err)

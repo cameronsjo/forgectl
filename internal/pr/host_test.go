@@ -31,20 +31,48 @@ type fakeHost struct {
 	findErr  error
 	endErr   error
 	hang     bool // Find waits for ctx to end
+	// targets counts Target calls, whose error targetErr is.
+	targets   int
+	onStart   func()
+	puts      int
+	targetErr error
+	// onCheck answers Check.
+	onCheck func() error
 	// unseen names reviews recorded from a host process this one cannot see.
 	// List says it cannot tell about one only when it is given the name with
 	// the identity its record holds (ReviewHost.List).
 	unseen []string
 }
 
-func (h *fakeHost) Check(context.Context) error { return nil }
+func (h *fakeHost) Check(context.Context) error {
+	if h.onCheck != nil {
+		return h.onCheck()
+	}
+	return nil
+}
+
+func (h *fakeHost) Target(context.Context) (string, error) {
+	if h.targetErr != nil {
+		return "", h.targetErr
+	}
+	h.targets++
+	return testHcID(h.targets, true), nil
+}
 
 func (h *fakeHost) Start(_ context.Context, spec ReviewSpec) (HostedReview, error) {
 	h.started = append(h.started, spec)
+	if h.onStart != nil {
+		h.onStart()
+	}
 	if h.startErr != nil {
 		return HostedReview{}, h.startErr
 	}
-	return h.put(spec.Name, StateLive), nil
+	row := h.put(spec.Name, StateLive)
+	if target, err := ParseHcReviewID(spec.Target); err == nil {
+		row.ID = startedHcID(target, row.Label)
+		h.rows[len(h.rows)-1] = row
+	}
+	return row, nil
 }
 
 func (h *fakeHost) OpenShell(_ context.Context, name, dir string) error {
@@ -72,8 +100,11 @@ func (h *fakeHost) Find(ctx context.Context, key ReviewKey) (HostedReview, error
 	if h.findErr != nil {
 		return HostedReview{}, h.findErr
 	}
+	if key.ID != "" && slices.Contains(h.unseen, key.Name) {
+		return HostedReview{}, errReviewStateUnknown
+	}
 	for _, r := range h.rows {
-		if r.Name == key.Name {
+		if r.Name == key.Name && (key.ID == "" || sameHcReview(r.ID, key.ID)) {
 			return r, nil
 		}
 	}
@@ -90,15 +121,38 @@ func (h *fakeHost) End(_ context.Context, r HostedReview) error {
 		return h.endErr
 	}
 	h.ended = append(h.ended, r.Name)
-	h.rows = slices.DeleteFunc(h.rows, func(o HostedReview) bool { return o.Name == r.Name })
+	h.rows = slices.DeleteFunc(h.rows, func(o HostedReview) bool { return o.ID == r.ID })
 	return nil
 }
 
 func (h *fakeHost) put(name string, state ReviewState) HostedReview {
-	label := fmt.Sprintf("@%d", len(h.rows)+1)
-	r := HostedReview{ID: tmuxWindowID("10", "20", label), Name: name, State: state, Label: label}
+	h.puts++
+	label := fmt.Sprintf("t%d", h.puts)
+	r := HostedReview{ID: testHcID(1000+h.puts, false), Name: name, State: state, Label: label}
 	h.rows = append(h.rows, r)
 	return r
+}
+
+// testHcID is a herdr-core identity numbered n, pending or started.
+func testHcID(n int, pending bool) string {
+	id := "hc:hc-default-session:" + strings.Repeat("c", 64) + ":" + fmt.Sprintf("%032x", n)
+	if pending {
+		return id
+	}
+	return id + fmt.Sprintf(":t%d:%d", n, 1700000000000+n)
+}
+
+// startedHcID is the started form of a pending identity, at address.
+func startedHcID(pending HcReviewID, address string) string {
+	return pending.String() + ":" + address + ":1700000000000"
+}
+
+// sameHcReview reports whether a recorded identity, pending or not, names the
+// started review id does.
+func sameHcReview(id, recorded string) bool {
+	a, aerr := ParseHcReviewID(id)
+	b, berr := ParseHcReviewID(recorded)
+	return aerr == nil && berr == nil && a.Ref.Tag() == b.Ref.Tag()
 }
 
 // hostClient builds a client on host whose runner fails the test on any tmux
@@ -127,7 +181,7 @@ func seedActive(t *testing.T, c *Client, host *fakeHost, ref Ref, state ReviewSt
 	workspace = fakeWorkspace(t)
 	path, err := writeBreadcrumb(c.SessionsDir(), ref, Breadcrumb{
 		Workspace: workspace, Ref: ref.String(), Agent: "claude", CreatedAt: time.Now().UTC(),
-		Version: breadcrumbVersion, Phase: PhaseActive, Revision: 1, WindowID: row.ID,
+		Version: breadcrumbVersion, Phase: PhaseActive, Revision: 1, WindowID: row.ID, TerminalHost: terminalHostHc,
 	})
 	if err != nil {
 		t.Fatalf("seed active record: %v", err)
@@ -287,18 +341,18 @@ func TestHostUnsettled_TeardownRemovesNothingAndParks(t *testing.T) {
 		want   error
 		reason string
 	}{
-		{"find failed", func(h *fakeHost) { h.findErr = errors.New("no answer") }, ErrWindowStateUnreadable, windowUnreadableReason},
-		{"state unknown", func(h *fakeHost) { h.rows[0].State = StateUnknown }, ErrWindowStateUnreadable, windowUnreadableReason},
-		{"host exited", func(h *fakeHost) { h.findErr = ErrReviewHostExited }, ErrWindowStateUnreadable, windowUnreadableReason},
-		{"ambiguous", func(h *fakeHost) { h.findErr = ErrReviewAmbiguous }, ErrReviewAmbiguous, windowAmbiguousReason},
-		{"end failed", func(h *fakeHost) { h.endErr = errors.New("refused") }, ErrWindowStateUnreadable, "(@1) may still be running"},
-		{"hung", func(h *fakeHost) { h.hang = true }, ErrWindowKillTimedOut, windowKillTimeoutReason},
+		{"find failed", func(h *fakeHost) { h.findErr = errors.New("no answer") }, ErrWindowStateUnreadable, terminalUnreadableReason},
+		{"state unknown", func(h *fakeHost) { h.rows[0].State = StateUnknown }, ErrWindowStateUnreadable, terminalUnreadableReason},
+		{"host exited", func(h *fakeHost) { h.findErr = ErrReviewHostExited }, ErrWindowStateUnreadable, terminalUnreadableReason},
+		{"ambiguous", func(h *fakeHost) { h.findErr = ErrReviewAmbiguous }, ErrReviewAmbiguous, terminalAmbiguousReason},
+		{"end failed", func(h *fakeHost) { h.endErr = errors.New("refused") }, ErrWindowStateUnreadable, "(t1) may still be running"},
+		{"hung", func(h *fakeHost) { h.hang = true }, ErrWindowKillTimedOut, terminalKillTimeoutReason},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			shrinkLockedTmuxBudget(t, 50*time.Millisecond)
 			host := &fakeHost{}
 			c := hostClient(t, host)
-			path, ws, _ := seedActive(t, c, host, Ref{Owner: "o", Repo: "r", Number: 1}, StateLive)
+			path, ws, id := seedActive(t, c, host, Ref{Owner: "o", Repo: "r", Number: 1}, StateLive)
 			tc.set(host)
 			if err := c.Teardown(context.Background(), path); !errors.Is(err, tc.want) {
 				t.Fatalf("Teardown = %v, want %v", err, tc.want)
@@ -306,7 +360,7 @@ func TestHostUnsettled_TeardownRemovesNothingAndParks(t *testing.T) {
 			if len(host.ended) != 0 || !exists(ws) {
 				t.Errorf("ended = %v, workspace kept = %v; want nothing removed", host.ended, exists(ws))
 			}
-			if bc := readRecord(t, path); bc.Phase != PhaseNeedsRepair || !strings.Contains(bc.RepairReason, tc.reason) {
+			if bc := readRecord(t, path); bc.Phase != PhaseNeedsRepair || bc.WindowID != id || !strings.Contains(bc.RepairReason, tc.reason) {
 				t.Errorf("record = %s %q, want needs-repair naming %q", bc.Phase, bc.RepairReason, tc.reason)
 			}
 		})
@@ -335,7 +389,12 @@ func TestHostGone_TeardownSettles(t *testing.T) {
 // the host says gone. Finished and could-not-tell both keep it.
 func TestHostRemovalGates_RequireGone(t *testing.T) {
 	ref := Ref{Owner: "o", Repo: "r", Number: 1}
-	raw := []byte(`{"ref":"o/r#1","version":3,"phase":"active","revision":4}` + "\n")
+	id := testHcID(1, false)
+	raw := []byte(`{"ref":"o/r#1","version":3,"phase":"active","revision":4,"terminalHost":"hc","windowId":"` + id + `"}` + "\n")
+	put := func(h *fakeHost, state ReviewState) {
+		h.put(mustWindowName(t, ref), state)
+		h.rows[len(h.rows)-1].ID = id
+	}
 	repair := func(opts RepairOpts) func(*testing.T, *Client, string) error {
 		return func(_ *testing.T, c *Client, path string) error {
 			opts.Record, opts.Apply, opts.Yes = path, true, true
@@ -344,7 +403,14 @@ func TestHostRemovalGates_RequireGone(t *testing.T) {
 		}
 	}
 	record := func(t *testing.T, c *Client) string {
-		path := seedPhaseRecord(t, c, ref, PhaseLaunching, filepath.Join(os.TempDir(), sandboxPrefix+"already-gone"))
+		path, err := writeBreadcrumb(c.SessionsDir(), ref, Breadcrumb{
+			Workspace: filepath.Join(os.TempDir(), sandboxPrefix+"already-gone"), Ref: ref.String(), Agent: "claude",
+			CreatedAt: time.Now().UTC(), Version: breadcrumbVersion, Phase: PhaseNeedsRepair, Revision: 1,
+			RepairReason: "parked", WindowID: id, TerminalHost: terminalHostHc,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
 		return path
 	}
 	arms := []struct {
@@ -380,15 +446,15 @@ func TestHostRemovalGates_RequireGone(t *testing.T) {
 		want string // in the refusal; "" means the record goes
 	}{
 		{"gone", func(*fakeHost) {}, ""},
-		{"live", func(h *fakeHost) { h.put(mustWindowName(t, ref), StateLive) }, "review window"},
-		{"finished", func(h *fakeHost) { h.put(mustWindowName(t, ref), StateFinished) }, finishedReviewRemains},
-		{"unknown", func(h *fakeHost) { h.put(mustWindowName(t, ref), StateUnknown) }, "could not be read"},
+		{"live", func(h *fakeHost) { put(h, StateLive) }, "review terminal"},
+		{"finished", func(h *fakeHost) { put(h, StateFinished) }, finishedTerminalRemains},
+		{"unknown", func(h *fakeHost) { put(h, StateUnknown) }, "could not say"},
 		{"unknown beside finished", func(h *fakeHost) {
-			h.put(mustWindowName(t, ref), StateFinished)
-			h.put(mustWindowName(t, ref), StateUnknown)
-		}, "could not be read"},
-		{"list failed", func(h *fakeHost) { h.listErr = errors.New("no answer") }, "could not be read"},
-		{"host exited", func(h *fakeHost) { h.listErr = ErrReviewHostExited }, "server has exited"},
+			put(h, StateUnknown)
+			put(h, StateFinished)
+		}, "could not say"},
+		{"list failed", func(h *fakeHost) { h.listErr = errors.New("no answer"); h.findErr = h.listErr }, "could not say"},
+		{"host exited", func(h *fakeHost) { h.listErr = ErrReviewHostExited; h.findErr = h.listErr }, "could not say"},
 	}
 	for _, arm := range arms {
 		for _, hs := range hosts {
@@ -447,36 +513,42 @@ func TestHostUnknown_CountsAndIsNeverListedAsGone(t *testing.T) {
 		if err != nil {
 			t.Fatalf("List: %v", err)
 		}
-		if live, ok, _ := c.WindowsLiveForListing(ctx, []Ref{ref}, records...); ok {
-			t.Errorf("WindowsLiveForListing = (%v, true), want ok=false", live)
+		if states, _ := c.WindowsLiveForListing(ctx, records); states[records[0].Path()] != StateUnknown {
+			t.Errorf("WindowsLiveForListing = %v, want could not tell", states)
 		}
 	})
 
-	// An active record is not inspected itself. A parked record of the same
-	// PR is, and it must not read as gone while the active one cannot be seen.
+	// An active record is not inspected itself. A parked record of the same PR
+	// is, for its own review: unknown while the host cannot see that one, and not
+	// running when it holds no identity, which proves it started nothing.
 	t.Run("repair inspect", func(t *testing.T) {
 		host := &fakeHost{}
 		c := hostClient(t, host)
 		unseenActive(t, c, host, ref)
-		if _, err := writeBreadcrumb(c.SessionsDir(), ref, Breadcrumb{
-			Ref: ref.String(), Agent: "claude", CreatedAt: time.Now().UTC(),
-			Version: breadcrumbVersion, Phase: PhaseNeedsRepair, Revision: 1, RepairReason: "parked",
-		}); err != nil {
-			t.Fatalf("seed parked record: %v", err)
-		}
+		unseen := seedHc(t, c, ref, PhaseNeedsRepair, "", testHcID(7, false))
+		neverStarted := seedHc(t, c, ref, PhaseNeedsRepair, "", "")
 		report, err := c.Repair(ctx, RepairOpts{})
-		if err != nil || len(report.Items) != 1 {
-			t.Fatalf("Repair = (%+v, %v), want the parked record alone", report.Items, err)
+		if err != nil || len(report.Items) != 2 {
+			t.Fatalf("Repair = (%+v, %v), want the two parked records", report.Items, err)
 		}
-		if live := report.Items[0].WindowLive; live != nil {
-			t.Errorf("WindowLive = %v, want unknown", *live)
+		for _, item := range report.Items {
+			switch live := item.WindowLive; item.RecordPath {
+			case unseen:
+				if live != nil {
+					t.Errorf("WindowLive = %v, want unknown", *live)
+				}
+			case neverStarted:
+				if live == nil || *live {
+					t.Errorf("WindowLive = %v for a review that never started, want not running", live)
+				}
+			}
 		}
 	})
 
 	// A record a newer build wrote: unreadable here, with an identity that
 	// still can be read.
 	aside := func(id string) []byte {
-		raw, err := json.Marshal(map[string]any{"ref": ref.String(), "version": 3, "phase": "active", "revision": 4, "windowId": id})
+		raw, err := json.Marshal(map[string]any{"ref": ref.String(), "version": 3, "phase": "active", "revision": 4, "windowId": id, "terminalHost": "hc"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -485,10 +557,10 @@ func TestHostUnknown_CountsAndIsNeverListedAsGone(t *testing.T) {
 	t.Run("prune", func(t *testing.T) {
 		host := &fakeHost{unseen: []string{mustWindowName(t, ref)}}
 		c := hostClient(t, host)
-		id := tmuxWindowID("10", "20", "@1")
+		id := testHcID(1, false)
 		first := seedAside(t, c, "o-r-1-1.json", 60*24*time.Hour, aside(id))
 		// A second record of the same PR with no identity must not hide the first's.
-		second := seedAside(t, c, "o-r-1-2.json", 60*24*time.Hour, []byte(`{"ref":"o/r#1","version":3}`))
+		second := seedAside(t, c, "o-r-1-2.json", 60*24*time.Hour, []byte(`{"ref":"o/r#1","version":3,"terminalHost":"hc"}`))
 		if _, err := c.Prune(ctx, defaultPruneOpts()); err != nil {
 			t.Fatalf("Prune: %v", err)
 		}
@@ -500,7 +572,7 @@ func TestHostUnknown_CountsAndIsNeverListedAsGone(t *testing.T) {
 		host := &fakeHost{unseen: []string{mustWindowName(t, ref)}}
 		c := hostClient(t, host)
 		path := filepath.Join(c.SessionsDir(), "o-r-1-1.json")
-		if err := os.WriteFile(path, aside(tmuxWindowID("10", "20", "@1")), 0o600); err != nil {
+		if err := os.WriteFile(path, aside(testHcID(1, false)), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		_, err := c.Repair(ctx, RepairOpts{Record: path, Apply: true, Yes: true, ForgetIfAbsent: true})

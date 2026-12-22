@@ -34,21 +34,21 @@ func newPrRepairCmd(client *pr.Client) *cobra.Command {
 		Use:   "repair [breadcrumb]",
 		Short: "Inspect and settle review sessions whose record and reality disagree",
 		Long: `repair reports every review session stuck between phases — a slot reserved
-whose clone never finished, a window recorded as launching that no longer
+whose clone never finished, a review recorded as launching that no longer
 exists, a record parked in needs-repair by a failure that could not prove its
 own outcome — and settles the one you name.
 
   forgectl pr repair                                              list what needs settling
-  forgectl pr repair <breadcrumb> --apply --adopt-window          record the live window this session really has
+  forgectl pr repair <breadcrumb> --apply --adopt-window          record the live review this session really has
   forgectl pr repair <breadcrumb> --apply --rollback              remove the clean room and the record
-  forgectl pr repair <breadcrumb> --apply --forget-if-absent      remove only a record whose window and clean room are both gone
+  forgectl pr repair <breadcrumb> --apply --forget-if-absent      remove only a record whose review and clean room are both gone
 
   forgectl pr repair --prune                                      reap set-aside records and compact the audit log
 
---adopt-window takes no window operand: the window is re-derived from the ref
-exactly as every other verb derives it, so no operator-supplied tmux target can
-steer it. --rollback refuses while the window is live, refuses when the window
-list cannot be read at all, and off a terminal requires --yes. --dry-run prints
+--adopt-window takes no operand: the review is re-derived from the ref
+exactly as every other verb derives it, so no operator-supplied target can
+steer it. --rollback refuses while the review is live, refuses when its host
+cannot tell, and off a terminal requires --yes. --dry-run prints
 what each would do and touches nothing. --history shows the session audit trail,
 which carries teardown and cleanup rows beside repair's.
 
@@ -57,7 +57,7 @@ set-aside records (<name>.json.unreadable-<timestamp>) older than --older-than,
 and drops settled rows older than --log-retention from the audit log. A file's
 age comes from its NAME, never its mtime, which a rename preserves. It takes no
 breadcrumb and no --apply mode, because it sweeps the whole session directory.
-It refuses per file: a live window, an unreadable window list, or a file that
+It refuses per file: a live review, one its host cannot tell about, or a file that
 changed underfoot stops that file and nothing else.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -116,9 +116,9 @@ changed underfoot stops that file and nothing else.`,
 		},
 	}
 	cmd.Flags().BoolVar(&apply, "apply", false, "act on the named breadcrumb (requires exactly one mode below)")
-	cmd.Flags().BoolVar(&adoptWindow, "adopt-window", false, "record the live review window this session already has")
+	cmd.Flags().BoolVar(&adoptWindow, "adopt-window", false, "record the live review this session already has")
 	cmd.Flags().BoolVar(&rollback, "rollback", false, "remove the clean room and the record (destructive)")
-	cmd.Flags().BoolVar(&forgetIfAbsent, "forget-if-absent", false, "remove only the record, once its window and clean room are both gone")
+	cmd.Flags().BoolVar(&forgetIfAbsent, "forget-if-absent", false, "remove only the record, once its review and clean room are both gone")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print what would happen and touch nothing")
 	cmd.Flags().BoolVar(&yes, "yes", false, "confirm a destructive repair without a terminal prompt")
 	cmd.Flags().BoolVar(&asJSON, "json", false, `emit {"items":[…]} to stdout`)
@@ -160,7 +160,7 @@ type pruneGrammar struct {
 
 // validatePruneFlags enforces the argument grammar BEFORE any I/O, in
 // validateRepairOpts's style: a malformed invocation never reaches the
-// filesystem, the lifecycle lock, or tmux.
+// filesystem, the lifecycle lock, or a host.
 //
 // EVERY REFUSAL NAMES BOTH SIDES, and the direction is symmetric: a retention
 // flag without --prune refuses, and an operand or a mode flag WITH --prune
@@ -409,15 +409,15 @@ func repairExitCode(report pr.RepairReport, apply bool) error {
 	return WithExitCode(fmt.Errorf("%d review session(s) are unsettled", len(report.Items)), exitFailed)
 }
 
-// windowObservation renders what tmux said, never what the record claims — the
+// windowObservation renders what the host said, never what the record claims — the
 // distinction `pr repair` exists to surface.
 //
 // A nil observation prints "?" rather than a negative: on an unreadable record
-// there may be no readable ref to derive a window from, and on an unreadable
-// tmux there is no answer about any window. Rendering either as "no window"
+// there may be no readable ref to derive a review from, and on an unreadable
+// host there is no answer about any review. Rendering either as "not running"
 // would state a fact nobody established.
 func windowObservation(it pr.RepairItem) string {
-	return observation(it.WindowLive, "window live", "no window")
+	return observation(it.WindowLive, "review live", "not running")
 }
 
 func workspaceObservation(it pr.RepairItem) string {

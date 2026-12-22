@@ -17,6 +17,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/module"
 	netpkg "github.com/cameronsjo/forgectl/internal/net"
 	"github.com/cameronsjo/forgectl/internal/pr"
+	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 	"github.com/cameronsjo/forgectl/internal/theme"
 )
@@ -44,7 +45,7 @@ func newPrCmd(deps module.Deps) *cobra.Command {
 	// launch_profile must not make `pr list` or `pr teardown` fail on a config
 	// neither one reads. injectedWindowEnv is the same composer the launch,
 	// resume, and surface-launch paths use.
-	client := pr.New(deps.Runner,
+	client := newPrClient(deps.Runner,
 		pr.WithApprovalTheme(deps.Theme),
 		pr.WithWindowEnv(func() ([]string, error) { return injectedWindowEnv(cfg) }),
 		// Every PR-scoped gh call names its host explicitly and runs pinned
@@ -90,7 +91,7 @@ func newPrCmdForClient(cfg config.Config, client *pr.Client, netClient *netpkg.C
 		Long: `pr sets up an isolated, deny-by-default clean room for reviewing a pull
 request: it sandboxes the PR head into a throwaway workspace, quarantines any
 AI-instruction files, writes a read-only agent allowlist, and dispatches a
-review agent into a tmux window. Nothing is ever posted without passing a
+review agent in a herdr-core (hc) terminal. Nothing is ever posted without passing a
 human approval gate.
 
   forgectl pr owner/repo#42        prepare + launch a review
@@ -98,13 +99,13 @@ human approval gate.
   forgectl pr <ref> --dry-run      resolve + print the plan, create nothing
   forgectl pr local                offline review of local committed changes
   forgectl pr list                 list active review sessions
-  forgectl pr attach <breadcrumb>  jump to a review window
+  forgectl pr attach <breadcrumb>  show a review in this terminal
   forgectl pr open <breadcrumb>    open a shell in the clean room
   forgectl pr teardown <breadcrumb>  discard a session
   forgectl pr repair               settle sessions whose record and reality disagree
   forgectl pr cleanup <YYYY-MM-DD>   discard all sessions from a day
   forgectl pr findings list|cleanup  reclaim durable local-review findings
-  forgectl pr keys                 tmux-review cheatsheet
+  forgectl pr keys                 cheatsheet for driving a review
 
 The <ref> is validated by an anchored regex: owner/repo#N (on [github] host),
 an https PR URL (on the URL's host), or a bare number (on the checkout
@@ -112,7 +113,11 @@ remote's host). Fetched PR content is treated as hostile input.
 
 The concurrency cap ([pr] max_concurrent in config.toml) governs every launch
 path — this command, 'pr local', and 'pr pick' alike. At the cap this command
-refuses with nothing prepared.`,
+refuses with nothing prepared.
+
+Reviews need herdr-core: with no hc on PATH, a launch refuses before anything
+is cloned or recorded. A review an older forgectl started in tmux still lists,
+and 'pr teardown' ends it.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -160,7 +165,7 @@ refuses with nothing prepared.`,
 				fmt.Fprintf(out, "plan: review %s\n", sess.Ref.String())
 				fmt.Fprintf(out, "  head: %s @ %s (%s)\n", sess.HeadRef, sess.HeadOid, sess.HeadRepo)
 				fmt.Fprintf(out, "  agent: %s\n", displayAgent)
-				fmt.Fprintln(out, "  (dry-run: no workspace, window, or breadcrumb created)")
+				_, _ = fmt.Fprintln(out, "  (dry-run: no workspace, terminal, or breadcrumb created)")
 				return nil
 			}
 
@@ -205,7 +210,7 @@ refuses with nothing prepared.`,
 	cmd.Flags().StringVar(&agent, "agent", "", "review agent (env "+prAgentEnv+"; default: claude; codex is refused for PR heads)")
 	cmd.Flags().BoolVar(&headless, "headless", false, "stage only; never show the interactive approval gate or auto-post")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "resolve and print the plan without creating anything")
-	cmd.Flags().BoolVar(&noVerify, "no-verify", false, "skip the delayed post-dispatch window check")
+	cmd.Flags().BoolVar(&noVerify, "no-verify", false, "skip the delayed post-dispatch check")
 
 	cmd.AddCommand(
 		newPrLocalCmd(client, cfg),
@@ -294,17 +299,14 @@ const workspaceUnclassifiedStatus = "internal error: unclassified workspace stat
 
 // sessionStatus renders one summary's status field for `pr list`.
 //
-// A record whose workspace is gone reports that and nothing else: its tmux
-// window is irrelevant, and it is never included in the liveness read at all.
-// For a live record the behavior is unchanged and still FAILS SOFT — when tmux
-// could not be read (tmuxUnreadable) every row reports "?", because an
-// unreadable tmux says nothing about any individual window, and rendering
-// those rows as "window gone" would flag every healthy review as dead the
-// moment tmux hiccups.
+// A record whose workspace is gone reports that and nothing else, and is never
+// included in the liveness read at all. For a live record it is what the host
+// says, and it FAILS SOFT per review: one that could not be read is "?" and
+// leaves the others alone.
 //
 // The final branch is unreachable through List; see workspaceUnclassifiedStatus
 // for why it is an internal error rather than a label.
-func sessionStatus(live map[pr.Ref]bool, s pr.SessionSummary, tmuxState tmuxListState) string {
+func sessionStatus(s pr.SessionSummary, live prListReviews) string {
 	switch {
 	case s.IsWorkspaceNone():
 		// A queued, preparing, or needs-repair record may have no workspace; its phase
@@ -314,7 +316,7 @@ func sessionStatus(live map[pr.Ref]bool, s pr.SessionSummary, tmuxState tmuxList
 	case s.IsWorkspaceMissing():
 		return workspaceMissingStatus
 	case s.IsWorkspaceLive():
-		return windowStatus(live, s.Ref(), tmuxState)
+		return reviewStatus(s, live)
 	default:
 		return workspaceUnclassifiedStatus
 	}
@@ -339,40 +341,55 @@ func unreadableRecordsNote(n int) string {
 	return fmt.Sprintf("%d record(s) could not be read — they are not listed; an older forgectl cannot read records a newer one wrote", n)
 }
 
-// tmuxListState is how `pr list`'s one window read went.
-type tmuxListState uint8
-
-const (
-	// tmuxUnreadable: tmux could not be read; every live row renders "?".
-	tmuxUnreadable tmuxListState = iota
-	// tmuxReadable: the window list was read.
-	tmuxReadable
-	// tmuxNoServer: the server has exited and left its socket behind
+// prListReviews is what `pr list` read about its reviews.
+type prListReviews struct {
+	// states is keyed by record path, so two records of one PR each show their own.
+	states map[string]pr.ReviewState
+	// noTmuxServer: tmux has exited and left its socket behind
 	// (tmux.ErrServerExited). No window is live, but the strict reads refuse to
 	// call any of them gone on that evidence (#746, #765), so the row says what
 	// was actually seen rather than "window gone", which sends an operator to
 	// teardown (forgectl#805).
-	tmuxNoServer
-)
+	noTmuxServer bool
+}
 
-// noTmuxServerStatus is a live row's status when tmuxNoServer.
+// noTmuxServerStatus is an older review's status when noTmuxServer.
 const noTmuxServerStatus = "no tmux server"
 
-// windowStatus renders one live session's review-window liveness.
-func windowStatus(live map[pr.Ref]bool, ref pr.Ref, tmuxState tmuxListState) string {
-	switch {
-	case tmuxState == tmuxUnreadable:
-		return "?"
-	case tmuxState == tmuxNoServer:
-		return noTmuxServerStatus
-	case live[ref]:
+// olderReviewNote marks a review an earlier version started in tmux.
+const olderReviewNote = "started by an older forgectl"
+
+// reviewStatus renders one session's review state.
+func reviewStatus(s pr.SessionSummary, live prListReviews) string {
+	switch live.states[s.Path()] {
+	case pr.StateLive:
 		return "live"
+	case pr.StateFinished:
+		return "finished"
+	case pr.StateGone:
+	default:
+		return "?"
+	}
+	switch {
+	case !s.StartedByOlderForgectl():
+		return "terminal gone"
+	case live.noTmuxServer:
+		return noTmuxServerStatus
 	}
 	return "window gone"
 }
 
+// reviewNote is `pr list`'s last field: empty for every review this version
+// started.
+func reviewNote(s pr.SessionSummary) string {
+	if s.StartedByOlderForgectl() {
+		return olderReviewNote
+	}
+	return ""
+}
+
 // prListRowJSON is the --json wire shape for one `pr list` row — the same
-// five fields as the human table's tab-separated columns, in the same order.
+// fields as the human table's tab-separated columns, in the same order.
 // phase and repair_reason were added last (ADR-0008: additive only); phase is ""
 // on a legacy record. repair_reason matches `pr dash`: always present, the same
 // capped text the human sinks show, "" unless the record is needs-repair.
@@ -386,6 +403,10 @@ type prListRowJSON struct {
 	// both surfaces the same way. It is capped by repairReasonLine;
 	// `pr repair --json` carries the full value.
 	RepairReason string `json:"repair_reason"`
+	// Note is olderReviewNote, or "".
+	Note string `json:"note"`
+	// Address is the review's hc terminal, the operand `hc read` takes, or "".
+	Address string `json:"address"`
 }
 
 func newPrListCmd(client *pr.Client) *cobra.Command {
@@ -395,13 +416,13 @@ func newPrListCmd(client *pr.Client) *cobra.Command {
 		Short: "List active clean-room review sessions",
 		Long: `list prints one tab-separated row per recorded review session:
 
-  REF   CREATED   PATH   WINDOW   PHASE   REASON
+  REF   CREATED   PATH   STATUS   PHASE   REASON   NOTE   ADDRESS
 
-WINDOW is what tmux reports RIGHT NOW — live, window gone, no tmux server
-when no server is running, or ? when tmux could not be read at all. PHASE
-is what the record SAYS about how far the session got. The two are separate
-on purpose: a record reading 'launching' beside 'no window' is a session that
-died between the two, and 'forgectl pr repair' is what settles that
+STATUS is what herdr-core reports RIGHT NOW — live, finished, terminal gone,
+or ? when it could not tell about that review, such as when no herdr-core is
+running. list never starts one. PHASE is what the record SAYS about how far
+the session got. The two are separate on purpose: a record reading 'launching'
+beside 'terminal gone' is a session that died between the two, and 'forgectl pr repair' is what settles that
 disagreement. PHASE is '-' on a record written before phases existed.
 
 Fields are append-only: PATH is field 3 and stays there, because it is the
@@ -409,7 +430,15 @@ operand 'forgectl pr teardown' takes.
 
 REASON is field 6, appended like the others: why a needs-repair session needs
 repair, capped as 'forgectl pr dash' caps it, and empty on every other row.
---json carries it as repair_reason ("" on every other row).`,
+--json carries it as repair_reason ("" on every other row).
+
+NOTE is field 7: 'started by an older forgectl' on a review an earlier version
+started in tmux, and empty otherwise. Its status is what tmux reports (live,
+window gone, no tmux server, or ?), and teardown ends it like any other.
+
+ADDRESS is field 8: the review's hc terminal, such as t7, and empty when the
+record holds none. 'hc read --lines ` + hcadapter.HistoryLines + ` <address>' prints the whole
+review, as 'forgectl pr attach' does once the review has finished.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			summaries, unreadable, err := client.List(cmd.Context())
@@ -421,18 +450,14 @@ repair, capped as 'forgectl pr dash' caps it, and empty on every other row.
 			}
 			out := cmd.OutOrStdout()
 			// A breadcrumb only proves a review was DISPATCHED, never that it
-			// survived: tmux new-window exits 0 before the agent runs, and a
-			// window whose agent dies is destroyed outright. Cross-check each
-			// session against the live window list so a dead review stops
-			// reading as "still thinking".
+			// survived. Cross-check each session against its host so a dead review
+			// stops reading as "still thinking".
 			//
-			// Only LIVE rows go into that read. A stale record's window is not
-			// a question worth asking, so a list of nothing but stale records
-			// issues zero tmux calls — and in a mixed list, an unreadable tmux
-			// degrades only the live rows.
-			live, tmuxState := prListLiveness(cmd.Context(), client, summaries)
+			// Only LIVE rows go into that read, so a list of nothing but stale
+			// records asks no host anything.
+			live := prListLiveness(cmd.Context(), client, summaries)
 			if asJSON {
-				return writePrListJSON(out, summaries, live, tmuxState)
+				return writePrListJSON(out, summaries, live)
 			}
 			if len(summaries) == 0 {
 				_, _ = fmt.Fprintln(out, "no active review sessions")
@@ -443,7 +468,7 @@ repair, capped as 'forgectl pr dash' caps it, and empty on every other row.
 				// path is field 3 and README documents it as what `pr teardown`
 				// is fed, so a script cutting field 3 keeps working; shifting it
 				// would hand those callers a timestamp. Phase is field 5:
-				// status (field 4) is what tmux OBSERVES right now, phase is
+				// status (field 4) is what the host OBSERVES right now, phase is
 				// what the record SAYS, and a disagreement between the two is
 				// what `pr repair` settles.
 				//
@@ -460,44 +485,34 @@ repair, capped as 'forgectl pr dash' caps it, and empty on every other row.
 				// row that is not needs-repair, and the same capped text
 				// `pr dash` shows (repairReasonLine, which also strips tabs and
 				// newlines, so it cannot add or split a column).
-				_, _ = fmt.Fprintf(out, "%s\t%s\t%s\t%s\t%s\t%s\n",
+				_, _ = fmt.Fprintf(out, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 					s.Ref().String(), s.CreatedAt().Format(time.RFC3339),
 					termsafe.QuotePathIfUnsafe(s.Path()),
-					sessionStatus(live, s, tmuxState),
-					phaseLabel(s), repairReasonLine(s.RepairReason()))
+					sessionStatus(s, live),
+					phaseLabel(s), repairReasonLine(s.RepairReason()), reviewNote(s), s.TerminalAddress())
 			}
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, `emit [{"ref":...,"created_at":...,"path":...,"status":...,"phase":...,"repair_reason":...}] to stdout`)
+	cmd.Flags().BoolVar(&asJSON, "json", false, `emit [{"ref":...,"created_at":...,"path":...,"status":...,"phase":...,"repair_reason":...,"note":...,"address":...}] to stdout`)
 	return cmd
 }
 
-// prListLiveness cross-checks each live-workspace summary against tmux's
-// window list, exactly once, and returns the map both the human table and
-// the --json rows read `sessionStatus` against. A stale-only list issues
-// zero tmux calls, matching the human path's cost contract.
-func prListLiveness(ctx context.Context, client *pr.Client, summaries []pr.SessionSummary) (live map[pr.Ref]bool, tmuxState tmuxListState) {
-	refs := make([]pr.Ref, 0, len(summaries))
+// prListLiveness asks the hosts about each live-workspace summary, once per
+// host, for both the human table and the --json rows. A stale-only list asks
+// nothing.
+func prListLiveness(ctx context.Context, client *pr.Client, summaries []pr.SessionSummary) prListReviews {
+	asked := make([]pr.SessionSummary, 0, len(summaries))
 	for _, s := range summaries {
 		if s.IsWorkspaceLive() {
-			refs = append(refs, s.Ref())
+			asked = append(asked, s)
 		}
 	}
-	if len(refs) == 0 {
-		return nil, tmuxReadable
+	if len(asked) == 0 {
+		return prListReviews{}
 	}
-	// Display only: an exited tmux server's leftover socket reads as no live
-	// window here, not "?" (forgectl#786), and is labeled as such (#805).
-	live, ok, serverExited := client.WindowsLiveForListing(ctx, refs, summaries...)
-	switch {
-	case !ok:
-		return nil, tmuxUnreadable
-	case serverExited:
-		return live, tmuxNoServer
-	default:
-		return live, tmuxReadable
-	}
+	states, noServer := client.WindowsLiveForListing(ctx, asked)
+	return prListReviews{states: states, noTmuxServer: noServer}
 }
 
 // writePrListJSON encodes the active review sessions as a JSON array through
@@ -505,17 +520,19 @@ func prListLiveness(ctx context.Context, client *pr.Client, summaries []pr.Sessi
 // path is the one field here that can carry attacker-controlled bytes (a
 // FILENAME chosen on disk), and the encoder's own escaping is what makes it
 // terminal-safe on the way out — no QuotePathIfUnsafe pass is needed here.
-func writePrListJSON(out io.Writer, summaries []pr.SessionSummary, live map[pr.Ref]bool, tmuxState tmuxListState) error {
+func writePrListJSON(out io.Writer, summaries []pr.SessionSummary, live prListReviews) error {
 	rows := make([]prListRowJSON, 0, len(summaries))
 	for _, s := range summaries {
 		rows = append(rows, prListRowJSON{
 			Ref:       s.Ref().String(),
 			CreatedAt: s.CreatedAt().Format(time.RFC3339),
 			Path:      s.Path(),
-			Status:    sessionStatus(live, s, tmuxState),
+			Status:    sessionStatus(s, live),
 			Phase:     string(s.Phase()),
 
 			RepairReason: repairReasonLine(s.RepairReason()),
+			Note:         reviewNote(s),
+			Address:      s.TerminalAddress(),
 		})
 	}
 	enc := termsafe.JSONEncoder(out)
@@ -526,8 +543,16 @@ func writePrListJSON(out io.Writer, summaries []pr.SessionSummary, live map[pr.R
 func newPrAttachCmd(client *pr.Client) *cobra.Command {
 	return &cobra.Command{
 		Use:   "attach <breadcrumb>",
-		Short: "Jump to a review window",
-		Args:  cobra.ExactArgs(1),
+		Short: "Show a review in this terminal",
+		Long: `attach runs hc attach on the review's terminal, in this terminal. A review an
+older forgectl started in tmux has its window selected instead.
+
+Once the review has finished there is nothing left to attach to, so attach
+prints everything it wrote, and needs no terminal to do it. This is what it runs,
+with the address 'forgectl pr list' shows:
+
+  hc read --lines ` + hcadapter.HistoryLines + ` <address>`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return client.Attach(cmd.Context(), args[0])
 		},
@@ -537,8 +562,11 @@ func newPrAttachCmd(client *pr.Client) *cobra.Command {
 func newPrOpenCmd(client *pr.Client) *cobra.Command {
 	return &cobra.Command{
 		Use:   "open <breadcrumb>",
-		Short: "Open a shell window in the clean-room workspace",
-		Args:  cobra.ExactArgs(1),
+		Short: "Open a shell in the clean-room workspace",
+		Long: `open starts a shell in the clean room, in an hc terminal of its own, and
+attaches this terminal to it. It needs a terminal. The shell takes no review
+slot, and stays in hc if this terminal goes away.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return client.Open(cmd.Context(), args[0])
 		},
@@ -546,14 +574,18 @@ func newPrOpenCmd(client *pr.Client) *cobra.Command {
 }
 
 // windowKillTimeoutNote is what teardown and cleanup print on stderr when tmux
-// did not answer in time, so the review window's state is unknown. It exists
+// or herdr-core did not answer in time, so the review's state is unknown. It exists
 // for the same reason as unreadableRecordsNote: the slog warning that also
 // fires lands in a handler a default install discards, and the command's exit
 // would otherwise read as an ordinary failure with nothing removed and nothing
 // explained. parked says whether the record really was parked in needs-repair;
 // a failed park write leaves it as it was, and claiming otherwise would send
 // the operator looking for a state that was never written.
-func windowKillTimeoutNote(target string, parked bool) string {
+func windowKillTimeoutNote(target string, parked, onHC bool) string {
+	host, noun := "tmux", "window"
+	if onHC {
+		host, noun = "herdr-core", "terminal"
+	}
 	where := "a session"
 	if target != "" {
 		where = safePath(target)
@@ -562,9 +594,9 @@ func windowKillTimeoutNote(target string, parked bool) string {
 	if !parked {
 		state = "the record could not be parked as needs-repair and was left as it was"
 	}
-	return fmt.Sprintf("tmux did not answer in time, so the review window for %s may still be running: "+
-		"nothing was removed and %s. "+
-		"Once tmux responds, run 'forgectl pr teardown' again, or see 'forgectl pr repair'", where, state)
+	return fmt.Sprintf("%[1]s did not answer in time, so the review %[2]s for %[3]s may still be running: "+
+		"nothing was removed and %[4]s. "+
+		"Once %[1]s responds, run 'forgectl pr teardown' again, or see 'forgectl pr repair'", host, noun, where, state)
 }
 
 // noteTeardownRefusal prints, for a single `pr teardown`, the same
@@ -641,21 +673,26 @@ func cleanupFailureLine(f pr.CleanupFailure) string {
 // where a line would otherwise not say what tmux answered; a caller whose
 // returned error prints that text anyway passes false.
 func refusalLine(f pr.CleanupFailure, withCause bool) string {
+	onHC := pr.UnsettledOnHerdrCore(f.Err)
+	host, noun := "tmux", "tmux window"
+	if onHC {
+		host, noun = "herdr-core", "herdr-core terminal"
+	}
 	switch {
 	case errors.Is(f.Err, pr.ErrTmuxBudgetSpent):
-		return fmt.Sprintf("skipped %s: tmux stopped answering earlier in this sweep, so it was not attempted and "+
-			"nothing of it was touched. Once tmux responds, run 'forgectl pr cleanup' again",
+		return fmt.Sprintf("skipped %s: the terminal host stopped answering earlier in this sweep, so it was not attempted and "+
+			"nothing of it was touched. Once it responds, run 'forgectl pr cleanup' again",
 			safePath(f.Path))
 	case errors.Is(f.Err, pr.ErrWindowKillTimedOut):
-		return windowKillTimeoutNote(f.Path, !errors.Is(f.Err, pr.ErrRecordNotParked))
+		return windowKillTimeoutNote(f.Path, !errors.Is(f.Err, pr.ErrRecordNotParked), onHC)
 	case errors.Is(f.Err, pr.ErrReviewAmbiguous):
 		state := "the record is parked as needs-repair"
 		if errors.Is(f.Err, pr.ErrRecordNotParked) {
 			state = "the record could not be parked as needs-repair and was left as it was"
 		}
-		return fmt.Sprintf("refused %s: more than one tmux window carries its review's name, so none was killed: "+
+		return fmt.Sprintf("refused %s: more than one %s carries its review's name, so none was killed: "+
 			"nothing was removed and %s. Close the ones that are not the review, then run 'forgectl pr teardown' "+
-			"again, or see 'forgectl pr repair'", safePath(f.Path), state)
+			"again, or see 'forgectl pr repair'", safePath(f.Path), noun, state)
 	case errors.Is(f.Err, pr.ErrWindowStateUnreadable):
 		state := "the record is parked as needs-repair"
 		if errors.Is(f.Err, pr.ErrRecordNotParked) {
@@ -665,9 +702,9 @@ func refusalLine(f pr.CleanupFailure, withCause bool) string {
 		if withCause {
 			cause = " (" + safeText(f.Err.Error()) + ")"
 		}
-		return fmt.Sprintf("refused %s: tmux could not say whether its review window still exists, so it was not "+
-			"treated as gone: nothing was removed and %s%s. Once tmux reads cleanly, run 'forgectl pr teardown' "+
-			"again, or see 'forgectl pr repair'", safePath(f.Path), state, cause)
+		return fmt.Sprintf("refused %[1]s: %[4]s could not say whether its review still exists, so it was not "+
+			"treated as gone: nothing was removed and %[2]s%[3]s. Once %[4]s reads cleanly, run 'forgectl pr teardown' "+
+			"again, or see 'forgectl pr repair'", safePath(f.Path), state, cause, host)
 	default:
 		return fmt.Sprintf("failed %s: %s", safePath(f.Path), safeText(f.Err.Error()))
 	}
@@ -693,7 +730,7 @@ func (e *cleanupIncompleteError) Unwrap() error { return e.first }
 func newPrKeysCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "keys",
-		Short: "tmux cheatsheet for driving a clean-room review",
+		Short: "cheatsheet for driving a clean-room review",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			fmt.Fprint(cmd.OutOrStdout(), prKeysText)
@@ -702,28 +739,22 @@ func newPrKeysCmd() *cobra.Command {
 	}
 }
 
-// prKeysText is the static tmux-review cheatsheet — the keys that matter when
-// driving a review window (model: tmux_cheat.go + tui.Cheatsheet, but scoped
-// to the pr flow and self-contained so it needs no tui dependency).
-const prKeysText = `clean-room review — tmux keys that matter
-
-  prefix = Ctrl-b (default)
-
-  navigate
-    prefix w        window picker (pick the pr-<N> review window)
-    prefix n / p    next / previous window
-    prefix <N>      jump to window N
-
-  read
-    prefix [        enter copy-mode (scroll the review output)
-    q               leave copy-mode
-    prefix z        zoom the active pane fullscreen (toggle)
+// prKeysText is the static review cheatsheet: the commands that matter when
+// driving a review.
+const prKeysText = `clean-room review — commands that matter
 
   forgectl pr
-    pr attach <b>   jump to a review window by breadcrumb
+    pr list         sessions, with each breadcrumb and its status
+    pr attach <b>   show a running review here, or print a finished one
     pr open <b>     open a shell in the clean-room workspace
-    pr teardown <b> discard a session
+    pr teardown <b> end the review and discard the session
     pr repair       settle a session whose record and reality disagree
+
+  herdr-core
+    hc ls --all     every terminal, finished ones included
+    hc read --lines ` + hcadapter.HistoryLines + ` <t7>
+                    a whole review, without attaching; without --lines, only
+                    the last screen (pr list shows the address)
 
 Nothing is posted to the PR without passing forgectl's approval gate.
 `

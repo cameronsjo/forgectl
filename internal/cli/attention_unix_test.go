@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -55,7 +56,7 @@ func newAttnEnv(t *testing.T) attnEnv {
 	attentionHcList = func(context.Context) ([]byte, string, error) {
 		return nil, "", errors.New("hc: test has no hc")
 	}
-	attentionHcRunning = func() bool { return false }
+	attentionHcRunning = func(context.Context) bool { return false }
 	t.Cleanup(func() {
 		attentionHcList = oldHc
 		attentionHcRunning = oldHcRunning
@@ -762,7 +763,7 @@ func TestAttentionListCorroboratesHcAgentLabels(t *testing.T) {
 			},
 		},
 	})
-	attentionHcRunning = func() bool { return true }
+	attentionHcRunning = func(context.Context) bool { return true }
 	attentionHcList = func(context.Context) ([]byte, string, error) { return hcBody, here, nil }
 
 	l := attnList(t, module.Deps{Runner: herdrDown()})
@@ -789,8 +790,67 @@ func TestAttentionListCorroboratesHcAgentLabels(t *testing.T) {
 	}
 }
 
+// TestAttentionListIgnoresTheSocketOfADeadCore: a crashed core or a reboot
+// leaves the socket file on disk, and any hc command would start a new core.
+// The live case shows that this layout is one the check finds.
+func TestAttentionListIgnoresTheSocketOfADeadCore(t *testing.T) {
+	running := attentionHcRunning // newAttnEnv replaces it
+	for name, tc := range map[string]struct {
+		live  bool
+		calls int
+		core  string
+	}{
+		"dead": {false, 0, sourceAbsent},
+		"live": {true, 1, sourceOK},
+	} {
+		t.Run(name, func(t *testing.T) {
+			newAttnEnv(t)
+			attentionHcRunning = running
+			state, err := os.MkdirTemp("/tmp", "at") // short: a socket path has about 100 bytes
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(state) })
+			t.Setenv("XDG_STATE_HOME", state)
+			t.Setenv("HOME", state)
+			for _, k := range []string{"HC_SOCKET", "HC_SESSION", "HC_TERMINAL_SOCKET", "XDG_RUNTIME_DIR"} {
+				t.Setenv(k, "")
+			}
+			sock := filepath.Join(state, "herdr-core", "default", "default.sock")
+			sweep := filepath.Join(state, "cadence", "sweep.json")
+			for _, p := range []string{sock, sweep} {
+				if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sweepJSON := `{"schemaVersion":2,"generatedAt":"2026-10-16T12:00:00Z","workers":[{"name":"cos-w","blockedBy":"prompt"}]}`
+			if err := os.WriteFile(sweep, []byte(sweepJSON), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			l, err := net.ListenUnix("unix", &net.UnixAddr{Name: sock, Net: "unix"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			l.SetUnlinkOnClose(false)
+			t.Cleanup(func() { _ = l.Close() })
+			if !tc.live {
+				_ = l.Close()
+			}
+			if _, err := os.Lstat(sock); err != nil {
+				t.Fatalf("no socket file to find: %v", err)
+			}
+
+			calls := fakeHcLs(t, "0123456789abcdef0123456789abcdef", "t10")
+			got := attnList(t, module.Deps{Runner: herdrDown()})
+			if *calls != tc.calls || got.Sources.Core != tc.core || len(got.Rows) != 1 {
+				t.Errorf("hc calls %d, core %q, rows %d; want %d, %s, 1", *calls, got.Sources.Core, len(got.Rows), tc.calls, tc.core)
+			}
+		})
+	}
+}
+
 // TestAttentionListDoesNotAutoStartHcForSweepWorkers verifies that when no desk
-// item names a terminal and no hc core socket exists, hc ls is never invoked
+// item names a terminal and no hc core answers, hc ls is never invoked
 // even when sweep workers exist.
 func TestAttentionListDoesNotAutoStartHcForSweepWorkers(t *testing.T) {
 	e := newAttnEnv(t)

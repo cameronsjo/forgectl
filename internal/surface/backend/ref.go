@@ -228,6 +228,10 @@ func (t RecoveryTag) String() string { return t.hex }
 // tag and nothing else: no repository slug, no directory, no display label.
 func (t RecoveryTag) OwnershipName() string { return ownershipPrefix + t.hex }
 
+// ParseOwnershipName is parseOwnershipName for an adapter that reads the name
+// back off an object it did not just create.
+func ParseOwnershipName(name string) (RecoveryTag, error) { return parseOwnershipName(name) }
+
 // parseOwnershipName recovers the tag from a native object name, refusing
 // anything outside forgectl's namespace.
 func parseOwnershipName(name string) (RecoveryTag, error) {

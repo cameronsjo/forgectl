@@ -3,12 +3,15 @@
 package hcadapter
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Canonical agent identity label keys stamped on herdr-core (hc) terminals at
@@ -164,6 +167,9 @@ func SocketCandidates(getenv func(string) string) []string {
 		session = s
 	}
 	name := session + ".sock"
+	// hc 0.1.23 keeps a session's socket in a directory of its own (measured on
+	// macOS). The flat paths beside it are older candidates.
+	inOwnDir := filepath.Join("herdr-core", session, name)
 	var out []string
 	add := func(p string) {
 		if p == "" {
@@ -183,9 +189,11 @@ func SocketCandidates(getenv func(string) string) []string {
 		add(filepath.Join(dir, "herdr-core", name))
 	}
 	if dir := getenv("XDG_STATE_HOME"); dir != "" {
+		add(filepath.Join(dir, inOwnDir))
 		add(filepath.Join(dir, "herdr-core", name))
 	}
 	if home := getenv("HOME"); home != "" {
+		add(filepath.Join(home, ".local", "state", inOwnDir))
 		add(filepath.Join(home, ".local", "state", "herdr-core", name))
 		add(filepath.Join(home, "Library", "Application Support", "herdr-core", name))
 		add(filepath.Join(home, "Library", "Caches", "herdr-core", name))
@@ -193,15 +201,41 @@ func SocketCandidates(getenv func(string) string) []string {
 	return out
 }
 
-// CoreSocketExists reports whether a Unix socket exists at any candidate path
-// for the hc core selected by getenv. Read-only consumers such as `forgectl
-// attention` check this before running `hc ls` so they do not auto-start a
-// stray hc server when no core is running.
-func CoreSocketExists(getenv func(string) string) bool {
-	for _, p := range SocketCandidates(getenv) {
-		if fi, err := os.Stat(p); err == nil && fi.Mode().Type() == fs.ModeSocket {
-			return true
+// CoreAnswers reports whether an hc core is listening for the selection getenv
+// makes, without running hc: every hc command starts a core when none runs, so
+// a read-only caller asks this first. It connects, so the socket a crashed core
+// left behind is not a core. It takes HC_TERMINAL_SOCKET only when that socket
+// is the selected session's, because forgectl drops the variable from its own
+// hc calls and another session's core answering there says nothing about this
+// one.
+//
+// False means "no core was found", which is not proof that no terminal runs.
+func CoreAnswers(ctx context.Context, getenv func(string) string) bool {
+	session := defaultSession
+	if s := getenv("HC_SESSION"); s != "" {
+		session = s
+	}
+	selected := func(key string) string {
+		v := getenv(key)
+		if key == "HC_TERMINAL_SOCKET" && filepath.Base(v) != session+".sock" {
+			return ""
 		}
+		return v
+	}
+	dialer := net.Dialer{Timeout: coreDialTimeout}
+	for _, p := range SocketCandidates(selected) {
+		if fi, err := os.Stat(p); err != nil || fi.Mode().Type() != fs.ModeSocket {
+			continue
+		}
+		conn, err := dialer.DialContext(ctx, "unix", p)
+		if err != nil {
+			continue
+		}
+		_ = conn.Close()
+		return true
 	}
 	return false
 }
+
+// coreDialTimeout bounds one connect to a local socket.
+const coreDialTimeout = 500 * time.Millisecond

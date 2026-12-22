@@ -114,6 +114,10 @@ type Adapter struct {
 	agent AgentIdentity
 	// selection is the digest of what picks the core (SelectionDigest).
 	selection string
+	// labels are further key=value labels Start stamps (LabelReview).
+	labels []string
+	// wantCore, when valid, is the only core Start will create on (RequireCore).
+	wantCore backend.ServerID
 }
 
 // selectionKeys are the variables that can choose which hc core a call

@@ -609,6 +609,12 @@ const claudeEnvPrefix = "CLAUDE_"
 // selects the core the adapter fingerprints.
 const hcTerminalEnvPrefix = "HC_TERMINAL_"
 
+// hcResumeTokenEnv is another value hc sets per terminal, beside
+// HC_TERMINAL_ID (seen in a live hc 0.1.23 terminal). The name says it goes with
+// OSC 7577, the escape sequence a program uses to tell hc how to resume it, so
+// the launcher's must not reach another terminal.
+const hcResumeTokenEnv = "OSC7577_TOKEN" //nolint:gosec // G101: a variable name, not a value
+
 // IsClaudeSessionKey reports whether key is a CLAUDE_ variable outside
 // claudeConfigEnv.
 func IsClaudeSessionKey(key string) bool {
@@ -617,13 +623,13 @@ func IsClaudeSessionKey(key string) bool {
 
 // IsLaunchStripKey reports whether a surface launch strips key as the
 // launcher's: every manager's pane identity (hc's HC_SCOPE included), every
-// HC_TERMINAL_ variable, herdr's custom-command focus, and every CLAUDE_
-// variable outside claudeConfigEnv. The trampoline puts back the new pane's
+// HC_TERMINAL_ variable, hc's resume token, herdr's custom-command focus, and
+// every CLAUDE_ variable outside claudeConfigEnv. The trampoline puts back the new pane's
 // own identity. It is the one copy: internal/cli's surfaceLaunchEnvironment
 // calls it, and every hc call drops these keys too (IsLauncherSessionHandle).
 func IsLaunchStripKey(key string) bool {
 	return IsPaneIdentityKey(key) || IsLauncherFocusKey(key) ||
-		strings.HasPrefix(key, hcTerminalEnvPrefix) || IsClaudeSessionKey(key)
+		strings.HasPrefix(key, hcTerminalEnvPrefix) || key == hcResumeTokenEnv || IsClaudeSessionKey(key)
 }
 
 // rexEnvPrefix covers what Rex sets in every block it runs: REX_SESSION,

@@ -28,9 +28,41 @@ type SessionSummary struct {
 	availability workspaceAvailability
 	phase        Phase
 	repairReason string
-	// windowID is the record's host identity, "" unless it is active. It is
-	// only for asking the host about the review and is never printed.
+	// windowID is the record's host identity, or "". It is only for asking the
+	// host about the review; only the address in it is ever shown.
 	windowID string
+	// terminalHost is Breadcrumb.TerminalHost.
+	terminalHost string
+}
+
+// StartedByOlderForgectl reports a review an earlier version started in tmux.
+// It can be listed, attached to and torn down; nothing starts one now. A
+// record that never reached a launch is not one, whoever wrote it.
+func (s SessionSummary) StartedByOlderForgectl() bool {
+	return s.terminalHost == "" && mayHaveStarted(s.phase)
+}
+
+// TerminalAddress is the hc address of the review's terminal, such as t7, or ""
+// when the record holds none: it runs in tmux, or never got that far.
+func (s SessionSummary) TerminalAddress() string {
+	if s.terminalHost != terminalHostHc {
+		return ""
+	}
+	id, err := ParseHcReviewID(s.windowID)
+	if err != nil || id.Pending {
+		return ""
+	}
+	term, err := id.Ref.HcIdentity()
+	if err != nil {
+		return ""
+	}
+	return term.Terminal()
+}
+
+// mayHaveStarted reports whether a record in phase p may have a review behind
+// it. A legacy record, with no phase, may.
+func mayHaveStarted(p Phase) bool {
+	return p != PhaseQueued && p != PhasePreparing && p != PhasePrepared
 }
 
 // Ref is the reviewed pull request.

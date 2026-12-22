@@ -13,7 +13,7 @@ import (
 // [pr].max_concurrent is unset or non-positive in config.toml.
 const DefaultMaxConcurrentReviews = 4
 
-// reviewWindowPrefix is the tmux window-name prefix a review launch uses.
+// reviewWindowPrefix is the prefix of every review's name on its host.
 // ReviewWindowName() (launch.go) builds off this constant directly rather than a
 // re-hardcoded literal, so the two can never drift apart.
 const reviewWindowPrefix = "pr-"
@@ -36,7 +36,7 @@ func MaxConcurrentReviews(cfgMax int) int {
 // It is for counts and for listings shown to an operator ONLY. It must never
 // feed a "gone" verdict or anything that destroys state: a refused connect
 // proves no server listens now, not that a crashed server's panes died with
-// it (#746, #765). reviewStates — which gates repair's rollback and forget,
+// it (#746, #765). reviewViews — which gates repair's rollback and forget,
 // and prune — and VerifyDispatched, which reports reviews
 // gone, keep the strict listing for exactly that reason.
 func (c *Client) countableWindows(ctx context.Context, known []ReviewKey) ([]HostedReview, error) {
@@ -45,6 +45,14 @@ func (c *Client) countableWindows(ctx context.Context, known []ReviewKey) ([]Hos
 		return nil, nil
 	}
 	return reviews, err
+}
+
+// countUnreadable says the review count could not be read, and what to check.
+func (c *Client) countUnreadable() string {
+	if c.terminalHost == "" {
+		return "the tmux review window count could not be read; check `tmux list-windows -a`, then retry"
+	}
+	return "the count of running reviews could not be read from herdr-core; check `hc ls --all`, then retry"
 }
 
 // mayBeRunning reports whether a listed row can hold a review slot. A finished
@@ -84,177 +92,278 @@ func (c *Client) LiveReviews(ctx context.Context) (n int, ok bool) {
 	return count, true
 }
 
-// WindowLive reports whether ref's review window still exists in the client's
-// tmux session. ok is false when the window list could not be read at all —
-// callers MUST render that as "unknown" rather than "gone", because a
-// transport-level tmux failure is indistinguishable from a vanished window if
-// the two are collapsed, and reporting "gone" on an unreadable tmux would cry
-// wolf on every healthy launch.
+// WindowLive reports whether ref's review is running on the client's host. ok
+// is false when that could not be read at all — callers MUST render it as
+// "unknown" rather than "gone", because a transport-level failure is
+// indistinguishable from a vanished review if the two are collapsed.
 //
-// Why this exists: `tmux new-window` returns exit 0 the instant the window is
-// created — it never observes the child. A review agent that dies seconds
-// later (a rejected model, a bad flag, a missing binary) takes the window with
-// it, since remain-on-exit is off by default, and the error message dies with
-// the pane. Launch has already returned nil and the breadcrumb is on disk, so
-// `pr list` — which reads breadcrumbs only — reports the session as active
-// forever. This is the read that tells the truth.
+// Why this exists: tmux destroys a window with its command, so a review agent
+// that dies seconds after launch (a rejected model, a bad flag, a missing
+// binary) leaves a record that says active forever. This is the read that tells
+// the truth.
 func (c *Client) WindowLive(ctx context.Context, ref Ref) (live bool, ok bool) {
-	state, err := c.reviewStateErr(ctx, ref, "")
+	state, err := c.reviewStateByName(ctx, ref, reviewAt{terminalHost: c.terminalHost, byName: true})
 	return state == StateLive, err == nil
 }
 
-// reviewStateErr is one review's state from the strict listing, with a review
-// the host could not settle returned as an error. It keeps the reason, for a
-// refusal that must tell the operator what to do next: an exited host
-// (ErrReviewHostExited) has a remedy an unreadable one in general does not
-// (forgectl#805). With a nil error the state is live, finished or gone, and
-// only gone means nothing is left on the host. recordedID is the identity the
-// caller's record holds, or "".
-func (c *Client) reviewStateErr(ctx context.Context, ref Ref, recordedID string) (ReviewState, error) {
-	states, err := c.reviewStates(ctx, []Ref{ref}, map[Ref][]string{ref: {recordedID}})
+// reviewStateByName is the state of any review that carries ref's name on the
+// host at names, with one the host could not settle returned as an error. It
+// keeps the reason, for a refusal that must tell the operator what to do next:
+// an exited host (ErrReviewHostExited) has a remedy an unreadable one in
+// general does not (forgectl#805). With a nil error the state is live, finished
+// or gone, and only gone means nothing is left on the host.
+func (c *Client) reviewStateByName(ctx context.Context, ref Ref, ats ...reviewAt) (ReviewState, error) {
+	name, err := ReviewWindowName(ref)
+	if err != nil {
+		// Launch derives the same name, so no review of ours can carry it.
+		return StateGone, nil
+	}
+	view := c.reviewViews(ctx, []Ref{ref}, map[string][]reviewAt{name: ats})[ref]
+	return view.state, view.err
+}
+
+// recordedReviewState is the state of the one review a record describes. A
+// herdr-core record names its review exactly, so a newer review of the same PR
+// does not answer for it; tmux knows only the name.
+func (c *Client) recordedReviewState(ctx context.Context, ref Ref, at reviewAt) (ReviewState, error) {
+	if at.terminalHost == "" {
+		return c.reviewStateByName(ctx, ref, at)
+	}
+	tctx, done := c.boundedTmux(ctx)
+	defer done()
+	review, err := c.resolveReviewWindow(tctx, ref, at)
+	if errors.Is(err, ErrReviewGone) {
+		return StateGone, nil
+	}
 	if err != nil {
 		return StateUnknown, err
 	}
-	if states[ref] == StateUnknown {
-		return StateUnknown, errReviewStateUnknown
-	}
-	return states[ref], nil
+	return review.State, nil
 }
 
-// WindowsLive answers WindowLive for a whole set of refs from ONE listing —
-// the shape `pr repair` needs, where a per-ref probe would fork a tmux
-// process per session. ok is false when the listing could not be read or the
-// host could not settle one of the refs; the returned map is nil in that case,
-// never a map of falses. A finished review is not live. records are the
-// caller's session records, whose identities the host is asked about.
+// WindowsLive gives every record's review a state, by the record's path, from
+// ONE listing per host — the shape `pr repair` needs, where a per-record probe
+// would fork a process per session. StateUnknown means "could not tell", and is
+// never folded into gone: a review that cannot be read affects its own record
+// and no other.
 //
-// It reads the STRICT listing: an exited host is ok=false here, not "no window
-// is live" (#786; the same-server proof of #746). WindowsLiveForListing is the
-// display-only variant.
-func (c *Client) WindowsLive(ctx context.Context, refs []Ref, records ...SessionSummary) (map[Ref]bool, bool) {
-	states, err := c.reviewStates(ctx, refs, recordedIDs(records))
-	if err != nil {
-		return nil, false
+// Two records of one PR are told apart, because their reviews are: a parked
+// record beside a running review must not read as live. tmux knows only the
+// name, so there two records do share an answer.
+//
+// It reads the STRICT listing: an exited tmux server is unknown here, not "no
+// window is live" (#786; the same-server proof of #746). WindowsLiveForListing
+// is the display-only variant.
+func (c *Client) WindowsLive(ctx context.Context, records []SessionSummary) map[string]ReviewState {
+	views := c.recordViews(ctx, records)
+	states := make(map[string]ReviewState, len(views))
+	for path, view := range views {
+		states[path] = view.state
 	}
-	return liveFrom(states)
+	return states
 }
 
-// liveFrom reduces states to live or not live, and refuses (nil, false) when
-// any of them is unknown, because a bool cannot say so.
-func liveFrom(states map[Ref]ReviewState) (map[Ref]bool, bool) {
-	live := make(map[Ref]bool, len(states))
-	for ref, state := range states {
-		if state == StateUnknown {
-			return nil, false
-		}
-		live[ref] = state == StateLive
-	}
-	return live, true
-}
-
-// WindowsLiveForListing is WindowsLive for `pr list`'s display: an exited
+// WindowsLiveForListing is WindowsLive for `pr list`'s display: an exited tmux
 // server's leftover socket reads as no live window, the way countableWindows
 // counts it, not as an unreadable tmux (forgectl#786). It must never gate an
 // action.
 //
-// serverExited reports that the listing read exactly that state, so the
-// display can say "no tmux server" rather than "window gone" (forgectl#805):
-// the strict reads refuse to reach "gone" on the same evidence, and the
-// harsher label sends an operator to teardown.
-func (c *Client) WindowsLiveForListing(ctx context.Context, refs []Ref, records ...SessionSummary) (live map[Ref]bool, ok bool, serverExited bool) {
-	states, err := c.reviewStates(ctx, refs, recordedIDs(records))
-	if errors.Is(err, ErrReviewHostExited) {
-		none := make(map[Ref]bool, len(refs))
-		for _, ref := range refs {
-			none[ref] = false
+// hostExited reports that tmux read exactly that state, so the display can say
+// "no tmux server" rather than "window gone" (forgectl#805): the strict reads
+// refuse to reach "gone" on the same evidence, and the harsher label sends an
+// operator to teardown. Only a review an older forgectl started can be on tmux.
+func (c *Client) WindowsLiveForListing(ctx context.Context, records []SessionSummary) (states map[string]ReviewState, hostExited bool) {
+	views := c.recordViews(ctx, records)
+	states = make(map[string]ReviewState, len(views))
+	for path, view := range views {
+		states[path] = view.state
+		if view.state == StateUnknown && errors.Is(view.err, ErrReviewHostExited) {
+			states[path], hostExited = StateGone, true
 		}
-		return none, true, true
 	}
-	if err != nil {
-		return nil, false, false
-	}
-	live, ok = liveFrom(states)
-	return live, ok, false
+	return states, hostExited
 }
 
-// recordedIDs is the host identities the caller's records carry, by ref. A ref
-// can have more than one record, and only an active one holds an identity.
-func recordedIDs(records []SessionSummary) map[Ref][]string {
-	ids := make(map[Ref][]string, len(records))
+// recordViews reads each host's strict listing once and gives every record the
+// state of its own review.
+func (c *Client) recordViews(ctx context.Context, records []SessionSummary) map[string]reviewView {
+	names := make([]string, 0, len(records))
 	for _, r := range records {
-		if r.windowID != "" {
-			ids[r.ref] = append(ids[r.ref], r.windowID)
+		if name, err := ReviewWindowName(r.ref); err == nil {
+			names = append(names, name)
 		}
 	}
-	return ids
+	keys, _ := c.reviewKeys(names, c.recordedReviews(records))
+	listed := c.listReviews(ctx, keys)
+	out := make(map[string]reviewView, len(records))
+	for _, r := range records {
+		view := reviewView{state: StateGone}
+		name, err := ReviewWindowName(r.ref)
+		at, asked := c.placeOf(r)
+		switch {
+		case err != nil || !asked || at.neverStarted():
+		case at.unreadable():
+			view = reviewView{state: StateUnknown, err: errReviewStateUnknown}
+		default:
+			for _, row := range listed[at.terminalHost] {
+				if row.name == name && at.names(row.id) && stateClaim(row.state) > stateClaim(view.state) {
+					view = row.reviewView
+				}
+			}
+		}
+		out[r.path] = view
+	}
+	return out
 }
 
-// knownReviews names refs' reviews for List: each once per recorded identity,
-// or once with none. It also returns the name it derived for each ref.
-func knownReviews(refs []Ref, recorded map[Ref][]string) (map[Ref]string, []ReviewKey) {
-	names := make(map[Ref]string, len(refs))
-	known := make([]ReviewKey, 0, len(refs))
-	for _, ref := range refs {
-		if _, done := names[ref]; done {
+// placeOf is where a record says its review is. ok is false for a tmux record
+// that never reached a launch, once new reviews run elsewhere: nothing was
+// started, and a machine with no older review must never run tmux.
+func (c *Client) placeOf(r SessionSummary) (at reviewAt, ok bool) {
+	return reviewAt{terminalHost: r.terminalHost, id: r.windowID},
+		r.terminalHost != "" || c.terminalHost == "" || mayHaveStarted(r.phase)
+}
+
+// recordedReviews is where the caller's records say their reviews are, by
+// review NAME: two refs that differ only in GitHub host share one name, and so
+// one review slot, so a key that told them apart would lose an identity. A name
+// can have more than one record. One that placeOf rules out is left out.
+func (c *Client) recordedReviews(records []SessionSummary) map[string][]reviewAt {
+	out := make(map[string][]reviewAt, len(records))
+	for _, r := range records {
+		name, err := ReviewWindowName(r.ref)
+		if err != nil {
 			continue
 		}
+		ats := out[name]
+		if at, ok := c.placeOf(r); ok {
+			ats = append(ats, at)
+		}
+		out[name] = ats // present even when empty: the name has a record
+	}
+	return out
+}
+
+// reviewKeys is what to ask each host about: every name once per place a record
+// puts it. A name with no record at all is asked of the client's own host.
+// unknown holds the reviews no host can settle, because the identity recorded
+// for them cannot be read.
+func (c *Client) reviewKeys(names []string, recorded map[string][]reviewAt) (keys map[string][]ReviewKey, unknown []HostedReview) {
+	keys = make(map[string][]ReviewKey)
+	seen := make(map[string]map[ReviewKey]bool)
+	for _, name := range names {
+		ats, has := recorded[name]
+		if !has {
+			ats = []reviewAt{{terminalHost: c.terminalHost, byName: true}}
+		}
+		for _, at := range ats {
+			key := ReviewKey{Name: name, ID: at.id}
+			if at.neverStarted() || seen[at.terminalHost][key] {
+				continue
+			}
+			if seen[at.terminalHost] == nil {
+				seen[at.terminalHost] = make(map[ReviewKey]bool)
+			}
+			seen[at.terminalHost][key] = true
+			if at.unreadable() {
+				unknown = append(unknown, unknownRows([]ReviewKey{key})...)
+				continue
+			}
+			keys[at.terminalHost] = append(keys[at.terminalHost], key)
+		}
+	}
+	return keys, unknown
+}
+
+// reviewView is one review's state, with the reason when it is unknown.
+type reviewView struct {
+	state ReviewState
+	err   error
+}
+
+// listedReview is one row of a host's listing.
+type listedReview struct {
+	name, id string
+	reviewView
+}
+
+// listReviews reads each host's strict listing once. A host that could not be
+// read gives every key asked of it an unknown row, with the error.
+//
+// Each read is bounded by lockedTmuxBudget: repair and prune call this under
+// the lifecycle lock, and a timeout is an error — "unknown", which every
+// caller already treats as a review that may be running.
+func (c *Client) listReviews(ctx context.Context, keys map[string][]ReviewKey) map[string][]listedReview {
+	out := make(map[string][]listedReview, len(keys))
+	for terminalHost, known := range keys {
+		tctx, done := c.boundedTmux(ctx)
+		rows, err := c.hostFor(terminalHost).List(tctx, known)
+		done()
+		if err != nil {
+			rows = unknownRows(known)
+		}
+		for _, row := range rows {
+			view := reviewView{state: row.State}
+			if stateClaim(row.State) == stateClaim(StateUnknown) {
+				view = reviewView{state: StateUnknown, err: errReviewStateUnknown}
+				if err != nil {
+					view.err = err
+				}
+			}
+			out[terminalHost] = append(out[terminalHost], listedReview{name: row.Name, id: row.ID, reviewView: view})
+		}
+	}
+	return out
+}
+
+// reviewViews reads each host's strict listing once and gives every ref a
+// state. A ref with no row is gone, because List reports any doubt itself; two
+// rows with one name give the state that claims the most (stateClaim). A host
+// that could not be read leaves the refs recorded on it unknown, and only them.
+//
+// The name comparison is exact, against ReviewWindowName(ref).
+func (c *Client) reviewViews(ctx context.Context, refs []Ref, recorded map[string][]reviewAt) map[Ref]reviewView {
+	names := make(map[Ref]string, len(refs))
+	ordered := make([]string, 0, len(refs))
+	for _, ref := range refs {
 		name, err := ReviewWindowName(ref)
 		if err != nil {
-			// A ref with no derivable identity has no window to be live in.
-			// Reporting it as gone is correct AND safe: launch derives the same
-			// name, so no window of ours can carry it, and the ref will fail
-			// closed at the seam that acts on it.
+			// A ref with no derivable identity has no review to be live. Reporting
+			// it as gone is correct AND safe: launch derives the same name, so no
+			// review of ours can carry it, and the ref will fail closed at the seam
+			// that acts on it.
 			slog.Debug("Skipping liveness for a ref with no derivable session identity.",
 				"ref", ref.String(), "error", err)
 			continue
 		}
 		names[ref] = name
-		ids := recorded[ref]
-		if len(ids) == 0 {
-			ids = []string{""}
-		}
-		for _, id := range ids {
-			known = append(known, ReviewKey{Name: name, ID: id})
-		}
+		ordered = append(ordered, name)
 	}
-	return names, known
-}
-
-// reviewStates reads the strict listing once and gives every ref a state. A
-// ref with no row is gone, because List reports any doubt itself; two rows
-// with one name give the state that claims the most (stateClaim).
-//
-// The name comparison is exact, against ReviewWindowName(ref). recorded holds
-// the identities the caller's records carry, which the host needs to say it
-// cannot settle one; a ref missing from it has none.
-//
-// The read is bounded by lockedTmuxBudget: repair and prune call this under
-// the lifecycle lock, and a timeout is an error — "unknown", which every
-// caller already treats as a window that may exist.
-func (c *Client) reviewStates(ctx context.Context, refs []Ref, recorded map[Ref][]string) (map[Ref]ReviewState, error) {
-	names, known := knownReviews(refs, recorded)
-	tctx, done := c.boundedTmux(ctx)
-	rows, err := c.host.List(tctx, known)
-	done()
-	if err != nil {
-		return nil, err
-	}
-	byName := make(map[string]ReviewState, len(rows))
-	for _, row := range rows {
-		if seen, ok := byName[row.Name]; !ok || stateClaim(row.State) > stateClaim(seen) {
-			byName[row.Name] = row.State
+	byName := make(map[string]reviewView)
+	claim := func(name string, view reviewView) {
+		if seen, ok := byName[name]; !ok || stateClaim(view.state) > stateClaim(seen.state) {
+			byName[name] = view
 		}
 	}
-	out := make(map[Ref]ReviewState, len(refs))
+	keys, unknown := c.reviewKeys(ordered, recorded)
+	for _, row := range unknown {
+		claim(row.Name, reviewView{state: StateUnknown, err: errReviewStateUnknown})
+	}
+	for _, rows := range c.listReviews(ctx, keys) {
+		for _, row := range rows {
+			claim(row.name, row.reviewView)
+		}
+	}
+	out := make(map[Ref]reviewView, len(refs))
 	for _, ref := range refs {
-		out[ref] = StateGone
+		out[ref] = reviewView{state: StateGone}
 		if name, ok := names[ref]; ok {
-			if state, listed := byName[name]; listed {
-				out[ref] = state
+			if view, listed := byName[name]; listed {
+				out[ref] = view
 			}
 		}
 	}
-	return out, nil
+	return out
 }
 
 // stateClaim orders states by how much they stop a caller from removing.
@@ -482,6 +591,8 @@ func (c *Client) reserveFrom(res *reservation, ref Ref, cfgMax int, opts Prepare
 		Version:    breadcrumbVersion,
 		Phase:      PhasePreparing,
 		Revision:   1,
+
+		TerminalHost: c.terminalHost,
 	}
 	path, err := writeBreadcrumbFS(c.fs, c.sessionsDir, ref, bc)
 	if err != nil {
@@ -492,7 +603,7 @@ func (c *Client) reserveFrom(res *reservation, ref Ref, cfgMax int, opts Prepare
 	res.occupied++
 	res.summaries = append(res.summaries, SessionSummary{
 		ref: ref, path: path, createdAt: bc.CreatedAt,
-		availability: workspaceAvailabilityNone, phase: PhasePreparing,
+		availability: workspaceAvailabilityNone, phase: PhasePreparing, terminalHost: c.terminalHost,
 	})
 	slog.Info("Successfully reserved a review slot.", "ref", ref.String(), "path", path, "max", maxN, "occupied", res.occupied)
 	return path, nil
@@ -504,38 +615,65 @@ func (c *Client) reserveFrom(res *reservation, ref Ref, cfgMax int, opts Prepare
 func (c *Client) occupancyFrom(ctx context.Context, summaries []SessionSummary) (int, error) {
 	liveWindows, names, ok := c.reviewWindowSnapshot(ctx, summaries)
 	if !ok {
-		return 0, fmt.Errorf("the tmux review window count could not be read; " +
-			"check `tmux list-windows -a`, then retry")
+		return 0, errors.New(c.countUnreadable())
 	}
 	return occupancyFromSnapshot(summaries, liveWindows, names), nil
 }
 
-// reviewWindowSnapshot reads the window list ONCE and answers both questions
-// admission asks of it: how many review windows are live, and which review
-// window names exist. Two separate reads (LiveReviews then WindowsLive) would
-// fork tmux twice per decision and — worse — could disagree with each other,
-// since the server moves between them.
+// reviewWindowSnapshot reads each host's listing ONCE and answers both
+// questions admission asks of it: how many reviews are live, and which review
+// names exist. Two separate reads would fork twice per decision and — worse —
+// could disagree with each other, since the host moves between them.
 //
 // Every caller holds the lifecycle lock (admit, reserve, PrepareMany's batch
-// reserve), so the read is bounded by lockedTmuxBudget; a
-// timeout is ok=false, which refuses the admission rather than granting a slot.
+// reserve), so each read is bounded by lockedTmuxBudget; a timeout is ok=false,
+// which refuses the admission rather than granting a slot.
+//
+// tmux is read only while an older forgectl's review is recorded, and it cannot
+// block new ones: when it does not answer, each of those records counts as
+// running, which is the most there can be.
 func (c *Client) reviewWindowSnapshot(ctx context.Context, records []SessionSummary) (live int, names map[string]bool, ok bool) {
-	refs := make([]Ref, 0, len(records))
-	for _, r := range records {
-		refs = append(refs, r.Ref())
+	recorded := c.recordedReviews(records)
+	all := make([]string, 0, len(recorded))
+	for name := range recorded {
+		all = append(all, name)
 	}
-	_, known := knownReviews(refs, recordedIDs(records))
+	keys, unknown := c.reviewKeys(all, recorded)
+
 	tctx, done := c.boundedTmux(ctx)
-	wins, err := c.countableWindows(tctx, known)
+	wins, err := c.countableWindows(tctx, keys[c.terminalHost])
 	done()
 	if err != nil {
 		return 0, nil, false
 	}
+	wins = append(wins, unknown...)
+	if older := keys[""]; c.terminalHost != "" && len(older) > 0 {
+		tctx, done := c.boundedTmux(ctx)
+		rows, err := c.older.List(tctx, older)
+		done()
+		switch {
+		case errors.Is(err, ErrReviewHostExited):
+		case err != nil:
+			wins = append(wins, unknownRows(older)...)
+		default:
+			wins = append(wins, rows...)
+		}
+	}
+
+	// A parked record holds no slot. One whose host cannot tell stays that way:
+	// the operator already knows about it, and it may never be settled.
+	parked := make(map[string]bool, len(records))
+	for _, r := range records {
+		if name, err := ReviewWindowName(r.ref); err == nil {
+			was, seen := parked[name]
+			parked[name] = r.phase == PhaseNeedsRepair && (was || !seen)
+		}
+	}
 	names = make(map[string]bool, len(wins))
 	for _, w := range wins {
 		// A finished row must not stand in for a new launch of the same ref:
-		// its record has to keep counting until its own window exists.
-		if !mayBeRunning(w) {
+		// its record has to keep counting until its own review exists.
+		if !mayBeRunning(w) || (w.State != StateLive && parked[w.Name]) {
 			continue
 		}
 		names[w.Name] = true
@@ -583,6 +721,7 @@ func (c *Client) reserveQueuedRecord(res *reservation, i int, ref Ref, maxN int,
 		bc.Local = ref.IsLocal()
 		bc.Provenance = EffectiveProvenance(ref, opts.Provenance).persisted()
 		bc.Attempts, bc.LastError, bc.LastAttempt = 0, "", time.Time{}
+		bc.TerminalHost = c.terminalHost
 		return nil
 	}); err != nil {
 		return "", err
@@ -590,7 +729,7 @@ func (c *Client) reserveQueuedRecord(res *reservation, i int, ref Ref, maxN int,
 	res.occupied++
 	res.summaries[i] = SessionSummary{
 		ref: ref, path: path, createdAt: createdAt,
-		availability: workspaceAvailabilityNone, phase: PhasePreparing,
+		availability: workspaceAvailabilityNone, phase: PhasePreparing, terminalHost: c.terminalHost,
 	}
 	slog.Info("Successfully reserved a review slot over a queued record.",
 		"ref", ref.String(), "path", path, "max", maxN, "occupied", res.occupied)

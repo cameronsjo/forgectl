@@ -233,7 +233,7 @@ func TestRenderSessions_MarksUnclassifiedWorkspace(t *testing.T) {
 // silently rendering it as live.
 func TestSessionStatus_UnclassifiedMatchesTheDash(t *testing.T) {
 	var zero pr.SessionSummary
-	if got := sessionStatus(nil, zero, tmuxReadable); got != workspaceUnclassifiedStatus {
+	if got := sessionStatus(zero, prListReviews{}); got != workspaceUnclassifiedStatus {
 		t.Errorf("sessionStatus(unclassified) = %q, want %q", got, workspaceUnclassifiedStatus)
 	}
 }
@@ -329,7 +329,7 @@ func TestSessionSinks_AgreeAcrossWorkspaceAndPhase(t *testing.T) {
 				}
 			}
 
-			st := sessionStatus(map[pr.Ref]bool{s.Ref(): true}, s, tmuxReadable)
+			st := sessionStatus(s, prListReviews{states: map[string]pr.ReviewState{s.Path(): pr.StateLive}})
 			pl := phaseLabel(s)
 			ws := workspaceState(s)
 			var buf bytes.Buffer
@@ -521,6 +521,7 @@ type phasedRecord struct {
 	repairReason   string
 	withWorkspace  bool
 	staleWorkspace bool
+	hcID           string // a herdr-core record holding this identity
 }
 
 // seedPhasedSummaries writes v2 records directly to sessionsDir — version 2,
@@ -556,6 +557,9 @@ func seedPhasedSummaries(t *testing.T, sessionsDir string, recs []phasedRecord) 
 		}
 		if rec.phase == pr.PhaseActive {
 			body["windowId"] = fmt.Sprintf("123\x1f456\x1f@%d", i+1)
+		}
+		if rec.hcID != "" {
+			body["windowId"], body["terminalHost"] = rec.hcID, "hc"
 		}
 		data, err := json.Marshal(body)
 		if err != nil {

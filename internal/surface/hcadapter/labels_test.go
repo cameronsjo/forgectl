@@ -129,7 +129,7 @@ func TestParseAgentLabels(t *testing.T) {
 	}
 }
 
-func TestCoreSocketExists(t *testing.T) {
+func TestCoreAnswers_UnderTheRuntimeDirAndHCSocket(t *testing.T) {
 	dir := t.TempDir()
 	sockDir := filepath.Join(dir, "herdr-core")
 	sockPath := filepath.Join(sockDir, "default.sock")
@@ -139,31 +139,31 @@ func TestCoreSocketExists(t *testing.T) {
 		}
 		return ""
 	}
-	if CoreSocketExists(env) {
-		t.Fatal("CoreSocketExists = true before socket exists")
+	if CoreAnswers(t.Context(), env) {
+		t.Fatal("CoreAnswers = true before socket exists")
 	}
 	if err := listenUnixTemp(t, sockPath); err != nil {
 		t.Skipf("unix socket listen unavailable in sandbox: %v", err)
 	}
-	if !CoreSocketExists(env) {
-		t.Fatal("CoreSocketExists = false with live unix socket")
+	if !CoreAnswers(t.Context(), env) {
+		t.Fatal("CoreAnswers = false with live unix socket")
 	}
 	// HC_SOCKET overrides all other candidates.
-	if CoreSocketExists(func(k string) string {
+	if CoreAnswers(t.Context(), func(k string) string {
 		if k == "HC_SOCKET" {
 			return filepath.Join(dir, "missing.sock")
 		}
 		return env(k)
 	}) {
-		t.Fatal("CoreSocketExists = true when HC_SOCKET points to missing path")
+		t.Fatal("CoreAnswers = true when HC_SOCKET points to missing path")
 	}
-	if !CoreSocketExists(func(k string) string {
+	if !CoreAnswers(t.Context(), func(k string) string {
 		if k == "HC_SOCKET" {
 			return sockPath
 		}
 		return ""
 	}) {
-		t.Fatal("CoreSocketExists = false when HC_SOCKET points to live socket")
+		t.Fatal("CoreAnswers = false when HC_SOCKET points to live socket")
 	}
 }
 

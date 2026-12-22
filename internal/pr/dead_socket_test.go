@@ -75,8 +75,8 @@ func TestOccupancyCountsAnExitedServerAsZero(t *testing.T) {
 		t.Fatalf("occupancyFrom = (%d, %v), want (0, nil)", n, err)
 	}
 	ref := Ref{Owner: "o", Repo: "r", Number: 1}
-	if live, ok, exited := c.WindowsLiveForListing(ctx, []Ref{ref}); !ok || !exited || live[ref] {
-		t.Fatalf("WindowsLiveForListing = (%v, %v, %v), want not live, readable, server exited", live, ok, exited)
+	if states, exited := c.WindowsLiveForListing(ctx, []SessionSummary{olderRecord(ref)}); !exited || states[olderRecord(ref).Path()] != StateGone {
+		t.Fatalf("WindowsLiveForListing = (%v, %v), want not live, readable, server exited", states, exited)
 	}
 }
 
@@ -111,7 +111,7 @@ func TestRepairRefusalOnAnExitedServerNamesTheRemedy(t *testing.T) {
 			}
 		})
 	}
-	if got := windowListUnreadable(errors.New("boom")); strings.Contains(got, remedy) {
+	if got := windowListUnreadable(reviewAt{}, errors.New("boom")); strings.Contains(got, remedy) {
 		t.Errorf("repair refusal on an unreadable tmux = %q; the exited-server remedy does not apply there", got)
 	}
 }
@@ -132,8 +132,8 @@ func TestExitedServerIsNeverGone(t *testing.T) {
 	ctx := context.Background()
 	ref := Ref{Owner: "o", Repo: "r", Number: 2}
 
-	if live, ok := c.WindowsLive(ctx, []Ref{ref}); ok {
-		t.Fatalf("WindowsLive = (%v, true); an exited server's socket must read as unknown", live)
+	if states := c.WindowsLive(ctx, []SessionSummary{olderRecord(ref)}); states[olderRecord(ref).Path()] != StateUnknown {
+		t.Fatalf("WindowsLive = %v; an exited server's socket must read as unknown", states)
 	}
 	gone, err := c.VerifyDispatched(ctx, []Dispatch{{Ref: ref, WindowID: "1" + tmux.FieldSep + "2" + tmux.FieldSep + "@1"}})
 	if err == nil || len(gone) != 0 {

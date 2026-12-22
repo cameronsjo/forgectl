@@ -49,7 +49,7 @@ func TestPrListJSON_KeySet(t *testing.T) {
 	if len(rows) != 1 {
 		t.Fatalf("rows = %d, want 1: %s", len(rows), got)
 	}
-	want := []string{"ref", "created_at", "path", "status", "phase", "repair_reason"}
+	want := []string{"ref", "created_at", "path", "status", "phase", "repair_reason", "note", "address"}
 	if len(rows[0]) != len(want) {
 		t.Fatalf("row keys = %v, want exactly %v", keysOf(rows[0]), want)
 	}
@@ -279,11 +279,11 @@ func TestPrList_MixedBatchesOnlyLiveRefs(t *testing.T) {
 		t.Fatalf("both rows must render:\n%s", got)
 	}
 	// Status is field 4; phase (field 5) is "-" on these legacy records; the
-	// reason (field 6) is empty.
-	if !strings.HasSuffix(liveLine, "\t?\t-\t") {
+	// reason (field 6) is empty; the note (field 7) says who started them.
+	if !strings.HasSuffix(liveLine, "\t?\t-\t\t"+olderReviewNote+"\t") {
 		t.Errorf("the live row must degrade to %q under an unreadable tmux: %q", "?", liveLine)
 	}
-	if !strings.HasSuffix(staleLine, "\t"+workspaceMissingStatus+"\t-\t") {
+	if !strings.HasSuffix(staleLine, "\t"+workspaceMissingStatus+"\t-\t\t"+olderReviewNote+"\t") {
 		t.Errorf("the stale row must report %q regardless of tmux: %q", workspaceMissingStatus, staleLine)
 	}
 }
@@ -309,44 +309,58 @@ func findCliCall(calls []exec.Call, name string) (exec.Call, bool) {
 	return exec.Call{}, false
 }
 
-func TestWindowStatus_Live(t *testing.T) {
-	ref := pr.Ref{Owner: "cameronsjo", Repo: "forgectl", Number: 9}
-	if got := windowStatus(map[pr.Ref]bool{ref: true}, ref, tmuxReadable); got != "live" {
-		t.Errorf("windowStatus(live) = %q, want %q", got, "live")
-	}
-}
+// statusID is a well-formed herdr-core identity for records whose state the
+// test supplies.
+const statusID = "hc:hc-default-session:" +
+	"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc:" +
+	"00000000000000000000000000000001:t1:1700000000001"
 
-func TestWindowStatus_Gone(t *testing.T) {
-	ref := pr.Ref{Owner: "cameronsjo", Repo: "forgectl", Number: 9}
-	if got := windowStatus(map[pr.Ref]bool{}, ref, tmuxReadable); got != "window gone" {
-		t.Errorf("windowStatus(absent) = %q, want %q", got, "window gone")
-	}
-}
-
-// TestWindowStatus_NoTmuxServer is forgectl#805 item 5: over an exited
-// server's leftover socket no window is live, but the row must not say
-// "window gone" — the strict reads refuse that verdict on the same evidence,
-// and the label sends an operator to teardown.
+// TestReviewStatus pins every status `pr list` prints for a review with a live
+// workspace, for one on herdr-core and one an older forgectl started in tmux.
 //
-// Mutation that turns it red: drop windowStatus's tmuxNoServer arm.
-func TestWindowStatus_NoTmuxServer(t *testing.T) {
-	ref := pr.Ref{Owner: "cameronsjo", Repo: "forgectl", Number: 9}
-	if got := windowStatus(map[pr.Ref]bool{ref: false}, ref, tmuxNoServer); got != noTmuxServerStatus {
-		t.Errorf("windowStatus(no server) = %q, want %q", got, noTmuxServerStatus)
+// Over an exited tmux server's leftover socket the older row must not say
+// "window gone": the strict reads refuse that verdict on the same evidence, and
+// the label sends an operator to teardown (forgectl#805). A state nobody could
+// read is "?", never anything definite.
+func TestReviewStatus(t *testing.T) {
+	hc := pr.Ref{Owner: "o", Repo: "r", Number: 1}
+	older := pr.Ref{Owner: "o", Repo: "r", Number: 2}
+	byRef := map[pr.Ref]pr.SessionSummary{}
+	for _, s := range seedPhasedSummaries(t, t.TempDir(), []phasedRecord{
+		{ref: hc, phase: pr.PhaseActive, withWorkspace: true, hcID: statusID},
+		{ref: older, phase: pr.PhaseActive, withWorkspace: true},
+	}) {
+		byRef[s.Ref()] = s
 	}
-}
-
-// TestWindowStatus_UnreadableTmux is the fail-soft pin: when tmux could not be
-// read, even a ref the map claims is live must render "?" — the map is
-// meaningless in that branch, and rendering anything definite would cry wolf on
-// every healthy launch.
-func TestWindowStatus_UnreadableTmux(t *testing.T) {
-	ref := pr.Ref{Owner: "cameronsjo", Repo: "forgectl", Number: 9}
-	if got := windowStatus(map[pr.Ref]bool{ref: true}, ref, tmuxUnreadable); got != "?" {
-		t.Errorf("windowStatus(tmuxOK=false) = %q, want %q", got, "?")
+	for _, tc := range []struct {
+		ref      pr.Ref
+		state    pr.ReviewState
+		noServer bool
+		want     string
+	}{
+		{hc, pr.StateLive, false, "live"},
+		{hc, pr.StateFinished, false, "finished"},
+		{hc, pr.StateGone, false, "terminal gone"},
+		{hc, pr.StateGone, true, "terminal gone"},
+		{hc, pr.StateUnknown, false, "?"},
+		{older, pr.StateLive, false, "live"},
+		{older, pr.StateGone, false, "window gone"},
+		{older, pr.StateGone, true, noTmuxServerStatus},
+		{older, pr.StateUnknown, false, "?"},
+	} {
+		live := prListReviews{states: map[string]pr.ReviewState{byRef[tc.ref].Path(): tc.state}, noTmuxServer: tc.noServer}
+		if got := sessionStatus(byRef[tc.ref], live); got != tc.want {
+			t.Errorf("%s in state %d (no tmux server %v) = %q, want %q", tc.ref, tc.state, tc.noServer, got, tc.want)
+		}
 	}
-	if got := windowStatus(nil, ref, tmuxUnreadable); got != "?" {
-		t.Errorf("windowStatus(nil map, tmuxOK=false) = %q, want %q", got, "?")
+	if got := sessionStatus(byRef[hc], prListReviews{}); got != "?" {
+		t.Errorf("status with nothing read = %q, want ?", got)
+	}
+	if reviewNote(byRef[hc]) != "" || reviewNote(byRef[older]) != olderReviewNote {
+		t.Errorf("notes = %q and %q, want only the older review marked", reviewNote(byRef[hc]), reviewNote(byRef[older]))
+	}
+	if byRef[hc].TerminalAddress() != "t1" || byRef[older].TerminalAddress() != "" {
+		t.Errorf("addresses = %q and %q, want t1 for the hc review alone", byRef[hc].TerminalAddress(), byRef[older].TerminalAddress())
 	}
 }
 
@@ -360,7 +374,7 @@ func TestPrList_LiveWindow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pr list: %v", err)
 	}
-	if !strings.Contains(got, "\tlive\tprepared\t\n") {
+	if !strings.Contains(got, "\tlive\tprepared\t\t\t\n") {
 		t.Errorf("pr list output missing the \"live\" status column (field 4) before the phase column:\n%s", got)
 	}
 	if !strings.Contains(got, ref.String()) {
@@ -374,8 +388,8 @@ func TestPrList_LiveWindow(t *testing.T) {
 	// assertion here, and still hand `cut -f3` a timestamp.
 	line := strings.TrimSuffix(got, "\n")
 	fields := strings.Split(line, "\t")
-	if len(fields) != 6 {
-		t.Fatalf("pr list row has %d tab-separated fields, want exactly 6 (ref, created, breadcrumb, status, phase, reason):\n%s", len(fields), got)
+	if len(fields) != 8 {
+		t.Fatalf("pr list row has %d tab-separated fields, want exactly 8 (ref, created, breadcrumb, status, phase, reason, note, address):\n%s", len(fields), got)
 	}
 	if fields[0] != ref.String() {
 		t.Errorf("field 1 = %q, want the ref %q", fields[0], ref.String())
@@ -395,18 +409,14 @@ func TestPrList_LiveWindow(t *testing.T) {
 }
 
 // TestPrList_WindowGone is forgectl#242 end to end: the breadcrumb is on disk
-// (Launch returned nil, because tmux new-window exits 0 before the agent runs)
 // but no window exists, so the row must read "window gone" instead of listing
 // the session as active forever.
 func TestPrList_WindowGone(t *testing.T) {
-	ref := pr.Ref{Owner: "cameronsjo", Repo: "forgectl", Number: 9}
-	fake := prListRunner(nil, listWinRow("forgectl", "shell"))
-	got, err := runPrList(t, fake, ref)
-	if err != nil {
-		t.Fatalf("pr list: %v", err)
-	}
-	if !strings.Contains(got, "window gone") {
-		t.Errorf("pr list output missing \"window gone\" for a vanished review window:\n%s", got)
+	human, _, _ := listOverPhased(t, []phasedRecord{
+		{ref: pr.Ref{Owner: "cameronsjo", Repo: "forgectl", Number: 9}, phase: pr.PhaseActive, withWorkspace: true},
+	})
+	if !strings.Contains(human, "\twindow gone\tactive\t\t"+olderReviewNote+"\t\n") {
+		t.Errorf("pr list output missing \"window gone\" for a vanished review window:\n%s", human)
 	}
 }
 
@@ -420,7 +430,7 @@ func TestPrList_UnreadableTmux_DegradesAndSucceeds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pr list must succeed when tmux is unreadable, got: %v", err)
 	}
-	if !strings.Contains(got, "\t?\tprepared\t\n") {
+	if !strings.Contains(got, "\t?\tprepared\t\t\t\n") {
 		t.Errorf("pr list output missing the \"?\" status (field 4) for an unreadable tmux:\n%s", got)
 	}
 	if strings.Contains(got, "window gone") {
@@ -494,8 +504,8 @@ func TestPrList_ShowsWhyASessionNeedsRepair(t *testing.T) {
 			t.Fatalf("no human row for %s:\n%s", s.Ref(), human)
 		}
 		cols := strings.Split(line, "\t")
-		if len(cols) != 6 {
-			t.Fatalf("%s: %d columns, want 6: %q", s.Ref(), len(cols), line)
+		if len(cols) != 8 {
+			t.Fatalf("%s: %d columns, want 8: %q", s.Ref(), len(cols), line)
 		}
 		if cols[4] != phaseLabel(s) {
 			t.Errorf("%s: field 5 = %q, want the phase %q unchanged", s.Ref(), cols[4], phaseLabel(s))
@@ -602,15 +612,15 @@ func TestPrTeardown_NotesAnUnresponsiveTmuxOnStderr(t *testing.T) {
 }
 
 // TestPrListHelpNamesEveryWindowValue is forgectl#815 item 6: the WINDOW
-// column's help lists every value windowStatus can print, including the
+// column's help lists every value reviewStatus can print, including the
 // exited-server one.
 //
 // Mutation that turns it red: drop "no tmux server" from `pr list`'s Long.
 func TestPrListHelpNamesEveryWindowValue(t *testing.T) {
 	long := strings.Join(strings.Fields(newPrListCmd(nil).Long), " ")
-	for _, value := range []string{"live", "window gone", noTmuxServerStatus, "?"} {
+	for _, value := range []string{"live", "finished", "terminal gone", "window gone", noTmuxServerStatus, "?", olderReviewNote} {
 		if !strings.Contains(long, value) {
-			t.Errorf("pr list --help does not name the WINDOW value %q", value)
+			t.Errorf("pr list --help does not name the value %q", value)
 		}
 	}
 }

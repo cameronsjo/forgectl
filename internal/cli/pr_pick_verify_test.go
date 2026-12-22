@@ -282,7 +282,7 @@ func TestLaunchPicked_BulkOrderingAndAccounting(t *testing.T) {
 	cmd, out, errOut := newTestCmd()
 	cfg := config.Config{Pr: config.PrConfig{MaxConcurrent: 3}}
 	err := launchPicked(context.Background(), client, cfg, cmd, pickRefs(1, 2, 3, 4), emptyStore(t), false)
-	if err == nil || !strings.Contains(err.Error(), "review window disappeared during startup") {
+	if err == nil || !strings.Contains(err.Error(), "review stopped during startup") {
 		t.Fatalf("error = %v, want the gone aggregate", err)
 	}
 	if got, want := err.Error(), "cameronsjo/forgectl#2"; !strings.Contains(got, want) {

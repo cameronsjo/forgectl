@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -36,6 +38,33 @@ func TestRunStreamingScrubbed_DropsTheLauncherHandles(t *testing.T) {
 		if !strings.Contains(got, kv+"\n") {
 			t.Errorf("%s did not reach the streamed child", kv)
 		}
+	}
+}
+
+// TestRunInteractiveScrubbed_DropsTheLauncherHandles: an hc attach must reach
+// the core that HC_SESSION selects, as every other hc call does, and not the one
+// the launcher's own terminal runs in.
+func TestRunInteractiveScrubbed_DropsTheLauncherHandles(t *testing.T) {
+	gone := []string{"HC_TERMINAL_SOCKET", "HC_TERMINAL_ID", "OSC7577_TOKEN", "REX_SERVER"}
+	for _, k := range gone {
+		t.Setenv(k, "launcher-"+k)
+	}
+	t.Setenv("HC_SESSION", "work")
+	path := filepath.Join(t.TempDir(), "env")
+	if err := (OSRunner{}).RunInteractiveScrubbed(context.Background(), "/bin/sh", "-c", `env > "$0"`, path); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path) //nolint:gosec // G304: test-owned temp file
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range gone {
+		if strings.Contains(string(got), k+"=") {
+			t.Errorf("%s reached the attached child", k)
+		}
+	}
+	if !strings.Contains(string(got), "HC_SESSION=work\n") {
+		t.Error("HC_SESSION did not reach the attached child")
 	}
 }
 

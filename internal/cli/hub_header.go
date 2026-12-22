@@ -319,7 +319,7 @@ func hubState(ctx context.Context, deps module.Deps, client *tmux.Client) (tui.H
 	historyDone := make(chan []history.Entry, 1)
 	go func() { historyDone <- readShellHistory() }()
 
-	header := gatherHubHeader(ctx, liveHubHeaderSources(client, pr.New(deps.Runner)), hubHeaderBudget)
+	header := gatherHubHeader(ctx, liveHubHeaderSources(client, newPrClient(deps.Runner)), hubHeaderBudget)
 
 	var entries []history.Entry
 	timer := time.NewTimer(time.Until(deadline))

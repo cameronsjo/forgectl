@@ -15,7 +15,7 @@ brew install cameronsjo/tap/forgectl
 
 Requires `sesh` on `$PATH` for `tmux pick`/`tmux ls` (session smarts — path discovery, named sessions, zoxide integration). Optional, per feature: `gh` (`pr`, `review`, `projects`), `tea` (`projects` against whichever Gitea instance `tea` is logged into, and `review` when `[review.gitea]` is enabled), `kubectl` (`k8s logs`), `docker` (`bench status`/`up`, `docker build/run/shell`, and `clean --docker`), `npm`/`pnpm`/`pip`/`go`/`brew` (`clean --caches` — each is independently opt-in and skipped, not required, when absent), [`mdroll`](https://github.com/tokuhirom/mdroll) (`docs read` in the terminal; without it, `docs read` opens the HTML reader, or with no terminal prints the doc's path). `update`'s roster shares that same `brew`/`go`/`npm` dependency (`softwareupdate` is a macOS built-in) — each step is independently scoped, so a missing tool fails only its own step, never the others.
 
-Commands that actually launch a PR review — `forgectl pr <ref>`, `forgectl pr local`, and `forgectl pr pick` once admission establishes there is at least one ref to prepare — require **tmux 2.2 or newer**, for the dispatch-identity reasons in [docs/commands/pr.md](docs/commands/pr.md). `pr pick` checks it at a full review cap too. Read-only PR commands, any `--dry-run`, and empty or all-reviewed selections do not need it.
+Commands that actually launch a PR review — `forgectl pr <ref>`, `forgectl pr local`, and `forgectl pr pick` once admission establishes there is at least one ref to prepare — require **herdr-core** (its `hc` command on `$PATH`), because a review runs in an hc terminal; see [docs/commands/pr.md](docs/commands/pr.md). `pr pick` checks it at a full review cap too. Read-only PR commands, any `--dry-run`, and empty or all-reviewed selections do not need it.
 
 Reading a local clone's git state — `projects list`, `projects pick`, the project inventory, and `projects pull-all` — requires **Git 2.11.0 or newer**. That release introduced `git status --porcelain=v2 --branch`, which reports the working-tree state and the ahead/behind counts in a single command; forgectl reads both from that one call rather than spawning a second `rev-list` per clean repository. On older Git the command fails, the repository's status reads as unknown, and `pull-all` skips it rather than rebasing a tree whose state it could not establish.
 
@@ -141,13 +141,13 @@ forgectl pr reviewed mark <ref>          # mark a PR reviewed (dims it until the
 forgectl pr reviewed unmark <ref>        # clear a PR's reviewed mark
 forgectl pr reviewed sync                # prune reviewed marks for PRs that are no longer open
 forgectl pr list                         # list active clean-room review sessions
-forgectl pr attach <breadcrumb>          # jump to a review window (also: open <b>, teardown <b>)
+forgectl pr attach <breadcrumb>          # show a review in this terminal (also: open <b>, teardown <b>)
                                           #   <breadcrumb> is the session path `pr list` prints
 forgectl pr teardown <breadcrumb>        # discard a review session
 forgectl pr repair                       # list sessions stuck between phases; exits 1 when any need settling
 forgectl pr repair <b> --apply --rollback   # settle one: --adopt-window, --rollback, or --forget-if-absent
 forgectl pr repair --prune               # reap set-aside records past retention and compact the repair audit log
-forgectl pr keys                         # tmux cheatsheet for driving a review
+forgectl pr keys                         # cheatsheet for driving a review
 
 When both stdin and stdout are terminals, these selectors keep their existing
 pickers. With either descriptor non-TTY, `projects`/`projects pick` emit one

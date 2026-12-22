@@ -151,7 +151,7 @@ func TestPrRemoteDispatchVerificationOutcomes(t *testing.T) {
 			name:      "gone",
 			dieAll:    true,
 			args:      []string{"cameronsjo/forgectl#42"},
-			wantErr:   "review window disappeared during startup: cameronsjo/forgectl#42",
+			wantErr:   "review stopped during startup: cameronsjo/forgectl#42",
 			forbidOut: "prepared clean-room review",
 		},
 		{
@@ -208,7 +208,7 @@ func TestPrLocalDispatchVerificationOutcomes(t *testing.T) {
 		{
 			name:      "gone",
 			dieAll:    true,
-			wantErr:   "review window disappeared during startup: local/",
+			wantErr:   "review stopped during startup: local/",
 			forbidOut: "prepared local clean-room review",
 		},
 		{

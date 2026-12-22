@@ -109,7 +109,7 @@ func TestPrepare_RefusesAWorkspaceItCouldNotPark(t *testing.T) {
 			t.Fatalf("Prepare refused a plain workspace of the same length: %v", err)
 		}
 		t.Cleanup(func() { _ = os.RemoveAll(sess.Workspace) })
-		if err := c.markNeedsRepair(context.Background(), sess.Path, strings.Repeat("<", 5000)); err != nil {
+		if err := c.markNeedsRepair(context.Background(), sess.Path, strings.Repeat("<", 5000), reviewAt{}); err != nil {
 			t.Fatalf("park of the accepted plain workspace: %v", err)
 		}
 	})
@@ -119,7 +119,7 @@ func TestPrepare_RefusesAWorkspaceItCouldNotPark(t *testing.T) {
 	sess, err := c.Prepare(context.Background(), ref, PrepareOpts{Agent: "claude"})
 	if err == nil {
 		t.Cleanup(func() { _ = os.RemoveAll(sess.Workspace) })
-		if perr := c.markNeedsRepair(context.Background(), sess.Path, strings.Repeat("<", 5000)); perr != nil {
+		if perr := c.markNeedsRepair(context.Background(), sess.Path, strings.Repeat("<", 5000), reviewAt{}); perr != nil {
 			t.Fatalf("Prepare accepted a workspace its own park then could not write: %v", perr)
 		}
 		t.Fatal("Prepare accepted a workspace that takes more than the record's headroom")

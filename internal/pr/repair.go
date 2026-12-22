@@ -93,15 +93,13 @@ type RepairReport struct {
 // the nil that means nobody could find out.
 func boolPtr(v bool) *bool { return &v }
 
-// observedWindow renders one liveness observation: nil when tmux itself could
-// not be read, because an unreadable window list says nothing about any
-// individual window and reporting `false` there would flag every healthy review
-// as dead.
-func observedWindow(tmuxOK, live bool) *bool {
-	if !tmuxOK {
+// observedWindow renders one liveness observation: nil when the host could not
+// tell, because reporting `false` there would flag a healthy review as dead.
+func observedWindow(state ReviewState) *bool {
+	if state == StateUnknown {
 		return nil
 	}
-	return &live
+	return boolPtr(state == StateLive)
 }
 
 // repairPhases are the phases a record can be stuck in. `queued` has reserved
@@ -194,13 +192,11 @@ func (c *Client) repairInspectLocked(ctx context.Context) (RepairReport, error) 
 		return RepairReport{}, err
 	}
 	var candidates []SessionSummary
-	refs := make([]Ref, 0, len(summaries))
 	for _, s := range summaries {
 		if !isRepairPhase(s.Phase()) {
 			continue
 		}
 		candidates = append(candidates, s)
-		refs = append(refs, s.Ref())
 	}
 	report := RepairReport{Items: make([]RepairItem, 0, len(candidates)+len(unreadable))}
 	// An unreadable record is the MOST urgent row, not an aside. Every arm that
@@ -221,14 +217,14 @@ func (c *Client) repairInspectLocked(ctx context.Context) (RepairReport, error) 
 	if len(candidates) == 0 {
 		return report, nil
 	}
-	windowLive, tmuxOK := c.WindowsLive(ctx, refs, summaries...)
+	states := c.WindowsLive(ctx, candidates)
 	for _, s := range candidates {
 		bc, _, lerr := loadBreadcrumbRecord(s.Path(), c.sessionsDir)
 		item := RepairItem{
 			Ref:             s.Ref().String(),
 			RecordPath:      s.Path(),
 			FromPhase:       string(s.Phase()),
-			WindowLive:      observedWindow(tmuxOK, windowLive[s.Ref()]),
+			WindowLive:      observedWindow(states[s.Path()]),
 			WorkspaceExists: boolPtr(s.IsWorkspaceLive()),
 			Outcome:         "inspect",
 		}
@@ -337,19 +333,20 @@ func (c *Client) repairUndecodableLocked(ctx context.Context, opts RepairOpts, m
 	}
 	if refKnown {
 		item.Ref = ref.String()
-		state, err := c.reviewStateErr(ctx, ref, idFromRawRecord(member.bytes))
+		ats := c.placesFromRawRecord(member.bytes)
+		state, err := c.reviewStateByName(ctx, ref, ats...)
 		if err != nil {
-			return item, fmt.Errorf("refusing to set %s aside: %s", member.displayPath, windowListUnreadable(err))
+			return item, fmt.Errorf("refusing to set %s aside: %s", member.displayPath, windowListUnreadable(ats[0], err))
 		}
 		item.WindowLive = boolPtr(state == StateLive)
 		if state == StateLive {
-			return item, fmt.Errorf("refusing to set %s aside: it names %s, whose review window is still live — "+
+			return item, fmt.Errorf("refusing to set %s aside: it names %s, whose review %s is still live — "+
 				"this record was written by a build that reads a record format this one does not, so the session is "+
-				"running and only that build can settle it", member.displayPath, ref.String())
+				"running and only that build can settle it", member.displayPath, ref.String(), ats[0].words().noun)
 		}
 		if state != StateGone {
 			return item, fmt.Errorf("refusing to set %s aside: it names %s, and %s",
-				member.displayPath, ref.String(), finishedReviewRemains)
+				member.displayPath, ref.String(), finishedRemains(ats[0]))
 		}
 	}
 
@@ -475,18 +472,39 @@ func refFromRawRecord(data []byte) (Ref, bool) {
 	return ref, true
 }
 
-// idFromRawRecord reads the host identity out of an unparseable record, or ""
-// when it cannot. Like refFromRawRecord it is tolerant and safe only because
-// the value is used to refuse: it lets a host answer that it cannot see the
-// review.
-func idFromRawRecord(data []byte) string {
+// placesFromRawRecord reads where an unparseable record says its review is.
+// Like refFromRawRecord it is tolerant and safe only because the answer is used
+// to refuse. It always names at least one place.
+//
+// An identity that is there but is not a string this build can use is still
+// passed on, as its raw text: every host answers "could not tell" for one it
+// cannot parse, where "" would read as a record that never held one. A record
+// this build cannot decode proves nothing about whether a review started, so
+// both hosts are also asked by name.
+func (c *Client) placesFromRawRecord(data []byte) []reviewAt {
 	var shallow struct {
-		WindowID string `json:"windowId"`
+		WindowID     json.RawMessage `json:"windowId"`
+		TerminalHost json.RawMessage `json:"terminalHost"`
 	}
-	if err := json.Unmarshal(data, &shallow); err != nil {
-		return ""
+	_ = json.Unmarshal(data, &shallow) // no fields then, which asks by name
+	at := reviewAt{terminalHost: "", byName: true}
+	at.terminalHost = rawText(shallow.TerminalHost)
+	at.id = rawText(shallow.WindowID)
+	places := []reviewAt{at}
+	if at.terminalHost == "" && c.terminalHost != "" {
+		places = append(places, reviewAt{terminalHost: c.terminalHost, byName: true})
 	}
-	return shallow.WindowID
+	return places
+}
+
+// rawText is the string a raw JSON field holds, "" for a field that is absent,
+// and the field's own text for anything else.
+func rawText(raw json.RawMessage) string {
+	var s *string
+	if err := json.Unmarshal(raw, &s); err == nil && s != nil && *s != "" {
+		return *s
+	}
+	return string(raw)
 }
 
 // setAsidePrompt is what the confirmation gate shows for a record nothing can
@@ -535,22 +553,28 @@ func (c *Client) repairAdoptLocked(ctx context.Context, member breadcrumbMember,
 	// Under the lifecycle lock, so the resolve is bounded (forgectl#656). The
 	// bound's state is read BEFORE done(): done cancels the context, after
 	// which Err() is non-nil whether or not tmux ever timed out.
+	at := reviewAt{terminalHost: bc.TerminalHost, id: bc.WindowID}
+	host, noun := at.words().program, at.words().noun
 	tctx, done := c.boundedTmux(ctx)
-	window, err := c.resolveReviewWindow(tctx, ref, bc.WindowID)
+	window, err := c.resolveReviewWindow(tctx, ref, at)
 	timedOut := err != nil && (tctx.Err() != nil || errors.Is(err, context.DeadlineExceeded))
 	done()
 	if timedOut {
 		item.Outcome = repairOutcomeRefused
-		return item, fmt.Errorf("refusing to adopt %s: tmux did not answer within %s, so whether its review window "+
-			"exists is unknown — retry once tmux responds: %w", ref.String(), c.tmuxBudgetLimit(), err)
+		return item, fmt.Errorf("refusing to adopt %[1]s: %[2]s did not answer within %[3]s, so whether its review %[4]s "+
+			"exists is unknown — retry once %[2]s responds: %[5]w", ref.String(), host, c.tmuxBudgetLimit(), noun, err)
 	}
 	if errors.Is(err, ErrReviewAmbiguous) {
 		item.Outcome = repairOutcomeRefused
-		return item, fmt.Errorf("refusing to adopt %s: %w — close the window that is not this review, then retry",
-			ref.String(), err)
+		return item, fmt.Errorf("refusing to adopt %s: %w — close the %s that is not this review, then retry",
+			ref.String(), err, noun)
 	}
 	if err != nil && !errors.Is(err, ErrReviewGone) {
 		item.Outcome = repairOutcomeRefused
+		if at.terminalHost != "" {
+			return item, fmt.Errorf("refusing to adopt %s: herdr-core could not say whether its review terminal exists: %w",
+				ref.String(), err)
+		}
 		return item, fmt.Errorf("refusing to adopt %s: tmux could not say whether its review window exists "+
 			"(an unreadable window list is not an absent window) — check `tmux list-windows -a`, then retry: %w",
 			ref.String(), err)
@@ -560,6 +584,9 @@ func (c *Client) repairAdoptLocked(ctx context.Context, member breadcrumbMember,
 		name, nameErr := ReviewWindowName(ref)
 		if nameErr != nil {
 			return item, nameErr
+		}
+		if at.terminalHost != "" {
+			return item, fmt.Errorf("refusing to adopt %s: herdr-core holds no terminal for this review: %w", ref.String(), err)
 		}
 		return item, fmt.Errorf("refusing to adopt %s: no window named %q exists in the %q session "+
 			"(a window with that name under another session is not this review's): %w",
@@ -658,21 +685,23 @@ func (c *Client) convertLegacyRecordLocked(path string, bc Breadcrumb, to Phase,
 // record is gone, the log line is the only pointer left to the clean room.
 func (c *Client) repairRollbackLocked(ctx context.Context, opts RepairOpts, member breadcrumbMember, ref Ref, item RepairItem, avail workspaceAvailability) (RepairItem, error) {
 	bc := member.breadcrumb
-	state, err := c.reviewStateErr(ctx, ref, bc.WindowID)
+	at := reviewAt{terminalHost: bc.TerminalHost, id: bc.WindowID}
+	noun := at.words().noun
+	state, err := c.recordedReviewState(ctx, ref, at)
 	if err != nil {
 		item.Outcome = repairOutcomeRefused
-		return item, fmt.Errorf("refusing to roll back %s: %s", ref.String(), windowListUnreadable(err))
+		return item, fmt.Errorf("refusing to roll back %s: %s", ref.String(), windowListUnreadable(at, err))
 	}
 	item.WindowLive = boolPtr(state == StateLive)
 	if state == StateLive {
 		item.Outcome = repairOutcomeRefused
-		return item, fmt.Errorf("refusing to roll back %s: its review window is still live — "+
-			"adopt it with 'forgectl pr repair %s --apply %s', or close the window first",
-			ref.String(), member.displayPath, RepairModeAdoptWindow)
+		return item, fmt.Errorf("refusing to roll back %s: its review %s is still live — "+
+			"adopt it with 'forgectl pr repair %s --apply %s', or close the %s first",
+			ref.String(), noun, member.displayPath, RepairModeAdoptWindow, noun)
 	}
 	if state != StateGone {
 		item.Outcome = repairOutcomeRefused
-		return item, fmt.Errorf("refusing to roll back %s: %s", ref.String(), finishedReviewRemains)
+		return item, fmt.Errorf("refusing to roll back %s: %s", ref.String(), finishedRemains(at))
 	}
 	// Teardown refuses a workspace that is neither a live sandbox nor cleanly
 	// absent, so establish that here rather than discovering it after the intent
@@ -785,20 +814,22 @@ func confirmRemovalForm(prompt string, th theme.Theme, ok *bool) *huh.Form {
 // subject is already gone. Like rollback, every refusal precedes the intent row.
 func (c *Client) repairForgetLocked(ctx context.Context, opts RepairOpts, member breadcrumbMember, ref Ref, item RepairItem, avail workspaceAvailability) (RepairItem, error) {
 	bc := member.breadcrumb
-	state, err := c.reviewStateErr(ctx, ref, bc.WindowID)
+	at := reviewAt{terminalHost: bc.TerminalHost, id: bc.WindowID}
+	noun := at.words().noun
+	state, err := c.recordedReviewState(ctx, ref, at)
 	if err != nil {
 		item.Outcome = repairOutcomeRefused
-		return item, fmt.Errorf("refusing to forget %s: %s", ref.String(), windowListUnreadable(err))
+		return item, fmt.Errorf("refusing to forget %s: %s", ref.String(), windowListUnreadable(at, err))
 	}
 	item.WindowLive = boolPtr(state == StateLive)
 	if state == StateLive {
 		item.Outcome = repairOutcomeRefused
-		return item, fmt.Errorf("refusing to forget %s: its review window still exists — "+
-			"adopt it with 'forgectl pr repair %s --apply %s'", ref.String(), member.displayPath, RepairModeAdoptWindow)
+		return item, fmt.Errorf("refusing to forget %s: its review %s still exists — "+
+			"adopt it with 'forgectl pr repair %s --apply %s'", ref.String(), noun, member.displayPath, RepairModeAdoptWindow)
 	}
 	if state != StateGone {
 		item.Outcome = repairOutcomeRefused
-		return item, fmt.Errorf("refusing to forget %s: %s", ref.String(), finishedReviewRemains)
+		return item, fmt.Errorf("refusing to forget %s: %s", ref.String(), finishedRemains(at))
 	}
 	// Forget's whole claim is that nothing is left behind. Live means a clean
 	// room is; Invalid means SOMETHING is at that path and this build cannot say
@@ -908,6 +939,18 @@ func baseName(path string) string {
 // nothing is left for it to point at. tmux never gets here.
 const finishedReviewRemains = "its review has finished but its window is still there — close it, then retry"
 
+// finishedTerminalRemains is the same for herdr-core, which holds a finished
+// terminal until teardown ends it.
+const finishedTerminalRemains = "its review has finished but its herdr-core terminal is still there — " +
+	"'forgectl pr teardown' ends it and settles the record"
+
+func finishedRemains(at reviewAt) string {
+	if at.terminalHost == terminalHostHc {
+		return finishedTerminalRemains
+	}
+	return finishedReviewRemains
+}
+
 // windowListUnreadable is the refusal reason repair gives when the strict
 // window read failed. An exited server's leftover socket
 // (ErrReviewHostExited) gets its own remedy (forgectl#805): the generic
@@ -915,7 +958,11 @@ const finishedReviewRemains = "its review has finished but its window is still t
 // step at all. It stays a refusal either way — a refused connect proves no
 // server listens now, not that a crashed server's panes died with it (#746,
 // #765), which is why the remedy is conditioned on the agent being gone.
-func windowListUnreadable(err error) string {
+func windowListUnreadable(at reviewAt, err error) string {
+	if at.terminalHost == terminalHostHc {
+		return "herdr-core could not say whether its review is still there, and that is not proof that it is gone: " +
+			recordText(safeErrString(err))
+	}
 	if errors.Is(err, ErrReviewHostExited) {
 		return "the tmux server has exited and left its socket behind, and a refused connect is not an absent window — " +
 			"once no review agent is still running, start any tmux session to clear the socket, then retry"

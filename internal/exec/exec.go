@@ -315,6 +315,21 @@ func runAndWrap(ctx context.Context, cmd *exec.Cmd, ceiling int, preparingMsg, s
 func (OSRunner) RunInteractive(ctx context.Context, name string, args ...string) error {
 	slog.Debug("Preparing to run interactive command.", "cmd", name, "args", renderArgs(shownArgs(ctx, args), spanFor(ctx, len(args))))
 	cmd := exec.CommandContext(ctx, name, args...)
+	return runInteractive(cmd, name)
+}
+
+// RunInteractiveScrubbed is RunInteractive with the launching session's handles
+// and every REX_ variable removed from the inherited environment, as in
+// RunStreamingScrubbed. It serves hc only.
+func (OSRunner) RunInteractiveScrubbed(ctx context.Context, name string, args ...string) error {
+	slog.Debug("Preparing to run interactive command.", "cmd", name, "args", renderArgs(shownArgs(ctx, args), spanFor(ctx, len(args))))
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // structural argv is the purpose of this execution seam
+	cmd.Env = withoutLauncherSessionHandles(os.Environ())
+	return runInteractive(cmd, name)
+}
+
+// runInteractive runs cmd on this process's own stdio.
+func runInteractive(cmd *exec.Cmd, name string) error {
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr

@@ -21,8 +21,8 @@ import (
 // snapshot only, for the same reason.
 //
 // One composer, four call sites — the in-place launch, the resume, the surface
-// launch, and (through injectedWindowEnv below) the clean-room reviewer's tmux
-// window. Four paths each merging their own set is how the surface launch came
+// launch, and (through injectedWindowEnv below) the clean-room
+// reviewer. Four paths each merging their own set is how the surface launch came
 // to miss telemetry entirely, and how any later injected default would reach
 // one path and quietly skip the rest.
 func injectedLaunchEnv(cfg config.Config) (set map[string]string, unset []string, err error) {
@@ -58,17 +58,15 @@ func injectedLaunchKeys(cfg config.Config) ([]string, error) {
 }
 
 // errWindowEnvCredentials reports an injected URL carrying user:pass@ on its
-// way to a tmux window. Window entries reach tmux as `-e KEY=VAL` arguments,
-// readable by any local user through ps. The message names the variable,
-// never its value.
+// way to a review. The reviewer reads third-party code and can read its own
+// environment. The message names the variable, never its value.
 var errWindowEnvCredentials = errors.New(
-	"launch environment puts credentials in a URL, which a review window would expose on the command line; " +
+	"launch environment puts credentials in a URL, which a review of someone else's code could read; " +
 		"remove the user:pass@ part")
 
 // errWindowEnvQuery reports an injected URL carrying a query string on its way
-// to a tmux window. A query is where an ingest key usually rides
-// (`?api_key=…`), and it would sit on the command line for as long as tmux
-// runs (#529).
+// to a review. A query is where an ingest key usually rides (`?api_key=…`)
+// (#529).
 //
 // The rule is "no query", not "no secret-looking query", because nothing here
 // can tell a key from an innocent parameter, and none of the URLs this
@@ -78,7 +76,7 @@ var errWindowEnvCredentials = errors.New(
 // doctor` prints it; a collector that needs a key should take it from the
 // harness's own environment or a header config, never from this URL.
 var errWindowEnvQuery = errors.New(
-	"launch environment puts a query string in a URL, which a review window would expose on the command line; " +
+	"launch environment puts a query string in a URL, which a review of someone else's code could read; " +
 		"remove the ?… part and give the collector its key through its headers config or the harness environment")
 
 // windowEnvSource names an injected variable together with the config setting
@@ -97,18 +95,17 @@ func windowEnvSource(key string) string {
 }
 
 // injectedWindowEnv flattens the same composer into the `KEY=VALUE` entries a
-// tmux review window is created with, so `forgectl pr` reaches the network by
-// the posture the operator configured rather than whatever the tmux server
-// inherited when it started.
+// review is started with, so `forgectl pr` reaches the network by the posture
+// the operator configured.
 //
-// A variable the composer wants REMOVED is emitted EMPTY here, because tmux
-// new-window can set a variable and cannot unset one. That is a real
+// A variable the composer wants REMOVED is emitted EMPTY here, as it was when
+// reviews ran in tmux, which can set a variable and cannot unset one. That is a real
 // difference from the exec paths, and it is behaviourally equivalent for the
 // clients this exists for: measured 2026-09-11 with curl 8.7.1, an absent and
 // an empty no_proxy behave identically. It is NOT equivalent for a consumer
 // that tests presence rather than truthiness — the residual, stated rather
 // than papered over. Emitting empty still beats omitting: it overrides a stale
-// value the tmux server has been holding since it started.
+// value in the calling shell.
 func injectedWindowEnv(cfg config.Config) ([]string, error) {
 	set, unset, err := injectedLaunchEnv(cfg)
 	if err != nil {
@@ -120,7 +117,7 @@ func injectedWindowEnv(cfg config.Config) ([]string, error) {
 	entries := make([]string, 0, len(set)+len(unset))
 	for _, k := range slices.Sorted(maps.Keys(set)) {
 		// Every value except the no_proxy list is read as a URL, scheme or
-		// not: "user:pass@collector:4318" is still a credential on argv. The
+		// not: "user:pass@collector:4318" is still a credential. The
 		// no_proxy list is exempt because an '@' there is not userinfo.
 		// URLHasUserinfo reads the authority the lenient way curl does, so
 		// the one-slash form `http:/u:p@h` is caught too.

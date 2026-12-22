@@ -63,18 +63,9 @@ confirm a profile is in play without reading a value. The injected block sits *u
 values — but set **both** spellings there if you do, since an override of
 `HTTPS_PROXY` alone leaves `https_proxy` to the injected block.
 
-`forgectl pr` is covered too, with one difference worth knowing. Its clean-room
-reviewer runs in a tmux window, and tmux can set a variable on a new window but
-cannot unset one — so a variable the profile omits arrives **empty** there
-rather than absent. For an HTTP client those are the same thing; for a program
+`forgectl pr` is covered too, with one difference worth knowing: a variable the
+profile omits arrives **empty** in its clean-room reviewer rather than absent. For an HTTP client those are the same thing; for a program
 that checks whether a variable exists at all, they are not.
-
-The other difference is disclosure. tmux takes the environment on its command
-line, and **process command lines are readable by other accounts on the
-machine** — not just yours. That is fine for a proxy URL with no credentials in
-it. If your proxy URL carries a username and password, do not name that profile
-as `launch_profile`; export it in the shell that starts the tmux server instead,
-where it stays in an environment rather than an argument list.
 
 A profile field that is set is applied to both spellings; a field the profile
 omits **removes** both spellings from the harness's environment, exactly as
@@ -101,10 +92,9 @@ profile, or names one that sets no values. Falling back to the shell's variables
 would reach the network by a path nobody chose, and would look like a successful
 launch.
 
-It also **refuses credentials in a proxy URL** (`http://user:pass@host`). The
-`pr` window path hands the launch environment to tmux as `-e KEY=VAL`
-arguments, so a password there would sit on the command line, readable by any
-local user through `ps`. Authenticate to the proxy some other way.
+It also **refuses credentials in a proxy URL** (`http://user:pass@host`): every
+harness it starts, the `pr` reviewer of someone else's code included, can read
+its own environment. Authenticate to the proxy some other way.
 
 All four refusals exit 2 before anything is written to disk.
 `forgectl launch doctor` reports all four, so a bad key surfaces without
