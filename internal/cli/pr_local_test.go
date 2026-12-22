@@ -109,7 +109,7 @@ func TestPrLocalCmd_DryRun_DefaultsPathAndPrintsPlan(t *testing.T) {
 	for _, want := range []string{
 		"plan: local review main @ deadbeefcafe1234567890abcdef1234567890",
 		"claude (default, inline-seeded)",
-		"(dry-run: no workspace, window, or breadcrumb created)",
+		"(dry-run: no workspace, terminal, or breadcrumb created)",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("dry-run output missing %q; got:\n%s", want, body)

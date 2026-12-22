@@ -375,7 +375,7 @@ func TestLaunchPickedIsolatedTmux_RefusesAtAdmission(t *testing.T) {
 			tt.setup(t, socketPath)
 
 			err := pickOne(t, client, router, false)
-			if err == nil || !strings.Contains(err.Error(), "cannot read the tmux review window count") {
+			if err == nil || !strings.Contains(err.Error(), "cannot read the count of running reviews") {
 				t.Fatalf("error = %v, want the fail-closed unreadable-count refusal", err)
 			}
 

@@ -28,7 +28,7 @@ func newPrLocalCmd(client *pr.Client, cfg config.Config) *cobra.Command {
 but entirely offline: it sandboxes the local HEAD of path (default: the
 current directory) into a throwaway worktree, quarantines any AI-instruction
 files, writes a read-only agent allowlist that denies every network CLI, and
-dispatches a review agent into a tmux window. There is no GitHub round-trip:
+dispatches a review agent in a herdr-core (hc) terminal. There is no GitHub round-trip:
 the review reads only committed changes, and findings are written to a
 writable escape-hatch directory rather than posted anywhere.
 
@@ -69,7 +69,7 @@ prepared.`,
 				fmt.Fprintf(out, "plan: local review %s @ %s\n", sess.HeadRef, sess.HeadOid)
 				fmt.Fprintf(out, "  agent: %s\n", displayAgent)
 				fmt.Fprintln(out, "  worktree -> quarantine -> launch agent (local profile: read-only git, no network CLI, one writable findings dir)")
-				fmt.Fprintln(out, "  (dry-run: no workspace, window, or breadcrumb created)")
+				fmt.Fprintln(out, "  (dry-run: no workspace, terminal, or breadcrumb created)")
 				return nil
 			}
 
@@ -80,7 +80,7 @@ prepared.`,
 			// ResolveLocalHead runs the location refusals (option-like path,
 			// clean-room path) and reads HEAD once. The oid it returns is
 			// threaded into PrepareLocal below so the reservation, the record,
-			// the workspace, and the tmux window name all name one commit even
+			// the workspace, and the review name all name one commit even
 			// if HEAD moves mid-run.
 			localRef, headOid, err := client.ResolveLocalHead(ctx, path)
 			if err != nil {
@@ -129,7 +129,7 @@ prepared.`,
 	}
 	cmd.Flags().StringVar(&agent, "agent", "", "review agent (env "+prAgentEnv+"; default: claude; codex requires --operator-authored)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "resolve and print the plan without creating anything")
-	cmd.Flags().BoolVar(&noVerify, "no-verify", false, "skip the delayed post-dispatch window check")
+	cmd.Flags().BoolVar(&noVerify, "no-verify", false, "skip the delayed post-dispatch check")
 	cmd.Flags().BoolVar(&operatorAuthored, "operator-authored", false,
 		"assert that you wrote the code under review; required for --agent codex, "+
 			"which permits the reviewer arbitrary shell and host-wide reads")

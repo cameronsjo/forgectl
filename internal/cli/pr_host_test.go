@@ -30,11 +30,10 @@ func (unseenHost) List(_ context.Context, known []pr.ReviewKey) ([]pr.HostedRevi
 func TestPrList_AReviewTheHostCannotSeeIsNotListedAsGone(t *testing.T) {
 	dir := t.TempDir()
 	ref := pr.Ref{Owner: "o", Repo: "r", Number: 1}
-	summaries := seedPhasedSummaries(t, dir, []phasedRecord{{ref: ref, phase: pr.PhaseActive, withWorkspace: true}})
+	summaries := seedPhasedSummaries(t, dir, []phasedRecord{{ref: ref, phase: pr.PhaseActive, withWorkspace: true, hcID: statusID}})
 	client := pr.New(&exec.FakeRunner{}, pr.WithSessionsDir(dir), pr.WithReviewHost(unseenHost{}))
 
-	live, state := prListLiveness(context.Background(), client, summaries)
-	if got := sessionStatus(live, summaries[0], state); got != "?" {
+	if got := sessionStatus(summaries[0], prListLiveness(context.Background(), client, summaries)); got != "?" {
 		t.Errorf("status = %q, want ?", got)
 	}
 }

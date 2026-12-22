@@ -1,0 +1,666 @@
+//go:build unix
+
+package cli
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/exec"
+	netpkg "github.com/cameronsjo/forgectl/internal/net"
+	"github.com/cameronsjo/forgectl/internal/pr"
+	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
+	"github.com/cameronsjo/forgectl/internal/theme"
+)
+
+// scriptedHC is an hc for tests: a shell script that answers the argv the
+// adapter sends in the shapes docs/measurements/hc-0.1.21.md records, and that
+// really runs the command it is given, so a review here goes through the
+// production runner, the bootstrap socket and the built forgectl binary. It
+// proves nothing about a real hc beyond those recorded shapes.
+//
+// Each terminal is a directory under dir/t; dir/core holds the core id, and
+// dir/calls gets one line per call.
+const scriptedHC = `#!/bin/sh
+D='@DIR@'
+printf '%s\n' "$*" >> "$D/calls"
+[ -e "$D/down" ] && { echo '{"error":{"kind":"internal","message":"no core"}}' >&2; exit 1; }
+missing() { echo '{"error":{"kind":"not_found","message":"no terminal"}}' >&2; exit 3; }
+for last in "$@"; do :; done
+T="$D/t/$last"
+record() {
+	s=live; [ -e "$1/finished" ] && s=finished
+	printf '{"address":"%s","created_ms":%s,"state":"%s","status":null,"turn":0,"labels":{%s}}' \
+		"${1##*/}" "$(cat "$1/created")" "$s" "$(sed 's/^\([^=]*\)=\(.*\)$/"\1":"\2"/' "$1/labels" | paste -sd, -)"
+}
+case "$1" in
+server) printf '{"core":{"id":"%s","name":"m"}}\n' "$(cat "$D/core")" ;;
+run)
+	n=$(( $(ls "$D/t" | wc -l) + 1 )); T="$D/t/t$n"; mkdir "$T"
+	echo "170000000000$n" > "$T/created"; : > "$T/labels"
+	while [ "$1" != -- ]; do
+		case "$1" in --label) echo "$2" >> "$T/labels" ;; --cwd) cwd=$2 ;; esac; shift
+	done
+	( cd "$cwd" && env -i PATH="$PATH" CORE_ONLY=1 GH_TOKEN=the-cores sh -c "$2"; touch "$T/finished" ) </dev/null >/dev/null 2>&1 &
+	echo $! > "$T/pid"
+	printf '{"address":"t%s"}\n' "$n" ;;
+get) [ -d "$T" ] || missing; record "$T" ;;
+ls)
+	printf '{"hidden_finished":0,"terminals":['; sep=
+	for t in "$D"/t/*; do
+		[ -d "$t" ] && grep -qxF "$last" "$t/labels" && { printf '%s' "$sep"; record "$t"; sep=,; }
+	done
+	printf ']}\n' ;;
+kill) [ -d "$T" ] || missing; touch "$T/finished"; echo '{}' ;;
+rm) [ -d "$T" ] || missing; mv "$T" "$D/removed-$last-$$"; echo '{}' ;;
+*) echo "unscripted: $*" >&2; exit 9 ;;
+esac
+`
+
+// hcBench is one scripted hc and the host that drives it.
+type hcBench struct {
+	dir  string
+	host *hcReviewHost
+	// attached is every address the host attached to.
+	attached []string
+}
+
+func newHcBench(t *testing.T) *hcBench {
+	t.Helper()
+	b := &hcBench{dir: t.TempDir()}
+	if err := os.Mkdir(filepath.Join(b.dir, "t"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b.write(t, "core", "core-1")
+	bin := filepath.Join(t.TempDir(), "hc")
+	if err := os.WriteFile(bin, []byte(strings.ReplaceAll(scriptedHC, "@DIR@", b.dir)), 0o700); err != nil { //nolint:gosec // G306: a backend stub must be executable
+		t.Fatal(err)
+	}
+	b.host = &hcReviewHost{
+		adapter: func() (*hcadapter.Adapter, error) {
+			return hcadapter.New(exec.NewOSSensitiveRunner(), bin, os.Getenv)
+		},
+		answers: func(context.Context) bool { return true },
+		environ: os.Environ,
+		space:   func(context.Context) string { return "sp1" },
+		attach:  func(_ context.Context, address string) error { b.attached = append(b.attached, address); return nil },
+		isTTY:   func() bool { return true },
+		self:    builtBinPath,
+	}
+	return b
+}
+
+func (b *hcBench) write(t *testing.T, name, body string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(b.dir, name), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (b *hcBench) read(t *testing.T, name string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(b.dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// terminals is the addresses hc holds.
+func (b *hcBench) terminals(t *testing.T) []string {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(b.dir, "t"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, e.Name())
+	}
+	return out
+}
+
+func (b *hcBench) waitFinished(t *testing.T, address string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !onDisk(filepath.Join(b.dir, "t", address, "finished")) {
+		if time.Now().After(deadline) {
+			t.Fatalf("terminal %s did not finish", address)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func onDisk(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// start starts a review that runs command.
+func (b *hcBench) start(t *testing.T, name, command string) (pr.HostedReview, string) {
+	t.Helper()
+	ctx := context.Background()
+	target, err := b.host.Target(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, err := b.host.Start(ctx, pr.ReviewSpec{Name: name, Target: target, Dir: t.TempDir(), Command: []string{"/bin/sh", "-c", command}})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	return review, target
+}
+
+const hcReviewName = "pr-v2-r-some-owner-some-repository-42-abcdefghijklmnopqrstuvwxyz234567"
+
+func states(rows []pr.HostedReview) map[string]pr.ReviewState {
+	out := map[string]pr.ReviewState{}
+	for _, r := range rows {
+		out[r.ID] = r.State
+	}
+	return out
+}
+
+func TestHcReviewHost_StartListFocusFinishEnd(t *testing.T) {
+	ctx := context.Background()
+	b := newHcBench(t)
+	hold := filepath.Join(b.dir, "hold")
+	b.write(t, "hold", "")
+	review, target := b.start(t, hcReviewName, "while [ -e '"+hold+"' ]; do sleep 0.05; done")
+
+	calls := b.read(t, "calls")
+	var run string
+	for _, line := range strings.Split(calls, "\n") {
+		if strings.HasPrefix(line, "run ") {
+			run = line
+		}
+	}
+	for _, want := range []string{
+		"--bg", "--outlive-parent", "--no-notify", "--label forgectl.review=abcdefghijklmnopqrstuvwxyz234567 ",
+		"--label herdr.space=sp1 ", "--label forgectl.role=clean-room ",
+	} {
+		if !strings.Contains(run, want) {
+			t.Errorf("hc run = %q, want %q", run, want)
+		}
+	}
+	if strings.Contains(run, "--parent") || strings.Contains(run, "agent.") || strings.Contains(run, hold) {
+		t.Errorf("hc run = %q, want no parent, no agent labels, and nothing of the reviewer's argv", run)
+	}
+
+	key := pr.ReviewKey{Name: hcReviewName, ID: review.ID}
+	for name, known := range map[string][]pr.ReviewKey{
+		"recorded": {key}, "crashed before the record": {{Name: hcReviewName, ID: target}}, "no record": nil,
+	} {
+		rows, err := b.host.List(ctx, known)
+		if err != nil || len(rows) != 1 || rows[0].ID != review.ID || rows[0].State != pr.StateLive || !strings.HasPrefix(rows[0].Name, "pr-") {
+			t.Errorf("List, %s = %+v, %v; want the one live review", name, rows, err)
+		}
+	}
+	if err := b.host.Focus(ctx, review); err != nil || !slices.Equal(b.attached, []string{"t1"}) {
+		t.Errorf("Focus = %v, attached %v", err, b.attached)
+	}
+	b.host.isTTY = func() bool { return false }
+	if err := b.host.Focus(ctx, review); err == nil || !strings.Contains(err.Error(), "hc attach t1") || len(b.attached) != 1 {
+		t.Errorf("Focus off a terminal = %v, attached %v; want a refusal naming the command", err, b.attached)
+	}
+
+	if err := os.Remove(hold); err != nil {
+		t.Fatal(err)
+	}
+	b.waitFinished(t, "t1")
+	found, err := b.host.Find(ctx, key)
+	if err != nil || found.State != pr.StateFinished {
+		t.Fatalf("Find = %+v, %v; want finished", found, err)
+	}
+	if err := b.host.End(ctx, found); err != nil || len(b.terminals(t)) != 0 {
+		t.Errorf("End = %v, terminals left %v", err, b.terminals(t))
+	}
+	if err := b.host.End(ctx, found); !errors.Is(err, pr.ErrReviewGone) {
+		t.Errorf("End again = %v, want gone", err)
+	}
+	if _, err := b.host.Find(ctx, key); !errors.Is(err, pr.ErrReviewGone) {
+		t.Errorf("Find = %v, want gone", err)
+	}
+}
+
+// TestHcReviewHost_OnlyTheRecordedCoreProvesGone covers each answer that is not
+// proof. None of them may read as gone.
+func TestHcReviewHost_OnlyTheRecordedCoreProvesGone(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		change func(*testing.T, *hcBench)
+		gone   bool
+	}{
+		"core has a new id, terminal still there": {func(t *testing.T, b *hcBench) { b.write(t, "core", "core-2") }, false},
+		"core has a new id and no terminal": {func(t *testing.T, b *hcBench) {
+			b.write(t, "core", "core-2")
+			b.drop(t)
+		}, false},
+		"core does not answer":     {func(t *testing.T, b *hcBench) { b.write(t, "down", "") }, false},
+		"every label rewritten":    {func(t *testing.T, b *hcBench) { b.write(t, "t/t1/labels", "x=y\n") }, false},
+		"terminal removed":         {func(t *testing.T, b *hcBench) { b.drop(t) }, true},
+		"address handed out again": {func(t *testing.T, b *hcBench) { b.write(t, "t/t1/created", "1800000000000") }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newHcBench(t)
+			review, _ := b.start(t, hcReviewName, "exit 0")
+			b.waitFinished(t, "t1")
+			tc.change(t, b)
+			key := pr.ReviewKey{Name: hcReviewName, ID: review.ID}
+			_, err := b.host.Find(ctx, key)
+			if err == nil || errors.Is(err, pr.ErrReviewGone) != tc.gone {
+				t.Errorf("Find = %v, want gone = %v", err, tc.gone)
+			}
+			rows, err := b.host.List(ctx, []pr.ReviewKey{key})
+			state, listed := states(rows)[review.ID]
+			if unknown := err != nil || (listed && state == pr.StateUnknown); unknown == tc.gone {
+				t.Errorf("List = %+v, %v; want gone = %v", rows, err, tc.gone)
+			}
+			if tc.gone {
+				return
+			}
+			if err := b.host.End(ctx, review); err == nil || errors.Is(err, pr.ErrReviewGone) {
+				t.Errorf("End = %v, want a refusal", err)
+			}
+		})
+	}
+}
+
+// drop removes t1 as `hc rm` would.
+func (b *hcBench) drop(t *testing.T) {
+	t.Helper()
+	if err := os.Rename(filepath.Join(b.dir, "t", "t1"), filepath.Join(b.dir, "dropped")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestHcReviewHost_TwoReviewsWithOneName: a finished review and a new one for
+// the same PR. The recorded one is picked; with nothing recorded, two refuse.
+func TestHcReviewHost_TwoReviewsWithOneName(t *testing.T) {
+	ctx := context.Background()
+	b := newHcBench(t)
+	first, _ := b.start(t, hcReviewName, "exit 0")
+	b.waitFinished(t, "t1")
+	second, secondTarget := b.start(t, hcReviewName, "sleep 5")
+	if first.ID == second.ID {
+		t.Fatal("two reviews share an identity")
+	}
+	for id, want := range map[string]string{first.ID: first.ID, second.ID: second.ID, secondTarget: second.ID} {
+		if got, err := b.host.Find(ctx, pr.ReviewKey{Name: hcReviewName, ID: id}); err != nil || got.ID != want {
+			t.Errorf("Find(%s) = %s, %v; want %s", id, got.ID, err, want)
+		}
+	}
+	if _, err := b.host.Find(ctx, pr.ReviewKey{Name: hcReviewName}); !errors.Is(err, pr.ErrReviewAmbiguous) {
+		t.Errorf("Find with nothing recorded = %v, want a refusal", err)
+	}
+	// A launch that crashed before hc created anything: neither terminal is its.
+	unborn, err := b.host.Target(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.host.Find(ctx, pr.ReviewKey{Name: hcReviewName, ID: unborn}); !errors.Is(err, pr.ErrReviewGone) {
+		t.Errorf("Find for a launch that created nothing = %v, want gone", err)
+	}
+}
+
+func TestHcReviewHost_StartRefusesAnotherCoreThanTheRecorded(t *testing.T) {
+	ctx := context.Background()
+	b := newHcBench(t)
+	target, err := b.host.Target(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.write(t, "core", "core-2")
+	_, err = b.host.Start(ctx, pr.ReviewSpec{Name: hcReviewName, Target: target, Dir: t.TempDir(), Command: []string{"/bin/sh"}})
+	if !errors.Is(err, pr.ErrReviewNotStarted) || len(b.terminals(t)) != 0 {
+		t.Errorf("Start = %v, terminals %v; want nothing started", err, b.terminals(t))
+	}
+}
+
+// TestHcReviewHost_AFailedStartIsNotStartedOnlyWhenTheTerminalIsGone: hc made
+// the terminal but the reviewer never ran. The launch closes it, and says so.
+func TestHcReviewHost_AFailedStartLeavesNoTerminal(t *testing.T) {
+	ctx := context.Background()
+	b := newHcBench(t)
+	target, err := b.host.Target(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notABinary := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(notABinary, []byte("\x00not a program"), 0o700); err != nil { //nolint:gosec // G306: executable on purpose
+		t.Fatal(err)
+	}
+	_, err = b.host.Start(ctx, pr.ReviewSpec{Name: hcReviewName, Target: target, Dir: t.TempDir(), Command: []string{notABinary}})
+	if !errors.Is(err, pr.ErrReviewNotStarted) || len(b.terminals(t)) != 0 {
+		t.Errorf("Start = %v, terminals left %v; want the terminal closed and nothing started", err, b.terminals(t))
+	}
+}
+
+func TestHcReviewHost_OpenShellTakesNoSlot(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("SHELL", "/bin/sh")
+	b := newHcBench(t)
+	if err := b.host.OpenShell(ctx, hcReviewName, t.TempDir()); err != nil || !slices.Equal(b.attached, []string{"t1"}) {
+		t.Fatalf("OpenShell = %v, attached %v", err, b.attached)
+	}
+	if rows, err := b.host.List(ctx, nil); err != nil || len(rows) != 0 {
+		t.Errorf("List = %+v, %v; want a shell left out", rows, err)
+	}
+	b.host.isTTY = func() bool { return false }
+	if err := b.host.OpenShell(ctx, hcReviewName, t.TempDir()); err == nil || len(b.terminals(t)) != 1 {
+		t.Errorf("OpenShell off a terminal = %v, terminals %v; want a refusal that starts nothing", err, b.terminals(t))
+	}
+}
+
+// TestHcReviewHost_ListNeverStartsACore: every hc command starts a core when
+// none runs, so with none running `pr list` must run no hc command at all.
+func TestHcReviewHost_ListNeverStartsACore(t *testing.T) {
+	ctx := context.Background()
+	recorded := pr.ReviewKey{Name: hcReviewName, ID: statusID}
+	b := newHcBench(t)
+	b.host.answers = func(context.Context) bool { return false }
+	missing := &hcReviewHost{adapter: func() (*hcadapter.Adapter, error) { return nil, errHcNotOnPath }}
+	for name, host := range map[string]*hcReviewHost{"no core": b.host, "no hc": missing} {
+		rows, err := host.List(ctx, []pr.ReviewKey{recorded, {Name: "pr-never-started"}})
+		if err != nil || len(rows) != 1 || rows[0].State != pr.StateUnknown {
+			t.Errorf("%s: List = %+v, %v; want only the recorded review, as could not tell", name, rows, err)
+		}
+	}
+	if onDisk(filepath.Join(b.dir, "calls")) {
+		t.Errorf("hc was run: %s", b.read(t, "calls"))
+	}
+	if err := missing.Check(ctx); err == nil || !strings.Contains(err.Error(), "install herdr-core") {
+		t.Errorf("Check without hc = %v, want how to install it", err)
+	}
+}
+
+// TestPrCmd_WithNoHcRefusesBeforeAnything drives `forgectl pr` as it is wired.
+func TestPrCmd_WithNoHcRefusesBeforeAnything(t *testing.T) {
+	fakeClaudeBin(t)
+	t.Setenv("PATH", t.TempDir())
+	run := prepareRunner()
+	sessions := t.TempDir()
+	client := newPrClient(run, pr.WithSessionsDir(sessions))
+	cmd := newPrCmdForClient(config.Config{}, client, netpkg.New(run), filepath.Join(t.TempDir(), "reviewed.json"), theme.Theme{})
+	cmd.SetOut(new(bytes.Buffer))
+	cmd.SetErr(new(bytes.Buffer))
+	cmd.SetArgs([]string{"cameronsjo/forgectl#42"})
+	err := cmd.ExecuteContext(context.Background())
+	if !errors.Is(err, errHcNeededForReviews) {
+		t.Fatalf("err = %v, want how to install herdr-core", err)
+	}
+	if entries, _ := os.ReadDir(sessions); len(entries) != 0 {
+		t.Errorf("session dir holds %v, want nothing recorded", entries)
+	}
+	for _, call := range run.Calls {
+		if call.Name == "git" || call.Name == "tmux" || (call.Name == "gh" && slices.Contains(call.Args, "clone")) {
+			t.Errorf("ran %s %v before refusing", call.Name, call.Args)
+		}
+	}
+}
+
+// TestPrClients_AllUseTheHcHost: pr.New without a host starts reviews in tmux,
+// so no command may call it directly.
+func TestPrClients_AllUseTheHcHost(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct := regexp.MustCompile(`\bpr\.New\(`)
+	uses := map[string]int{}
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(file) //nolint:gosec // G304: this package's own source
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(src), "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), "//") {
+				continue
+			}
+			if direct.MatchString(line) && file != "pr_host_hc.go" {
+				t.Errorf("%s builds a pr client directly; use newPrClient", file)
+			}
+			if strings.Contains(line, "newPrClient(") && file != "pr_host_hc.go" {
+				uses[file]++
+			}
+		}
+	}
+	for _, file := range []string{"pr.go", "status.go", "hub_header.go"} {
+		if uses[file] == 0 {
+			t.Errorf("%s does not use newPrClient", file)
+		}
+	}
+}
+
+// reviewerSaw is what one launch handed the reviewer.
+type reviewerSaw struct {
+	argv  []string
+	dir   string
+	set   map[string]string // what the launch sets
+	unset []string          // what it removes
+}
+
+// TestHcLaunch_MatchesTheTmuxLaunchSettingBySetting launches each reviewer both
+// ways and compares what it is given. The tmux half is the recorded new-window
+// argv; the hc half is what the reviewer process itself found, written down by
+// the stub that stands in for it.
+func TestHcLaunch_MatchesTheTmuxLaunchSettingBySetting(t *testing.T) {
+	for _, agent := range []string{"claude", "codex"} {
+		t.Run(agent, func(t *testing.T) {
+			out := t.TempDir()
+			dump := "env -0 > '" + out + "/env'; pwd -P > '" + out + "/pwd'; printf '%s\\0' \"$0\" \"$@\" > '" + out + "/argv'; touch '" + out + "/done'"
+			bin := filepath.Join(t.TempDir(), agent)
+			writeFakeClaude(t, bin, dump)
+			t.Setenv("FORGECTL_"+strings.ToUpper(agent)+"_BIN", bin)
+
+			// The caller's shell. The core the script starts has another GH_TOKEN.
+			home := t.TempDir()
+			for k, v := range map[string]string{
+				"HOME": home, "GH_TOKEN": "gho_callers", "GH_ENTERPRISE_TOKEN": "ghe_callers", "ANTHROPIC_API_KEY": "sk-callers",
+				"XDG_CONFIG_HOME": "relative/unusable", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "0", "CLAUDE_CODE_SESSION_ID": "the-callers",
+				"CLAUDECODE": "1", "HC_TERMINAL_ID": "t99", "FORGECTL_WORKER": "me", "FORGECTL_INBOX": "/in", "FORGECTL_LEDGER": "/led",
+				"FORGECTL_DRAIN_WORKER": "1", "PWD": "/callers",
+			} {
+				t.Setenv(k, v)
+			}
+			windowEnv := pr.WithWindowEnv(func() ([]string, error) { return []string{"HTTPS_PROXY=http://proxy:1", "NO_PROXY="}, nil })
+			b := newHcBench(t)
+
+			launch := func(opts ...pr.Option) (pr.Session, *exec.FakeRunner) {
+				t.Helper()
+				run := prLocalFakeRunner()
+				if agent == "claude" {
+					run = prepareRunner()
+				}
+				c := pr.New(run, append([]pr.Option{pr.WithSessionsDir(t.TempDir()), pr.WithFindingsDir(t.TempDir()), windowEnv}, opts...)...)
+				ctx := context.Background()
+				var sess pr.Session
+				var err error
+				if agent == "claude" {
+					sess, err = c.Prepare(ctx, pr.Ref{Owner: "cameronsjo", Repo: "forgectl", Number: 42}, pr.PrepareOpts{Agent: agent, Provenance: pr.ReviewProvenanceThirdParty})
+				} else {
+					sess, err = c.PrepareLocal(ctx, t.TempDir(), pr.PrepareLocalOpts{Agent: agent, Provenance: pr.ReviewProvenanceOperatorAuthored})
+				}
+				if err != nil {
+					t.Fatalf("prepare: %v", err)
+				}
+				if _, err := c.Launch(ctx, sess, config.Config{}); err != nil {
+					t.Fatalf("Launch: %v", err)
+				}
+				return sess, run
+			}
+
+			tmuxSess, run := launch()
+			want := tmuxReviewer(t, run.Calls)
+			hcSess, _ := launch(pr.WithReviewHost(b.host))
+			deadline := time.Now().Add(10 * time.Second)
+			for !onDisk(filepath.Join(out, "done")) {
+				if time.Now().After(deadline) {
+					t.Fatal("the reviewer never ran")
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			b.waitFinished(t, "t1")
+			env := envMap(strings.Split(readTestFile(t, filepath.Join(out, "env")), "\x00"))
+			argv := strings.Split(strings.TrimSuffix(readTestFile(t, filepath.Join(out, "argv")), "\x00"), "\x00")
+
+			// Random paths differ between two launches; name them alike.
+			mask := func(s string, sess pr.Session, tmp string) string {
+				for path, name := range map[string]string{sess.Workspace: "<workspace>", sess.FindingsDir: "<findings>", tmp: "<tmp>"} {
+					if path != "" {
+						s = strings.ReplaceAll(s, path, name)
+					}
+				}
+				return regexp.MustCompile(`/\S+/review-settings\.json`).ReplaceAllString(s, "<settings>")
+			}
+			maskAll := func(args []string, sess pr.Session, tmp string) []string {
+				masked := make([]string, 0, len(args))
+				for _, a := range args {
+					masked = append(masked, mask(a, sess, tmp))
+				}
+				return masked
+			}
+			tmuxTmp, hcTmp := want.set["CLAUDE_CODE_TMPDIR"], env["CLAUDE_CODE_TMPDIR"]
+
+			if g, w := maskAll(argv, hcSess, hcTmp), maskAll(want.argv, tmuxSess, tmuxTmp); !slices.Equal(g, w) {
+				t.Errorf("argv under hc:\n%q\nunder tmux:\n%q", g, w)
+			}
+			if got := strings.TrimSpace(readTestFile(t, filepath.Join(out, "pwd"))); got != hcSess.Workspace || want.dir != tmuxSess.Workspace {
+				t.Errorf("ran in %q, want the workspace %q", got, hcSess.Workspace)
+			}
+			for _, k := range slices.Sorted(maps.Keys(want.set)) {
+				got, ok := env[k]
+				if g, w := mask(got, hcSess, hcTmp), mask(want.set[k], tmuxSess, tmuxTmp); !ok || g != w {
+					t.Errorf("%s = %q (set %v) under hc, %q under tmux", k, g, ok, w)
+				}
+			}
+			for _, k := range want.unset {
+				if v, ok := env[k]; ok {
+					t.Errorf("%s = %q under hc; tmux unsets it", k, v)
+				}
+			}
+			if agent == "claude" && (len(want.unset) == 0 || !slices.Contains(want.unset, "XDG_CONFIG_HOME") || tmuxTmp == "" || want.set["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] != "1") {
+				t.Errorf("the tmux launch unsets %v and sets %v: the comparison covers nothing", want.unset, want.set)
+			}
+
+			// The rest comes from the caller's shell, and only from there.
+			for k, v := range map[string]string{
+				"PATH": os.Getenv("PATH"), "HOME": home, "GH_TOKEN": "gho_callers", "ANTHROPIC_API_KEY": "sk-callers",
+				"FORGECTL_DRAIN_WORKER": "1", "PWD": hcSess.Workspace,
+			} {
+				if env[k] != v {
+					t.Errorf("%s = %q, want the caller's %q", k, env[k], v)
+				}
+			}
+			for _, k := range []string{
+				"CORE_ONLY", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "HC_TERMINAL_ID", "FORGECTL_WORKER", "FORGECTL_INBOX", "FORGECTL_LEDGER", paneMarkerEnv,
+			} {
+				if v, ok := env[k]; ok {
+					t.Errorf("%s = %q reached the reviewer", k, v)
+				}
+			}
+			for _, secret := range []string{"_callers", "sk-callers", "proxy:1", "--settings", bin} {
+				if strings.Contains(b.read(t, "calls"), secret) {
+					t.Errorf("an hc command line holds %q", secret)
+				}
+			}
+		})
+	}
+}
+
+func readTestFile(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path) //nolint:gosec // G304: test-owned temp file
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func envMap(entries []string) map[string]string {
+	out := map[string]string{}
+	for _, e := range entries {
+		if k, v, ok := strings.Cut(e, "="); ok {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// tmuxReviewer reads a launch back out of its new-window call.
+func tmuxReviewer(t *testing.T, calls []exec.Call) reviewerSaw {
+	t.Helper()
+	for _, c := range calls {
+		args := exec.TmuxSubcommand(c.Args)
+		if c.Name != "tmux" || len(args) == 0 || args[0] != "new-window" {
+			continue
+		}
+		saw := reviewerSaw{set: map[string]string{}}
+		i := 1
+		for ; i < len(args) && strings.HasPrefix(args[i], "-"); i++ {
+			switch args[i] {
+			case "-e":
+				i++
+				k, v, _ := strings.Cut(args[i], "=")
+				saw.set[k] = v
+			case "-c":
+				i++
+				saw.dir = args[i]
+			case "-t", "-n", "-F":
+				i++
+			case "--":
+				saw.argv = args[i+1:]
+			}
+			if saw.argv != nil {
+				break
+			}
+		}
+		if saw.argv == nil {
+			saw.argv = args[i:]
+		}
+		if saw.argv[0] == "/usr/bin/env" {
+			rest := saw.argv[1:]
+			for len(rest) > 1 && rest[0] == "-u" {
+				saw.unset = append(saw.unset, rest[1])
+				rest = rest[2:]
+			}
+			saw.argv = rest
+			if rest[0] == "--" {
+				saw.argv = rest[1:]
+			}
+		}
+		return saw
+	}
+	t.Fatalf("no new-window call in %+v", calls)
+	return reviewerSaw{}
+}
+
+func TestReviewDisplayName_FitsHcAndKeepsTheNumber(t *testing.T) {
+	tag := strings.Repeat("0123456789abcdef", 2)
+	for _, name := range []string{
+		hcReviewName,
+		"pr-v2-l-local-deadbeef-abcdefghijklmnopqrstuvwxyz234567",
+		"pr-v2-r-x-abcdefghijklmnopqrstuvwxyz234567",
+	} {
+		got := reviewDisplayName(name, tag)
+		if err := hcadapter.CheckName(got); err != nil || !strings.HasSuffix(got, "-012345") {
+			t.Errorf("reviewDisplayName(%q) = %q: %v", name, got, err)
+		}
+	}
+	if got := reviewDisplayName(hcReviewName, tag); !strings.Contains(got, "repository-42") {
+		t.Errorf("display name = %q, want the repository and number", got)
+	}
+}

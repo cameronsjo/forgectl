@@ -67,7 +67,7 @@ to stdout and exits 1; each printed ref works with forgectl pr <ref>.`,
 			return launchPicked(ctx, client, cfg, cmd, selected, store, noVerify)
 		},
 	}
-	cmd.Flags().BoolVar(&noVerify, "no-verify", false, "skip the delayed post-dispatch window check")
+	cmd.Flags().BoolVar(&noVerify, "no-verify", false, "skip the delayed post-dispatch check")
 	return cmd
 }
 
@@ -189,8 +189,8 @@ func launchPicked(ctx context.Context, client *pr.Client, cfg config.Config, cmd
 
 	maxN, _, _, ok := client.Admit(ctx, cfg.Pr.MaxConcurrent)
 	if !ok {
-		return fmt.Errorf("cannot read the tmux review window count — refusing to launch %d review(s); "+
-			"never mass-launch on an unreadable count. Check `tmux list-windows -a`, then retry", len(refs))
+		return fmt.Errorf("cannot read the count of running reviews — refusing to launch %d review(s); "+
+			"never mass-launch on an unreadable count. Check `hc ls --all` and 'forgectl pr repair', then retry", len(refs))
 	}
 	if err := client.CheckDispatchCapability(ctx); err != nil {
 		return err
