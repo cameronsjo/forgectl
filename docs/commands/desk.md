@@ -551,6 +551,18 @@ The operator's shell answer. `DURATION` is a Go duration (`90m`, `4h`) or `Nd`. 
 
 Exit codes: 0 recorded; 1 no such ask, or already answered or withdrawn; 2 usage, or a response the ask does not allow; 4 `--via app` from a refused environment.
 
+### `forgectl desk tidy`
+
+Withdraws the asks whose work has already merged. An ask made with `--until-merged OWNER/REPO#N` (repeatable, at most 5) names the pull requests that make it moot. `tidy` asks GitHub about each one (`gh api`, read-only, pinned to the `[github]` host) and, once all of an ask's have merged, withdraws it with the reason `merged: OWNER/REPO#N`.
+
+- **Closed, not answered.** It is a withdrawal like the one below: nobody is notified, and `desk watch --responses ASK-ID` exits 79. The record's `via` is `tidy`.
+- **Left alone.** An ask with no `--until-merged`, one with a pull request still open or closed without merging, and one GitHub gave no answer for. An answer that arrives first stands.
+- **On a schedule.** It is safe to run as often as you like; one run reads at most 60 pull requests, each once.
+- **Exit codes.** 0 done, also with nothing to withdraw; 1 a pull request or an ask could not be read or withdrawn (the rest are still done); 2 usage.
+- `--json` prints `{"withdrawn":[{"ask","title","merged"}],"waiting","unread"}`.
+
+With `FORGECTL_DESK_ASKS_HOST` set it runs on that host, which then needs a signed-in `gh`.
+
 ### `forgectl desk withdraw ASK-ID --reason TEXT [--from-other]`
 
 The asker takes its own ask back: the work behind it finished another way, or the ask is no longer needed. This is how an agent closes an ask it made. It never answers it, because an answer means a person approved or did something, and a withdrawal means nobody did.

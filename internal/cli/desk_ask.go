@@ -11,7 +11,7 @@ import (
 // deskAskOpts are `desk ask`'s flags.
 type deskAskOpts struct {
 	title, stepsFile, bucket, from, notify, allow string
-	links                                         []string
+	links, untilMerged                            []string
 	asJSON                                        bool
 	// watch makes the watch= line wait with no deadline (--deadline 0).
 	watch bool
@@ -38,6 +38,10 @@ Titles are one line (at most 200 characters); steps are markdown (at most
 16 KiB) and are shown with raw HTML off; links must be http or https. Pass a
 link as URL or LABEL=URL.
 
+When the ask is moot once a pull request merges, name it with
+--until-merged OWNER/REPO#N: desk tidy then withdraws the ask by itself, so
+the operator is not left with a question whose work is done.
+
 ask prints id=, bucket= and watch= lines (or one JSON object with --json) and
 exits 0 only when the ask is recorded. The watch= line carries --deadline 540.
 With --watch it carries --deadline 0 instead, and --json adds a "watch"
@@ -57,6 +61,7 @@ withdrawn (79).`,
 	f.StringVar(&o.stepsFile, "steps-file", "", "markdown file with the steps, or - for stdin")
 	f.StringVar(&o.bucket, "bucket", "soon", "now, soon (\"when you have 10 minutes\"), optional, or coming")
 	f.StringArrayVar(&o.links, "link", nil, "a link to show with the ask: URL or LABEL=URL (repeatable)")
+	f.StringArrayVar(&o.untilMerged, "until-merged", nil, "OWNER/REPO#N: desk tidy withdraws the ask once it has merged (repeatable: once all have)")
 	f.StringVar(&o.from, "from", "", "who is asking (default: $FORGECTL_WORKER, else the session)")
 	f.StringVar(&o.notify, "notify", "", "tell your own hc terminal about each response: self, or the value of $HC_TERMINAL_ID; other addresses are refused")
 	f.StringVar(&o.allow, "allow", "done,reply,link,snooze", "the responses the operator may give")
@@ -128,6 +133,31 @@ session, a terminal pane or a desk item.`,
 	}
 	cmd.Flags().StringVar(&o.via, "via", "", "app: record an answer the operator gave in an app; refused from an agent session")
 	cmd.Flags().BoolVar(&o.asJSON, "json", false, `print {"response","item","notify_error"}`)
+	return cmd
+}
+
+func newDeskTidyCmd(dir *string, deps module.Deps) *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "tidy",
+		Short: "Withdraw the asks whose pull requests have merged",
+		Long: `tidy looks at every open or snoozed ask made with --until-merged and asks
+GitHub (gh api) about its pull requests. When all of them have merged it
+withdraws the ask with the reason "merged: OWNER/REPO#N". A withdrawn ask is
+closed, not answered: nobody is notified, and a watcher exits 79. A pull
+request that is open, or closed without merging, leaves its ask alone.
+
+It reads GitHub and changes nothing there, and it is safe to run on a
+schedule.
+
+Exit codes: 0 done, also with nothing to withdraw; 1 a pull request or an
+ask could not be read or withdrawn (the others are still done); 2 usage.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runDeskTidy(cmd, deps, *dir, asJSON)
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, `print {"withdrawn":[{"ask","title","merged"}],"waiting","unread"}`)
 	return cmd
 }
 

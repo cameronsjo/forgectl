@@ -471,7 +471,9 @@ func (s *Store) Withdraw(w WithdrawRequest) (Item, Response, error) {
 			return err
 		}
 		r.At = now.UTC()
-		r.Via = "cli"
+		if r.Via == "" {
+			r.Via = "cli"
+		}
 		r.Origin = OriginAgent
 		return s.appendRecord(Record{Response: &r}, maxAnyLogBytes)
 	})

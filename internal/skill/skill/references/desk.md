@@ -58,6 +58,7 @@ forgectl desk ask --title "Approve the new deploy key" --steps-file ./steps.md \
 
 - `--bucket`: `now` (unblocks waiting work), `soon` (10 minutes), `optional`, `coming`.
 - Steps are markdown, written for a person on a phone: numbered, exact names to click, what "done" looks like.
+- `--until-merged OWNER/REPO#N` names the pull request whose merge makes the ask moot. Pass it whenever there is one: `forgectl desk tidy` then withdraws the ask by itself, and your watch exits 79 (not answered).
 - `--allow` narrows the responses (`done,reply,link,snooze`); allow `reply` or `link` when you need something back.
 - `--notify self` types the answer into your own hc terminal as one `DESK-RESPONSE` line when you are at your prompt, possibly inside hc's `<hc from="…">` tag when the answer was recorded from an hc terminal, bare otherwise. It cannot name another terminal. Outside hc, leave it off.
 

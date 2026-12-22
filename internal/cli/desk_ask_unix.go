@@ -89,7 +89,7 @@ func runDeskAsk(cmd *cobra.Command, _ module.Deps, dirFlag string, o deskAskOpts
 	if err != nil {
 		return err
 	}
-	a, err := s.Add(ask.Ask{Title: o.title, Steps: steps, Bucket: bucket, Links: links, From: from, Asker: asker, Notify: notify, Allow: allow})
+	a, err := s.Add(ask.Ask{Title: o.title, Steps: steps, Bucket: bucket, Links: links, From: from, Asker: asker, UntilMerged: o.untilMerged, Notify: notify, Allow: allow})
 	if errors.Is(err, ask.ErrInvalid) {
 		return deskUsage("desk ask: %w", err)
 	}
@@ -331,6 +331,9 @@ func writeAskDetail(out io.Writer, it ask.Item) error {
 	w.printf("allow=%s\n", safeText(strings.Join(kinds, ",")))
 	for _, l := range a.Links {
 		w.printf("link=%s %s\n", safeText(l.URL), safeText(l.Label))
+	}
+	if len(a.UntilMerged) > 0 {
+		w.printf("until_merged=%s\n", safeText(strings.Join(a.UntilMerged, ",")))
 	}
 	if a.Steps != "" {
 		w.printf("steps:\n")
