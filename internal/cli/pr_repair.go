@@ -160,7 +160,7 @@ type pruneGrammar struct {
 
 // validatePruneFlags enforces the argument grammar BEFORE any I/O, in
 // validateRepairOpts's style: a malformed invocation never reaches the
-// filesystem, the lifecycle lock, or tmux.
+// filesystem, the lifecycle lock, or a host.
 //
 // EVERY REFUSAL NAMES BOTH SIDES, and the direction is symmetric: a retention
 // flag without --prune refuses, and an operand or a mode flag WITH --prune
@@ -409,12 +409,12 @@ func repairExitCode(report pr.RepairReport, apply bool) error {
 	return WithExitCode(fmt.Errorf("%d review session(s) are unsettled", len(report.Items)), exitFailed)
 }
 
-// windowObservation renders what tmux said, never what the record claims — the
+// windowObservation renders what the host said, never what the record claims — the
 // distinction `pr repair` exists to surface.
 //
 // A nil observation prints "?" rather than a negative: on an unreadable record
-// there may be no readable ref to derive a window from, and on an unreadable
-// tmux there is no answer about any window. Rendering either as "no window"
+// there may be no readable ref to derive a review from, and on an unreadable
+// host there is no answer about any review. Rendering either as "not running"
 // would state a fact nobody established.
 func windowObservation(it pr.RepairItem) string {
 	return observation(it.WindowLive, "review live", "not running")
