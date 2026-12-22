@@ -187,14 +187,10 @@ func launchPicked(ctx context.Context, client *pr.Client, cfg config.Config, cmd
 		return err
 	}
 
-	maxN, _, free, ok := client.Admit(ctx, cfg.Pr.MaxConcurrent)
+	maxN, _, _, ok := client.Admit(ctx, cfg.Pr.MaxConcurrent)
 	if !ok {
 		return fmt.Errorf("cannot read the tmux review window count — refusing to launch %d review(s); "+
 			"never mass-launch on an unreadable count. Check `tmux list-windows -a`, then retry", len(refs))
-	}
-	if free == 0 {
-		writeNotStarted(errOut, refs, maxN)
-		return nothingStartedError()
 	}
 	if err := client.CheckDispatchCapability(ctx); err != nil {
 		return err
@@ -202,9 +198,10 @@ func launchPicked(ctx context.Context, client *pr.Client, cfg config.Config, cmd
 
 	// Every ref goes to PrepareMany, which re-reads the cap inside its single
 	// lock hold and checks for a duplicate first, so a PR that already has a
-	// review takes no slot from the PRs behind it. The Admit call above only
-	// stops early when no slot is free; the reservation is what claims the
-	// slots, and only it is race-free against a peer launcher.
+	// review takes no slot from the PRs behind it and is reported as a duplicate
+	// even at a full cap. The Admit call above only refuses on an unreadable
+	// window count; the reservation is what claims the slots, and only it is
+	// race-free against a peer launcher.
 	results := client.PrepareMany(ctx, refs, cfg.Pr.MaxConcurrent, batchOpts)
 	launched := 0
 	prepareFailed := 0
@@ -255,7 +252,7 @@ func writeNotStarted(errOut io.Writer, refs []pr.Ref, maxN int) {
 	for _, ref := range refs {
 		_, _ = fmt.Fprintf(errOut, "  %s\n", ref.String())
 	}
-	_, _ = fmt.Fprintln(errOut, "free a slot with 'forgectl pr teardown <breadcrumb>' or raise [pr] max_concurrent in config.toml")
+	_, _ = fmt.Fprintln(errOut, "see running reviews with 'forgectl pr list', pick again once a slot is free, or raise [pr] max_concurrent in config.toml")
 }
 
 // nothingStartedError is pick's exit when it was given reviews to start and
