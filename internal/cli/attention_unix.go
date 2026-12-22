@@ -259,8 +259,8 @@ func runAttentionList(cmd *cobra.Command, deps module.Deps, o attentionOpts) err
 
 	// If desk did not already query hc, also query when sweep workers or asks
 	// with a sender can be corroborated against a live hc core without
-	// auto-starting one (attentionHcRunning checks for an existing core socket).
-	if coreState == sourceAbsent && (hasSweepWorkers(sw) || hasAskFrom(asks)) && attentionHcRunning() {
+	// auto-starting one (attentionHcRunning connects to the core first).
+	if coreState == sourceAbsent && (hasSweepWorkers(sw) || hasAskFrom(asks)) && attentionHcRunning(ctx) {
 		core = attentionCore(ctx)
 		out.Sources.Core = sourceOK
 		if !core.Known {
@@ -373,11 +373,12 @@ type attentionCoreResult struct {
 	} `json:"terminals"`
 }
 
-// attentionHcRunning reports whether an hc core socket already exists for the
-// current environment, so `attention list` never auto-starts a stray hc server
-// when no core is running. A seam so tests never inspect the host's sockets.
-var attentionHcRunning = func() bool {
-	return hcadapter.CoreSocketExists(attentionGetenv)
+// attentionHcRunning reports whether an hc core answers for the current
+// environment, so corroborating a worker or an ask never starts one. The socket
+// file alone proves nothing: a crash or a reboot leaves it behind. A seam so
+// tests never inspect the host's sockets.
+var attentionHcRunning = func(ctx context.Context) bool {
+	return hcadapter.CoreAnswers(ctx, attentionGetenv)
 }
 
 // attentionHcList runs `hc ls --json` through the shared hc adapter

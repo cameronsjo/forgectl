@@ -201,26 +201,13 @@ func SocketCandidates(getenv func(string) string) []string {
 	return out
 }
 
-// CoreSocketExists reports whether a Unix socket exists at any candidate path
-// for the hc core selected by getenv. Read-only consumers such as `forgectl
-// attention` check this before running `hc ls` so they do not auto-start a
-// stray hc server when no core is running.
-func CoreSocketExists(getenv func(string) string) bool {
-	for _, p := range SocketCandidates(getenv) {
-		if fi, err := os.Stat(p); err == nil && fi.Mode().Type() == fs.ModeSocket {
-			return true
-		}
-	}
-	return false
-}
-
 // CoreAnswers reports whether an hc core is listening for the selection getenv
 // makes, without running hc: every hc command starts a core when none runs, so
-// a read-only caller asks this first. It is stricter than CoreSocketExists in
-// two ways. It connects, so the socket a crashed core left behind is not a
-// core. And it takes HC_TERMINAL_SOCKET only when that socket is the selected
-// session's, because forgectl drops the variable from its own hc calls and
-// another session's core answering there says nothing about this one.
+// a read-only caller asks this first. It connects, so the socket a crashed core
+// left behind is not a core. It takes HC_TERMINAL_SOCKET only when that socket
+// is the selected session's, because forgectl drops the variable from its own
+// hc calls and another session's core answering there says nothing about this
+// one.
 //
 // False means "no core was found", which is not proof that no terminal runs.
 func CoreAnswers(ctx context.Context, getenv func(string) string) bool {

@@ -85,9 +85,6 @@ func TestCoreFound_InTheLayoutHcUses(t *testing.T) {
 		if got := CoreAnswers(context.Background(), getenv); got != tc.want {
 			t.Errorf("%s: CoreAnswers = %v, want %v", name, got, tc.want)
 		}
-		if got := CoreSocketExists(getenv); got != tc.want {
-			t.Errorf("%s: CoreSocketExists = %v, want %v", name, got, tc.want)
-		}
 	}
 }
 
