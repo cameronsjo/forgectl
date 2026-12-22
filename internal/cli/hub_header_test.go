@@ -18,7 +18,6 @@ import (
 func fixedSources() hubHeaderSources {
 	return hubHeaderSources{
 		git:     func(context.Context) (string, string, bool) { return "forgectl", "main", true },
-		tmux:    func(context.Context) (int, bool) { return 3, true },
 		reviews: func(context.Context) (int, bool) { return 1, true },
 	}
 }
@@ -26,7 +25,7 @@ func fixedSources() hubHeaderSources {
 // TestGatherHubHeader_AllSourcesAvailable is the control: every field lands.
 func TestGatherHubHeader_AllSourcesAvailable(t *testing.T) {
 	h := gatherHubHeader(context.Background(), fixedSources(), time.Second)
-	if got, want := h.Line(), "forgectl @ main · 3 tmux · 1 review running"; got != want {
+	if got, want := h.Line(), "forgectl @ main · 1 review running"; got != want {
 		t.Errorf("header = %q, want %q", got, want)
 	}
 }
@@ -42,13 +41,10 @@ func TestGatherHubHeader_OmitsUnavailableFields(t *testing.T) {
 	}{
 		{"git", func(s *hubHeaderSources) {
 			s.git = func(context.Context) (string, string, bool) { return "leak", "leak", false }
-		}, "3 tmux · 1 review running", "leak"},
-		{"tmux", func(s *hubHeaderSources) {
-			s.tmux = func(context.Context) (int, bool) { return 99, false }
-		}, "forgectl @ main · 1 review running", "99"},
+		}, "1 review running", "leak"},
 		{"reviews", func(s *hubHeaderSources) {
 			s.reviews = func(context.Context) (int, bool) { return 7, false }
-		}, "forgectl @ main · 3 tmux", "7"},
+		}, "forgectl @ main", "7"},
 		{"none", func(s *hubHeaderSources) { *s = hubHeaderSources{} }, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -66,13 +62,13 @@ func TestGatherHubHeader_OmitsUnavailableFields(t *testing.T) {
 }
 
 // TestGatherHubHeader_StalledSourceIsOmittedOnTime pins the budget: a source
-// that never answers (a wedged tmux server) is dropped when the budget runs
+// that never answers (a wedged disk) is dropped when the budget runs
 // out, and the hub opens without waiting on it.
 func TestGatherHubHeader_StalledSourceIsOmittedOnTime(t *testing.T) {
 	src := fixedSources()
 	release := make(chan struct{})
 	defer close(release)
-	src.tmux = func(context.Context) (int, bool) {
+	src.reviews = func(context.Context) (int, bool) {
 		<-release
 		return 5, true
 	}
@@ -81,11 +77,11 @@ func TestGatherHubHeader_StalledSourceIsOmittedOnTime(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Fatalf("gatherHubHeader waited %v on a stalled source", elapsed)
 	}
-	if h.HasTmux {
-		t.Error("a stalled tmux source still produced a field")
+	if h.HasReviews {
+		t.Error("a stalled source still produced a field")
 	}
-	if h.Project != "forgectl" || !h.HasReviews {
-		t.Errorf("the prompt sources were lost with the stalled one: %+v", h)
+	if h.Project != "forgectl" {
+		t.Errorf("the prompt source was lost with the stalled one: %+v", h)
 	}
 }
 
@@ -166,7 +162,7 @@ func TestHubHeader_ReviewsReadWritesNothing(t *testing.T) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	client := pr.New(&exec.FakeRunner{}, pr.WithSessionsDir(dir))
+	client := newReviewLedger().client(t, &exec.FakeRunner{}, pr.WithSessionsDir(dir))
 	if _, err := client.Reserve(context.Background(), pr.Ref{Owner: "cameronsjo", Repo: "forgectl", Number: 42}, 4, pr.PrepareOpts{}); err != nil {
 		t.Fatalf("Reserve: %v", err)
 	}
@@ -177,7 +173,7 @@ func TestHubHeader_ReviewsReadWritesNothing(t *testing.T) {
 	}
 	before := storeState(t, dir)
 
-	h := gatherHubHeader(context.Background(), liveHubHeaderSources(nil, client), time.Second)
+	h := gatherHubHeader(context.Background(), liveHubHeaderSources(client), time.Second)
 
 	if after := storeState(t, dir); after != before {
 		t.Errorf("a header gather changed the review store:\nbefore:\n%s\nafter:\n%s", before, after)
@@ -195,7 +191,7 @@ func TestHubHeader_ReviewsReadWritesNothing(t *testing.T) {
 // unavailable rather than as zero reviews.
 func TestHubHeader_AbsentStoreIsUnavailableAndUncreated(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "pr-sessions")
-	h := gatherHubHeader(context.Background(), liveHubHeaderSources(nil, pr.New(&exec.FakeRunner{}, pr.WithSessionsDir(dir))), time.Second)
+	h := gatherHubHeader(context.Background(), liveHubHeaderSources(pr.New(&exec.FakeRunner{}, pr.WithSessionsDir(dir))), time.Second)
 	if h.HasReviews {
 		t.Error("the header reported review counts for a store that does not exist")
 	}
@@ -210,7 +206,7 @@ func TestHubHeader_EmptyStoreCountsZero(t *testing.T) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	h := gatherHubHeader(context.Background(), liveHubHeaderSources(nil, pr.New(&exec.FakeRunner{}, pr.WithSessionsDir(dir))), time.Second)
+	h := gatherHubHeader(context.Background(), liveHubHeaderSources(pr.New(&exec.FakeRunner{}, pr.WithSessionsDir(dir))), time.Second)
 	if !h.HasReviews || h.ReviewsRunning != 0 {
 		t.Errorf("header = %+v, want an available zero count", h)
 	}

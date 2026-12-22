@@ -22,7 +22,7 @@ type Recorder interface {
 }
 
 // Executor runs a Plan's steps in order through one constructor-injected
-// exec.Runner (mirrors tmux.New / projects.New), threading a shared Context
+// exec.Runner (mirrors projects.New), threading a shared Context
 // so steps compose on each other's exports.
 type Executor struct {
 	run        exec.Runner

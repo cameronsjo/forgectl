@@ -228,7 +228,7 @@ func helperCommand(kind CommandKind, path string, caps int64, env ...EnvMutation
 
 func TestRunSensitive_CapturesBothStreamsOnSuccess(t *testing.T) {
 	runner, self := helperRunner(t, "ok:hello-from-the-child", defaultRetireBound)
-	res, err := runner.RunSensitive(context.Background(), helperCommand(KindTmuxProbe, self, 4096))
+	res, err := runner.RunSensitive(context.Background(), helperCommand(KindHcProbe, self, 4096))
 	if err != nil {
 		t.Fatalf("RunSensitive: %v", err)
 	}
@@ -279,7 +279,7 @@ func TestRunSensitive_StdoutOverflowKillsAndMarksIncomplete(t *testing.T) {
 	const limit = 8192
 	runner, self := helperRunner(t, "flood:400000", defaultRetireBound)
 
-	res, _, err := runSensitiveWithin(context.Background(), t, runner, helperCommand(KindTmuxSnapshot, self, limit))
+	res, _, err := runSensitiveWithin(context.Background(), t, runner, helperCommand(KindHcRead, self, limit))
 
 	if !errors.Is(err, ErrOutputLimit) {
 		t.Fatalf("err = %v, want ErrOutputLimit", err)
@@ -427,7 +427,7 @@ func TestRunSensitive_ReturnsWithinBoundWhenDescendantHoldsThePipe(t *testing.T)
 	const retire = 300 * time.Millisecond
 	runner, self := helperRunner(t, "spawn:30s", retire)
 
-	res, elapsed, err := runSensitiveWithin(context.Background(), t, runner, helperCommand(KindTmuxCreate, self, 4096))
+	res, elapsed, err := runSensitiveWithin(context.Background(), t, runner, helperCommand(KindHcCreate, self, 4096))
 
 	// The immediate CLI exited 0, but a descendant held the pipe past the
 	// bound, so the stream is a prefix. That is a successful command, not a
@@ -498,7 +498,7 @@ func TestRunSensitive_KilledProducerLeavesAnIncompletePrefix(t *testing.T) {
 			return &firstBytesTap{r: r, want: len("PARTIAL"), fired: fired}
 		}
 
-		res, err := runner.RunSensitive(mkCtx(fired), helperCommand(KindTmuxCreate, self, 4096))
+		res, err := runner.RunSensitive(mkCtx(fired), helperCommand(KindHcCreate, self, 4096))
 
 		if err == nil {
 			t.Errorf("%s: expected the kill to be reported", name)
@@ -521,7 +521,7 @@ func TestRunSensitive_KilledProducerLeavesAnIncompletePrefix(t *testing.T) {
 	// The same helper run to completion reports complete, so "incomplete" above
 	// is the kill and not something the fixture always produces.
 	runner, self := helperRunner(t, "partial:1ms", defaultRetireBound)
-	res, err := runner.RunSensitive(context.Background(), helperCommand(KindTmuxCreate, self, 4096))
+	res, err := runner.RunSensitive(context.Background(), helperCommand(KindHcCreate, self, 4096))
 	if err != nil {
 		t.Fatalf("control run failed: %v", err)
 	}
@@ -637,11 +637,11 @@ func TestRunSensitive_NeverRanReportsNoCompleteStream(t *testing.T) {
 	cases := map[string]func() (SensitiveResult, error){
 		"already-done context": func() (SensitiveResult, error) {
 			r, s := helperRunner(t, "ok:unreachable", defaultRetireBound)
-			return r.RunSensitive(doneCtx, helperCommand(KindTmuxCreate, s, 4096))
+			return r.RunSensitive(doneCtx, helperCommand(KindHcCreate, s, 4096))
 		},
 		"refused before start": func() (SensitiveResult, error) {
 			r, _ := helperRunner(t, "ok:unreachable", defaultRetireBound)
-			return r.RunSensitive(context.Background(), helperCommand(KindTmuxCreate, "relative/path", 4096))
+			return r.RunSensitive(context.Background(), helperCommand(KindHcCreate, "relative/path", 4096))
 		},
 	}
 
@@ -667,7 +667,7 @@ func TestRunSensitive_NeverRanReportsNoCompleteStream(t *testing.T) {
 	// A command that ran and printed nothing is still complete: "empty" and
 	// "never ran" have to stay distinguishable in the direction that matters.
 	empty, _ := helperRunner(t, "ok:", defaultRetireBound)
-	res, err := empty.RunSensitive(context.Background(), helperCommand(KindTmuxCreate, self, 4096))
+	res, err := empty.RunSensitive(context.Background(), helperCommand(KindHcCreate, self, 4096))
 	if err != nil {
 		t.Fatalf("control run: %v", err)
 	}
@@ -685,7 +685,7 @@ func TestRunSensitive_NeverRanReportsNoCompleteStream(t *testing.T) {
 func TestRunSensitive_ForeignSignalAlsoLeavesAnIncompletePrefix(t *testing.T) {
 	runner, self := helperRunner(t, "selfkill:PARTIAL", defaultRetireBound)
 
-	res, err := runner.RunSensitive(context.Background(), helperCommand(KindTmuxCreate, self, 4096))
+	res, err := runner.RunSensitive(context.Background(), helperCommand(KindHcCreate, self, 4096))
 	if err == nil {
 		t.Fatal("a child that died to a signal reported success")
 	}
@@ -706,7 +706,7 @@ func TestRunSensitive_ForeignSignalAlsoLeavesAnIncompletePrefix(t *testing.T) {
 	// Without this, marking every failed run incomplete would pass the check
 	// above while telling every caller its diagnostics are untrustworthy.
 	failRunner, failSelf := helperRunner(t, "fail:backend-said-no", defaultRetireBound)
-	failRes, failErr := failRunner.RunSensitive(context.Background(), helperCommand(KindTmuxProbe, failSelf, 4096))
+	failRes, failErr := failRunner.RunSensitive(context.Background(), helperCommand(KindHcProbe, failSelf, 4096))
 	if !errors.Is(failErr, ErrNonzeroExit) {
 		t.Fatalf("control run: err = %v, want ErrNonzeroExit", failErr)
 	}
@@ -927,7 +927,7 @@ func TestRunSensitive_KillDrainsPrefixStillInThePipe(t *testing.T) {
 		}
 	}()
 
-	res, _, err := runSensitiveWithin(ctx, t, runner, helperCommand(KindTmuxCreate, self, 4096))
+	res, _, err := runSensitiveWithin(ctx, t, runner, helperCommand(KindHcCreate, self, 4096))
 	if err == nil {
 		t.Fatal("expected the cancellation to be reported")
 	}
@@ -965,7 +965,7 @@ func (g *gatedReader) Read(p []byte) (int, error) {
 // Mutation that turns it red: drop the kind check in
 // SensitiveCommand.validated.
 func TestKeepHcSenderOnlyOnAnHcSend(t *testing.T) {
-	for _, k := range []CommandKind{KindHcKeys, KindHcCreate, KindHcReadiness, KindTmuxProbe} {
+	for _, k := range []CommandKind{KindHcKeys, KindHcCreate, KindHcReadiness, KindHcProbe} {
 		sc := helperCommand(k, "/bin/true", 4096, UnsetLauncherSessionHandlesKeepHcSender())
 		if _, err := sc.validated(); err == nil {
 			t.Errorf("kind %v took the keep-sender op", k)

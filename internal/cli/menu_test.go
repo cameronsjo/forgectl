@@ -56,7 +56,7 @@ func menuFixtureDoc(t *testing.T) (menuJSON, tui.HubHeader) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	header := tui.HubHeader{Project: "forgectl", Branch: "main", HasTmux: true, TmuxSessions: 3, HasReviews: true, ReviewsRunning: 1}
+	header := tui.HubHeader{Project: "forgectl", Branch: "main", HasReviews: true, ReviewsRunning: 1}
 	return menuDocument(root, collectHubSections(root, true, []*cobra.Command{prs}), header), header
 }
 
@@ -115,15 +115,15 @@ func TestMenu_Golden(t *testing.T) {
 // free-text rules: an unavailable field is null (never a zero), an empty
 // project drops the branch with it, and the project is escaped and capped.
 //
-// Mutations that turn it red: drop the HasTmux or HasReviews check in
+// Mutations that turn it red: drop the HasReviews check in
 // menuHeader; copy h.Project without termsafe.SafeLineMax; emit the branch
 // when the project is empty.
 func TestMenuHeader_NullsEscapesAndCaps(t *testing.T) {
-	raw, err := json.Marshal(menuHeader(tui.HubHeader{Branch: "main", TmuxSessions: 4, ReviewsRunning: 9}))
+	raw, err := json.Marshal(menuHeader(tui.HubHeader{Branch: "main", ReviewsRunning: 9}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `{"project":null,"branch":null,"tmux_sessions":null,"reviews":null}`; string(raw) != want {
+	if want := `{"project":null,"branch":null,"reviews":null}`; string(raw) != want {
 		t.Errorf("unavailable header = %s, want %s", raw, want)
 	}
 
@@ -162,8 +162,7 @@ func TestUsageRequiresArg(t *testing.T) {
 // tree with no TTY: exit 0, nothing on stderr, and one document that lists
 // every hub module exactly once — the pinned ones first, in hubPinned order —
 // with every row's argv resolving to the command whose Short it reports. It
-// runs nothing: the only subprocess is the header's read-only tmux listing,
-// and shell-history arguments never reach the output.
+// runs no subprocess, and shell-history arguments never reach the output.
 //
 // Mutations that turn it red: drop a section from menuDocument; take a row's
 // description from anything but its command's Short; pass the history line
@@ -268,9 +267,7 @@ func TestMenuJSON_LiveTree(t *testing.T) {
 	}
 
 	for _, c := range runner.Calls {
-		if c.Name != "tmux" || !slices.Contains(c.Args, "list-sessions") {
-			t.Errorf("menu ran %s %q; it may only read tmux sessions", c.Name, c.Args)
-		}
+		t.Errorf("menu ran %s %q; it may run nothing", c.Name, c.Args)
 	}
 }
 

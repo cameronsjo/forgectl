@@ -43,7 +43,7 @@ import (
 // test (#952): a renamed or deleted function would otherwise leave an entry
 // that clears whatever takes the name next.
 //
-// Mutations that turn it red: a production file in internal/tmux declaring
+// Mutations that turn it red: a production file in internal/pr declaring
 // `func f(ce *exec.CommandError) string { return fmt.Sprintf("%+v", *ce) }`,
 // or `var zero exec.CommandError`; an entry
 // "internal/exec/exec.go NoSuchFunc" in commandErrorValueAllowed.
@@ -77,8 +77,7 @@ func TestNoProductionExpressionIsACommandErrorValue(t *testing.T) {
 // that one function. Each existing entry copies a *CommandError to change one
 // field and returns the copy's address; the value is never formatted.
 var commandErrorValueAllowed = map[string]string{
-	"internal/exec/exec.go WithoutOutput":   "copies *top to clear Output, then returns &cp",
-	"internal/exec/fake.go issuedArgvError": "copies *cmdErr to restore the issued argv, then returns &cp",
+	"internal/exec/exec.go WithoutOutput": "copies *top to clear Output, then returns &cp",
 }
 
 // commandErrorValueFindings reports each expression (not a type expression)

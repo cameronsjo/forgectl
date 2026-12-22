@@ -221,15 +221,10 @@ func envKeyOf(entry string) string {
 //     unexported command would still read a payload
 //     (TestNoFileReachesPastTheTypeSystem refuses both module-wide);
 //   - the exported surface of this package, of sealed (Proc among it, with
-//     no accessor that reads a payload), and of tmuxesc, with every file and
+//     no accessor that reads a payload), with every file and
 //     its build constraint, is pinned in testdata/exported_api.golden on
 //     every platform in guardPlatforms (TestExportedAPI), so a new export
 //     that hands a payload out, here or in sealed, fails until reviewed;
-//   - outside this package, only the files in transformCallers name
-//     MapOpaque, Transform or TmuxDirOperand
-//     (TestNoCallerCodeReceivesAnOpaquePayload);
-//   - tmuxesc, which sealed hands a payload to, stays a leaf of pure string
-//     funcs (TestTmuxescIsALeaf);
 //   - a package outside internal/exec that imports sealed fails to build
 //     (TestSealedIsUnimportableOutsideExec), which proves the rule the rest
 //     relies on;

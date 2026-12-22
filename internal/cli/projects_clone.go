@@ -12,7 +12,7 @@ import (
 )
 
 // newProjectsCloneCmd clones a repo where Placement says it belongs — its wing
-// if it has one, else {host}/{owner}/{repo} — without opening it in tmux, the
+// if it has one, else {host}/{owner}/{repo} — the
 // non-interactive sibling of `pick`:
 //
 //   - No args: huh.NewSelect over the whole cross-host inventory (same picker
@@ -150,7 +150,7 @@ func cloneOrg(ctx context.Context, client *projects.Client, cmd *cobra.Command, 
 
 // cloneOnly clones r where Placement says it belongs unless it's already on
 // disk, in which case it's annotated (stderr) rather than re-cloned — same
-// already-on-disk shape as openOrClone, minus the tmux Open step. The
+// already-on-disk shape as printOrClone. The
 // destination path is the scriptable stdout contract, and every branch here
 // honors it: exactly one path to stdout, diagnostics to stderr.
 //

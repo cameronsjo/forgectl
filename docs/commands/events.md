@@ -46,4 +46,4 @@ A log or feed past 1 MiB is cut to its newest 500 lines. Snapshots no session wa
 
 ## Running the poller
 
-Run `forgectl events poll` in a tmux or herdr pane, or under launchd. Each poll costs one GraphQL call per watched PR; `--interval` is at least 30s. `--once` polls once, for a cron line or a test.
+Run `forgectl events poll` in a terminal of its own, or under launchd. Each poll costs one GraphQL call per watched PR; `--interval` is at least 30s. `--once` polls once, for a cron line or a test.

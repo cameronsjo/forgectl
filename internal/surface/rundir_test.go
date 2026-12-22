@@ -123,6 +123,44 @@ func TestNewRunDir_RefusesAnOverlongPathBeforeCreatingAnything(t *testing.T) {
 	}
 }
 
+// TestNewRunDir_AcceptsASocketPathAtTheCap is the acceptance case beside the
+// refusal above: without it an off-by-one in the bound goes unseen.
+func TestNewRunDir_AcceptsASocketPathAtTheCap(t *testing.T) {
+	root := shortBase(t)
+	probe, err := surface.NewRunDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// What NewRunDir adds to its base; the same for every directory it mints.
+	added := len(probe.SocketPath()) - len(root)
+	_ = probe.Close()
+
+	pad := surface.MaxSocketPathLen - added - len(root) - 1
+	if pad < 1 {
+		t.Skipf("temp root %s leaves no room to pad to the cap", root)
+	}
+	base := filepath.Join(root, strings.Repeat("p", pad))
+	if err := os.Mkdir(base, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := surface.NewRunDir(base)
+	if err != nil {
+		t.Fatalf("NewRunDir with a socket path of exactly %d bytes = %v, want nil", surface.MaxSocketPathLen, err)
+	}
+	t.Cleanup(func() { _ = dir.Close() })
+	if got := len(dir.SocketPath()); got != surface.MaxSocketPathLen {
+		t.Fatalf("socket path is %d bytes, want exactly %d", got, surface.MaxSocketPathLen)
+	}
+
+	over := base + "p"
+	if err := os.Mkdir(over, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := surface.NewRunDir(over); !errors.Is(err, surface.ErrSocketPathTooLong) {
+		t.Errorf("one byte over the cap = %v, want ErrSocketPathTooLong", err)
+	}
+}
+
 // TestNewRunDir_RefusesAWorldWritableNonStickyBase covers the check the whole
 // directory guarantee silently rested on.
 //

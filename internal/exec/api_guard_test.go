@@ -76,8 +76,9 @@ var pinnedDirs = []struct{ dir, shown string }{
 	{".", "internal/exec"},
 	{filepath.Join("internal", "sealed"), "internal/exec/internal/sealed"},
 	{filepath.Join("internal", "validated"), "internal/exec/internal/validated"},
-	{filepath.Join("..", "tmux", "tmuxesc"), "internal/tmux/tmuxesc"},
 }
+
+const execImportPath = "github.com/cameronsjo/forgectl/internal/exec"
 
 // sealedImportPath is the package that holds every payload and the only code
 // that reads one (forgectl#854).
@@ -105,8 +106,8 @@ const sealedAPIPrefix = "sealed: "
 // allows: a new export of sealed that hands a payload out (an accessor, a
 // callback parameter), and a new export of internal/exec that forwards one.
 //
-//   - every non-test file in internal/exec, internal/exec/internal/sealed,
-//     internal/exec/internal/validated and internal/tmux/tmuxesc,
+//   - every non-test file in internal/exec, internal/exec/internal/sealed
+//     and internal/exec/internal/validated,
 //     whatever its build constraint, with that constraint and a cgo mark, so
 //     a new or retagged file fails until reviewed. A .go file that no
 //     platform in guardPlatforms compiles with cgo off or on (one for a platform

@@ -40,11 +40,11 @@ jobs:
           # Release and Vulncheck resolve the newest patch the same way.
           check-latest: true
 
-      - name: Install tmux
-        # internal/tmux's *Isolated tests measure tmux's real -t target grammar
-        # against a private socket — the only check that would catch a future
-        # tmux restoring forgectl#237. They self-skip when tmux is absent, so
-        # without this step they never ran here (#237 review).
+      - name: Install ripgrep
+        # internal/docs' TestSearchRealRg runs `docs search`'s real rg against
+        # the two measured escapes (a RIPGREP_CONFIG_PATH turning on --follow,
+        # a query parsed as an rg flag). It skips without rg, so without this
+        # step it would never run here.
         #
         # Bounded because this step does not fail when the apt mirror is
         # unreachable — it stops making progress. Observed wedging for 6 to 17
@@ -55,16 +55,7 @@ jobs:
         # fast and legibly, which is a state a re-run can actually clear. The
         # install normally completes in seconds, so this is generous.
         timeout-minutes: 3
-        run: sudo apt-get update && sudo apt-get install -y tmux
-
-      - name: Install ripgrep
-        # internal/docs' TestSearchRealRg runs `docs search`'s real rg against
-        # the two measured escapes (a RIPGREP_CONFIG_PATH turning on --follow,
-        # a query parsed as an rg flag). It skips without rg, so without this
-        # step it would never run here. The apt index is already fresh from
-        # the tmux step; bounded for the same reason that step is.
-        timeout-minutes: 3
-        run: sudo apt-get install -y ripgrep
+        run: sudo apt-get update && sudo apt-get install -y ripgrep
 
       - name: Install sops and age
         # internal/sops' integration tests drive the real sops binary: they
@@ -77,7 +68,7 @@ jobs:
         # Installed from the release tarballs rather than apt, because Ubuntu's
         # archive carries neither at a usable version.
         #
-        # Bounded for the same reason the tmux step is: a download step that
+        # Bounded for the same reason the ripgrep step is: a download step that
         # stops making progress leaves a PR with no Linux signal while reading
         # as "CI is slow".
         # Both downloads are CHECKSUM-VERIFIED before anything is installed.
@@ -132,7 +123,6 @@ jobs:
         # above — a step is a file anyone can edit in a PR, and deleting it
         # would otherwise just make the tests quietly stop running.
         env:
-          FORGECTL_REQUIRE_TMUX: '1'
           FORGECTL_REQUIRE_SOPS_INTEGRATION: '1'
           FORGECTL_REQUIRE_RG: '1'
         run: go test ./...
@@ -144,13 +134,6 @@ jobs:
           FORGECTL_REQUIRE_SOPS_INTEGRATION: '1'
         run: go test -v -count=1 -run Integration ./internal/sops
 
-      - name: Real-tmux grammar tests (named)
-        # Same tests, -v: the run log naming each *Isolated test as PASS is the
-        # readable proof they executed rather than skipped.
-        env:
-          FORGECTL_REQUIRE_TMUX: '1'
-        run: go test -v -count=1 -run Isolated ./internal/tmux
-
       - name: Check formatting
         run: |
           unformatted="$(gofmt -l .)"
@@ -159,115 +142,6 @@ jobs:
             echo "$unformatted"
             exit 1
           fi
-
-  tmux-escaped-rendering:
-    # The real-tmux check of the unreadable-row path (forgectl#826, #836,
-    # #815). Only a tmux that renders the 0x1F field separator as the text
-    # `\037` can build an unreadable row from a hand-named window or session.
-    # tmux 3.4 does; the build-test job's tmux (3.6a on ubuntu-26.04) renders
-    # it raw and macos-test's (3.8) refuses the name, so on both the three
-    # tests assert the readable outcome and skip.
-    #
-    # tmux 3.4 comes from Ubuntu 24.04 (noble), run as a container pinned by
-    # digest on a current runner (CAM-2480, cameronsjo/forgectl#1591), so the
-    # leg no longer depends on GitHub keeping the ubuntu-24.04 runner image.
-    # The image is the multi-arch index digest of ubuntu:24.04 as published
-    # 2026-12-03. noble's tmux package stays on upstream 3.4 for the release's
-    # life (security fixes are patch revisions), and the "Assert tmux 3.4" step
-    # fails the leg if apt ever hands over anything else.
-    #
-    # debt: the apt archive itself is not pinned, only the image. If noble's
-    # tmux ever moves off 3.4, or the archive stops serving noble, the assert
-    # step fails loudly and the fallback is building tmux 3.4 from its release
-    # tarball with a checked sha256. Bumping the digest is safe while the
-    # assert holds. A current tmux offers no other known route
-    # (cameronsjo/forgectl#1461): a hand-set window or session name carrying
-    # 0x1F is stored as the text `\037` on 3.4 to 3.6a and refused on 3.7 and
-    # later. A window named by automatic-rename after `exec -a` was measured
-    # escaped on 3.4 only (an argv[0] of "a<0x1F>b" gives a 3-byte
-    # #{pane_current_command} but a 6-byte #{window_name}); on 3.6a that is
-    # inferred from the shared window_set_name path, not measured. So only the
-    # pane test is known to build its unreadable row on a raw-rendering tmux.
-    #
-    # It reruns every *Isolated test, not only the three, on purpose: the other
-    # tmux grammar tests then also run on a second tmux version. The cost is
-    # about a minute.
-    runs-on: ubuntu-latest
-    container:
-      # ubuntu:24.04, pinned by digest (see the comment above).
-      image: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - name: Install tmux
-        # Runs before checkout and setup-go: the base image has no CA bundle,
-        # which Go needs to fetch modules. The container runs as root, so no
-        # sudo (the image has none). Bounded for the same reason as the
-        # build-test tmux step (forgectl#358): an unreachable apt mirror stops
-        # progress rather than failing.
-        timeout-minutes: 3
-        env:
-          DEBIAN_FRONTEND: noninteractive
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends tmux ca-certificates
-
-      - name: Assert tmux 3.4
-        # The whole point of the leg: a different tmux renders the separator
-        # differently and the three tests would assert something else.
-        run: |
-          version="$(tmux -V)"
-          echo "$version"
-          if [ "$version" != "tmux 3.4" ]; then
-            echo "::error::this leg needs tmux 3.4, got: $version"
-            exit 1
-          fi
-
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.26'
-          # Same reason as build-test: go.mod requires go1.26.8 and setup-go
-          # exports GOTOOLCHAIN=local.
-          check-latest: true
-
-      - name: Real-tmux unreadable-row tests (tmux 3.4)
-        # FORGECTL_REQUIRE_ESCAPED_SEPARATOR makes a skip in the three
-        # field-separator tests a failure (skipOrRequireEscaped), so this leg
-        # cannot go quiet by the image moving to a tmux that renders raw: a
-        # skip and a pass must not look alike here. FORGECTL_REQUIRE_TMUX does
-        # the same for a missing tmux. The grep then names each test, so a
-        # renamed or deleted test fails the leg too instead of dropping out of
-        # `-run Isolated` unnoticed. It names the pane test as well: that one
-        # builds an unreadable pane through `exec -a` and skips quietly where
-        # the platform reports a different command name, so a skip on this
-        # leg must fail it too. The test log goes to a file and is read back:
-        # a pipe into grep -q would turn a match into a SIGPIPE failure under
-        # pipefail.
-        env:
-          FORGECTL_REQUIRE_TMUX: '1'
-          FORGECTL_REQUIRE_ESCAPED_SEPARATOR: '1'
-        shell: bash
-        run: |
-          set -euo pipefail
-          tmux -V
-          go test -v -count=1 -run Isolated ./internal/tmux | tee "$RUNNER_TEMP/tmux-isolated.log"
-          for name in \
-            TestOnlyWindowWithFieldSepIsAnEmptyListingIsolated \
-            TestNeverAttachedUnreadableSessionIsEmptyIsolated \
-            TestWindowWithFieldSepIsCountedIsolated \
-            TestPaneWithFieldSepCommandIsCountedIsolated; do
-            grep -F -- "--- PASS: $name " "$RUNNER_TEMP/tmux-isolated.log" > /dev/null || {
-              echo "::error::$name did not PASS on this leg (skipped, missing, or failed)"
-              exit 1
-            }
-          done
 
   openspec:
     # openspec/ holds the capability specs and the change proposals (#1305).
@@ -347,13 +221,11 @@ jobs:
           go-version: '1.26'
           check-latest: true
 
-      - name: Install tmux
-        # Same reason as the ubuntu job: the *Isolated tmux-grammar tests skip
-        # themselves without a tmux on PATH. Darwin is also where the socket-path
-        # length constraint isolatedTmux works around actually bites.
+      - name: Install ripgrep
+        # Same reason as the ubuntu job: TestSearchRealRg skips without rg.
         # `brew list ||` keeps the step reentrant: the runner image may already
-        # ship tmux, and `brew install` over a present formula is not reliably
-        # exit 0.
+        # ship ripgrep, and `brew install` over a present formula is not
+        # reliably exit 0.
         #
         # Bounded for the same reason as the ubuntu job's. This one has not been
         # observed hanging, and it gets the bound anyway: a package install over
@@ -361,12 +233,6 @@ jobs:
         # applied only where a hang has already been seen is one that arrives
         # after the outage rather than before it. Higher than ubuntu's because
         # brew genuinely can take longer when the formula is not in the image.
-        timeout-minutes: 5
-        run: brew list tmux || brew install tmux
-
-      - name: Install ripgrep
-        # Same reason as the ubuntu job: TestSearchRealRg skips without rg.
-        # `brew list ||` and the bound follow the tmux step above.
         timeout-minutes: 5
         run: brew list ripgrep || brew install ripgrep
 
@@ -415,7 +281,6 @@ jobs:
         # PASS is the proof this coverage exists. Each FORGECTL_REQUIRE_* makes
         # a missing tool a failure rather than a silent skip.
         env:
-          FORGECTL_REQUIRE_TMUX: '1'
           FORGECTL_REQUIRE_SOPS_INTEGRATION: '1'
           FORGECTL_REQUIRE_RG: '1'
         run: go test -v ./...

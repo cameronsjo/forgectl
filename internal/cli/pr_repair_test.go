@@ -29,8 +29,8 @@ import (
 
 func repairCmdClient(t *testing.T, sessionsDir string) *pr.Client {
 	t.Helper()
-	return pr.New(prListRunner(nil), pr.WithSessionsDir(sessionsDir),
-		pr.WithTmuxSession("forgectl"), pr.WithTTYCheck(func() bool { return false }))
+	return newReviewLedger().client(t, dashRunner("[]"), pr.WithSessionsDir(sessionsDir),
+		pr.WithTTYCheck(func() bool { return false }))
 }
 
 func runPrRepair(t *testing.T, client *pr.Client, args ...string) (stdout, stderr string, err error) {
@@ -45,7 +45,8 @@ func runPrRepair(t *testing.T, client *pr.Client, args ...string) (stdout, stder
 }
 
 // seedRepairRecord writes one v2 record at the given phase straight into the
-// sessions dir, the way a crashed launcher would have left it.
+// sessions dir, the way a crashed launcher would have left it. An active one
+// holds the identity ledgerID makes from ref's number.
 func seedRepairRecord(t *testing.T, sessionsDir, ref, phase, workspace string) string {
 	t.Helper()
 	body := map[string]any{
@@ -55,6 +56,13 @@ func seedRepairRecord(t *testing.T, sessionsDir, ref, phase, workspace string) s
 		"version":   2,
 		"phase":     phase,
 		"revision":  1,
+	}
+	if phase == string(pr.PhaseActive) {
+		number, err := strconv.Atoi(ref[strings.LastIndex(ref, "#")+1:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		body["windowId"], body["terminalHost"] = ledgerID(number, false), "hc"
 	}
 	if workspace != "" {
 		body["workspace"] = workspace

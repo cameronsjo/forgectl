@@ -96,14 +96,12 @@ func newSurfaceListCmd(deps module.Deps) *cobra.Command {
 	opts := listOptions{}
 	cmd := &cobra.Command{
 		Use:   "list",
-		Short: "List a repo's workers, checked against herdr and git",
-		Long: `list shows every worker in the repo's ledger for the current herdr session,
-each checked against herdr: present (its workspace is there and carries
-forgectl's ownership marker), gone, or unreadable. A herdr error is
-unreadable, never gone, and close refuses an unreadable worker.
+		Short: "List a repo's workers, checked against hc and git",
+		Long: `list shows every worker in the repo's ledger for the current hc session
+(hc:<session>), each checked against hc: present, gone, or unreadable. An hc
+error is unreadable, never gone, and close refuses an unreadable worker.
 
-With --surface hc the workers are herdr-core (hc) terminals instead: the
-ledger is the hc session's (hc:<session>), present means the terminal is live
+Workers are herdr-core (hc) terminals: present means the terminal is live
 and carries forgectl's forgectl.surface label at the recorded creation time,
 and a finished terminal is gone. One whose program exited cleanly (exit 0 or
 130, no signal) reads "finished" in the table, and --json keeps state "gone"

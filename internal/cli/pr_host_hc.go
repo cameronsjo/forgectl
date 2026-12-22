@@ -28,8 +28,8 @@ import (
 )
 
 // newPrClient is the one place a command builds a pr client, so every one of
-// them starts and finds reviews on herdr-core. pr.New without a host would
-// quietly go back to tmux.
+// them starts and finds reviews on herdr-core. pr.New without a host refuses
+// every review.
 func newPrClient(run exec.Runner, opts ...pr.Option) *pr.Client {
 	return pr.New(run, append([]pr.Option{pr.WithReviewHost(newHcReviewHost(run))}, opts...)...)
 }

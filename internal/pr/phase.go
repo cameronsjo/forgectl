@@ -90,12 +90,10 @@ const anyPhase Phase = ""
 
 // errLegacyRecordNoTransition refuses to move a record that predates phases.
 // A legacy record carries no revision, so there is nothing to compare and
-// write against; the ways out are `pr teardown` (which converts it to a v2
-// needs-repair record when it has to park it, forgectl#696) and
-// `pr repair --adopt-window`, which converts it to active.
+// write against. Its review was started in tmux, so no verb acts on it either
+// (olderReviewRefusal).
 var errLegacyRecordNoTransition = errors.New(
-	"this is a legacy session record with no phase; it accepts no transition — " +
-		"settle it with 'forgectl pr repair <breadcrumb> --apply --adopt-window' or discard it with 'forgectl pr teardown <breadcrumb>'")
+	"this is a legacy session record with no phase; it accepts no transition")
 
 // transition moves the record at path from one phase to the next under the
 // lifecycle lock.
@@ -225,7 +223,9 @@ func (c *Client) assertDirectSessionsDirEntry(path string) error {
 // at is what the caller knows about where the review is. When it names
 // herdr-core its identity replaces the record's, and an empty one there says
 // the launch proved it started nothing. The zero value leaves the record's
-// identity alone.
+// identity alone: without it the next teardown would have nothing to look for,
+// read the review as gone, and remove the record and workspace of one that is
+// still running.
 func (c *Client) markNeedsRepair(ctx context.Context, path, reason string, at reviewAt) error {
 	return c.withLifecycleLock(ctx, "repair-mark", func() error {
 		return c.markNeedsRepairLocked(path, reason, at)
@@ -238,13 +238,6 @@ func (c *Client) markNeedsRepairLocked(path, reason string, at reviewAt) error {
 		bc.RepairReason = breadcrumbText(reason)
 		if at.terminalHost != "" && at.terminalHost == bc.TerminalHost {
 			bc.WindowID = at.id
-		}
-		// A herdr-core record keeps its identity: without it the next teardown
-		// would have nothing to look for, read the review as gone, and remove the
-		// record and workspace of one that is still running. tmux finds a window by
-		// name, and older builds refuse a parked tmux record that holds an id.
-		if bc.TerminalHost == "" {
-			bc.WindowID = ""
 		}
 		return nil
 	})

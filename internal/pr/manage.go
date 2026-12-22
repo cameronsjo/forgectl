@@ -203,6 +203,7 @@ func (c *Client) loadSession(path string) (Session, error) {
 
 		windowID:     bc.WindowID,
 		terminalHost: bc.TerminalHost,
+		phase:        bc.Phase,
 	}, nil
 }
 
@@ -236,45 +237,43 @@ func (c *Client) Attach(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
+	at := sess.at()
+	if at.older() {
+		return olderReviewRefusal(sess.Path, sess.Workspace)
+	}
 	// Attach runs outside the lifecycle lock, so a hung host risks no lock —
 	// but it would leave `pr attach` waiting until Ctrl-C. The resolve gets the
 	// same bound the locked reads use; the select below is the interactive
 	// jump itself and stays on the caller's ctx.
-	tctx, done := c.boundedTmux(ctx)
-	at := sess.at()
-	host, noun := at.words().program, at.words().noun
+	tctx, done := c.boundedHost(ctx)
 	window, err := c.resolveReviewWindow(tctx, sess.Ref, at)
 	timedOut := err != nil && (tctx.Err() != nil || errors.Is(err, context.DeadlineExceeded))
 	done()
 	if timedOut {
-		return fmt.Errorf("select review %[1]s %[2]q: %[3]s did not answer within %[4]s; retry once %[3]s responds: %[5]w",
-			noun, name, host, c.tmuxBudgetLimit(), err)
+		return fmt.Errorf("select review terminal %q: herdr-core did not answer within %s; retry once herdr-core responds: %w",
+			name, c.hostBudgetLimit(), err)
 	}
 	if errors.Is(err, ErrReviewAmbiguous) {
-		return fmt.Errorf("select review %[1]s %[2]q: %[3]w — more than one %[1]s carries this review's name; "+
-			"close the ones that are not the review, then settle the record with 'forgectl pr repair'", noun, name, err)
+		return fmt.Errorf("select review terminal %q: %w — more than one terminal carries this review's name; "+
+			"close the ones that are not the review, then settle the record with 'forgectl pr repair'", name, err)
 	}
 	if err != nil && !errors.Is(err, ErrReviewGone) {
-		return fmt.Errorf("select review %s %q: %s could not say whether it exists, so nothing was selected: %w",
-			noun, name, host, err)
+		return fmt.Errorf("select review terminal %q: herdr-core could not say whether it exists, so nothing was selected: %w",
+			name, err)
 	}
-	if err != nil && at.terminalHost != "" {
+	if err != nil {
 		return fmt.Errorf("select review terminal %q: %w; discard the session with `forgectl pr teardown %s`",
 			name, err, termsafe.QuotePath(path))
 	}
-	if err != nil {
-		return fmt.Errorf("select review window %q: %w — the window may predate a "+
-			"forgectl upgrade that renamed review windows; relaunch the review with `pr <ref>`", name, err)
-	}
-	if err := c.hostFor(at.terminalHost).Focus(ctx, window); err != nil {
-		return fmt.Errorf("select review %s %q: %w", noun, name, err)
+	if err := c.host.Focus(ctx, window); err != nil {
+		return fmt.Errorf("select review terminal %q: %w", name, err)
 	}
 	return nil
 }
 
 // Open opens a fresh shell rooted at the review workspace — a way into the
 // clean room without disturbing the review agent. It validates the breadcrumb
-// before touching the host, and always opens on the host new reviews use: a
+// before touching the host. It works for a review of any version: a
 // shell needs only the workspace, whichever version prepared it.
 func (c *Client) Open(ctx context.Context, path string) error {
 	sess, err := c.loadSession(path)

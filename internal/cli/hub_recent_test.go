@@ -111,7 +111,7 @@ func TestRecentCommands_PinnedModulesStayOut(t *testing.T) {
 	root := newRoot(module.Deps{Runner: &exec.FakeRunner{}})
 	var lines []string
 	for range 10 {
-		lines = append(lines, "forgectl pr", "forgectl docs", "forgectl projects", "forgectl tmux", "forgectl sessions")
+		lines = append(lines, "forgectl pr", "forgectl docs", "forgectl projects", "forgectl doctor", "forgectl sessions")
 	}
 	lines = append(lines, "forgectl doctor")
 	got := cmdPaths(recentCommands(root, historyOf(lines...), 3))

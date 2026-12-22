@@ -1,7 +1,7 @@
 // Package fangsafe runs fang without its terminal-background query where
 // forgectl's policy refuses one. Every binary that renders through fang uses
-// it: forgectl (internal/cli) and the forgectl-tmux, forgectl-herdr and
-// forgectl-docs plugins (internal/tmuxcli, internal/herdrcli, internal/docscli).
+// it: forgectl (internal/cli) and the forgectl-herdr and forgectl-docs
+// plugins (internal/herdrcli, internal/docscli).
 //
 // fang v1.0.0 asks the terminal for its background (an OSC 11 and a DA1
 // query) every time it renders help or an error to a stdout TTY, and has no

@@ -16,11 +16,11 @@ package pr
 //   [x] Refuses a ref that already has a queued record, naming its path
 //   [x] A refusal writes no record
 // Launch phases (Classification: crash-safety ordering)
-//   [x] `launching` is on disk BEFORE tmux new-window is called
-//   [x] `active` carries the newDispatch string
-//   [x] A new-window error leaves needs-repair with `launch failed: …`
-//   [x] A rename failure after a successful new-window leaves needs-repair
-//       naming the window
+//   [x] `launching` is on disk BEFORE the host is asked to start the review
+//   [x] `active` carries the dispatch's identity
+//   [x] A start error leaves needs-repair with `launch failed: …`
+//   [x] A rename failure after a successful start leaves needs-repair
+//       naming the terminal
 //   [x] An invalid returned identity leaves needs-repair with the validation
 //       reason
 // PrepareMany (Classification: fan-out, one hold for N reservations)
@@ -38,7 +38,6 @@ import (
 
 	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/exec"
-	"github.com/cameronsjo/forgectl/internal/tmux"
 )
 
 // seedPhaseRecord writes one v2 record at the given phase and returns its path.
@@ -48,14 +47,36 @@ func seedPhaseRecord(t *testing.T, c *Client, ref Ref, phase Phase, workspace st
 		Workspace: workspace, Ref: ref.String(), Agent: "claude",
 		CreatedAt: time.Now().UTC(), Version: breadcrumbVersion, Phase: phase, Revision: 1,
 	}
-	if phase == PhasePreparing || phase == PhasePrepared {
-		bc.TerminalHost = c.terminalHost // this build's own, about to launch
+	if phase != PhaseQueued { // only an older build queued a review
+		bc.TerminalHost = terminalHostHc
+	}
+	switch phase {
+	case PhaseLaunching:
+		bc.WindowID = nextHcID(true)
+	case PhaseActive:
+		bc.WindowID = nextHcID(false)
+	case PhaseNeedsRepair:
+		bc.RepairReason = "parked"
 	}
 	path, err := writeBreadcrumb(c.SessionsDir(), ref, bc)
 	if err != nil {
 		t.Fatalf("seed %s record: %v", phase, err)
 	}
 	return path
+}
+
+// seedLegacySession writes a record from before phases, which only a build that
+// ran reviews in tmux wrote.
+func seedLegacySession(t *testing.T, c *Client, ref Ref) (path, workspace string) {
+	t.Helper()
+	workspace = fakeWorkspace(t)
+	path, err := writeBreadcrumb(c.SessionsDir(), ref, Breadcrumb{
+		Workspace: workspace, Ref: ref.String(), Agent: "claude", CreatedAt: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatalf("seed legacy record: %v", err)
+	}
+	return path, workspace
 }
 
 func readRecord(t *testing.T, path string) Breadcrumb {
@@ -93,7 +114,7 @@ func TestTransition_AppliesMutationAndBumpsRevision(t *testing.T) {
 	c := testClient(t, &exec.FakeRunner{})
 	ref := Ref{Owner: "o", Repo: "r", Number: 1}
 	path := seedPhaseRecord(t, c, ref, PhaseLaunching, fakeWorkspace(t))
-	want := strings.Join([]string{"123", "456", "@7"}, tmux.FieldSep)
+	want := nextHcID(false)
 
 	err := c.transition(context.Background(), path, PhaseLaunching, PhaseActive, func(bc *Breadcrumb) error {
 		bc.WindowID = want
@@ -166,7 +187,7 @@ func TestTransition_RetriesOnceOnARevisionMismatch(t *testing.T) {
 	rfs.dest = path
 
 	if err := c.transition(context.Background(), path, PhaseLaunching, PhaseActive, func(bc *Breadcrumb) error {
-		bc.WindowID = strings.Join([]string{"1", "2", "@3"}, tmux.FieldSep)
+		bc.WindowID = nextHcID(false)
 		return nil
 	}); err != nil {
 		t.Fatalf("transition should survive one mismatch: %v", err)
@@ -186,7 +207,7 @@ func TestTransition_SecondMismatchReturnsTheSentinel(t *testing.T) {
 	rfs.dest = path
 
 	err := c.transition(context.Background(), path, PhaseLaunching, PhaseActive, func(bc *Breadcrumb) error {
-		bc.WindowID = strings.Join([]string{"1", "2", "@3"}, tmux.FieldSep)
+		bc.WindowID = nextHcID(false)
 		return nil
 	})
 	if !errors.Is(err, errRecordRevisionMismatch) {
@@ -197,7 +218,7 @@ func TestTransition_SecondMismatchReturnsTheSentinel(t *testing.T) {
 func TestTransition_LegacyRecordRefusesEveryTransition(t *testing.T) {
 	c := testClient(t, &exec.FakeRunner{})
 	ref := Ref{Owner: "o", Repo: "r", Number: 1}
-	path, _ := seedSession(t, c, ref, time.Now().UTC())
+	path, _ := seedLegacySession(t, c, ref)
 
 	for _, to := range []Phase{PhaseLaunching, PhaseActive, PhaseNeedsRepair} {
 		err := c.transition(context.Background(), path, PhasePrepared, to, nil)
@@ -210,22 +231,14 @@ func TestTransition_LegacyRecordRefusesEveryTransition(t *testing.T) {
 	}
 }
 
-// capRunner fakes tmux for admission: list-windows returns the given rows.
-func capRunner(rows ...string) *exec.FakeRunner {
-	out := strings.Join(rows, "\n")
-	return &exec.FakeRunner{RunFunc: func(name string, args []string) (string, error) {
-		if name == "tmux" && len(args) > 0 && args[0] == "list-windows" {
-			return out, nil
-		}
-		return "", nil
-	}}
-}
+// capRunner lets every command succeed; the host starts with no reviews.
+func capRunner() *exec.FakeRunner { return &exec.FakeRunner{} }
 
 func TestReserve_TwoLaunchersAtOneFreeSlotYieldOneReservation(t *testing.T) {
 	dir := t.TempDir()
 	mk := func() *Client {
 		return New(capRunner(), WithSessionsDir(dir), WithFindingsDir(t.TempDir()),
-			WithTmuxSession("forgectl"), WithLockWait(2*time.Second))
+			withRunnerHost(), WithLockWait(2*time.Second))
 	}
 	first, second := mk(), mk()
 	refA := Ref{Owner: "o", Repo: "r", Number: 1}
@@ -261,7 +274,7 @@ func TestReserve_TwoLaunchersAtOneFreeSlotYieldOneReservation(t *testing.T) {
 
 func TestReserve_RefusesOnAnUnreadableRecord(t *testing.T) {
 	c := New(capRunner(), WithSessionsDir(t.TempDir()), WithFindingsDir(t.TempDir()),
-		WithTmuxSession("forgectl"), WithLockWait(time.Second))
+		withRunnerHost(), WithLockWait(time.Second))
 	bad := []byte(`{"workspace":"/tmp/forgectl-workflow-x","ref":"o/r#9","createdAt":"2026-09-11T00:00:00Z","futureKey":true}` + "\n")
 	if err := os.WriteFile(filepath.Join(c.SessionsDir(), "o-r-9-1.json"), bad, 0o600); err != nil {
 		t.Fatal(err)
@@ -277,7 +290,7 @@ func TestReserve_RefusesOnAnUnreadableRecord(t *testing.T) {
 
 func TestReserve_RefusesARefThatAlreadyHasARecord(t *testing.T) {
 	c := New(capRunner(), WithSessionsDir(t.TempDir()), WithFindingsDir(t.TempDir()),
-		WithTmuxSession("forgectl"), WithLockWait(time.Second))
+		withRunnerHost(), WithLockWait(time.Second))
 	ref := Ref{Owner: "o", Repo: "r", Number: 1}
 	existing := seedPhaseRecord(t, c, ref, PhasePreparing, "")
 
@@ -288,39 +301,6 @@ func TestReserve_RefusesARefThatAlreadyHasARecord(t *testing.T) {
 	if !strings.Contains(err.Error(), existing) {
 		t.Errorf("refusal %q does not name the existing record %q", err, existing)
 	}
-}
-
-// phaseLaunchRunner is successfulLaunchRunner with two knobs: a new-window
-// error, and a forged new-window identity.
-func phaseLaunchRunner(newWindowErr error, identity string) *exec.FakeRunner {
-	created := false
-	if identity == "" {
-		identity = "123\x1f456\x1f@1"
-	}
-	return &exec.FakeRunner{RunFunc: func(name string, args []string) (string, error) {
-		if name == "tmux" && len(args) > 0 {
-			switch args[0] {
-			case "-V":
-				return "tmux 3.7b", nil
-			case "display-message":
-				return "123\x1f456\x1f@0", nil
-			case "list-sessions":
-				if created {
-					return "123\x1f456\x1f$1\x1fforgectl\x1f1\x1f0\x1f0\x1f/tmp", nil
-				}
-				return "", nil
-			case "new-session":
-				created = true
-				return "123\x1f456\x1f$1", nil
-			case "new-window":
-				if newWindowErr != nil {
-					return "", newWindowErr
-				}
-				return identity, nil
-			}
-		}
-		return "", nil
-	}}
 }
 
 func launchSession(t *testing.T, c *Client, ref Ref) Session {
@@ -339,47 +319,35 @@ func fakeClaude(t *testing.T) {
 	t.Setenv("FORGECTL_CLAUDE_BIN", bin)
 }
 
-func TestLaunch_WritesLaunchingBeforeNewWindowAndActiveAfter(t *testing.T) {
+func TestLaunch_WritesLaunchingBeforeTheStartAndActiveAfter(t *testing.T) {
 	fakeClaude(t)
-	fake := phaseLaunchRunner(nil, "")
-	c := New(fake, WithSessionsDir(t.TempDir()), WithFindingsDir(t.TempDir()),
-		WithTmuxSession("forgectl"), WithLockWait(time.Second))
-	ref := Ref{Owner: "o", Repo: "r", Number: 1}
-	sess := launchSession(t, c, ref)
+	host := &fakeHost{}
+	c := hostClient(t, host)
+	sess := launchSession(t, c, Ref{Owner: "o", Repo: "r", Number: 1})
 
-	// Observe the record at the instant new-window is issued.
-	var atNewWindow Phase
-	inner := fake.RunFunc
-	fake.RunFunc = func(name string, args []string) (string, error) {
-		if name == "tmux" && len(args) > 0 && args[0] == "new-window" {
-			atNewWindow = readRecord(t, sess.Path).Phase
-		}
-		return inner(name, args)
-	}
+	// Observe the record at the instant the review is started.
+	var atStart Phase
+	host.onStart = func() { atStart = readRecord(t, sess.Path).Phase }
 
 	d, err := c.Launch(context.Background(), sess, config.Config{})
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
-	if atNewWindow != PhaseLaunching {
-		t.Errorf("phase at new-window = %q, want launching (fsynced BEFORE the window)", atNewWindow)
+	if atStart != PhaseLaunching {
+		t.Errorf("phase at the start = %q, want launching (fsynced BEFORE the review)", atStart)
 	}
 	bc := readRecord(t, sess.Path)
 	if bc.Phase != PhaseActive {
 		t.Fatalf("phase after launch = %q, want active", bc.Phase)
 	}
-	if bc.WindowID != d.WindowID {
-		t.Errorf("record windowId = %q, want the dispatch's %q", bc.WindowID, d.WindowID)
-	}
-	if !validWindowID(bc.WindowID) {
-		t.Errorf("record windowId %q is not the newDispatch spelling", bc.WindowID)
+	if bc.WindowID != d.WindowID || !validHcReviewID(bc.WindowID, true) {
+		t.Errorf("record windowId = %q, want the dispatch's %q, a started identity", bc.WindowID, d.WindowID)
 	}
 }
 
-func TestLaunch_NewWindowErrorLeavesNeedsRepair(t *testing.T) {
+func TestLaunch_StartErrorLeavesNeedsRepair(t *testing.T) {
 	fakeClaude(t)
-	c := New(phaseLaunchRunner(errors.New("tmux said no"), ""), WithSessionsDir(t.TempDir()),
-		WithFindingsDir(t.TempDir()), WithTmuxSession("forgectl"), WithLockWait(time.Second))
+	c := hostClient(t, &fakeHost{startErr: errors.New("the host said no")})
 	sess := launchSession(t, c, Ref{Owner: "o", Repo: "r", Number: 1})
 
 	if _, err := c.Launch(context.Background(), sess, config.Config{}); err == nil {
@@ -394,61 +362,33 @@ func TestLaunch_NewWindowErrorLeavesNeedsRepair(t *testing.T) {
 	}
 }
 
-func TestLaunch_UnvalidatableReturnedIdentityLeavesNeedsRepair(t *testing.T) {
-	fakeClaude(t)
-	// A new-window reply with no server generation on it. internal/tmux
-	// refuses it at its own boundary — which is the outer of the two gates —
-	// so what this pins is that the record still lands in needs-repair with the
-	// identity failure named, rather than staying stuck in launching.
-	c := New(phaseLaunchRunner(nil, "\x1f\x1f@1"), WithSessionsDir(t.TempDir()),
-		WithFindingsDir(t.TempDir()), WithTmuxSession("forgectl"), WithLockWait(time.Second))
-	sess := launchSession(t, c, Ref{Owner: "o", Repo: "r", Number: 1})
+// TestCompleteLaunch_RefusesAnIdentityItCannotFindAgain: a host that hands back
+// something other than a started herdr-core identity, a tmux one included,
+// leaves the record parked rather than active with nothing to look for.
+func TestCompleteLaunch_RefusesAnIdentityItCannotFindAgain(t *testing.T) {
+	for _, id := range []string{"@7", "1\x1f2\x1f@3", testHcID(1, true), ""} {
+		c := testClient(t, &exec.FakeRunner{})
+		ref := Ref{Owner: "o", Repo: "r", Number: 1}
+		ws := fakeWorkspace(t)
+		path := seedPhaseRecord(t, c, ref, PhaseLaunching, ws)
+		sess := Session{Ref: ref, Workspace: ws, Agent: "claude", Path: path}
 
-	if _, err := c.Launch(context.Background(), sess, config.Config{}); err == nil {
-		t.Fatal("expected Launch to fail on an unvalidatable identity")
-	}
-	bc := readRecord(t, sess.Path)
-	if bc.Phase != PhaseNeedsRepair {
-		t.Fatalf("phase = %q, want needs-repair", bc.Phase)
-	}
-	if !strings.Contains(bc.RepairReason, "identity") {
-		t.Errorf("repairReason = %q, want the identity failure named", bc.RepairReason)
+		if err := c.completeLaunch(context.Background(), sess, Dispatch{Ref: ref, WindowID: id}); err == nil {
+			t.Fatalf("identity %q was accepted", id)
+		}
+		bc := readRecord(t, path)
+		if bc.Phase != PhaseNeedsRepair || !strings.Contains(bc.RepairReason, "validation") {
+			t.Errorf("identity %q: record = %s %q, want needs-repair with the validation reason", id, bc.Phase, bc.RepairReason)
+		}
 	}
 }
 
-// TestCompleteLaunch_RefusesAnIdentityThatIsNotGenerationQualified drives the
-// INNER gate directly. internal/tmux refuses a malformed identity first, so
-// this arm is unreachable through Launch today — it is defense in depth
-// against a future path that mints a Dispatch without going through
-// NewWindow's parse, and a test is what keeps it from reading as dead code.
-func TestCompleteLaunch_RefusesAnIdentityThatIsNotGenerationQualified(t *testing.T) {
-	c := testClient(t, &exec.FakeRunner{})
-	ref := Ref{Owner: "o", Repo: "r", Number: 1}
-	ws := fakeWorkspace(t)
-	path := seedPhaseRecord(t, c, ref, PhaseLaunching, ws)
-	sess := Session{Ref: ref, Workspace: ws, Agent: "claude", Path: path}
-
-	err := c.completeLaunch(context.Background(), sess, Dispatch{Ref: ref, WindowID: "@7"})
-	if err == nil {
-		t.Fatal("expected a refusal: a bare @N names a different window after a server restart")
-	}
-	bc := readRecord(t, path)
-	if bc.Phase != PhaseNeedsRepair {
-		t.Fatalf("phase = %q, want needs-repair", bc.Phase)
-	}
-	if !strings.Contains(bc.RepairReason, "validation") {
-		t.Errorf("repairReason = %q, want the validation reason", bc.RepairReason)
-	}
-}
-
-func TestLaunch_RenameFailureAfterTheWindowLeavesNeedsRepairNamingIt(t *testing.T) {
+func TestLaunch_RenameFailureAfterTheStartLeavesNeedsRepairNamingIt(t *testing.T) {
 	fakeClaude(t)
-	dir := t.TempDir()
+	host := &fakeHost{}
 	// Fail the SECOND rename: the first is the launching write, the second is
-	// the active write that follows a real new-window.
-	rfs := newFaultFSAt(t, "Rename", 2)
-	c := New(phaseLaunchRunner(nil, ""), WithSessionsDir(dir), WithFindingsDir(t.TempDir()),
-		WithTmuxSession("forgectl"), WithRecordFS(rfs), WithLockWait(time.Second))
+	// the active write that follows a real start.
+	c := hostClient(t, host, WithRecordFS(newFaultFSAt(t, "Rename", 2)))
 	sess := launchSession(t, c, Ref{Owner: "o", Repo: "r", Number: 1})
 
 	if _, err := c.Launch(context.Background(), sess, config.Config{}); err == nil {
@@ -458,8 +398,8 @@ func TestLaunch_RenameFailureAfterTheWindowLeavesNeedsRepairNamingIt(t *testing.
 	if bc.Phase != PhaseNeedsRepair {
 		t.Fatalf("phase = %q, want needs-repair", bc.Phase)
 	}
-	if !strings.Contains(bc.RepairReason, "@1") {
-		t.Errorf("repairReason = %q, want it to name the window that exists", bc.RepairReason)
+	if !strings.Contains(bc.RepairReason, "terminal "+host.rows[0].Label+" exists") {
+		t.Errorf("repairReason = %q, want it to name the terminal that exists", bc.RepairReason)
 	}
 }
 
@@ -468,14 +408,12 @@ func TestPrepareMany_ReservesUnderOneHoldAndNotAcrossTheClones(t *testing.T) {
 	var log []string
 	note := func(s string) { mu.Lock(); log = append(log, s); mu.Unlock() }
 
-	fake := capRunner()
-	inner := fake.RunFunc
-	fake.RunFunc = func(name string, args []string) (string, error) {
+	fake := &exec.FakeRunner{RunFunc: func(name string, _ []string) (string, error) {
 		note("run:" + name)
-		return inner(name, args)
-	}
+		return "", nil
+	}}
 	c := New(fake, WithSessionsDir(t.TempDir()), WithFindingsDir(t.TempDir()),
-		WithTmuxSession("forgectl"), WithLockWait(2*time.Second))
+		withRunnerHost(), WithLockWait(2*time.Second))
 	c.onLock = func(verb, event string) { note(event + ":" + verb) }
 
 	refs := []Ref{

@@ -48,8 +48,8 @@ func newSurfaceCmd(deps module.Deps) *cobra.Command {
 		Use:   "surface",
 		Short: "Start a harness in a terminal manager, invocation hidden",
 		Long: `surface starts a harness (claude, codex, pi) inside a terminal manager —
-hc (herdr-core) — without the manager ever seeing the harness
-invocation.
+hc (herdr-core), the only one it drives — without the manager ever seeing
+the harness invocation.
 
 A manager necessarily learns the target directory and the command it is asked
 to type, because it creates the workspace. What it does not learn is the
@@ -73,10 +73,6 @@ prune removes old closed ledger rows:
 usage prices one worker's transcript with no GitHub call:
 
   forgectl surface usage fix-login --json
-
-tag stamps display tokens on a worker's herdr pane for the sidebar:
-
-  forgectl surface tag fix-login --token task=PAP-12
 
 send, inbox, flush and event carry messages between a coordinator and
 its workers across harnesses. See forgectl surface send --help.
@@ -277,10 +273,10 @@ row whose terminal hc proves gone, such as one on a core whose state was wiped.
 	}
 
 	// The parenthesised list is the DRIVEN set, not the recognised set, and the
-	// difference is the point: parseBackendKind accepts "herdr" so a typo and an
-	// unimplemented backend get different refusals, but naming it here would
-	// advertise something no build can do. It went stale once already — cmux
-	// shipped while this still said "(tmux)" — so it is written next to the
+	// difference is the point: parseBackendKind accepts "herdr" so a typo and a
+	// moved backend get different refusals, but naming it here would
+	// advertise something no build can do. It went stale once already,
+	// so it is written next to the
 	// switch it describes in surfaceAdapterFor, and both change together.
 	cmd.Flags().StringVar(&backendName, "surface", "",
 		"terminal manager to create the surface in (hc) — required, no default")

@@ -152,7 +152,7 @@ func TestHubPickerArgv_DashTerminatorParsesUnchanged(t *testing.T) {
 func TestHubRunOptions_WiresTheTreeAwareBuilder(t *testing.T) {
 	t.Setenv("HISTFILE", t.TempDir()+"/absent-history")
 	root := newRoot(module.Deps{Runner: &exec.FakeRunner{}})
-	opts := hubRunOptions(t.Context(), module.Deps{Runner: &exec.FakeRunner{}}, root, nil)
+	opts := hubRunOptions(t.Context(), module.Deps{Runner: &exec.FakeRunner{}}, root)
 	if opts.BuildArgv == nil {
 		t.Fatal("hubRunOptions left BuildArgv nil; the picker would fall back to tree-blind argv")
 	}

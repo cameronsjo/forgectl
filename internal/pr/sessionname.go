@@ -9,7 +9,7 @@ import (
 	"unicode/utf8"
 )
 
-// The encoded tmux window name for a review session:
+// The encoded name of a review session:
 //
 //	name   = "pr-v2-" kind "-" label "-" digest
 //	kind   = "l" / "r"
@@ -17,7 +17,7 @@ import (
 //	digest = 32( "a".."z" / "2".."7" )
 //
 // The digest is the identity; the label is cosmetic, exists so a human reading
-// `tmux list-windows` can tell one review from another, and is never parsed
+// `hc ls` can tell one review from another, and is never parsed
 // back. Nothing reconstructs a session from a name — a name is derived FROM a
 // prSessionKey and compared, never the reverse.
 //
@@ -60,12 +60,12 @@ const (
 
 // sessionDigestEncoding is lowercase RFC 4648 base32 without padding: the
 // standard alphabet folded to lowercase, so the whole name lives in one
-// case-insensitive charset and carries no "=" (a tmux exact-match sigil).
+// case-insensitive charset.
 var sessionDigestEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
 
 // reSessionName is the grammar, enforced on the way out. Every generated name
 // is checked against it before it is returned, so a bug in the builder fails
-// loudly here rather than reaching tmux as a malformed target.
+// loudly here rather than reaching the host as a malformed label.
 //
 // The pattern is BUILT from the same constants encodedName builds names from,
 // never restated as literals. A restated pattern drifts silently: raise
@@ -81,7 +81,7 @@ var reSessionName = regexp.MustCompile(fmt.Sprintf(
 	sessionDigestChars,
 ))
 
-// encodedName renders the tmux window name for this key in the given role.
+// encodedName renders the review name for this key in the given role.
 // label is free-form display text — a ref's own spelling, typically — and is
 // sanitized to the label grammar; it must be valid UTF-8, which is the one
 // thing sanitizing cannot repair without inventing bytes.
@@ -108,7 +108,7 @@ func (k prSessionKey) encodedName(label string, role nameRole) (string, error) {
 		sanitizeSessionLabel(label) + "-" + k.digest(role)
 
 	// Belt and braces: the pieces above are individually constrained, but this
-	// string becomes a tmux operand, so the whole is verified as a whole.
+	// string becomes a label on the host, so the whole is verified as a whole.
 	if len(name) > maxPRSessionNameBytes {
 		return "", fmt.Errorf("session window name is %d bytes, over the %d bound", len(name), maxPRSessionNameBytes)
 	}
@@ -153,7 +153,7 @@ func (k prSessionKey) digest(role nameRole) string {
 // returns an error instead, and even that error escapes the bytes with %q rather
 // than emitting them. Neither gate alone is as strong: without sanitizing, an
 // ordinary repo name like "foo.bar" would fail a launch outright; without the
-// grammar check, a sanitizer bug would leak straight to a tmux operand and a
+// grammar check, a sanitizer bug would leak straight to a host label and a
 // human sink. Do not retire the grammar check as redundant.
 //
 // ASCII letters lowercase, digits survive, and every other rune — punctuation,

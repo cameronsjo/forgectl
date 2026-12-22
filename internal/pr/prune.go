@@ -734,7 +734,6 @@ func (c *Client) screenLiveWindows(ctx context.Context, candidates []*asideCandi
 	var eligible []*asideCandidate
 	var refs []Ref
 	recorded := make(map[string][]reviewAt)
-	first := make(map[*asideCandidate]reviewAt)
 	for _, cand := range candidates {
 		if cand.item.Outcome != "" {
 			continue
@@ -742,8 +741,7 @@ func (c *Client) screenLiveWindows(ctx context.Context, candidates []*asideCandi
 		eligible = append(eligible, cand)
 		if cand.hasRef {
 			refs = append(refs, cand.ref)
-			ats := c.placesFromRawRecord(cand.bytes)
-			first[cand] = ats[0]
+			ats := placesFromRawRecord(cand.bytes)
 			if name, err := ReviewWindowName(cand.ref); err == nil {
 				recorded[name] = append(recorded[name], ats...)
 			}
@@ -752,8 +750,7 @@ func (c *Client) screenLiveWindows(ctx context.Context, candidates []*asideCandi
 	if len(refs) == 0 {
 		return eligible
 	}
-	// The strict listings, with the error kept so the refusal can name its
-	// remedy (forgectl#805).
+	// The error is kept so the refusal can name its remedy (forgectl#805).
 	views := c.reviewViews(ctx, refs, recorded)
 	var out []*asideCandidate
 	for _, cand := range eligible {
@@ -764,14 +761,14 @@ func (c *Client) screenLiveWindows(ctx context.Context, candidates []*asideCandi
 		switch view := views[cand.ref]; view.state {
 		case StateUnknown:
 			cand.item.Outcome = pruneOutcomeRefused
-			cand.item.Reason = windowListUnreadable(first[cand], view.err)
+			cand.item.Reason = windowListUnreadable(cand.path, view.err)
 		case StateFinished:
 			cand.item.Outcome = pruneOutcomeRefused
-			cand.item.Reason = fmt.Sprintf("it names %s, and %s", cand.refString(), finishedRemains(first[cand]))
+			cand.item.Reason = fmt.Sprintf("it names %s, and %s", cand.refString(), finishedTerminalRemains)
 		case StateLive:
 			cand.item.Outcome = pruneOutcomeRefused
-			cand.item.Reason = fmt.Sprintf("it names %s, whose review %s is still live — "+
-				"the build that can read this record is the one that should settle it", cand.refString(), first[cand].words().noun)
+			cand.item.Reason = fmt.Sprintf("it names %s, whose review terminal is still live — "+
+				"the build that can read this record is the one that should settle it", cand.refString())
 		default:
 			out = append(out, cand)
 		}

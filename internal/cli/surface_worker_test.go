@@ -182,7 +182,7 @@ func TestWorkerLaunchFailureBeforeWorktreeStillLeavesARow(t *testing.T) {
 
 func TestWorkerLaunchRefusesBeforeTouchingAnything(t *testing.T) {
 	for name, opts := range map[string]surfaceLaunchOptions{
-		"not herdr":       {Backend: "tmux", Worktree: "feat/x", DisplayName: "w1"},
+		"tmux":            {Backend: "tmux", Worktree: "feat/x", DisplayName: "w1"},
 		"no name":         {Backend: "herdr", Worktree: "feat/x"},
 		"path name":       {Backend: "herdr", Worktree: "feat/x", DisplayName: "../w1"},
 		"upper name":      {Backend: "herdr", Worktree: "feat/x", DisplayName: "W1"},

@@ -1,12 +1,9 @@
 // Package sockstat reads the platform facts that identify one incarnation of a
 // backend's endpoint socket, and the uid that owns it.
 //
-// It exists because three adapters need the same two answers. The tmux adapter
-// wrote them first; extracting them here at the second caller rather than the
-// third is deliberate — #332 opened by warning that re-forking a hardened
-// behaviour is how the surface layer accumulates divergent copies, and the tmux
-// adapter had already proved the warning by re-forking four of internal/tmux's
-// and getting two of them wrong.
+// It is one package so that no adapter re-forks these answers: #332 opened by
+// warning that re-forking a hardened behaviour is how the surface layer
+// accumulates divergent copies.
 //
 // Both answers fail CLOSED where the platform cannot supply them, and the two
 // failures are different on purpose:
@@ -38,10 +35,9 @@ import (
 // Ctim on Linux, Ctimespec on Darwin — so reading it means another build-tagged
 // trio, and backend documents it as optional.
 //
-// What that reasoning left out is who pays. tmux's fingerprint carries the
-// server pid and start time as well; cmux and herdr expose neither, so before
-// this the inode was the whole of their evidence (forgectl#344). A second
-// witness for the two backends that had one is worth three small files.
+// What that reasoning left out is who pays. A manager that exposes neither its
+// server's pid nor its start time leaves the inode as the whole of the evidence
+// (forgectl#344). A second witness is worth three small files.
 //
 // It is a WEAKER witness than a pid, and deliberately so in the safe direction.
 // ctime moves on any metadata change, not only on creation, so it can differ

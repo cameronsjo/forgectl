@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -69,12 +70,12 @@ func TestChooseRepo_HeadlessPreservesFirstWriterError(t *testing.T) {
 }
 
 func TestChooseRepo_InteractiveCallsPickerOnceWithoutCandidateOutput(t *testing.T) {
-	prevTTY, prevPicker := isInteractiveTTY, pickRepoFn
-	isInteractiveTTY = func() bool { return interactiveTTY(true, true) }
+	prevTTY, prevPicker := isPickerTTY, pickRepoFn
+	isPickerTTY = func() bool { return interactiveTTY(true, true) }
 	want := projects.Repo{Host: "github.com", Owner: "c", Name: "selected"}
 	pickerCalls := 0
 	pickRepoFn = func([]projects.Repo, theme.Theme, []string) (projects.Repo, error) { pickerCalls++; return want, nil }
-	t.Cleanup(func() { isInteractiveTTY, pickRepoFn = prevTTY, prevPicker })
+	t.Cleanup(func() { isPickerTTY, pickRepoFn = prevTTY, prevPicker })
 
 	cmd := &cobra.Command{}
 	var stdout bytes.Buffer
@@ -88,6 +89,67 @@ func TestChooseRepo_InteractiveCallsPickerOnceWithoutCandidateOutput(t *testing.
 	}
 	if stdout.Len() != 0 {
 		t.Errorf("candidate stdout = %q, want empty", stdout.String())
+	}
+}
+
+// stubPicker makes every picker in this package a counted stub: terminal says
+// whether `projects pick` finds one to draw on.
+func stubPicker(t *testing.T, terminal bool, choice projects.Repo) *int {
+	t.Helper()
+	prevTTY, prevPicker := isPickerTTY, pickRepoFn
+	calls := 0
+	isPickerTTY = func() bool { return terminal }
+	pickRepoFn = func([]projects.Repo, theme.Theme, []string) (projects.Repo, error) { calls++; return choice, nil }
+	t.Cleanup(func() { isPickerTTY, pickRepoFn = prevTTY, prevPicker })
+	return &calls
+}
+
+// TestProjectsPick_PrintsThePathAndNothingElse pins what makes
+// cd "$(forgectl projects pick)" work: stdout is the chosen folder's path and a
+// newline, whether the project was cloned already, cloned just now, matched by
+// name, or chosen in the picker with stdout captured.
+//
+// Mutation that turns it red: print the clone note to stdout.
+func TestProjectsPick_PrintsThePathAndNothingElse(t *testing.T) {
+	ghJSON := `[{"name":"forgectl","sshUrl":"git@github.com:cameronsjo/forgectl.git","isPrivate":false},{"name":"forge-two","sshUrl":"git@github.com:cameronsjo/forge-two.git","isPrivate":false}]`
+	onDisk := t.TempDir()
+	for _, tt := range []struct {
+		name   string
+		args   []string
+		choice projects.Repo
+		picks  int
+		want   func(root string) string
+	}{
+		{"unique name", []string{"forgectl"}, projects.Repo{}, 0, func(root string) string { return filepath.Join(root, "github.com", "cameronsjo", "forgectl") }},
+		{"picked", nil, projects.Repo{Name: "thing", LocalPath: onDisk, Cloned: true}, 1, func(string) string { return onDisk }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client := cloneFixture(t, twoHostRunFunc(ghJSON, "owner\tname\ttype\tssh\n"))
+			picks := stubPicker(t, true, tt.choice)
+			prev := isInteractiveTTY
+			isInteractiveTTY = func() bool { return false } // stdout is captured
+			t.Cleanup(func() { isInteractiveTTY = prev })
+			for _, newCmd := range []func(*projects.Client, theme.Theme) *cobra.Command{newProjectsPickCmd, newProjectsCmd} {
+				cmd := newCmd(client, theme.Theme{})
+				if len(tt.args) > 0 && cmd.Name() == "projects" {
+					continue // a bare `projects` takes no query
+				}
+				*picks = 0
+				var stdout, stderr bytes.Buffer
+				cmd.SetOut(&stdout)
+				cmd.SetErr(&stderr)
+				cmd.SetArgs(tt.args)
+				if err := cmd.ExecuteContext(context.Background()); err != nil {
+					t.Fatalf("%s: %v", cmd.Name(), err)
+				}
+				if got, want := stdout.String(), tt.want(client.ProjectsDir())+"\n"; got != want {
+					t.Errorf("%s stdout = %q, want exactly %q", cmd.Name(), got, want)
+				}
+				if *picks != tt.picks {
+					t.Errorf("%s opened the picker %d times, want %d", cmd.Name(), *picks, tt.picks)
+				}
+			}
+		})
 	}
 }
 
@@ -119,6 +181,9 @@ func TestProjectCandidateLine_UnclonedMirrorKeepsMirrorMarker(t *testing.T) {
 }
 
 func TestProjectsCommands_HeadlessAmbiguityUsesEachModeAndNoPicker(t *testing.T) {
+	prevPickerTTY := isPickerTTY
+	isPickerTTY = func() bool { return false }
+	t.Cleanup(func() { isPickerTTY = prevPickerTTY })
 	prevTTY, prevPicker := isInteractiveTTY, pickRepoFn
 	isInteractiveTTY = func() bool { return interactiveTTY(false, true) }
 	pickerCalls := 0
@@ -134,11 +199,14 @@ func TestProjectsCommands_HeadlessAmbiguityUsesEachModeAndNoPicker(t *testing.T)
 		new  func(*projects.Client, theme.Theme) *cobra.Command
 		args []string
 		want string
+		// onStderr: pick's stdout carries only a path, so its candidates go to
+		// stderr.
+		onStderr bool
 	}{
-		{"bare", newProjectsCmd, nil, "2 projects require a selection"},
-		{"pick", newProjectsPickCmd, nil, "2 projects require a selection"},
-		{"clone", newProjectsCloneCmd, nil, "2 projects require a clone selection"},
-		{"worktree", newProjectsWorktreeCmd, []string{"same"}, "2 projects require a worktree selection"},
+		{"bare", newProjectsCmd, nil, "2 projects require a selection", true},
+		{"pick", newProjectsPickCmd, nil, "2 projects require a selection", true},
+		{"clone", newProjectsCloneCmd, nil, "2 projects require a clone selection", false},
+		{"worktree", newProjectsWorktreeCmd, []string{"same"}, "2 projects require a worktree selection", false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			cmd := tt.new(cloneFixture(t, twoHostRunFunc(ghJSON, "owner\tname\ttype\tssh\n")), theme.Theme{})
@@ -151,8 +219,18 @@ func TestProjectsCommands_HeadlessAmbiguityUsesEachModeAndNoPicker(t *testing.T)
 			if err == nil || !strings.Contains(err.Error(), tt.want) || ExitCode(err) != 1 {
 				t.Errorf("error = %v, want coded %q", err, tt.want)
 			}
-			if lines := strings.Count(strings.TrimSpace(stdout.String()), "\n") + 1; lines != 2 {
-				t.Errorf("stdout candidates = %q, want two rows", stdout.String())
+			rows, other := &stdout, &stderr
+			if tt.onStderr {
+				rows, other = &stderr, &stdout
+			}
+			if n := strings.Count(rows.String(), "github.com  cameronsjo/same"); n != 2 {
+				t.Errorf("candidates = %q, want two rows", rows.String())
+			}
+			if strings.Contains(other.String(), "github.com  cameronsjo/same") {
+				t.Errorf("candidates went to both streams: stdout %q, stderr %q", stdout.String(), stderr.String())
+			}
+			if tt.onStderr && stdout.Len() != 0 {
+				t.Errorf("stdout = %q, want nothing: no path was chosen", stdout.String())
 			}
 			if strings.Contains(stderr.String(), "Cloning") || strings.Contains(stderr.String(), "Initializing") {
 				t.Errorf("downstream action reached stderr: %q", stderr.String())
@@ -192,7 +270,7 @@ func TestProjectAmbiguityError_HasCommandSpecificRecovery(t *testing.T) {
 		mode projectSelectionMode
 		want string
 	}{
-		{"pick", projectSelectionPick, "2 projects require a selection, and there is no interactive terminal — narrow to a unique project name when possible, or rerun interactively; inspect identities with `forgectl projects list --json`; candidates are on stdout"},
+		{"pick", projectSelectionPick, "2 projects require a selection, and there is no interactive terminal — narrow to a unique project name when possible, or rerun interactively; inspect identities with `forgectl projects list --json`; candidates are on stderr"},
 		{"clone", projectSelectionClone, "2 projects require a clone selection, and there is no interactive terminal — get the candidate's sshUrl from `forgectl projects list --json` and pass that URL; owner/repo is exact only for GitHub candidates, and any candidate without an sshUrl (including local-only) requires an interactive rerun; candidates are on stdout"},
 		{"worktree", projectSelectionWorktree, "2 projects require a worktree selection, and there is no interactive terminal — get the candidate's sshUrl from `forgectl projects list --json` and pass that URL; owner/repo is exact only for GitHub candidates, and any candidate without an sshUrl (including local-only) requires an interactive rerun; candidates are on stdout"},
 	} {

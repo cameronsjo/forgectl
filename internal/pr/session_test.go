@@ -4,7 +4,7 @@ package pr
 //
 // Prepare (Classification: ops layer, hostile-input git dispatch)
 //   [x] Dry-run: resolves head via `gh pr view` and creates NOTHING
-//       (no git clone, no tmux, no breadcrumb) — the only Runner call is the
+//       (no git clone, no review host, no breadcrumb) — the only Runner call is the
 //       read-only gh pr view
 //   [x] Dry-run: Session carries the resolved head metadata
 //   [x] Real: `gh pr view` argv (positional N, --repo slug, --json fields)
@@ -32,7 +32,7 @@ func ghViewRunner() *exec.FakeRunner {
 			if name == "gh" {
 				return ghViewJSON, nil
 			}
-			return "", nil // git clone / tmux succeed as no-ops
+			return "", nil // git clone / the review host succeed as no-ops
 		},
 	}
 }
@@ -44,6 +44,7 @@ func testClient(t *testing.T, fake *exec.FakeRunner) *Client {
 		WithFindingsDir(t.TempDir()),
 		WithApprover(func(string) (bool, error) { return false, nil }),
 		WithTTYCheck(func() bool { return false }),
+		withRunnerHost(),
 	)
 }
 
@@ -56,49 +57,10 @@ func findCall(calls []exec.Call, name string) (exec.Call, bool) {
 	return exec.Call{}, false
 }
 
-// tmuxVerb names the tmux command an argv runs. tmux.KillWindow sends its kill
-// wrapped in a generation guard (forgectl#756): an if-shell whose then-branch
-// is the kill-window, so that argv reads as kill-window here. Keying on
-// args[0] alone would make every "no kill ran" assertion in this package pass
-// vacuously against the guarded form. Leading global options (the -S pin, -u)
-// are skipped, as its twin in internal/tmux does, so a pinned argv reads as
-// its command too.
-func tmuxVerb(args []string) string {
-	args = exec.TmuxSubcommand(args)
-	if len(args) == 0 {
-		return ""
-	}
-	if args[0] == "if-shell" && len(args) >= 6 {
-		verb, _, _ := strings.Cut(args[5], " ")
-		return verb
-	}
-	return args[0]
-}
-
-// TestTmuxVerbSeesThroughPinAndGuard pins the helper every "no kill ran"
-// assertion in this package rests on. Mutation that turns it red: drop the
-// -S skip, and a pinned guarded kill reads as "-S"; drop the -u skip, and a
-// kill carrying internal/tmux's -u (forgectl#840) reads as "-u".
-func TestTmuxVerbSeesThroughPinAndGuard(t *testing.T) {
-	guarded := []string{"if-shell", "-F", "-t", "@1", "#{==:#{pid}/#{start_time},1/2}", "kill-window -t @1", "display-message -p x"}
-	for _, args := range [][]string{
-		guarded,
-		append([]string{"-S", "/tmp/s"}, guarded...),
-		append([]string{"-u"}, guarded...),
-		append([]string{"-S", "/tmp/s", "-u"}, guarded...),
-	} {
-		if got := tmuxVerb(args); got != "kill-window" {
-			t.Errorf("tmuxVerb(%v) = %q, want kill-window", args, got)
-		}
-	}
-}
-
-// findCallVerb finds the first call to name whose tmux command (tmuxVerb)
-// equals verb — for asserting on one specific call among several to the same
-// binary, e.g. new-window after ensureSession's own has-session check.
+// findCallVerb finds the first call to name whose first argument is verb.
 func findCallVerb(calls []exec.Call, name, verb string) (exec.Call, bool) {
 	for _, c := range calls {
-		if c.Name == name && tmuxVerb(c.Args) == verb {
+		if c.Name == name && len(c.Args) > 0 && c.Args[0] == verb {
 			return c, true
 		}
 	}
@@ -160,8 +122,8 @@ func TestPrepare_DryRunCreatesNothing(t *testing.T) {
 	if _, ok := findCall(fake.Calls, "git"); ok {
 		t.Error("dry-run must not run git")
 	}
-	if _, ok := findCall(fake.Calls, "tmux"); ok {
-		t.Error("dry-run must not run tmux")
+	if _, ok := findCall(fake.Calls, hostProgram); ok {
+		t.Error("dry-run must not reach the review host")
 	}
 	// No breadcrumb written.
 	entries, _ := os.ReadDir(c.SessionsDir())

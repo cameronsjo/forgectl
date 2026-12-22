@@ -2,13 +2,13 @@
 // It resolves a PR reference, sandboxes the head into a throwaway workspace,
 // quarantines any AI-instruction files as a reversible clean-room control,
 // writes a deny-by-default agent allowlist, and dispatches a review agent into
-// a tmux window — never posting anything without a human approval gate.
+// a herdr-core terminal — never posting anything without a human approval gate.
 //
 // Fetched PR content (the ref string, gh JSON, the checked-out file tree) is
 // HOSTILE INPUT. Every seam that feeds a shell-out (ref parsing, breadcrumb
 // location+content, teardown membership) validates before acting: anchored
 // regexes, deny-by-default, exact-match set membership. It knows nothing of
-// Cobra — that decoupling is the house pattern (see internal/tmux, net).
+// Cobra — that decoupling is the house pattern (see internal/net).
 package pr
 
 import (
@@ -74,7 +74,7 @@ type Ref struct {
 // synthetic, offline-review Ref.
 //
 // It is a DISPLAY value, not a security boundary: it names the local session
-// in Ref.String(), the tmux window name, the breadcrumb filename, and the
+// in Ref.String(), the review name, the breadcrumb filename, and the
 // reviewed-store key. Locality itself lives in Ref.local. Nothing rejects a
 // real forge owner spelled "local" — git.sjo.lol/local/tools#5 is an ordinary
 // remote ref and parses as one.

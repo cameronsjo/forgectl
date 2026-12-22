@@ -2,7 +2,7 @@
 
 // Package fangsafetest holds the both-paths check the fang-rendering plugin
 // binaries share in their tests (#1152, #1567), so the check cannot drift
-// between forgectl-tmux, forgectl-herdr and forgectl-docs.
+// between forgectl-herdr and forgectl-docs.
 package fangsafetest
 
 import (

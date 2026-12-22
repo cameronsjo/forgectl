@@ -9,8 +9,8 @@ import (
 
 // confirm shows a yes/no prompt for destructive actions. It returns the
 // user's choice; an error means the prompt couldn't run (e.g. no tty) or was
-// aborted. NOT every caller offers a way to skip it: tmux_kill and update
-// each gate this behind their own --yes flag, but clean has no such flag —
+// aborted. NOT every caller offers a way to skip it: update
+// gates this behind its own --yes flag, but clean has no such flag —
 // every one of its destructive passes always confirms first.
 func confirm(th theme.Theme, prompt string) (bool, error) {
 	ok := false
@@ -36,9 +36,7 @@ func confirmForm(th theme.Theme, prompt string, ok *bool) *huh.Form {
 // confirmFn is confirm, exposed as a package-level var so tests can
 // substitute a fake — huh.NewConfirm().Run() requires a real tty, which is
 // exactly what a test doesn't have. clean.go's three call sites,
-// pr_findings.go's cleanup and branch.go go through this var so far —
-// tmux_kill.go still calls confirm() directly, and its apply⇒confirm⇒delete
-// path is exactly as untestable as clean's was. This var exists to make
+// pr_findings.go's cleanup and branch.go go through this var so far. It exists to make
 // clean_test.go's and branch's apply⇒confirm⇒prune tests possible
 // (forgectl#165 item 3, #1687), not to be a universal seam yet.
 var confirmFn = confirm

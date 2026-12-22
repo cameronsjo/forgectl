@@ -1,11 +1,11 @@
 # forgectl
 
-Personal dev-experience CLI for a headless macOS workbench driven over SSH — from laptops, phones, and Termius. What began as a tmux helper (superseding the ad-hoc bash `s` script; smart session-naming stays with `sesh`) has grown into the **workbench forge**: composable command-group modules (see the table below) with a declarative workflow DSL as the composition layer.
+Personal dev-experience CLI for a headless macOS workbench driven over SSH — from laptops, phones, and Termius. What began as a small terminal helper (superseding the ad-hoc bash `s` script) has grown into the **workbench forge**: composable command-group modules (see the table below) with a declarative workflow DSL as the composition layer.
 
 Built for two hands and one thumb:
 
-- **Power mode** — typed verbs (`forgectl tmux ls`, `forgectl tmux pick`). Full keyboard, full control.
-- **Thumb mode** — bare `forgectl` opens a hub over every command group: a status line (project and branch, tmux sessions, PR reviews), the five pinned daily verbs, your most-used recent commands, then every other command in four areas (agents, repos, shell, setup) one key away, with the old tmux jumper preserved as one row. A command that needs an argument asks for it in place, with a picker where one exists, and shows the exact `$ forgectl …` line before it runs. Fixed number keys, `/` to search every command. Narrow-screen. Forgiving input. Works fine in Termius over mosh.
+- **Power mode** — typed verbs (`forgectl pr list`, `forgectl projects pick`). Full keyboard, full control.
+- **Thumb mode** — bare `forgectl` opens a hub over every command group: a status line (project and branch, PR reviews), the pinned daily verbs, your most-used recent commands, then every other command in four areas (agents, repos, shell, setup) one key away. A command that needs an argument asks for it in place, with a picker where one exists, and shows the exact `$ forgectl …` line before it runs. Fixed number keys, `/` to search every command. Narrow-screen. Forgiving input. Works fine in Termius over mosh.
 
 ## Install
 
@@ -13,7 +13,7 @@ Built for two hands and one thumb:
 brew install cameronsjo/tap/forgectl
 ```
 
-Requires `sesh` on `$PATH` for `tmux pick`/`tmux ls` (session smarts — path discovery, named sessions, zoxide integration). Optional, per feature: `gh` (`pr`, `review`, `projects`), `tea` (`projects` against whichever Gitea instance `tea` is logged into, and `review` when `[review.gitea]` is enabled), `kubectl` (`k8s logs`), `docker` (`bench status`/`up`, `docker build/run/shell`, and `clean --docker`), `npm`/`pnpm`/`pip`/`go`/`brew` (`clean --caches` — each is independently opt-in and skipped, not required, when absent), [`mdroll`](https://github.com/tokuhirom/mdroll) (`docs read` in the terminal; without it, `docs read` opens the HTML reader, or with no terminal prints the doc's path). `update`'s roster shares that same `brew`/`go`/`npm` dependency (`softwareupdate` is a macOS built-in) — each step is independently scoped, so a missing tool fails only its own step, never the others.
+Optional, per feature: `gh` (`pr`, `review`, `projects`), `tea` (`projects` against whichever Gitea instance `tea` is logged into, and `review` when `[review.gitea]` is enabled), `kubectl` (`k8s logs`), `docker` (`bench status`/`up`, `docker build/run/shell`, and `clean --docker`), `npm`/`pnpm`/`pip`/`go`/`brew` (`clean --caches` — each is independently opt-in and skipped, not required, when absent), [`mdroll`](https://github.com/tokuhirom/mdroll) (`docs read` in the terminal; without it, `docs read` opens the HTML reader, or with no terminal prints the doc's path). `update`'s roster shares that same `brew`/`go`/`npm` dependency (`softwareupdate` is a macOS built-in) — each step is independently scoped, so a missing tool fails only its own step, never the others.
 
 Commands that actually launch a PR review — `forgectl pr <ref>`, `forgectl pr local`, and `forgectl pr pick` once admission establishes there is at least one ref to prepare — require **herdr-core** (its `hc` command on `$PATH`), because a review runs in an hc terminal; see [docs/commands/pr.md](docs/commands/pr.md). `pr pick` checks it at a full review cap too. Read-only PR commands, any `--dry-run`, and empty or all-reviewed selections do not need it.
 
@@ -23,7 +23,7 @@ Reading a local clone's git state — `projects list`, `projects pick`, the proj
 
 ```sh
 forgectl init      # create config.toml; safe to rerun, it only adds missing sections (--dry-run to preview)
-forgectl doctor    # check the wiring: claude, tmux, gh sign-in, config; each ✗ names its fix
+forgectl doctor    # check the wiring: claude, gh sign-in, config; each ✗ names its fix
 forgectl status    # the daily overview; its first line says what needs you
 forgectl           # the menu, when you don't remember a verb
 ```
@@ -42,7 +42,6 @@ deep-dive get a link here.
 
 | Group | One-liner | Docs |
 | --- | --- | --- |
-| `tmux` *(plugin: `forgectl-tmux`)* | List/pick/kill/rename tmux sessions, delegating smart naming to `sesh` (dispatched via Rung B) | Usage below |
 | `config` | Show every config section, per-key set/default (alias: `cfg`) | Usage below |
 | `init` | Create `config.toml`, or add the sections it lacks (safe to rerun; `--dry-run` previews) | Usage below |
 | `status` | Read-only overview: local git state, PRs, reclaimable space, bench health | [status](docs/commands/status.md) |
@@ -76,7 +75,7 @@ deep-dive get a link here.
 | `review` | Cross-project work inventory: open issues and PRs across your repos; `review releases` is the release radar | [projects and review](docs/commands/projects-and-review.md) |
 | `preflight` | Align enabled plugins to the skill catalog's core-tier default set | Usage below |
 | `update` | Weekly package-manager + OS maintenance, independently-scoped steps | Usage below |
-| `doctor` | Ecosystem health check: claude, tmux/ghostty, gh auth, config, the bench, the trust store | Usage below |
+| `doctor` | Ecosystem health check: claude, ghostty, gh auth, config, the bench, the trust store | Usage below |
 | `upgrade` | Update forgectl itself via the Homebrew tap | Usage below |
 | `y` | Clipboard (macOS only) + read-only zsh history recall | Usage below |
 
@@ -93,14 +92,6 @@ forgectl menu --json       # the menu's contents as data, no TTY needed (see doc
 forgectl --skill           # print forgectl's agent skill (SKILL.md), the one copy that matches this binary
 forgectl --skill --install /abs/dir   # write SKILL.md + references/ into an existing absolute directory
 forgectl --skill desk.md   # print one reference file (references/desk.md) without installing
-forgectl tmux ls           # list sessions
-forgectl tmux pick [name]  # connect/smart-create via sesh (no name → list)
-forgectl tmux kill <name>  # kill a session (--others keeps only it)
-forgectl tmux rename <old> <new>
-forgectl tmux windows      # list windows across all sessions
-forgectl tmux tree         # session → window → pane tree
-forgectl tmux last         # jump to the last-used session
-forgectl tmux cheat        # tmux terms + the keys that matter
 forgectl config            # show every config section, per-key set/default (alias: cfg)
 forgectl config --json     # the same, machine-readable (stable surface)
 
@@ -122,7 +113,7 @@ forgectl projects list [query]           # list all projects: local clones + you
 forgectl projects list --json            # machine-readable JSON (safe to pipe; degradation notes go to stderr)
 forgectl projects list --host github.com # filter to one hostname (or "local")
 forgectl projects list --host git.example.com forge  # host filter + name substring
-forgectl projects pick [query]           # picker with both descriptors TTY; otherwise sanitized candidates on stdout + exit 1 (aliases: p, open)
+forgectl projects pick [query]           # print the chosen project's path, cloning it if needed; with no terminal, candidates on stderr + exit 1 (aliases: p, open)
 forgectl projects                        # shorthand for pick; same headless candidate/exit-1 contract
 forgectl projects clone [query]          # picker with both descriptors TTY; otherwise candidates + exit 1 (use sshUrl from list --json)
 forgectl projects clone --dry-run <target>  # print where it would land and exit, touching nothing
@@ -198,11 +189,10 @@ forgectl surface launch . --surface hc --worktree feat/x --name x --brief @brief
 forgectl surface launch . --surface hc --worktree feat/x --name x --parent "$HC_TERMINAL_ID"   # nest the hc worker under your own terminal in herdr-app (it still outlives it)
 forgectl surface launch ~/Projects/notes --surface hc --name notes --brief @handoff.md   # handoff: an interactive session in that folder whose first prompt is the file; no worktree, branch or ledger row, never takes focus
 forgectl surface ready x --json    # wait until worker x is at its input prompt; exit 1 naming any blocking dialog (never answers one)
-forgectl surface brief x "Now run the tests."   # type a one-line follow-up, read it back, then Enter; exit 1 if anything disagrees
+forgectl surface brief x "Now run the tests."   # send a one-line follow-up and confirm its turn started; exit 1 if it was refused
 forgectl surface wait x --json     # wait until worker x's turn settles at its prompt
 forgectl surface read x --report   # the REPORT line for x's last brief (check it against git before trusting it)
 forgectl surface list --orphans    # this repo's workers: present, gone, or unreadable (--json adds session id, terminal id and transcript path)
-forgectl surface tag x --token task=PAP-12   # display tokens on x's herdr pane ($task in the sidebar)
 forgectl surface usage x --json    # price x's transcript, no GitHub call
 forgectl surface close x           # close x's workspace; remove its worktree only if no work is lost; never deletes the branch
 forgectl surface forget x --surface hc   # drop x's ledger row once hc proves its terminal gone (a wiped core), or once a closed x's kept worktree is gone; touches nothing else
@@ -408,7 +398,7 @@ forgectl preflight --apply               # write the COMPLETE aligned enabledPlu
                                           #   see § preflight below before running this)
 forgectl preflight --json                # machine-readable report for scripting
 
-# doctor — ecosystem health check: claude, tmux/ghostty, gh auth, config,
+# doctor — ecosystem health check: claude, ghostty, gh auth, config,
 #   the local bench (hearth/chronicle), the trust store, forgectl's own currency
 forgectl doctor                          # one line per check, with a remediation hint on any warn/fail
 forgectl doctor --json                   # machine-readable report for scripting
@@ -443,7 +433,7 @@ The cask doesn't stage an `fx` command — it's a shell alias you add yourself:
 alias fx=forgectl     # add to your shell rc
 
 fx                    # same as bare forgectl — opens the TUI
-fx tmux ls
+fx pr list
 ```
 
 ### External commands
@@ -476,10 +466,6 @@ the user's trust boundary.
 ## How it fits together
 
 ```
-forgectl tmux pick
-    └── delegates session selection to sesh
-            └── hands off to tmux
-
 forgectl projects list / pick
     ├── local clone walk (git remote get-url)
     ├── gh repo list (github.com, per owner) ─┐ concurrent
@@ -491,13 +477,7 @@ forgectl pr prs / dash / pick
     └── pick → PrepareMany (same-repo checkouts serialized) → clean-room launch
 ```
 
-`sesh` handles the smarts — path discovery, named sessions, zoxide integration. `forgectl` provides the stable verbs and the thumb-friendly TUI on top.
-
-**Session names are matched exactly.** Every command that names a session — `tmux kill`, `tmux rename`, `projects open`, the TUI's actions — compares your argument to the session list with plain string equality, then acts on the session's native tmux id. tmux's own `-t` resolution does not run, so an abbreviation no longer finds a session: with only `forge-review` running, `forgectl tmux kill forge` reports `no such session: forge` instead of killing `forge-review`. Names containing spaces, punctuation, `*`, or a leading `=` work fine, because none of them are interpreted. If you relied on abbreviating, type the full name (`forgectl tmux ls` lists them). The one exception is `tmux pick`, which hands the name to `sesh connect` — matching there is sesh's smart naming, by design, and is unaffected by this.
-
-**Run forgectl under a UTF-8 locale.** tmux stores a non-ASCII session name correctly whatever the locale, but outside tmux under `LANG=C` it lists that name with `_` in place of each non-ASCII character (`café` lists as `caf_`). Exact matching then misses the session, so a second `projects open` on such a directory tries to create it again and fails with tmux's `duplicate session: caf_`. Set `LANG` or `LC_ALL` to a UTF-8 locale. Inside tmux this does not apply: any `TMUX` value, even an empty one, makes tmux list names in UTF-8. forgectl creates every session with `.` and `:` in its name mapped to `_`, and looks sessions up the same way. tmux 3.7a and later keep those characters as typed, so a session you created by hand as `my.proj` is not found by forgectl's `my_proj` lookup and is not reused.
-
-`projects` builds a unified inventory across local clones, GitHub, and whichever Gitea instance `tea` is logged into. A project that isn't checked out locally shows as `[uncloned]`; picking it clones from the right host before opening the tmux session. `list --json` emits structured records to stdout — degradation notes (e.g. a host that's unreachable) go to stderr so the pipe stays clean.
+`projects` builds a unified inventory across local clones, GitHub, and whichever Gitea instance `tea` is logged into. A project that isn't checked out locally shows as `[uncloned]`; picking it clones from the right host, then prints its folder: `cd "$(forgectl projects pick)"`. `list --json` emits structured records to stdout — degradation notes (e.g. a host that's unreachable) go to stderr so the pipe stays clean.
 
 `workflow` is the composition layer — see [docs/commands/workflow.md](docs/commands/workflow.md).
 

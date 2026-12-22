@@ -83,7 +83,7 @@ func TestLaunchInline_PinsTheCertBundleOnMacOS(t *testing.T) {
 	_ = os.Unsetenv("SSL_CERT_FILE")
 	t.Setenv("FORGECTL_CLAUDE_BIN", fakeHarnessBin(t, "claude"))
 	fake := successfulLaunchRunner()
-	c := New(fake, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"),
+	c := New(fake, WithSessionsDir(os.TempDir()), withRunnerHost(),
 		WithWindowEnv(func() ([]string, error) { return []string{"SSL_CERT_FILE=/elsewhere.pem"}, nil }))
 	sess := Session{Ref: Ref{Owner: "o", Repo: "r", Number: 42}, Workspace: fakeWorkspace(t), Agent: "claude"}
 	if _, err := c.Launch(t.Context(), sess, config.Config{}); err != nil {
@@ -91,7 +91,7 @@ func TestLaunchInline_PinsTheCertBundleOnMacOS(t *testing.T) {
 	}
 	args := fake.Last().Args
 	if !argPair(args, "-e", "SSL_CERT_FILE="+system) {
-		t.Errorf("tmux argv does not pin SSL_CERT_FILE to %s: %v", system, args)
+		t.Errorf("host argv does not pin SSL_CERT_FILE to %s: %v", system, args)
 	}
 	if argPair(args, "-e", "SSL_CERT_FILE=/elsewhere.pem") {
 		t.Errorf("the window env's own SSL_CERT_FILE survived beside the pin: %v", args)
@@ -99,7 +99,7 @@ func TestLaunchInline_PinsTheCertBundleOnMacOS(t *testing.T) {
 }
 
 // TestLaunchInline_UnsetsAStaleCertBundleOnMacOS: with no usable bundle, the
-// window must not keep an SSL_CERT_FILE from the tmux server's environment,
+// window must not keep an SSL_CERT_FILE from another environment,
 // so claude runs under env -u SSL_CERT_FILE.
 func TestLaunchInline_UnsetsAStaleCertBundleOnMacOS(t *testing.T) {
 	stubCertPlatform(t, "darwin", filepath.Join(t.TempDir(), "none.pem"))
@@ -107,7 +107,7 @@ func TestLaunchInline_UnsetsAStaleCertBundleOnMacOS(t *testing.T) {
 	_ = os.Unsetenv("SSL_CERT_FILE")
 	t.Setenv("FORGECTL_CLAUDE_BIN", fakeHarnessBin(t, "claude"))
 	fake := successfulLaunchRunner()
-	c := New(fake, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"),
+	c := New(fake, WithSessionsDir(os.TempDir()), withRunnerHost(),
 		WithWindowEnv(func() ([]string, error) { return []string{"SSL_CERT_FILE=/stale.pem"}, nil }))
 	sess := Session{Ref: Ref{Owner: "o", Repo: "r", Number: 42}, Workspace: fakeWorkspace(t), Agent: "claude"}
 	if _, err := c.Launch(t.Context(), sess, config.Config{}); err != nil {

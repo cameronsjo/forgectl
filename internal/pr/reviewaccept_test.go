@@ -304,12 +304,12 @@ echo 'Warning: after' >&2`)
 }
 
 // launchAndAssertRefused dispatches a remote review and asserts it was
-// refused with wantErr, before any tmux window opened.
+// refused with wantErr, before any review started.
 func launchAndAssertRefused(t *testing.T, wantErr string) {
 	t.Helper()
 	t.Setenv("FORGECTL_CLAUDE_BIN", fakeHarnessBin(t, "claude"))
 	fake := successfulLaunchRunner()
-	c := New(fake, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"))
+	c := New(fake, WithSessionsDir(os.TempDir()), withRunnerHost())
 	sess := Session{Ref: Ref{Owner: "o", Repo: "r", Number: 42}, Workspace: fakeWorkspace(t), Agent: "claude"}
 
 	_, err := c.Launch(context.Background(), sess, config.Config{})
@@ -322,7 +322,7 @@ func launchAndAssertRefused(t *testing.T, wantErr string) {
 func assertNoReviewWindow(t *testing.T, fake *exec.FakeRunner) {
 	t.Helper()
 	for _, call := range fake.Calls {
-		if call.Name == "tmux" && len(call.Args) > 0 && call.Args[0] == "new-window" {
+		if call.Name == hostProgram && call.Args[0] == "start" {
 			t.Errorf("a refused dispatch must open no window: %v", call.Args)
 		}
 	}
@@ -371,7 +371,7 @@ func TestLaunchInline_ChecksTheExactDocumentItDispatches(t *testing.T) {
 	t.Setenv("FORGECTL_CLAUDE_BIN", link)
 	t.Setenv("CLAUDE_CODE_ENTRYPOINT", "from-the-invoking-session")
 	fake := successfulLaunchRunner()
-	c := New(fake, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"),
+	c := New(fake, WithSessionsDir(os.TempDir()), withRunnerHost(),
 		WithWindowEnv(func() ([]string, error) { return []string{"HTTPS_PROXY=http://review-proxy:3128"}, nil }))
 	ws := fakeWorkspace(t)
 	sess := Session{Ref: Ref{Owner: "o", Repo: "r", Number: 42}, Workspace: ws, Agent: "claude"}

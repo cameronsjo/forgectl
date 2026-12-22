@@ -14,64 +14,17 @@ import (
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/config"
-	"github.com/cameronsjo/forgectl/internal/exec"
-	"github.com/cameronsjo/forgectl/internal/gitenv/gitenvtest"
 	netpkg "github.com/cameronsjo/forgectl/internal/net"
 	"github.com/cameronsjo/forgectl/internal/pr"
 	"github.com/cameronsjo/forgectl/internal/theme"
 )
 
-// prDrainRunner fakes gh (pr view resolves a valid head), git (clone
-// succeeds), and tmux (session/window lifecycle) — new-window fails on the
-// 1-indexed call numbers named in failOn.
-func prDrainRunner(failOn map[int]error) *exec.FakeRunner {
-	created := false
-	call := 0
-	return &exec.FakeRunner{RunFunc: func(name string, args []string) (string, error) {
-		args = gitenvtest.Strip(args)
-		switch {
-		case name == "gh" && len(args) >= 2 && args[0] == "pr" && args[1] == "view":
-			return `{"headRefName":"feature","headRefOid":"abc123",` +
-				`"headRepositoryOwner":{"login":"cameronsjo"},"headRepository":{"name":"forgectl"}}`, nil
-		case name == "git" && len(args) > 0 && args[0] == "clone":
-			return "", nil
-		case name == "tmux" && len(args) > 0:
-			switch args[0] {
-			case "-V":
-				return "tmux 3.7b", nil
-			case "display-message":
-				return "123\x1f456\x1f@0", nil
-			case "list-windows":
-				return "", nil
-			case "list-sessions":
-				if created {
-					return "123\x1f456\x1f$1\x1fforgectl\x1f1\x1f0\x1f0\x1f/tmp", nil
-				}
-				return "", nil
-			case "new-session":
-				created = true
-				return "123\x1f456\x1f$1", nil
-			case "new-window":
-				call++
-				if err, ok := failOn[call]; ok {
-					return "", err
-				}
-				return fmt.Sprintf("123\x1f456\x1f@%d", call), nil
-			}
-		}
-		return "", nil
-	}}
-}
-
-func drainCmdClient(t *testing.T, run *exec.FakeRunner) (*pr.Client, string) {
+func drainCmdClient(t *testing.T) (*pr.Client, string) {
 	t.Helper()
 	fakeClaudeBin(t)
 	reviewTempRoot(t)
 	dir := t.TempDir()
-	client := pr.New(run, pr.WithSessionsDir(dir), pr.WithFindingsDir(t.TempDir()),
-		pr.WithTmuxSession("forgectl"), pr.WithTTYCheck(func() bool { return false }),
-		pr.WithDispatchWait(func(context.Context) error { return nil }))
-	return client, dir
+	return newReviewLedger().client(t, prepareRunner(), pr.WithSessionsDir(dir), pr.WithTTYCheck(func() bool { return false })), dir
 }
 
 // seedQueuedFixture writes the record an older build's `pr <ref> --queue`
@@ -95,7 +48,7 @@ func seedQueuedFixture(t *testing.T, dir string, ref pr.Ref, createdAt time.Time
 
 func runPr(t *testing.T, client *pr.Client, cfg config.Config, args ...string) (stdout string, err error) {
 	t.Helper()
-	cmd := newPrCmdForClient(cfg, client, netpkg.New(prDrainRunner(nil)), filepath.Join(t.TempDir(), "reviewed.json"), theme.Theme{})
+	cmd := newPrCmdForClient(cfg, client, netpkg.New(prepareRunner()), filepath.Join(t.TempDir(), "reviewed.json"), theme.Theme{})
 	out := new(strings.Builder)
 	cmd.SetOut(out)
 	cmd.SetErr(new(strings.Builder))
@@ -121,7 +74,7 @@ func queuedPhases(t *testing.T, client *pr.Client) []pr.Phase {
 }
 
 func TestPr_ListsAndTearsDownAnOlderQueuedRecord(t *testing.T) {
-	client, dir := drainCmdClient(t, prDrainRunner(nil))
+	client, dir := drainCmdClient(t)
 	path := seedQueuedFixture(t, dir, queuedTestRef, time.Now().UTC())
 
 	stdout, err := runPr(t, client, config.Config{}, "list")
@@ -140,7 +93,7 @@ func TestPr_ListsAndTearsDownAnOlderQueuedRecord(t *testing.T) {
 }
 
 func TestPr_LaunchReplacesAnOlderQueuedRecord(t *testing.T) {
-	client, dir := drainCmdClient(t, prDrainRunner(nil))
+	client, dir := drainCmdClient(t)
 	seedQueuedFixture(t, dir, queuedTestRef, time.Now().UTC())
 
 	if _, err := runPr(t, client, config.Config{Pr: config.PrConfig{MaxConcurrent: 1}}, queuedTestRef.String(), "--no-verify"); err != nil {
@@ -157,7 +110,7 @@ func TestPr_LaunchReplacesAnOlderQueuedRecord(t *testing.T) {
 func TestPr_RemovedQueueCommandsParseAsRefs(t *testing.T) {
 	for _, verb := range []string{"queue", "drain"} {
 		t.Run(verb, func(t *testing.T) {
-			client, _ := drainCmdClient(t, prDrainRunner(nil))
+			client, _ := drainCmdClient(t)
 			_, err := runPr(t, client, config.Config{}, verb)
 			if err == nil || !strings.Contains(err.Error(), "unrecognized PR reference") {
 				t.Errorf("pr %s = %v, want the unrecognized-reference error", verb, err)
@@ -170,7 +123,7 @@ func TestPr_RemovedQueueCommandsParseAsRefs(t *testing.T) {
 }
 
 func TestPr_QueueFlagIsGone(t *testing.T) {
-	client, _ := drainCmdClient(t, prDrainRunner(nil))
+	client, _ := drainCmdClient(t)
 	_, err := runPr(t, client, config.Config{}, queuedTestRef.String(), "--queue")
 	if err == nil || !strings.Contains(err.Error(), "unknown flag: --queue") {
 		t.Errorf("pr --queue = %v, want an unknown-flag error", err)

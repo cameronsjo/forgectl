@@ -26,13 +26,13 @@ func TestSensitiveErrorForTest_UnwrapsToTheProductionSentinel(t *testing.T) {
 				t.Error("SensitiveErrorForTest accepted OutcomeUnspecified — that error matches no sentinel")
 			}
 		}()
-		_ = SensitiveErrorForTest(KindTmuxCreate, OutcomeUnspecified)
+		_ = SensitiveErrorForTest(KindHcCreate, OutcomeUnspecified)
 	})
 
 	for outcome := OutcomeInvalid; outcome < outcomeCount; outcome++ {
 		sentinel := outcomeSentinels[outcome]
 		t.Run(outcome.String(), func(t *testing.T) {
-			fake := SensitiveErrorForTest(KindTmuxCreate, outcome)
+			fake := SensitiveErrorForTest(KindHcCreate, outcome)
 			if !errors.Is(fake, sentinel) {
 				t.Errorf("SensitiveErrorForTest(_, %v) does not unwrap to %v", outcome, sentinel)
 			}
@@ -52,16 +52,16 @@ func TestSensitiveErrorForTest_UnwrapsToTheProductionSentinel(t *testing.T) {
 }
 
 // TestSensitiveErrorForTest_NeverUnwrapsToTheUnderlyingCause pins the
-// structural claim documented at the tmuxadapter call sites that consume this
+// structural claim documented at the adapter call sites that consume this
 // fake: *SensitiveError unwraps to its outcome's package sentinel and
 // DELIBERATELY never to context's or os's errors, so a fake must reproduce
 // that omission rather than papering over it.
 func TestSensitiveErrorForTest_NeverUnwrapsToTheUnderlyingCause(t *testing.T) {
-	canceled := SensitiveErrorForTest(KindTmuxCreate, OutcomeCanceled)
+	canceled := SensitiveErrorForTest(KindHcCreate, OutcomeCanceled)
 	if errors.Is(canceled, context.Canceled) {
 		t.Error("a canceled fake matched context.Canceled — production never does, so a caller classifying on it would pass here and break against the real runner")
 	}
-	exited := SensitiveErrorForTest(KindTmuxCreate, OutcomeExit)
+	exited := SensitiveErrorForTest(KindHcCreate, OutcomeExit)
 	if errors.Is(exited, os.ErrPermission) {
 		t.Error("an exit fake matched os.ErrPermission")
 	}
@@ -76,12 +76,12 @@ func TestSensitiveErrorForTest_NeverUnwrapsToTheUnderlyingCause(t *testing.T) {
 // fake, never about the seam it stands in for.
 func TestSensitiveErrorForTest_MatchesARealRunnerErrorsClassification(t *testing.T) {
 	runner, self := helperRunner(t, "fail:backend-said-no", defaultRetireBound)
-	_, produced := runner.RunSensitive(context.Background(), helperCommand(KindTmuxCreate, self, 4096))
+	_, produced := runner.RunSensitive(context.Background(), helperCommand(KindHcCreate, self, 4096))
 	if !errors.Is(produced, ErrNonzeroExit) {
 		t.Fatalf("setup: real runner error = %v, want ErrNonzeroExit", produced)
 	}
 
-	fake := SensitiveErrorForTest(KindTmuxCreate, OutcomeExit)
+	fake := SensitiveErrorForTest(KindHcCreate, OutcomeExit)
 	for _, sentinel := range []error{
 		ErrInvalidCommand, ErrStartFailed, ErrNonzeroExit, ErrTimeout, ErrCanceled, ErrOutputLimit,
 	} {

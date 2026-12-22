@@ -411,8 +411,8 @@ func errorKind(out exec.BoundedOutput) string {
 }
 
 // classifyRunError maps a runner error onto the closed failure vocabulary, by
-// the seam's sentinels (see tmuxadapter.classifyRunError for why not
-// context's).
+// the seam's sentinels, not context's: *exec.SensitiveError never unwraps to
+// those.
 func classifyRunError(err error) backend.StartCause {
 	switch {
 	case errors.Is(err, exec.ErrCanceled):

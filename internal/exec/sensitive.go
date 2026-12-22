@@ -1,5 +1,5 @@
 // Sensitive execution seam. The ordinary Runner logs its argv at debug level
-// and retains it on *CommandError, which is correct for tmux, sesh, and brew
+// and retains it on *CommandError, which is correct for brew
 // plumbing and wrong for anything carrying a path, a prompt, a socket, or a
 // nonce. This file is the other seam: values go in opaque, are revealed once
 // immediately before they fill exec.Cmd, and nothing the runner returns or
@@ -14,7 +14,7 @@
 // API token"; read it as "will not be written down".
 //
 // Killing is process-scoped, not process-group-scoped, and deliberately so:
-// for tmux the surviving server is the point of the call. A killed
+// a terminal manager's server has to survive the call that started it. A killed
 // command's descendants keep running, and keep their own argv in the process
 // table; the runner bounds the *call*, not the descendant's lifetime.
 package exec
@@ -88,13 +88,6 @@ type CommandKind uint8
 const (
 	// KindUnspecified is the ineligible zero value.
 	KindUnspecified CommandKind = iota
-
-	KindTmuxReadiness
-	KindTmuxSnapshot
-	KindTmuxCreate
-	KindTmuxReconcile
-	KindTmuxProbe
-	KindTmuxCleanup
 
 	KindHerdrReadiness
 	KindHerdrSnapshot
@@ -178,13 +171,6 @@ const (
 
 var kindNames = [kindCount]string{
 	KindUnspecified: "unspecified",
-
-	KindTmuxReadiness: "tmux.readiness",
-	KindTmuxSnapshot:  "tmux.snapshot",
-	KindTmuxCreate:    "tmux.create",
-	KindTmuxReconcile: "tmux.reconcile",
-	KindTmuxProbe:     "tmux.probe",
-	KindTmuxCleanup:   "tmux.cleanup",
 
 	KindHerdrReadiness:   "herdr.readiness",
 	KindHerdrSnapshot:    "herdr.snapshot",
@@ -477,8 +463,8 @@ func ReplaceHerdrConfigPath(path string) EnvMutation {
 	return EnvMutation{key: envKeyHerdrConfig, value: Secret(path), op: envOpReplace}
 }
 
-// UnsetTmux removes an inherited TMUX so a tmux call cannot be silently
-// redirected to whichever server the caller happens to be sitting inside.
+// UnsetTmux removes an inherited TMUX, so a child cannot act on the tmux server
+// the caller happens to be sitting inside.
 func UnsetTmux() EnvMutation {
 	return EnvMutation{key: envKeyTmux, op: envOpUnset}
 }
@@ -530,9 +516,9 @@ func UnsetLauncherSessionHandlesKeepHcSender() EnvMutation {
 // name the pane (or its tab and workspace) a process runs in (forgectl#1044).
 // It is the one copy: surface launches strip these keys and put back the new
 // pane's own (PaneIdentityEnv), and every hc call drops them
-// (IsLauncherSessionHandle). The variables that name the server stay: TMUX,
-// CMUX_SOCKET_PATH and HERDR_SOCKET_PATH are shared by the launcher and the
-// new pane.
+// (IsLauncherSessionHandle). The variables that name the server are not
+// here: TMUX, CMUX_SOCKET_PATH and HERDR_SOCKET_PATH say where the launcher
+// runs, not which pane, and a plain launch passes them on.
 //
 // tmux sets TMUX_PANE in every pane (tmux(1), ENVIRONMENT). The cmux names
 // were captured from a live cmux pane on 2026-10-19: besides the workspace,

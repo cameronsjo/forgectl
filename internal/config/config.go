@@ -546,12 +546,12 @@ func (pc ProxyConfig) ResolveLaunchProfile() (profile ProxyProfile, ok bool, err
 }
 
 // ErrLaunchProfileCredentials reports a launch profile whose proxy URL carries
-// userinfo (user:pass@). The `pr` window path passes the launch environment to
-// tmux as `-e KEY=VAL` arguments, so the credential would sit on argv, where
-// any local user can read it through ps. The message names the field, never
+// userinfo (user:pass@). The profile's values go into the environment of every
+// launch, a review of someone else's code included, where the credential could
+// be read. The message names the field, never
 // its value.
 var ErrLaunchProfileCredentials = errors.New(
-	"proxy: launch_profile puts credentials in a proxy URL, which would expose them on the command line; " +
+	"proxy: launch_profile puts credentials in a proxy URL, which would put them in the environment of every launch; " +
 		"remove the user:pass@ part and authenticate to the proxy another way")
 
 // credentialField reports the first proxy field whose URL carries userinfo.

@@ -12,6 +12,10 @@ The `surface` command group starts a harness (claude, codex, or pi) inside a her
 - **WHEN** the user runs `forgectl surface launch .` without `--surface`
 - **THEN** the launch is refused and no surface is created
 
+#### Scenario: A removed surface name
+- **WHEN** the user runs `forgectl surface launch . --surface tmux`
+- **THEN** it is refused as an unknown surface name, the message says `hc` is the only surface, and nothing is created
+
 #### Scenario: Ambiguous project name
 - **WHEN** a bare target name matches more than one project
 - **THEN** the launch is refused rather than guessing
@@ -248,7 +252,7 @@ The worker verbs (`list`, `read`, `ready`, `wait`, `brief`, `close`, `forget`, `
 
 #### Scenario: Legacy surface named
 - **WHEN** a worker verb runs with `--surface herdr`
-- **THEN** it exits 2 saying legacy herdr and tmux adapters moved to plugins, and opens no ledger
+- **THEN** it exits 2 saying `hc` is the only surface and the legacy herdr adapter moved to a plugin, and opens no ledger
 
 ### Requirement: hc briefs and close
 Under hc, `surface brief` MUST refuse unless the worker's status is `idle` or `done` and its screen shows the harness's empty input prompt with no dialog, MUST NOT pass `--force` to `hc send`, and SHALL record the brief's marker after the Escape and before sending. `surface close` SHALL run `hc kill` and then `hc rm`, subject to the identity re-check (hc close re-checks identity).

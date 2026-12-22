@@ -99,6 +99,8 @@ var uncappedAllowlist = map[string]struct {
 	"internal/pr/repair.go:rollbackPrompt":                 {3, "the rollback confirmation names the ref, clean room and record it removes; a cut would hide what is deleted"},
 	"internal/pr/repair.go:setAsidePrompt":                 {1, "the set-aside confirmation names the record it renames; a path the operator approves acting on is never cut"},
 	"internal/pr/repair.go:Client.repairRollbackLocked":    {2, "the refusals name the clean room --yes would remove, or the one to inspect by hand; whole like the prompt"},
+	"internal/pr/hostid.go:olderReviewRefusal":             {2, "the refusal names the record and workspace the operator is to delete by hand; a cut path would name something else"},
+	"internal/pr/repair.go:windowListUnreadable":           {1, "the refusal names the record the operator is to delete by hand; a cut path would name something else"},
 	"internal/pr/repair.go:Client.repairUndecodableLocked": {1, "the non-TTY refusal names the record --yes would set aside, whole like the prompt it stands in for"},
 }
 
@@ -142,7 +144,7 @@ var uncappedAllowlist = map[string]struct {
 // internal/cli renderPRTable; bind `f := termsafe.SafeLine` in
 // writeDrainHuman and print through f; add a second SafeLine use in
 // writeK8sSafeLines (over its allowlisted count); cap the y.go history line
-// (its entry goes stale); print a tmux window name in internal/tmux through
+// (its entry goes stale); print a review name in internal/pr through
 // termsafe.SafeLine; call SafeLineMax with a 1<<62 cap in internal/tui.
 func TestTextPrintersUseCappedHelpers(t *testing.T) {
 	root, err := filepath.Abs(filepath.Join("..", ".."))
@@ -203,7 +205,7 @@ func TestTextPrintersUseCappedHelpers(t *testing.T) {
 			t.Errorf("%s/%s imports termsafe but builds for none of %v with cgo on or off (another GOOS, or a build tag), so the pin never reads it; add its GOOS to pinGOOS or drop the constraint", rel, name, pinGOOS)
 		}
 	}
-	for _, want := range []string{"internal/cli", "internal/tui", "internal/pr", "internal/tmux"} {
+	for _, want := range []string{"internal/cli", "internal/tui", "internal/pr"} {
 		if !scanned[want] {
 			t.Fatalf("%s was not scanned; the walk is broken, not the package clean", want)
 		}

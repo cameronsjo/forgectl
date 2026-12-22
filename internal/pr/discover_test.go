@@ -469,7 +469,7 @@ func TestPrepareMany_SameRepoSerialized(t *testing.T) {
 		return "", nil
 	}}
 
-	client := New(fake, WithSessionsDir(t.TempDir()))
+	client := New(fake, withRunnerHost(), WithSessionsDir(t.TempDir()))
 	// Four PRs, all from the same repo → all must serialize.
 	refs := []Ref{testRef(1), testRef(2), testRef(3), testRef(4)}
 	results := client.PrepareMany(context.Background(), refs, 0, PrepareOpts{})
@@ -512,7 +512,7 @@ func TestPrepareMany_InputOrder(t *testing.T) {
 		}
 		return "", nil
 	}}
-	client := New(fake, WithSessionsDir(t.TempDir()))
+	client := New(fake, withRunnerHost(), WithSessionsDir(t.TempDir()))
 
 	// Distinct slugs so they don't serialize on the keyed mutex.
 	refs := []Ref{
@@ -542,7 +542,7 @@ func TestPrepareMany_PerItemErrorCaptured(t *testing.T) {
 		}
 		return "", nil
 	}}
-	client := New(fake, WithSessionsDir(t.TempDir()))
+	client := New(fake, withRunnerHost(), WithSessionsDir(t.TempDir()))
 
 	refs := []Ref{
 		{Owner: "cameronsjo", Repo: "alpha", Number: 1},

@@ -26,8 +26,8 @@ import (
 )
 
 // moduleTokens returns a module's claimed top-level token set — Name ∪
-// GroupAliases ∪ ArgvTokens — deduped WITHIN the module first: tmux
-// legitimately carries "tm" as both a GroupAlias and an ArgvToken, and only
+// GroupAliases ∪ ArgvTokens — deduped WITHIN the module first: one
+// module may carry a token as both a GroupAlias and an ArgvToken, and only
 // cross-module collisions are defects (cobra's findChild resolves
 // first-match-wins, silently).
 func moduleTokens(m module.Manifest) map[string]bool {
@@ -191,9 +191,8 @@ func readmePath(t *testing.T) string {
 // or deep-dive section.
 //
 // A module counts as documented when its name starts either:
-//   - a line-leading `forgectl <name>` usage example (how tmux and config —
-//     the two groups folded into the Usage intro with no group header — are
-//     covered), or
+//   - a line-leading `forgectl <name>` usage example (how config —
+//     folded into the Usage intro with no group header — is covered), or
 //   - a `#`/`##`/`###` heading or roster comment, e.g. `# proxy — …` (the
 //     Usage-block group intro) or `### k8s — …` (a deep-dive section).
 //

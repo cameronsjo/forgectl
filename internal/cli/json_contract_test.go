@@ -38,11 +38,11 @@ var jsonContractExempt = map[string]string{
 	"launch init":            "scaffolds the [launch] section into config.toml; the exit code is the outcome",
 	"launch migrate":         "imports a claunch.conf into config.toml; the exit code is the outcome",
 	"pr":                     "a bare `pr <ref>` starts a clean-room review; nothing to report (`pr list --json` enumerates sessions)",
-	"pr attach":              "jumps the terminal to a review window; nothing to report (`pr list --json` enumerates sessions)",
+	"pr attach":              "shows a review in this terminal; nothing to report (`pr list --json` enumerates sessions)",
 	"pr cleanup":             "discards a day's review sessions; the exit code is the outcome (`pr history --json` reads back the audit log)",
-	"pr keys":                "a static tmux cheatsheet; it reports no state",
+	"pr keys":                "a static cheatsheet; it reports no state",
 	"pr local":               "starts an offline clean-room review of local commits; the exit code is the outcome",
-	"pr open":                "opens a shell window in the clean-room workspace; nothing to report",
+	"pr open":                "opens a shell in the clean-room workspace; nothing to report",
 	"pr pick":                "an interactive multiselect that spins up reviews for the selection; `pr list --json` reports what exists",
 	"pr reviewed mark":       "records a reviewed mark; the exit code is the outcome",
 	"pr reviewed sync":       "prunes reviewed marks for closed PRs; the exit code is the outcome",
@@ -50,7 +50,7 @@ var jsonContractExempt = map[string]string{
 	"pr teardown":            "discards one review session or queue entry; the exit code is the outcome (`pr history --json` reads back the audit log)",
 	"projects":               "a bare `projects` runs the interactive picker; `projects list --json` enumerates projects",
 	"projects clone":         "clones a project or an org tree; the printed path is the payload (cd $(…)), and the exit code is the outcome",
-	"projects pick":          "an interactive picker that opens the project in tmux; `projects list --json` enumerates projects",
+	"projects pick":          "an interactive picker; the printed path is the payload (cd $(…)); `projects list --json` enumerates projects",
 	"projects worktree":      "initializes a bare-repo worktree layout; the printed path is the payload (cd $(…)), and the exit code is the outcome",
 	"resume":                 "a bare `resume` picks a session and resumes it; `resume ls --json` lists sessions",
 	"resume hooks install":   "writes and loads a launchd agent; the exit code is the outcome (`resume hooks status --json` reports the state)",
@@ -82,8 +82,8 @@ func TestStateVerbsDeclareJSON(t *testing.T) {
 		for _, sub := range c.Commands() {
 			walk(sub)
 		}
-		// A parent that also runs (launch, pr, projects, quarantine, resume,
-		// tmux) is a leaf-like verb in its own right, so it is checked too.
+		// A parent that also runs (launch, pr, projects, quarantine, resume)
+		// is a leaf-like verb in its own right, so it is checked too.
 		// A pure grouping parent, with no Run/RunE of its own, is not.
 		if c == root || c.Hidden || c.Name() == "help" || c.Name() == "completion" {
 			return

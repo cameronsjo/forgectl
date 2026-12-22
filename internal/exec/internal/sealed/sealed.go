@@ -26,9 +26,8 @@
 // plaintext is built and kept inside this package; nothing exported returns
 // it, and Proc holds only closures over it, which no ordinary reflection
 // accessor reads (the UnsafePointer route above does). Everything else is a
-// fixed one-bit predicate (Set, Present, IsAbs, LeadsWithDash), a comparison
-// (Equal), or a re-spelling over the closed Transform set that yields another
-// sealed Value (Map).
+// fixed one-bit predicate (Set, Present, IsAbs, LeadsWithDash) or a comparison
+// (Equal).
 //
 // Two things the package boundary does not stop, and the guard tests in
 // internal/exec still refuse: a //go:linkname directive, which binds to any
@@ -43,8 +42,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-
-	"github.com/cameronsjo/forgectl/internal/tmux/tmuxesc"
 )
 
 // Value is one sealed payload: a path, a socket, a nonce, a prompt, an argv
@@ -95,34 +92,6 @@ func (v Value) Equal(other Value) bool {
 		return v.reveal == nil && other.reveal == nil
 	}
 	return v.reveal() == other.reveal()
-}
-
-// Transform is a re-spelling applied to a sealed payload, for a backend that
-// reads the value in its own syntax: tmux format-expands a -c directory, so
-// the tmux adapter must escape its sealed cwd (forgectl#839).
-//
-// The set is CLOSED by the compiler. apply is unexported, so only a
-// constructor in this package can set it, and every constructor here names a
-// fixed, pure escape from the leaf package tmuxesc. A conversion from an
-// identical struct declared elsewhere does not compile either, because an
-// unexported field name from another package is a different field.
-type Transform struct {
-	apply func(string) string
-}
-
-// TmuxDirOperand escapes a directory for a tmux -c operand: format expansion
-// and the trailing-';' command split (tmuxesc.DirOperand).
-func TmuxDirOperand() Transform { return Transform{apply: tmuxesc.DirOperand} }
-
-// Map returns a new Value holding t applied to v's payload. t runs ONCE, here,
-// and the result is closed over as an immutable string, so the new Value's
-// reveal stays pure and repeatable. A zero v or a zero t maps to the zero
-// Value.
-func (v Value) Map(t Transform) Value {
-	if v.reveal == nil || t.apply == nil {
-		return Value{}
-	}
-	return New(t.apply(v.reveal()))
 }
 
 // EnvVar is one environment entry Start appends as Key=Value. The key is not

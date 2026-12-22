@@ -15,7 +15,7 @@ var reviewCertDefault = "/etc/ssl/cert.pem"
 
 // reviewCertEnv returns the CA variables a Claude review window needs on
 // macOS: SSL_CERT_FILE and SSL_CERT_DIR each set, or, when forgectl has no
-// usable value, listed to unset, so a stale value from the tmux server's
+// usable value, listed to unset, so a stale value from another
 // environment cannot reach the window. Off macOS it returns nothing.
 //
 // Under Claude Code's Seatbelt sandbox, gh (Go) cannot reach the trust

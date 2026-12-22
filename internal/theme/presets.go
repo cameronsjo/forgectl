@@ -2,7 +2,7 @@ package theme
 
 // Legacy hex values — every one of these is lifted verbatim from
 // internal/tui/styles.go's pre-theme palette (lavender accent, Tomorrow-family
-// semantics matched to the tmux status bar). Nothing here is newly designed.
+// semantics). Nothing here is newly designed.
 const (
 	legacyAccent = "#B0B9F9"
 	legacyOK     = "#b5bd68"

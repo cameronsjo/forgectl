@@ -76,7 +76,7 @@ func newWorkflowCmd(deps module.Deps) *cobra.Command {
 		Aliases: []string{"flow"},
 		Short:   "Run declarative workflows composing forgectl's other verbs",
 		Long: `workflow parses a TOML step list and executes it against the local
-toolset (git, claude, tmux) — orchestration as data, not one-off scripts.
+toolset (git, claude, herdr-core) — orchestration as data, not one-off scripts.
 
   forgectl workflow run <name>              run a workflow by name
   forgectl workflow run <name> --dry-run    print the resolved plan, run nothing

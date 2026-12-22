@@ -147,10 +147,10 @@ func TestCheckLogPath(t *testing.T) {
 }
 
 func TestCheckBinary(t *testing.T) {
-	d := Deps{LookPath: fakeLookPath("tmux")}
+	d := Deps{LookPath: fakeLookPath("rg")}
 
-	if check := checkBinary(d, "tmux", "install tmux"); check.State != StateOK {
-		t.Errorf("tmux present: state = %q, want ok", check.State)
+	if check := checkBinary(d, "rg", "install rg"); check.State != StateOK {
+		t.Errorf("rg present: state = %q, want ok", check.State)
 	}
 	if check := checkBinary(d, "ghostty", "install ghostty"); check.State != StateWarn || check.Hint != "install ghostty" {
 		t.Errorf("ghostty absent: state = %q, hint = %q; want warn with the given hint", check.State, check.Hint)
@@ -503,7 +503,7 @@ func TestRun_AggregatesAllChecksAndFailsOnAnyFailure(t *testing.T) {
 	d := Deps{
 		Cfg:      config.Config{Launch: config.LaunchConfig{Defaults: config.LaunchDefaults{BinaryPath: fakeClaude}}},
 		Runner:   &exec.FakeRunner{},
-		LookPath: fakeLookPath("tmux", "ghostty"), // gh deliberately absent
+		LookPath: fakeLookPath("ghostty"), // gh deliberately absent
 		TrustedStore: func() (bless.Store, error) {
 			return bless.Store{}, bless.ErrTrustStoreMissing
 		},

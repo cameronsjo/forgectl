@@ -81,7 +81,7 @@ var refusedReflectMethods = map[string][]string{
 // reads a closure-sealed payload without an "unsafe" import:
 // Field(i).Addr() is allowed on an unexported field, UnsafePointer() does not
 // check read-only, and a value whose type is already unsafe.Pointer converts
-// to *T without the import. A probe from a production file in internal/tmux
+// to *T without the import. A probe from a production file in internal/pr
 // read an Arg's payload that way while every other guard stayed green.
 //
 // It type-checks, with go/types, every production package of this module
@@ -134,7 +134,7 @@ var refusedReflectMethods = map[string][]string{
 // payload lives in a closure rather than such a field
 // (TestMaskAndOutputHoldNoPlainData, forgectl#897).
 //
-// Mutations that turn it red: a production file in internal/tmux that does
+// Mutations that turn it red: a production file in internal/pr that does
 // `p := reflect.ValueOf(&a).Elem().Field(0).Addr().UnsafePointer()` and
 // `(**struct{ fn uintptr; s string })(p)` without importing unsafe; a
 // production file calling `reflect.ValueOf(&x).Elem().UnsafeAddr()`; a
@@ -219,8 +219,8 @@ func typedGuardResults(t *testing.T, root string) []*typedResult {
 		if r.err != nil {
 			t.Fatalf("[%s] %v", r.p, r.err)
 		}
-		if !slices.Contains(r.checked, execImportPath) || !slices.Contains(r.checked, modulePath+"/internal/tmux") {
-			t.Fatalf("[%s] type-checked %d packages, internal/exec and internal/tmux not both among them; the package set is broken, not the module clean", r.p, len(r.checked))
+		if !slices.Contains(r.checked, execImportPath) || !slices.Contains(r.checked, modulePath+"/internal/pr") {
+			t.Fatalf("[%s] type-checked %d packages, internal/exec and internal/pr not both among them; the package set is broken, not the module clean", r.p, len(r.checked))
 		}
 	}
 	return typedResults
@@ -237,7 +237,6 @@ func typedGuardResults(t *testing.T, root string) []*typedResult {
 var fakeRunnerOwners = map[string]string{
 	"FakeRunner":            "internal/exec/fake.go",
 	"Call":                  "internal/exec/fake.go",
-	"TmuxSubcommand":        "internal/exec/fake.go",
 	"FakeSensitiveRunner":   "internal/exec/sensitive_fake.go",
 	"OutputCause":           "internal/exec/sensitive_fake.go",
 	"OutputComplete":        "internal/exec/sensitive_fake.go",
@@ -259,7 +258,6 @@ var fakeRunnerWhy = map[string]string{
 	"OutputOverflowed":      "an OutputCause value, which only a test's BoundedOutput needs; production output gets its cause from the runner (forgectl#970)",
 	"OutputRetired":         "an OutputCause value, which only a test's BoundedOutput needs; production output gets its cause from the runner (forgectl#970)",
 	"OutputHeadDropped":     "an OutputCause value, which only a test's BoundedOutput needs; production output gets its cause from the runner (forgectl#970)",
-	"TmuxSubcommand":        "the tmux argv helper the test runners key on; production tmux code builds its argv rather than parsing one back (forgectl#970)",
 	"BoundedOutputForTest":  "a test-only BoundedOutput constructor; production output comes only from the runner (forgectl#952)",
 	"SensitiveErrorForTest": "a test-only SensitiveError constructor; production errors come only from the runner (forgectl#952)",
 }
@@ -281,15 +279,15 @@ var fakeRunnerWhy = map[string]string{
 // each of those files must name its own type somewhere the matcher sees, or
 // the matcher is broken.
 //
-// Mutation that turns it red: a production file in internal/tmux declaring
+// Mutation that turns it red: a production file in internal/pr declaring
 // `var _ = exec.FakeRunner{}`, `func calls(r *exec.FakeRunner) int {
 // return len(r.Calls) }`, or `var _ exec.SensitiveRunner =
 // &exec.FakeSensitiveRunner{}`; or dropping FakeSensitiveRunner from
 // fakeRunnerOwners (every Fake* object internal/exec declares must be
-// named), or dropping OutputCause, OutputComplete or TmuxSubcommand (every
+// named), or dropping OutputCause or OutputComplete (every
 // exported object a *fake*.go file declares must be named); or a production
-// file in internal/tmux calling exec.SensitiveErrorForTest or
-// exec.TmuxSubcommand, or reading exec.OutputComplete.
+// file in internal/pr calling exec.SensitiveErrorForTest, or
+// reading exec.OutputComplete.
 func TestNoProductionFileUsesTheFakeRunner(t *testing.T) {
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {

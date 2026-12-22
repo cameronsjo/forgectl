@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/termsafe"
-	"github.com/cameronsjo/forgectl/internal/tmux"
 )
 
 // TestParkFailedReservation_AnEscapeDenseErrorStillParks is #963 A: a
@@ -87,7 +86,7 @@ func TestBreadcrumbWorstCaseFitsTheRecordLimit(t *testing.T) {
 				Version:      breadcrumbVersion,
 				Phase:        PhaseNeedsRepair,
 				Revision:     1 << 62,
-				WindowID:     maxInt + tmux.FieldSep + maxInt + tmux.FieldSep + "@" + maxInt,
+				WindowID:     maxInt + tmuxIDSep + maxInt + tmuxIDSep + "@" + maxInt,
 				RepairReason: breadcrumbText("drain: " + strconv.Itoa(1<<30) + " attempts, last: " + breadcrumbText(text)),
 				Attempts:     1 << 62,
 				LastError:    breadcrumbText(text),

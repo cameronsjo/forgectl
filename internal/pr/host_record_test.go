@@ -22,7 +22,7 @@ func identityPin(run exec.Runner) func(string) exec.Runner {
 func TestRecordHost_PersistsConcreteHostAcrossAConfigChange(t *testing.T) {
 	fake := ghViewRunner()
 	dir := t.TempDir()
-	before := New(fake, WithSessionsDir(dir), WithGitHubHost("ghe.example.test", identityPin(fake)))
+	before := New(fake, withRunnerHost(), WithSessionsDir(dir), WithGitHubHost("ghe.example.test", identityPin(fake)))
 	sess, err := before.Prepare(context.Background(), Ref{Owner: "cameronsjo", Repo: "forgectl", Number: 42}, PrepareOpts{Agent: "claude"})
 	if err != nil {
 		t.Fatalf("Prepare: %v", err)
@@ -41,7 +41,7 @@ func TestRecordHost_PersistsConcreteHostAcrossAConfigChange(t *testing.T) {
 		t.Fatalf("record host = %q, want the concrete host it was prepared on", bc.Host)
 	}
 
-	after := New(fake, WithSessionsDir(dir), WithGitHubHost("github.com", identityPin(fake)),
+	after := New(fake, withRunnerHost(), WithSessionsDir(dir), WithGitHubHost("github.com", identityPin(fake)),
 		WithApprover(func(string) (bool, error) { return true, nil }), WithTTYCheck(func() bool { return true }))
 	loaded, err := after.loadSession(sess.Path)
 	if err != nil {
@@ -109,7 +109,7 @@ func TestRecordHost_QueuedAndReservedRecordsKeepTheirHost(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := ghViewRunner()
-			c := New(fake, WithSessionsDir(t.TempDir()), WithFindingsDir(t.TempDir()),
+			c := New(fake, withRunnerHost(), WithSessionsDir(t.TempDir()), WithFindingsDir(t.TempDir()),
 				WithGitHubHost("ghe.example.test", identityPin(fake)))
 			ref, err := ParseRef("https://github.com/cameronsjo/forgectl/pull/42")
 			if err != nil {

@@ -266,7 +266,7 @@ func pruneClient(t *testing.T, fake *exec.FakeRunner, opts ...Option) *Client {
 	t.Helper()
 	base := []Option{
 		WithSessionsDir(t.TempDir()), WithFindingsDir(t.TempDir()),
-		WithTmuxSession("forgectl"), WithLockWait(2 * time.Second),
+		withRunnerHost(), WithLockWait(2 * time.Second),
 		WithTTYCheck(func() bool { return false }),
 	}
 	return New(fake, append(base, opts...)...)
@@ -291,7 +291,7 @@ func defaultPruneOpts() PruneOpts {
 }
 
 func TestPrune_AYoungSetAsideIsListedNeverRemoved(t *testing.T) {
-	c := pruneClient(t, repairRunner(nil))
+	c := pruneClient(t, &exec.FakeRunner{})
 	path := seedAside(t, c, "o-r-1-1.json", time.Hour, []byte("{not json"))
 
 	report, err := c.Prune(context.Background(), defaultPruneOpts())
@@ -310,7 +310,7 @@ func TestPrune_AYoungSetAsideIsListedNeverRemoved(t *testing.T) {
 }
 
 func TestPrune_AnUnparseableNameIsListedNeverRemoved(t *testing.T) {
-	c := pruneClient(t, repairRunner(nil))
+	c := pruneClient(t, &exec.FakeRunner{})
 	path := filepath.Join(c.SessionsDir(), "o-r-1-1.json"+unreadableSuffix+"whenever")
 	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
 		t.Fatal(err)
@@ -328,7 +328,7 @@ func TestPrune_AnUnparseableNameIsListedNeverRemoved(t *testing.T) {
 }
 
 func TestPrune_RemovesAnOldSetAsideAndWritesTheIntentFirst(t *testing.T) {
-	c := pruneClient(t, repairRunner(nil))
+	c := pruneClient(t, &exec.FakeRunner{})
 	raw := []byte("{not json")
 	path := seedAside(t, c, "o-r-1-1.json", 60*24*time.Hour, raw)
 
@@ -372,7 +372,7 @@ func TestPrune_RemovesAnOldSetAsideAndWritesTheIntentFirst(t *testing.T) {
 // intent row exists for: the file is gone and one dangling intent carrying its
 // bytes is the whole trace.
 func TestPrune_AnAppendFaultBetweenIntentAndUnlinkLeavesADanglingIntent(t *testing.T) {
-	c := pruneClient(t, repairRunner(nil))
+	c := pruneClient(t, &exec.FakeRunner{})
 	raw := []byte("{not json")
 	seedAside(t, c, "o-r-1-1.json", 60*24*time.Hour, raw)
 
@@ -413,7 +413,7 @@ func TestPrune_AnAppendFaultBetweenIntentAndUnlinkLeavesADanglingIntent(t *testi
 // TestPrune_AFailedIntentRowRemovesNothing: the row is the recovery pointer, so
 // a removal with no row is the one shape that can lose the bytes outright.
 func TestPrune_AFailedIntentRowRemovesNothing(t *testing.T) {
-	c := pruneClient(t, repairRunner(nil))
+	c := pruneClient(t, &exec.FakeRunner{})
 	path := seedAside(t, c, "o-r-1-1.json", 60*24*time.Hour, []byte("{not json"))
 
 	original := appendRepairRow
@@ -434,10 +434,12 @@ func TestPrune_AFailedIntentRowRemovesNothing(t *testing.T) {
 
 func TestPrune_ALiveWindowRefusesThatItemOnly(t *testing.T) {
 	ref := Ref{Owner: "o", Repo: "r", Number: 1}
-	name := mustWindowName(t, ref)
-	c := pruneClient(t, repairRunner(nil, sessionWinRow("forgectl", "$1", name)))
+	c := pruneClient(t, &exec.FakeRunner{})
+	hostOf(c).put(mustWindowName(t, ref), StateLive)
+	hostOf(c).rows[0].ID = testHcID(1, false)
 	future := []byte(`{"workspace":"/tmp/forgectl-workflow-x","ref":"o/r#1","agent":"claude",` +
-		`"createdAt":"2026-09-12T00:00:00Z","version":3,"phase":"active","revision":4}` + "\n")
+		`"createdAt":"2026-09-12T00:00:00Z","version":3,"phase":"active","revision":4,` +
+		`"terminalHost":"hc","windowId":"` + testHcID(1, false) + `"}` + "\n")
 	live := seedAside(t, c, "o-r-1-1.json", 60*24*time.Hour, future)
 	refless := seedAside(t, c, "o-r-2-1.json", 60*24*time.Hour, []byte("{not json"))
 
@@ -462,9 +464,11 @@ func TestPrune_ALiveWindowRefusesThatItemOnly(t *testing.T) {
 }
 
 func TestPrune_AnUnreadableWindowListRefusesOnlyRefBearingItems(t *testing.T) {
-	c := pruneClient(t, repairRunner(errors.New("tmux is gone")))
+	c := pruneClient(t, &exec.FakeRunner{})
+	hostOf(c).listErr = errors.New("the host is gone")
 	future := []byte(`{"workspace":"/tmp/forgectl-workflow-x","ref":"o/r#1","agent":"claude",` +
-		`"createdAt":"2026-09-12T00:00:00Z","version":3,"phase":"active","revision":4}` + "\n")
+		`"createdAt":"2026-09-12T00:00:00Z","version":3,"phase":"active","revision":4,` +
+		`"terminalHost":"hc","windowId":"` + testHcID(1, false) + `"}` + "\n")
 	withRef := seedAside(t, c, "o-r-1-1.json", 60*24*time.Hour, future)
 	refless := seedAside(t, c, "o-r-2-1.json", 60*24*time.Hour, []byte("{not json"))
 
@@ -480,7 +484,7 @@ func TestPrune_AnUnreadableWindowListRefusesOnlyRefBearingItems(t *testing.T) {
 		t.Errorf("outcome for the ref-bearing file = %q, want %q — an unreadable list is not an absent window",
 			got, pruneOutcomeRefused)
 	}
-	if got := byPath[withRef].Reason; !strings.Contains(got, "could not be read") {
+	if got := byPath[withRef].Reason; !strings.Contains(got, "could not say") {
 		t.Errorf("reason for the ref-bearing file = %q, want the generic unreadable-list text", got)
 	}
 	if _, serr := os.Stat(withRef); serr != nil {
@@ -497,7 +501,7 @@ func TestPrune_AnUnreadableWindowListRefusesOnlyRefBearingItems(t *testing.T) {
 // bytes the intent row carries. A file that changed under the sweep is no
 // longer the thing that was authorized.
 func TestPrune_AByteMismatchAgainstThePinnedRereadRefuses(t *testing.T) {
-	c := pruneClient(t, repairRunner(nil))
+	c := pruneClient(t, &exec.FakeRunner{})
 	path := seedAside(t, c, "o-r-1-1.json", 60*24*time.Hour, []byte("{not json"))
 
 	original := readAsideBytes
@@ -570,7 +574,7 @@ func TestPrune_ASameBytesCopySwappedInAfterTheLstatIsRefused(t *testing.T) {
 		{"at the removal re-read", 2, pruneOutcomeFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := pruneClient(t, repairRunner(nil))
+			c := pruneClient(t, &exec.FakeRunner{})
 			path := seedAside(t, c, "o-r-1-1.json", 60*24*time.Hour, []byte("{not json"))
 			swapAsideForCopy(t, c, tc.nth)
 
@@ -606,7 +610,7 @@ func seedSettledPair(t *testing.T, c *Client, id string, age time.Duration) {
 }
 
 func TestPrune_CompactionDropsSettledPairsAndKeepsItsOwnIntent(t *testing.T) {
-	c := pruneClient(t, repairRunner(nil))
+	c := pruneClient(t, &exec.FakeRunner{})
 	seedSettledPair(t, c, "old00000000000a", 200*24*time.Hour)
 	seedSettledPair(t, c, "new00000000000b", time.Hour)
 
@@ -648,7 +652,7 @@ func TestPrune_CompactionDropsSettledPairsAndKeepsItsOwnIntent(t *testing.T) {
 // rewrite must lose nothing.
 func TestPrune_ACompactionRenameFailureLeavesTheOldLogIntact(t *testing.T) {
 	fs := newFaultFS(t, "Rename")
-	c := pruneClient(t, repairRunner(nil), WithRecordFS(fs))
+	c := pruneClient(t, &exec.FakeRunner{}, WithRecordFS(fs))
 	seedSettledPair(t, c, "old00000000000a", 200*24*time.Hour)
 
 	before, err := os.ReadFile(c.repairLogPath()) //nolint:gosec // the test's own t.TempDir
@@ -749,7 +753,7 @@ func TestPrune_CompactionCarriesAnOverLongLineThroughByteIdentical(t *testing.T)
 		{"a line that decodes as a settled expired intent", settledIntent},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := pruneClient(t, repairRunner(nil))
+			c := pruneClient(t, &exec.FakeRunner{})
 			big := tc.line(t)
 			seedSettledPair(t, c, "old00000000000a", 200*24*time.Hour)
 			appendRawLogLine(t, c, big)
@@ -804,7 +808,7 @@ func TestPrune_CompactionCarriesAnOverLongLineThroughByteIdentical(t *testing.T)
 // bufio.Scanner's line splitter strips it, which is how the pre-#544 reader
 // rewrote a CRLF line as LF.
 func TestPrune_CompactionKeepsACarriageReturnBeforeTheNewline(t *testing.T) {
-	c := pruneClient(t, repairRunner(nil))
+	c := pruneClient(t, &exec.FakeRunner{})
 	unparseable := []byte("{not json\r")
 	kept, err := json.Marshal(RepairRow{
 		TS: time.Now().UTC().Add(-time.Hour), ID: "crlf000000000d",
@@ -839,7 +843,7 @@ func TestPrune_CompactionKeepsACarriageReturnBeforeTheNewline(t *testing.T) {
 }
 
 func TestPrune_NothingRemovableExitsZeroOffATTYWithoutYes(t *testing.T) {
-	c := pruneClient(t, repairRunner(nil))
+	c := pruneClient(t, &exec.FakeRunner{})
 	opts := defaultPruneOpts()
 	opts.Yes = false
 
@@ -856,7 +860,7 @@ func TestPrune_NothingRemovableExitsZeroOffATTYWithoutYes(t *testing.T) {
 }
 
 func TestPrune_DryRunOffATTYWithoutYesTouchesNothing(t *testing.T) {
-	c := pruneClient(t, repairRunner(nil))
+	c := pruneClient(t, &exec.FakeRunner{})
 	path := seedAside(t, c, "o-r-1-1.json", 60*24*time.Hour, []byte("{not json"))
 	seedSettledPair(t, c, "old00000000000a", 200*24*time.Hour)
 	before, err := os.ReadFile(c.repairLogPath()) //nolint:gosec // the test's own t.TempDir
@@ -893,7 +897,7 @@ func TestPrune_DryRunOffATTYWithoutYesTouchesNothing(t *testing.T) {
 }
 
 func TestPrune_OffATTYWithoutYesRefusesRealWork(t *testing.T) {
-	c := pruneClient(t, repairRunner(nil))
+	c := pruneClient(t, &exec.FakeRunner{})
 	path := seedAside(t, c, "o-r-1-1.json", 60*24*time.Hour, []byte("{not json"))
 
 	opts := defaultPruneOpts()
@@ -910,7 +914,7 @@ func TestPrune_OffATTYWithoutYesRefusesRealWork(t *testing.T) {
 
 func TestPrune_TheInteractiveGateHonorsADecline(t *testing.T) {
 	var prompted string
-	c := pruneClient(t, repairRunner(nil),
+	c := pruneClient(t, &exec.FakeRunner{},
 		WithTTYCheck(func() bool { return true }),
 		WithRemovalConfirmer(func(prompt string) (bool, error) { prompted = prompt; return false, nil }),
 	)
@@ -936,7 +940,7 @@ func TestPrune_TheInteractiveGateHonorsADecline(t *testing.T) {
 // TestPrune_LeavesOrdinaryRecordsAlone is the blast-radius assertion: the sweep
 // names set-aside files only, so a live .json record and the lock are untouched.
 func TestPrune_LeavesOrdinaryRecordsAlone(t *testing.T) {
-	c := pruneClient(t, repairRunner(nil))
+	c := pruneClient(t, &exec.FakeRunner{})
 	rec := seedPhaseRecord(t, c, Ref{Owner: "o", Repo: "r", Number: 1}, PhasePreparing, "")
 	seedAside(t, c, "o-r-2-1.json", 60*24*time.Hour, []byte("{not json"))
 
@@ -950,7 +954,7 @@ func TestPrune_LeavesOrdinaryRecordsAlone(t *testing.T) {
 
 // TestPruneReport_JSONShape holds the contract the CLI encodes.
 func TestPruneReport_JSONShape(t *testing.T) {
-	c := pruneClient(t, repairRunner(nil))
+	c := pruneClient(t, &exec.FakeRunner{})
 	report, err := c.Prune(context.Background(), defaultPruneOpts())
 	if err != nil {
 		t.Fatal(err)
@@ -979,7 +983,7 @@ func TestPruneReport_JSONShape(t *testing.T) {
 // 1970, which reads as decades old and is past every window. The floor routes
 // it into the same branch an unreadable name takes.
 func TestPrune_AnEpochEraStampIsListedNeverRemoved(t *testing.T) {
-	c := pruneClient(t, repairRunner(nil))
+	c := pruneClient(t, &exec.FakeRunner{})
 	path := filepath.Join(c.SessionsDir(), "o-r-1-1.json"+unreadableSuffix+"0")
 	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
 		t.Fatal(err)
@@ -1003,7 +1007,7 @@ func TestPrune_AnEpochEraStampIsListedNeverRemoved(t *testing.T) {
 // TestPrune_AFutureStampIsKeptAsYoung: a stamp ahead of the clock yields a
 // negative age, which is inside every window. Kept, not removed.
 func TestPrune_AFutureStampIsKeptAsYoung(t *testing.T) {
-	c := pruneClient(t, repairRunner(nil))
+	c := pruneClient(t, &exec.FakeRunner{})
 	stamp := time.Now().UTC().Add(365 * 24 * time.Hour).Unix()
 	path := filepath.Join(c.SessionsDir(), "o-r-1-1.json"+unreadableSuffix+strconv.FormatInt(stamp, 10))
 	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {

@@ -1,6 +1,6 @@
 # doctor
 
-Ecosystem health check: claude, tmux/ghostty, gh auth, config, the local
+Ecosystem health check: claude, ghostty, gh auth, config, the local
 bench (hearth and chronicle), the trust store, and forgectl's own currency.
 
 ```bash
@@ -51,7 +51,7 @@ forgectl doctor --json \
 `jq -e` sets its exit status from the last output (`false` gives `1`). Note the
 pipe: the shell reports `jq`'s status, not `doctor`'s, which is what you want
 here. Check names are the ones in the `name` field of the output (`claude`,
-`config`, `log path`, `tmux`, `ghostty`, `mdroll`, `sops`, `gitleaks`, `gh`,
+`config`, `log path`, `ghostty`, `mdroll`, `sops`, `gitleaks`, `gh`,
 `worker identity`, `hearth`, `chronicle`, `trust store`, `forgectl version`, and others); run
 `forgectl doctor --json | jq -r '.checks[].name'` to see the current list. A
 name that no check carries matches nothing, so the `all(...)` passes vacuously:

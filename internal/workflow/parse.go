@@ -1,7 +1,7 @@
 // Package workflow is the ops layer for the forgectl workflow DSL (#9): parse
 // a TOML step list, resolve it against CLI params into a Plan, and execute
 // each step through the exec.Runner seam. It knows nothing of Cobra — that
-// decoupling mirrors internal/tmux and internal/projects.
+// decoupling mirrors internal/projects.
 //
 // Pipeline (ADR-0002): parse → resolve → verify → plan → execute.
 package workflow

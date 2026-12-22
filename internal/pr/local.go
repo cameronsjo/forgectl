@@ -49,7 +49,7 @@ type PrepareLocalOpts struct {
 	// reservation is keyed on the Ref derived from the oid, and the record's
 	// ref is never rewritten when recordPrepared completes it — so a second
 	// read that saw a moved HEAD would leave the record naming commit A while
-	// the workspace, the tmux window name, and the tree the agent reviews were
+	// the workspace, the review name, and the tree the agent reviews were
 	// all commit B. Teardown and repair both resolve the window from the
 	// record's ref, so they would then target a window that does not exist.
 	//
@@ -191,7 +191,7 @@ func (c *Client) PrepareLocal(ctx context.Context, path string, opts PrepareLoca
 		Phase:      PhasePrepared,
 		Revision:   1,
 
-		TerminalHost: c.terminalHost,
+		TerminalHost: terminalHostHc,
 	}
 	bcPath, createdAt, err := c.recordPrepared(ctx, ref, bc, opts.RecordPath)
 	if err != nil {
@@ -416,7 +416,7 @@ const unparseableHexSentinel = 0x1000000
 // validated charset, so ref.String() round-trips through ParseRef exactly like
 // a real PR ref does; the flag itself round-trips separately, as the
 // breadcrumb's Local field. Deriving Number from the oid also keeps
-// concurrent-session tmux window names (pr-<owner>-<N>) distinct per commit
+// concurrent review names (pr-<owner>-<N>) distinct per commit
 // under review.
 func newLocalRef(oid string) Ref {
 	hexPart := truncate(oid, 6)

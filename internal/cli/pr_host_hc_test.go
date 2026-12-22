@@ -495,14 +495,14 @@ func TestPrCmd_WithNoHcRefusesBeforeAnything(t *testing.T) {
 		t.Errorf("session dir holds %v, want nothing recorded", entries)
 	}
 	for _, call := range run.Calls {
-		if call.Name == "git" || call.Name == "tmux" || (call.Name == "gh" && slices.Contains(call.Args, "clone")) {
+		if call.Name == "git" || (call.Name == "gh" && slices.Contains(call.Args, "clone")) {
 			t.Errorf("ran %s %v before refusing", call.Name, call.Args)
 		}
 	}
 }
 
-// TestPrClients_AllUseTheHcHost: pr.New without a host starts reviews in tmux,
-// so no command may call it directly.
+// TestPrClients_AllUseTheHcHost: pr.New without a host refuses every review, so
+// no command may call it directly.
 func TestPrClients_AllUseTheHcHost(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -545,11 +545,11 @@ type reviewerSaw struct {
 	unset []string          // what it removes
 }
 
-// TestHcLaunch_MatchesTheTmuxLaunchSettingBySetting launches each reviewer both
-// ways and compares what it is given. The tmux half is the recorded new-window
-// argv; the hc half is what the reviewer process itself found, written down by
-// the stub that stands in for it.
-func TestHcLaunch_MatchesTheTmuxLaunchSettingBySetting(t *testing.T) {
+// TestHcLaunch_GivesTheReviewerWhatTheSpecSays launches each reviewer twice and
+// compares the two. One half is the ReviewSpec a host is asked to start; the
+// other is what the reviewer process itself found under hc, written down by the
+// stub that stands in for it.
+func TestHcLaunch_GivesTheReviewerWhatTheSpecSays(t *testing.T) {
 	for _, agent := range []string{"claude", "codex"} {
 		t.Run(agent, func(t *testing.T) {
 			out := t.TempDir()
@@ -597,13 +597,13 @@ func TestHcLaunch_MatchesTheTmuxLaunchSettingBySetting(t *testing.T) {
 			windowEnv := pr.WithWindowEnv(func() ([]string, error) { return []string{"HTTPS_PROXY=http://proxy:1", "NO_PROXY="}, nil })
 			b := newHcBench(t)
 
-			launch := func(opts ...pr.Option) (pr.Session, *exec.FakeRunner) {
+			launch := func(host pr.ReviewHost) pr.Session {
 				t.Helper()
 				run := prLocalFakeRunner()
 				if agent == "claude" {
 					run = prepareRunner()
 				}
-				c := pr.New(run, append([]pr.Option{pr.WithSessionsDir(t.TempDir()), pr.WithFindingsDir(t.TempDir()), windowEnv}, opts...)...)
+				c := pr.New(run, pr.WithSessionsDir(t.TempDir()), pr.WithFindingsDir(t.TempDir()), windowEnv, pr.WithReviewHost(host))
 				ctx := context.Background()
 				var sess pr.Session
 				var err error
@@ -618,12 +618,13 @@ func TestHcLaunch_MatchesTheTmuxLaunchSettingBySetting(t *testing.T) {
 				if _, err := c.Launch(ctx, sess, config.Config{}); err != nil {
 					t.Fatalf("Launch: %v", err)
 				}
-				return sess, run
+				return sess
 			}
 
-			tmuxSess, run := launch()
-			want := tmuxReviewer(t, run.Calls)
-			hcSess, _ := launch(pr.WithReviewHost(b.host))
+			ledger := newReviewLedger()
+			specSess := launch(ledger)
+			want := specReviewer(ledger.started[0])
+			hcSess := launch(b.host)
 			deadline := time.Now().Add(10 * time.Second)
 			for !onDisk(filepath.Join(out, "done")) {
 				if time.Now().After(deadline) {
@@ -651,27 +652,27 @@ func TestHcLaunch_MatchesTheTmuxLaunchSettingBySetting(t *testing.T) {
 				}
 				return masked
 			}
-			tmuxTmp, hcTmp := want.set["CLAUDE_CODE_TMPDIR"], env["CLAUDE_CODE_TMPDIR"]
+			specTmp, hcTmp := want.set["CLAUDE_CODE_TMPDIR"], env["CLAUDE_CODE_TMPDIR"]
 
-			if g, w := maskAll(argv, hcSess, hcTmp), maskAll(want.argv, tmuxSess, tmuxTmp); !slices.Equal(g, w) {
-				t.Errorf("argv under hc:\n%q\nunder tmux:\n%q", g, w)
+			if g, w := maskAll(argv, hcSess, hcTmp), maskAll(want.argv, specSess, specTmp); !slices.Equal(g, w) {
+				t.Errorf("argv under hc:\n%q\nin the spec:\n%q", g, w)
 			}
-			if got := strings.TrimSpace(readTestFile(t, filepath.Join(out, "pwd"))); got != hcSess.Workspace || want.dir != tmuxSess.Workspace {
+			if got := strings.TrimSpace(readTestFile(t, filepath.Join(out, "pwd"))); got != hcSess.Workspace || want.dir != specSess.Workspace {
 				t.Errorf("ran in %q, want the workspace %q", got, hcSess.Workspace)
 			}
 			for _, k := range slices.Sorted(maps.Keys(want.set)) {
 				got, ok := env[k]
-				if g, w := mask(got, hcSess, hcTmp), mask(want.set[k], tmuxSess, tmuxTmp); !ok || g != w {
-					t.Errorf("%s = %q (set %v) under hc, %q under tmux", k, g, ok, w)
+				if g, w := mask(got, hcSess, hcTmp), mask(want.set[k], specSess, specTmp); !ok || g != w {
+					t.Errorf("%s = %q (set %v) under hc, %q in the spec", k, g, ok, w)
 				}
 			}
 			for _, k := range want.unset {
 				if v, ok := env[k]; ok {
-					t.Errorf("%s = %q under hc; tmux unsets it", k, v)
+					t.Errorf("%s = %q under hc; the spec unsets it", k, v)
 				}
 			}
-			if agent == "claude" && (len(want.unset) == 0 || !slices.Contains(want.unset, "XDG_CONFIG_HOME") || tmuxTmp == "" || want.set["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] != "1") {
-				t.Errorf("the tmux launch unsets %v and sets %v: the comparison covers nothing", want.unset, want.set)
+			if agent == "claude" && (len(want.unset) == 0 || !slices.Contains(want.unset, "XDG_CONFIG_HOME") || specTmp == "" || want.set["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] != "1") {
+				t.Errorf("the spec unsets %v and sets %v: the comparison covers nothing", want.unset, want.set)
 			}
 
 			// The rest comes from the caller's shell, and only from there.
@@ -724,52 +725,9 @@ func envMap(entries []string) map[string]string {
 	return out
 }
 
-// tmuxReviewer reads a launch back out of its new-window call.
-func tmuxReviewer(t *testing.T, calls []exec.Call) reviewerSaw {
-	t.Helper()
-	for _, c := range calls {
-		args := exec.TmuxSubcommand(c.Args)
-		if c.Name != "tmux" || len(args) == 0 || args[0] != "new-window" {
-			continue
-		}
-		saw := reviewerSaw{set: map[string]string{}}
-		i := 1
-		for ; i < len(args) && strings.HasPrefix(args[i], "-"); i++ {
-			switch args[i] {
-			case "-e":
-				i++
-				k, v, _ := strings.Cut(args[i], "=")
-				saw.set[k] = v
-			case "-c":
-				i++
-				saw.dir = args[i]
-			case "-t", "-n", "-F":
-				i++
-			case "--":
-				saw.argv = args[i+1:]
-			}
-			if saw.argv != nil {
-				break
-			}
-		}
-		if saw.argv == nil {
-			saw.argv = args[i:]
-		}
-		if saw.argv[0] == "/usr/bin/env" {
-			rest := saw.argv[1:]
-			for len(rest) > 1 && rest[0] == "-u" {
-				saw.unset = append(saw.unset, rest[1])
-				rest = rest[2:]
-			}
-			saw.argv = rest
-			if rest[0] == "--" {
-				saw.argv = rest[1:]
-			}
-		}
-		return saw
-	}
-	t.Fatalf("no new-window call in %+v", calls)
-	return reviewerSaw{}
+// specReviewer is what spec asks a host to hand the reviewer.
+func specReviewer(spec pr.ReviewSpec) reviewerSaw {
+	return reviewerSaw{argv: spec.Command, dir: spec.Dir, set: envMap(spec.Env), unset: spec.Unset}
 }
 
 func TestReviewDisplayName_FitsHcAndKeepsTheNumber(t *testing.T) {

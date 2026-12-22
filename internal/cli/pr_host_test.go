@@ -39,7 +39,7 @@ func TestPrList_AReviewTheHostCannotSeeIsNotListedAsGone(t *testing.T) {
 }
 
 // TestPrAmbiguousReview_AnyHostGetsTheNote: the note follows the host's
-// verdict, not a tmux error.
+// verdict, not a particular error.
 func TestPrAmbiguousReview_AnyHostGetsTheNote(t *testing.T) {
 	refused := fmt.Errorf("refusing to tear down o/r#1: %w", errors.Join(pr.ErrReviewAmbiguous, errors.New("another host")))
 	const want = "so none was killed"

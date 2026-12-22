@@ -466,6 +466,7 @@ func TestDiscardStale_UnprefixedRecordedWorkspaceTouchesNothing(t *testing.T) {
 	ref := Ref{Owner: "o", Repo: "r", Number: 1}
 	path, err := writeBreadcrumb(c.SessionsDir(), ref, Breadcrumb{
 		Workspace: workspace, Ref: ref.String(), Agent: "claude", CreatedAt: time.Now().UTC(),
+		Version: breadcrumbVersion, Phase: PhasePrepared, Revision: 1, TerminalHost: terminalHostHc,
 	})
 	if err != nil {
 		t.Fatalf("seed breadcrumb: %v", err)

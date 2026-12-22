@@ -62,7 +62,12 @@ A review runs in a [herdr-core](../herdr.md) terminal, started with `hc run --bg
 - hc names are at most 32 characters, so the terminal's name is a short form for people. forgectl finds a review by what it recorded (below) and by the `forgectl.review` label, never by that name.
 - When `herdr-app` is on `PATH`, the terminal is labeled for the space holding the terminal you launched from, or else the active space, so it shows there. If the space can't be read, the review runs without the label.
 
-**Reviews an older forgectl started in tmux.** They still show in `pr list`, with `started by an older forgectl` in field 7. `pr attach`, `pr repair` and `pr teardown` act on their tmux window. Nothing starts in tmux any more, and tmux is run only while such a record exists. Tear them down when you are done with them. An older forgectl cannot read a record this version writes.
+**Reviews an older forgectl started in tmux.** This build cannot see tmux. Such a review still shows in `pr list`, with the status `?` and `started by an older forgectl` in field 7. It takes no review slot and never blocks a launch, a new review of the same PR included. `pr attach`, `pr teardown`, `pr cleanup`, `pr repair` and `repair --prune` refuse it and change nothing: neither the record nor the clean room is removed, because the review may still be running. There are two ways out:
+
+- Finish it, or tear it down, with the forgectl release that started it. Do this before you upgrade if you can.
+- Or close its tmux window by hand, then delete the record file and the workspace it names. The refusal prints both paths.
+
+A record that never got as far as starting its review has nothing in tmux, so `pr teardown` still removes it. An older forgectl cannot read a record this version writes.
 
 The `[pr]` section configures `forgectl pr` independently of whatever repo a review happens to land in:
 
@@ -103,9 +108,9 @@ A breadcrumb's filename is the one field here that is read off disk rather than 
 
 `live` means the review is running. `finished` means its program has exited and hc still holds its terminal; it takes no slot, and `pr teardown <breadcrumb>` ends the terminal with the session. `terminal gone` means hc proved it holds no such terminal. `?` means herdr-core could not tell about that one review: no core is running, the core that answers is not the one the review started on, or the terminal could not be read. It says nothing about the other rows, and the command still succeeds. Each row is about its own record: a parked record and a running review of the same PR show different statuses.
 
-For a review an older forgectl started, the status comes from tmux: `live`, `window gone`, or `?`. `no tmux server` means the tmux server has exited and left its socket behind: forgectl will not call the review gone on that evidence alone, so check that its agent is not still running before you tear it down.
+A review an older forgectl started in tmux is always `?`: [this build cannot look](#where-a-review-runs).
 
-`workspace missing` means the clean-room directory itself is gone — usually because you deleted it by hand, or the OS reclaimed its temp root. The breadcrumb outlived what it described. `pr teardown <breadcrumb>` removes the leftover record: it ends the review's hc terminal if hc still holds one, then unlinks the breadcrumb, with no workspace removal, quarantine restore or git. For a review an older forgectl started in tmux it unlinks the breadcrumb and nothing else. `pr cleanup <YYYY-MM-DD>` sweeps these up by date alongside live sessions.
+`workspace missing` means the clean-room directory itself is gone — usually because you deleted it by hand, or the OS reclaimed its temp root. The breadcrumb outlived what it described. `pr teardown <breadcrumb>` removes the leftover record: it ends the review's hc terminal if hc still holds one, then unlinks the breadcrumb, with no workspace removal, quarantine restore or git. A review an older forgectl started in tmux is refused here too: its window may still be open. `pr cleanup <YYYY-MM-DD>` sweeps these up by date alongside live sessions.
 
 A `pr list` of nothing but these rows asks no host anything.
 
@@ -129,15 +134,7 @@ When teardown removes nothing, it parks the record in `needs-repair` with a reas
 
 All of this happens while teardown holds the pr lifecycle lock, within one 3-second budget. Every other host read made under the lock has the same bound: the slot count behind `pr <ref>` and `pr pick`, and the checks in `pr repair`. `pr attach` doesn't take the lock, but its lookup gets the same bound.
 
-The next three paragraphs are about a review an older forgectl started in tmux. Its window is found by name, and its record holds an id only while `active`.
-
-If two windows in the review session carry the review's name (tmux allows duplicate names), teardown doesn't pick one to kill. It kills none of them, parks the record in `needs-repair`, and keeps the workspace. Close the window that isn't the review, then run `pr teardown` again. `pr repair --adopt-window` refuses in the same case, and `pr attach` refuses too.
-
-**When the budget runs out, teardown removes nothing.** It cannot tell whether the window still exists, and window names depend only on owner, repo and PR number, so discarding the record could leave a live window that a later review of the same PR collides with. Instead it parks the record in `needs-repair` with a reason that starts `window kill timed out (tmux unresponsive)` and names the window that may still be running (its name, plus its `@N` id when tmux answered long enough to report one), keeps the workspace, exits non-zero, and prints a note on stderr. Once tmux responds, run `pr teardown` again, or settle it with `pr repair`.
-
-**A tmux read or kill that fails for any other reason also removes nothing.** Teardown treats the window as gone only when tmux gives a clean answer: the review session doesn't exist, it has no window with the review's name, or (at the kill step) the window has vanished or the tmux server restarted since it was found. A window that closes in the instant between that last check and the kill counts as vanished only when `kill-window` answers exactly `can't find window: @N` for that window's own id **and** a re-read of the server shows the same tmux server still answering. If a different server answers, that counts as a restart. If no server answers or the re-read fails, or `kill-window` returns any other error, the record is still parked. If tmux answers with an error instead at either step (a server it can't read, a socket that doesn't match the pin, output it can't parse, a window that moved to another session, a `kill-window` that failed), teardown parks the record in `needs-repair` with a reason that starts `review window state could not be read from tmux` and names the window, keeps the workspace, and exits non-zero with the cause.
-
-`pr cleanup` holds the lock for its whole sweep. Ending each session's review gets its own 3-second bound, so a slow but responsive host never cuts a sweep short. Once one of them actually times out, the rest of the sessions with a review to end are skipped and left untouched, so a wedged host holds the lock for one timeout, not one per session. Sessions with no review to end are still cleaned up. On stderr, `pr cleanup` prints one line for each session it didn't remove, worded for that session (timed out and parked, timed out and not parked, state unreadable, skipped, or failed), and the error gives the number removed and the number not removed. It exits non-zero if any session wasn't removed. A record written before phases existed accepts no other phase change, so when teardown has to park one it first converts it to the current record format, with the same review, workspace and creation time, and then `pr repair` can settle it like any other parked record. The restore and workspace removal that follow a successful kill are local file operations with no such bound.
+`pr cleanup` holds the lock for its whole sweep. Ending each session's review gets its own 3-second bound, so a slow but responsive host never cuts a sweep short. Once one of them actually times out, the rest of the sessions with a review to end are skipped and left untouched, so a wedged host holds the lock for one timeout, not one per session. Sessions with no review to end are still cleaned up. On stderr, `pr cleanup` prints one line for each session it didn't remove, worded for that session (timed out and parked, timed out and not parked, state unreadable, skipped, or failed), and the error gives the number removed and the number not removed. It exits non-zero if any session wasn't removed. The restore and workspace removal that follow a successful kill are local file operations with no such bound.
 
 ## Phases, and settling a session that got stuck
 
@@ -202,7 +199,7 @@ forgectl pr repair --prune --older-than 7d --log-retention 30d
 Gather the evidence first, in this order:
 
 1. `forgectl pr repair --json` — what the records say, and what was observed beside them.
-2. `hc ls --all` — the ground truth the report's `window_live` column came from. For a review an older forgectl started, `tmux list-windows -a`.
+2. `hc ls --all` — the ground truth the report's `window_live` column came from. It says nothing about a review an older forgectl started in tmux; look at tmux yourself.
 3. `git -C <workspace> status` in any clean room the report names — whether there is work in it you care about.
 
 Then settle each record with exactly one of three modes:

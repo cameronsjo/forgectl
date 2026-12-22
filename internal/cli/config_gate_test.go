@@ -40,7 +40,7 @@ func TestConfigParseGate_RefusesMostCommands(t *testing.T) {
 		{"docs", "list", "--json"},
 		{"docs", "check", "--json"},
 		{"docs", "list", "--", "--help"},
-		{"tmux", "ls"},
+		{"projects", "list"},
 		{"--no-icons", "pr", "list"},
 		{},
 		{"init"},
@@ -170,7 +170,7 @@ func TestConfigParseGate_UnreadableConfig(t *testing.T) {
 	}
 	cfg := config.LoadPath(path)
 	root := gateRoot()
-	for _, args := range [][]string{{"docs", "list", "--json"}, {"tmux", "ls"}, {}} {
+	for _, args := range [][]string{{"docs", "list", "--json"}, {"projects", "list"}, {}} {
 		err := configParseGate(cfg, root, args)
 		if err == nil {
 			t.Errorf("args %q: gate passed an unreadable config", args)

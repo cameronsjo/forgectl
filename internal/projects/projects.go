@@ -23,7 +23,6 @@ import (
 	"github.com/cameronsjo/forgectl/internal/pr"
 	"github.com/cameronsjo/forgectl/internal/redact"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
-	"github.com/cameronsjo/forgectl/internal/tmux"
 )
 
 // fanOut applies f to every element of in, bounded to discoverConcurrency()
@@ -567,30 +566,6 @@ func isGitRepo(dir string) bool {
 	return err == nil
 }
 
-// Open attaches to the tmux session named after dir's basename, creating it
-// detached first if it does not exist.
-//
-// The whole flow lives in internal/tmux, which is the single owner of tmux
-// targeting. The version here used to be its own: `has-session -t <name>`
-// followed by `new-session`/`attach-session` on that same bare name. Every one
-// of those operands went through tmux's target grammar, so opening a project
-// called `forge` while a `forge-review` session existed found the sibling and
-// attached to it — the project never opened, and nothing reported a problem
-// (forgectl#237).
-//
-// tmux stores ':' and '.' in a session name as '_', so directories named
-// a.b, a:b and a_b share one session, the same way two directories with one
-// basename already do (forgectl#815).
-func (c *Client) Open(ctx context.Context, dir string) error {
-	name := filepath.Base(dir)
-	client := tmux.New(c.run)
-	session, err := client.EnsureSession(ctx, name, dir)
-	if err != nil {
-		return fmt.Errorf("opening tmux session %s: %w", name, err)
-	}
-	return client.AttachSession(ctx, session)
-}
-
 // localRepos walks the local clones under Dir and attributes each by its origin
 // remote — host/owner/name parsed from `git remote get-url origin`, never the
 // bare directory name. A dir with no git repo or no origin remote becomes a
@@ -986,7 +961,7 @@ func Placement(root string, r Repo, wing string) (string, error) {
 // produce such values, but the guard keeps a malformed list row, a
 // user-supplied clone target (`clone owner/repo`, `clone --org <login>`), or a
 // hand-crafted Repo from turning a clone into a path-traversal, a flag
-// injection, or a tmux session on the projects root.
+// injection, or a picked path outside the projects tree.
 func validPathSegment(s string) bool {
 	return s != "" && s != "." && s != ".." &&
 		!strings.HasPrefix(s, "-") &&

@@ -86,8 +86,8 @@ Each PR SHALL be viewed, cloned, and reviewed on its own host: the configured `[
 `pr list` SHALL print tab-separated ref, creation time, breadcrumb, status (`live`, `finished`, `terminal gone`, `workspace missing`, `?`), phase, repair reason, note, and hc address, so the breadcrumb stays field 3. `--json` SHALL carry the same. A review its host cannot tell about SHALL show `?` and MUST NOT change another row. It MUST NOT start a herdr-core. Unreadable records SHALL be counted on stderr with exit 0; a command that counts records MUST refuse while one exists.
 
 #### Scenario: Review from an older version
-- **WHEN** an older forgectl started a review in tmux and its window is gone
-- **THEN** its status is `window gone`, or `no tmux server` when tmux has exited, and its note says who started it
+- **WHEN** an older forgectl started a review in tmux
+- **THEN** its status is `?`, never `live` or `terminal gone`, and its note says who started it
 
 #### Scenario: One unreadable review
 - **WHEN** one review was started on a core other than the one that answers, and another is running on that one
@@ -105,38 +105,6 @@ Each PR SHALL be viewed, cloned, and reviewed on its own host: the configured `[
 - **WHEN** one session record is unreadable
 - **THEN** `pr list` exits 0 and prints `1 record(s) could not be read` on stderr
 - **AND** `forgectl pr <ref>` refuses to launch until it is settled
-
-### Requirement: Teardown refuses rather than guesses
-`pr teardown <breadcrumb>` and `pr cleanup <date>` SHALL end the review, finished or not and with or without its workspace, under the lifecycle lock within 3 seconds, then remove the workspace. Unless its host proves the review over, teardown MUST remove nothing, park the record in `needs-repair` with a reason and its recorded identity, and exit non-zero. A record that changed underneath it MUST be refused and left in place.
-
-#### Scenario: What proves a review over
-- **WHEN** the recorded core answers and holds no terminal at the recorded address, or one created at another time
-- **THEN** the review is gone, and the workspace and record are removed
-
-#### Scenario: What proves nothing
-- **WHEN** a different core answers, the ownership label changed, the recorded identity is unreadable, or more than one terminal matches
-- **THEN** nothing is removed and the record is parked
-
-#### Scenario: Wedged tmux
-- **WHEN** tmux does not answer within the budget during teardown of a review an older forgectl started
-- **THEN** the record is parked in `needs-repair` with a reason starting `window kill timed out (tmux unresponsive)` and the workspace is kept
-
-#### Scenario: Herdr-core does not answer
-- **WHEN** `hc` does not answer within the budget during teardown
-- **THEN** the record is parked in `needs-repair` with a reason starting `ending the review timed out (herdr-core unresponsive)` and the workspace is kept
-
-#### Scenario: Teardown again after a refusal
-- **WHEN** a teardown was refused, the review is still running, and the operator runs teardown again
-- **THEN** the review is found by its recorded identity and ended, or the teardown is refused again
-- **AND** the record and workspace of a running review are never removed
-
-#### Scenario: Crash during launch
-- **WHEN** forgectl dies after the review started and before its terminal was recorded
-- **THEN** `pr teardown` finds that terminal and ends it
-
-#### Scenario: Newer review of the same PR
-- **WHEN** a parked record and a running review exist for one PR and the operator tears down the parked record
-- **THEN** the running review is left alone
 
 ### Requirement: Audit trail before every destructive verb
 `pr teardown`, `pr cleanup`, `pr findings cleanup --apply`, and every `pr repair --apply` or `--prune` MUST append an intent row to `<sessions dir>/repair.jsonl` before mutating anything and complete it afterwards; a refusal MUST write no row. `pr history [--json]` SHALL show the newest 2000 rows with the writing verb, keeping notes on stderr so `--json` stays a bare array.
@@ -234,11 +202,24 @@ For a running review, `pr attach` SHALL run `hc attach` in the current terminal 
 - **THEN** its text is printed from the start, and `hc attach` is not run
 
 ### Requirement: Reviews an older forgectl started
-A review an earlier version started in tmux SHALL be listed with the note `started by an older forgectl`, SHALL hold a slot while its window is live, and SHALL be ended by `pr teardown`. forgectl MUST NOT start a review in tmux, and MUST NOT run tmux for reviews while no such record exists. An unreadable tmux MUST NOT block a new review; each such record then counts as running.
+A review an earlier version started in tmux SHALL be listed with the note `started by an older forgectl` and the status `?`. It MUST NOT hold a slot, block a launch, hide another review, or be called running or gone. `pr attach`, `teardown`, `cleanup` and `repair` (`--prune` included) MUST refuse it, change neither its record nor its workspace, and say this build cannot see tmux and how to finish it.
 
 #### Scenario: Teardown after an upgrade
-- **WHEN** a record an older version wrote names a live tmux window and the operator runs `forgectl pr teardown <breadcrumb>`
-- **THEN** the window is killed, and the workspace and the record are removed
+- **WHEN** a record an older version wrote names a tmux window and the operator runs `forgectl pr teardown <breadcrumb>`
+- **THEN** it exits non-zero, and the record and the workspace are unchanged
+- **AND** the message names both ways out: the release that started it, or closing its window by hand and then deleting the record and workspace it names
+
+#### Scenario: Launch beside an older review
+- **WHEN** the cap is one, the only record is a review an older version started in tmux, and the operator starts a review of the same PR
+- **THEN** the review starts, and the older record is kept
+
+#### Scenario: Cleanup of a day with an older review
+- **WHEN** `pr cleanup <date>` covers a review an older version started and one this version started
+- **THEN** the newer one is ended and removed, the older one is named on stderr as refused, and the command exits non-zero
+
+#### Scenario: Record that never started its review
+- **WHEN** a record an older version wrote stopped before its review was started
+- **THEN** `pr teardown` removes it and its workspace
 
 ### Requirement: Herdr-core check before a launch and verification after
 Before any workspace exists, forgectl MUST check that `hc` is on `PATH` and that herdr-core answers, and refuse otherwise, naming how to fix it and creating no clean room, record, or terminal. After dispatch it SHALL wait eight seconds, list reviews once, and report any that already stopped; an unreadable herdr-core MUST NOT be reported as a stopped review. `--no-verify` SHALL skip only that wait and check.
@@ -246,3 +227,31 @@ Before any workspace exists, forgectl MUST check that `hc` is on `PATH` and that
 #### Scenario: herdr-core is not installed
 - **WHEN** `hc` is not on `PATH` and the operator runs `forgectl pr owner/repo#42`
 - **THEN** the launch is refused with a message that says to install herdr-core, and nothing is created
+
+### Requirement: Teardown removes only what is proven over
+`pr teardown <breadcrumb>` and `pr cleanup <date>` SHALL end the review, finished or not and with or without its workspace, under the lifecycle lock within 3 seconds, then remove the workspace. Unless its host proves the review over, teardown MUST remove nothing, park the record in `needs-repair` with a reason and its recorded identity, and exit non-zero. A record that changed underneath it MUST be refused and left in place.
+
+#### Scenario: What proves a review over
+- **WHEN** the recorded core answers and holds no terminal at the recorded address, or one created at another time
+- **THEN** the review is gone, and the workspace and record are removed
+
+#### Scenario: What proves nothing
+- **WHEN** a different core answers, the ownership label changed, the recorded identity is unreadable, or more than one terminal matches
+- **THEN** nothing is removed and the record is parked
+
+#### Scenario: Herdr-core does not answer
+- **WHEN** `hc` does not answer within the budget during teardown
+- **THEN** the record is parked in `needs-repair` with a reason starting `ending the review timed out (herdr-core unresponsive)` and the workspace is kept
+
+#### Scenario: Teardown again after a refusal
+- **WHEN** a teardown was refused, the review is still running, and the operator runs teardown again
+- **THEN** the review is found by its recorded identity and ended, or the teardown is refused again
+- **AND** the record and workspace of a running review are never removed
+
+#### Scenario: Crash during launch
+- **WHEN** forgectl dies after the review started and before its terminal was recorded
+- **THEN** `pr teardown` finds that terminal and ends it
+
+#### Scenario: Newer review of the same PR
+- **WHEN** a parked record and a running review exist for one PR and the operator tears down the parked record
+- **THEN** the running review is left alone

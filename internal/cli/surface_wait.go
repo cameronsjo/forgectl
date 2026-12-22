@@ -69,15 +69,13 @@ func newSurfaceWaitCmd(deps module.Deps) *cobra.Command {
 		Use:   "wait <name>",
 		Short: "Wait until a worker's turn settles at its input prompt",
 		Long: `wait waits until the named worker's turn has settled: the worker is at its
-input prompt (the same three signals surface ready reads) and has stayed there
+input prompt (the same signals surface ready reads) and has stayed there
 for --settle.
 
 A worker can sit at its prompt before its turn starts, so wait also needs one
-of: herdr reported it working during the wait, the last brief's REPORT line
+of: hc reported it working during the wait, the last brief's REPORT line
 is on screen, or it has sat at its prompt for --quiet. The screen text itself
 is not compared for stability: a harness's status line changes every second.
-With --surface hc, "working" is hc's reported status, and the ready verdict
-needs that status and the harness's prompt on screen.
 
 A blocking screen (a permission prompt, the plan-approval dialog) ends the
 wait at once with exit 1, naming it; answer it in the worker's pane. wait

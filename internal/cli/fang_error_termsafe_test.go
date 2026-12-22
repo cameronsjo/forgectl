@@ -19,9 +19,9 @@ import (
 //
 // This is the sink two prior security reviews assumed was covered and neither
 // examined. fang.DefaultErrorHandler prints err.Error() with no filtering of
-// its own, and a tmux-derived error carries text forgectl never composed — an
-// *exec.CommandError concatenates raw tmux stderr, which echoes the session
-// name it was given.
+// its own, and a child program's error carries text forgectl never composed — an
+// *exec.CommandError concatenates raw stderr, which echoes the names it was
+// given.
 //
 // The assertion runs fang.Execute against a real command so it proves the
 // handler is WIRED, not merely that a sanitizing function exists somewhere.
@@ -108,22 +108,22 @@ func TestFangErrorSinkPreservesSafeSuggestionStructure(t *testing.T) {
 		SilenceUsage: true,
 	}
 	root.SuggestionsMinimumDistance = 2
-	root.AddCommand(&cobra.Command{Use: "tmux", Run: func(*cobra.Command, []string) {}})
+	root.AddCommand(&cobra.Command{Use: "launch", Run: func(*cobra.Command, []string) {}})
 
 	var stderr bytes.Buffer
 	root.SetOut(new(bytes.Buffer))
 	root.SetErr(&stderr)
-	root.SetArgs([]string{"tmuxx"})
+	root.SetArgs([]string{"launchh"})
 
 	err := fang.Execute(context.Background(), root, fangOptions("0.0.0", "deadbeef", theme.Default())...)
 	if err == nil {
 		t.Fatal("expected an unknown-command failure")
 	}
-	if want := "unknown command \"tmuxx\" for \"forgectl\"\n\nDid you mean this?\n  tmux"; err.Error() != want {
+	if want := "unknown command \"launchh\" for \"forgectl\"\n\nDid you mean this?\n  launch"; err.Error() != want {
 		t.Fatalf("structured error = %q, want %q", err.Error(), want)
 	}
 	out := stderr.String()
-	if !strings.Contains(out, "Unknown command") || !strings.Contains(out, "Did you mean this?") || !strings.Contains(out, "tmux") {
+	if !strings.Contains(out, "Unknown command") || !strings.Contains(out, "Did you mean this?") || !strings.Contains(out, "launch") {
 		t.Fatalf("structured suggestion lost readable fields: %q", out)
 	}
 	if strings.Contains(out, `\\n\\nDid you mean`) {
@@ -139,8 +139,8 @@ func TestFangErrorSinkPreservesSafeSuggestionStructure(t *testing.T) {
 }
 
 func TestFangErrorSinkQuotesHostileSuggestionFields(t *testing.T) {
-	unknown := "tmuxx\nFORGED ERROR\x1b[2K\u202e"
-	suggestion := "tmux\rFORGED-SUGGESTION\x1b[31m\u2066"
+	unknown := "launchh\nFORGED ERROR\x1b[2K\u202e"
+	suggestion := "launch\rFORGED-SUGGESTION\x1b[31m\u2066"
 	root := &cobra.Command{
 		Use:          "forge\x1bctl\u202e",
 		Args:         safeRootArgs,
@@ -158,7 +158,7 @@ func TestFangErrorSinkQuotesHostileSuggestionFields(t *testing.T) {
 		t.Fatal("expected an unknown-command failure")
 	}
 	out := stderr.String()
-	for _, escaped := range []string{`tmuxx\nFORGED ERROR\x1b[2K\u202e`, `forge\x1bctl\u202e`, `tmux\rFORGED-SUGGESTION\x1b[31m\u2066`} {
+	for _, escaped := range []string{`launchh\nFORGED ERROR\x1b[2K\u202e`, `forge\x1bctl\u202e`, `launch\rFORGED-SUGGESTION\x1b[31m\u2066`} {
 		if !strings.Contains(out, escaped) {
 			t.Errorf("structured error did not visibly quote %q: %q", escaped, out)
 		}

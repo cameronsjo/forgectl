@@ -9,10 +9,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/termsafe/termsafetest"
 	"github.com/cameronsjo/forgectl/internal/theme"
-	"github.com/cameronsjo/forgectl/internal/tmux"
 )
 
 // --- header assembly (forgectl#730 item 1) ---
@@ -20,11 +18,10 @@ import (
 func TestHubHeaderLine_AllFields(t *testing.T) {
 	h := HubHeader{
 		Project: "cadence-ecosystem", Branch: "main",
-		HasTmux: true, TmuxSessions: 3,
 		HasReviews: true, ReviewsRunning: 1,
 		HasDoctor: true, DoctorResult: "ok", DoctorAge: 2 * time.Hour,
 	}
-	want := "cadence-ecosystem @ main · 3 tmux · 1 review running · doctor ok (2h)"
+	want := "cadence-ecosystem @ main · 1 review running · doctor ok (2h)"
 	if got := h.Line(); got != want {
 		t.Errorf("Line() = %q, want %q", got, want)
 	}
@@ -38,13 +35,12 @@ func TestHubHeaderLine_OmitsUnavailableFields(t *testing.T) {
 	}{
 		{"nothing", HubHeader{}, ""},
 		{"project without branch", HubHeader{Project: "forge"}, "forge"},
-		{"branch without project", HubHeader{Branch: "main", HasTmux: true}, "0 tmux"},
-		{"tmux unavailable keeps its count out", HubHeader{Project: "p", TmuxSessions: 4}, "p"},
-		{"reviews unavailable", HubHeader{HasTmux: true, TmuxSessions: 1, ReviewsRunning: 3}, "1 tmux"},
+		{"branch without project", HubHeader{Branch: "main"}, ""},
+		{"reviews unavailable", HubHeader{Project: "p", ReviewsRunning: 3}, "p"},
 		{"reviews zero", HubHeader{HasReviews: true}, ""},
 		{"one running", HubHeader{HasReviews: true, ReviewsRunning: 1}, "1 review running"},
 		{"running only", HubHeader{HasReviews: true, ReviewsRunning: 2}, "2 reviews running"},
-		{"negative count dropped", HubHeader{HasTmux: true, TmuxSessions: -1, HasReviews: true, ReviewsRunning: -1}, ""},
+		{"negative count dropped", HubHeader{HasReviews: true, ReviewsRunning: -1}, ""},
 		{"doctor without a result", HubHeader{HasDoctor: true, DoctorAge: time.Hour}, ""},
 		{"doctor unavailable", HubHeader{DoctorResult: "ok"}, ""},
 		{"doctor with a backwards clock", HubHeader{HasDoctor: true, DoctorResult: "warn", DoctorAge: -time.Minute}, "doctor warn"},
@@ -234,7 +230,7 @@ func pickerHubModel(sources map[string]ArgSource) model {
 		{Name: "sessions last", Short: "last session", Use: "last <repo>", Argv: []string{"sessions", "last"}, NeedsArgs: true},
 		{Name: "pr prs", Short: "open PRs", Use: "prs", Argv: []string{"pr", "prs"}},
 	}
-	return sized(newModel(context.Background(), tmux.New(&exec.FakeRunner{}), RunOptions{Hub: hub, ArgSources: sources, NoIcons: true, Theme: theme.Default()}), 80, 30)
+	return sized(newModel(context.Background(), RunOptions{Hub: hub, ArgSources: sources, NoIcons: true, Theme: theme.Default()}), 80, 30)
 }
 
 func typeInto(m model, s string) model {
@@ -414,13 +410,13 @@ func TestHub_HeadingIsInert(t *testing.T) {
 }
 
 func TestHub_HeaderLineReplacesTitle(t *testing.T) {
-	m := sized(newModel(context.Background(), tmux.New(&exec.FakeRunner{}), RunOptions{
+	m := sized(newModel(context.Background(), RunOptions{
 		Hub:    []HubEntry{{Name: "doctor", Use: "doctor"}},
-		Header: HubHeader{Project: "forge", Branch: "main", HasTmux: true, TmuxSessions: 2},
+		Header: HubHeader{Project: "forge", Branch: "main", HasReviews: true, ReviewsRunning: 2},
 		Theme:  theme.Default(),
 	}), 100, 20)
 	first := strings.SplitN(m.View().Content, "\n", 2)[0]
-	if !strings.Contains(first, "forge @ main · 2 tmux") {
+	if !strings.Contains(first, "forge @ main · 2 reviews running") {
 		t.Errorf("hub header line = %q, want the status fields", first)
 	}
 }
@@ -454,7 +450,7 @@ func TestPicker_UsesTheSuppliedBuilder(t *testing.T) {
 	}
 	hub := []HubEntry{{Name: "pr", Use: "pr <ref>"}}
 	sources := map[string]ArgSource{"pr": func(context.Context) []string { return []string{"drain", "o/r#1"} }}
-	m := sized(newModel(context.Background(), tmux.New(&exec.FakeRunner{}), RunOptions{
+	m := sized(newModel(context.Background(), RunOptions{
 		Hub: hub, ArgSources: sources, BuildArgv: refuseDrain, NoIcons: true, Theme: theme.Default(),
 	}), 80, 30)
 	m, _ = press(m, tea.KeyEnter)
@@ -476,7 +472,7 @@ func TestPicker_SlowSourceOpensWithoutCandidates(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	slow := map[string]ArgSource{"pr": func(context.Context) []string { <-release; return []string{"late"} }}
-	m := sized(newModel(context.Background(), tmux.New(&exec.FakeRunner{}), RunOptions{
+	m := sized(newModel(context.Background(), RunOptions{
 		Hub: []HubEntry{{Name: "pr", Use: "pr <ref>"}}, ArgSources: slow, NoIcons: true, Theme: theme.Default(),
 	}), 80, 30)
 	start := time.Now()
@@ -503,7 +499,7 @@ func TestHub_JumpKeysFollowTheRowNotThePosition(t *testing.T) {
 			{Name: "clean", Short: "reclaim space"},
 		}},
 	}
-	m := sized(newModel(context.Background(), tmux.New(&exec.FakeRunner{}), RunOptions{Hub: hub, NoIcons: true, Theme: theme.Default()}), 80, 24)
+	m := sized(newModel(context.Background(), RunOptions{Hub: hub, NoIcons: true, Theme: theme.Default()}), 80, 24)
 
 	out, cmd := m.Update(key("3"))
 	got := out.(model)
@@ -542,7 +538,7 @@ func TestHub_SearchCoversEveryCommand(t *testing.T) {
 			{Name: "clean", Short: "reclaim space", Leaves: []HubLeaf{{Name: "now", Short: "clean now", Use: "now"}}},
 		}},
 	}
-	m := sized(newModel(context.Background(), tmux.New(&exec.FakeRunner{}), RunOptions{Hub: hub, NoIcons: true, Theme: theme.Default()}), 80, 24)
+	m := sized(newModel(context.Background(), RunOptions{Hub: hub, NoIcons: true, Theme: theme.Default()}), 80, 24)
 	// search applies the filter text directly: bubbles filters through a
 	// returned command, which these tests do not run.
 	search := func(m model, text string) model {
@@ -594,7 +590,7 @@ func optOutHubModel() model {
 		{Name: "wrap pass", Short: "passes one through", Use: "pass <sub>", Argv: []string{"wrap", "pass"}, NeedsArgs: true, NoPicker: true},
 		{Name: "wrap plain", Short: "takes a plain value", Use: "plain <name>", Argv: []string{"wrap", "plain"}, NeedsArgs: true},
 	}
-	return sized(newModel(context.Background(), tmux.New(&exec.FakeRunner{}), RunOptions{Hub: hub, NoIcons: true, Theme: theme.Default()}), 80, 30)
+	return sized(newModel(context.Background(), RunOptions{Hub: hub, NoIcons: true, Theme: theme.Default()}), 80, 30)
 }
 
 // TestPicker_NoPickerRowsShowTheInvocation pins the opt-out: a row, leaf or

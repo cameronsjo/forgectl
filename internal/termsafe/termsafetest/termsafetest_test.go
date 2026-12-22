@@ -196,7 +196,7 @@ func TestInertFailureCarriesRecoverableBytes(t *testing.T) {
 	// shape whose %q rendering a transport can mangle.
 	out := "●  " + Hostile("work") + "  /tmp/w"
 
-	msg := inertFailure("tmux ls", 0x1b, 9, out)
+	msg := inertFailure("pr list", 0x1b, 9, out)
 
 	field, ok := hexField(msg)
 	if !ok {
@@ -219,7 +219,7 @@ func TestInertFailureCarriesRecoverableBytes(t *testing.T) {
 func TestInertFailureHexIsTransportSafe(t *testing.T) {
 	out := "●  " + Hostile("work")
 
-	field, ok := hexField(inertFailure("tmux ls", 0x1b, 9, out))
+	field, ok := hexField(inertFailure("pr list", 0x1b, 9, out))
 	if !ok {
 		t.Fatal("failure message carries no hex field")
 	}
@@ -239,11 +239,11 @@ func TestInertFailureHexIsTransportSafe(t *testing.T) {
 func TestInertFailureKeepsTheReadableRendering(t *testing.T) {
 	out := "●  " + Hostile("work")
 
-	msg := inertFailure("tmux ls", 0x1b, 9, out)
+	msg := inertFailure("pr list", 0x1b, 9, out)
 	if !strings.Contains(msg, strconv.Quote(out)) {
 		t.Errorf("failure message lost its %%q rendering:\n%s", msg)
 	}
-	if !strings.Contains(msg, "tmux ls") {
+	if !strings.Contains(msg, "pr list") {
 		t.Errorf("failure message lost the label:\n%s", msg)
 	}
 	if !strings.Contains(msg, "byte 9") {

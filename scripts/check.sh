@@ -6,10 +6,9 @@
 # if any did. A missing tool is a failure that names the tool, never a skip.
 #
 # Left to CI: macos-test (go test -v on macOS runners, same tests as here when
-# run on a Mac), tmux-escaped-rendering (needs tmux 3.4 in a container), helper
-# and notch-core (Swift), openspec validation, the changelog-owner check, and
-# the -v reruns of the sops and tmux integration tests (the same tests already
-# run, and must pass, in step "test").
+# run on a Mac), helper and notch-core (Swift), openspec validation, the
+# changelog-owner check, and the -v rerun of the sops integration tests (the
+# same tests already run, and must pass, in step "test").
 #
 # Usage: scripts/check.sh          run every step (from anywhere in the repo)
 #        scripts/check.sh gofmt    run only the gofmt step
@@ -134,7 +133,6 @@ tools_ok=1
 need_tool git "lint compares against origin/main" || tools_ok=0
 need_tool go "build, vet, test, lint" || tools_ok=0
 need_tool gofmt "formatting check" || tools_ok=0
-need_tool tmux "FORGECTL_REQUIRE_TMUX tests" || tools_ok=0
 need_tool rg "FORGECTL_REQUIRE_RG tests" || tools_ok=0
 need_tool sops "FORGECTL_REQUIRE_SOPS_INTEGRATION tests" || tools_ok=0
 need_tool age "FORGECTL_REQUIRE_SOPS_INTEGRATION tests" || tools_ok=0
@@ -147,7 +145,7 @@ if command -v go >/dev/null 2>&1; then
 	step "vet (GOOS=freebsd)" env GOOS=freebsd go vet ./...
 	# The FORGECTL_REQUIRE_* variables turn a tool-absent skip into a failure,
 	# as in CI. With a tool missing these tests fail; that failure is wanted.
-	step "test" env FORGECTL_REQUIRE_TMUX=1 FORGECTL_REQUIRE_SOPS_INTEGRATION=1 \
+	step "test" env FORGECTL_REQUIRE_SOPS_INTEGRATION=1 \
 		FORGECTL_REQUIRE_RG=1 go test ./...
 	if command -v gofmt >/dev/null 2>&1; then
 		step "gofmt" gofmt_clean

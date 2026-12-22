@@ -6,16 +6,15 @@ import (
 )
 
 // ReviewHost is where reviews run: the one seam between this package and the
-// program that holds a review's terminal. New reviews run on the host
+// program that holds a review's terminal. Reviews run on the host
 // WithReviewHost supplies, which is herdr-core; it is an option because it is
-// built in internal/cli, which this package cannot import. tmux (host_tmux.go)
-// is the other implementation, kept to find and end reviews an older forgectl
-// started.
+// built in internal/cli, which this package cannot import. Reviews an older
+// forgectl started in tmux have no host here (hostFor).
 //
 // THE RULE every method keeps: "gone" is a positive answer. A host that could
 // not read its reviews returns an error that is not ErrReviewGone, or a row in
 // StateUnknown, and this package then removes nothing. The caller's ctx carries
-// the time limit for work done under the lifecycle lock (tmuxbudget.go), so a
+// the time limit for work done under the lifecycle lock (hostbudget.go), so a
 // method must stop when ctx is done.
 type ReviewHost interface {
 	// Check reports why this host cannot start a review, or nil. It runs
@@ -80,14 +79,14 @@ type ReviewSpec struct {
 	Command []string
 	// Env and Unset are changes to an environment, not a whole one: the
 	// command runs with every Env entry (KEY=VALUE) set and every Unset name
-	// absent, over the environment the host supplies. tmux supplies its
-	// server's. A host that must be handed a complete environment applies the
-	// two to a base of its own. Unset wins when a name is in both.
+	// absent, over the environment the host supplies. A host that must be
+	// handed a complete environment applies the two to a base of its own.
+	// Unset wins when a name is in both.
 	Env   []string
 	Unset []string
 	// Keep names variables of the operator's that the command needs, for a host
 	// that builds the environment from the operator's own and would drop them.
-	// Env and Unset both win over it. tmux ignores it.
+	// Env and Unset both win over it.
 	Keep []string
 }
 
@@ -99,7 +98,7 @@ type HostedReview struct {
 	// Name is ReviewKey.Name for this review.
 	Name  string
 	State ReviewState
-	// Label is a short form of ID for messages, "@7" under tmux.
+	// Label is a short form of ID for messages, such as "t7".
 	Label string
 	// Handle is whatever the host needs back in Focus and End. Only the host
 	// reads it. A List row may leave it nil.
@@ -117,8 +116,7 @@ const (
 	StateLive
 	// StateFinished means the command has exited and the host still holds its
 	// terminal. It takes no review slot, and it is not gone: ending it is what
-	// removes the terminal. tmux never reports it, because a tmux window
-	// closes with its command.
+	// removes the terminal.
 	StateFinished
 	// StateGone means the host answered and holds no such review.
 	StateGone
@@ -129,10 +127,6 @@ var (
 	ErrReviewGone = errors.New("the review is gone from its host")
 	// ErrReviewAmbiguous means more than one review carries the name.
 	ErrReviewAmbiguous = errors.New("more than one review carries that name")
-	// ErrReviewHostExited means the host process is gone and left its socket
-	// behind. For a count that is no reviews. It is never proof that one
-	// particular review is gone.
-	ErrReviewHostExited = errors.New("the review host has exited")
 	// ErrReviewNotStarted means Start failed before anything could be running.
 	ErrReviewNotStarted = errors.New("the review was not started")
 

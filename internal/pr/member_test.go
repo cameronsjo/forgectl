@@ -33,7 +33,7 @@ import (
 // directory under test.
 func testClientAt(t *testing.T, fake *exec.FakeRunner, sessionsDir string) *Client {
 	t.Helper()
-	return New(fake,
+	return New(fake, withRunnerHost(),
 		WithSessionsDir(sessionsDir),
 		WithFindingsDir(t.TempDir()),
 		WithApprover(func(string) (bool, error) { return false, nil }),

@@ -48,10 +48,13 @@ type Session struct {
 	windowID string
 	// terminalHost is Breadcrumb.TerminalHost.
 	terminalHost string
+	// phase is the record's phase when it was loaded, "" for a session this
+	// process prepared.
+	phase Phase
 }
 
 // at is where the session's record says its review is.
-func (s Session) at() reviewAt { return reviewAt{terminalHost: s.terminalHost, id: s.windowID} }
+func (s Session) at() reviewAt { return placeOf(s.terminalHost, s.windowID, s.phase) }
 
 // PrepareOpts are the knobs for one Prepare call.
 type PrepareOpts struct {
@@ -184,7 +187,7 @@ func (c *Client) Prepare(ctx context.Context, ref Ref, opts PrepareOpts) (Sessio
 		Version:      breadcrumbVersion,
 		Phase:        PhasePrepared,
 		Revision:     1,
-		TerminalHost: c.terminalHost,
+		TerminalHost: terminalHostHc,
 	}
 	path, createdAt, err := c.recordPrepared(ctx, ref, bc, opts.RecordPath)
 	if err != nil {
