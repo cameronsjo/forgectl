@@ -117,9 +117,6 @@ var (
 	// errHandoffBriefNotFile refuses inline brief text on a handoff: a failed
 	// handoff names the brief's file, so there must be one.
 	errHandoffBriefNotFile = errors.New("a handoff --brief must be @<file>, so a launch that fails can name the brief; pass --worktree for a worker brief given as text")
-	// errHandoffNeedsHc refuses a handoff on any surface but hc, the one
-	// whose launch is known not to take focus (hc run --bg).
-	errHandoffNeedsHc = errors.New("a handoff launch (--brief without --worktree) needs --surface hc, which starts the session in the background without taking focus")
 	// errHandoffNeedsName refuses a handoff with no --name: the session's
 	// terminal is named for the handoff, not for the folder.
 	errHandoffNeedsName = errors.New("a handoff launch (--brief without --worktree) needs --name <slug>")
@@ -166,10 +163,7 @@ func launchHandoff(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOptio
 		if _, err := parseBackendKind(opts.Backend); err != nil {
 			return WithExitCode(err, exitUsage)
 		}
-		if opts.Backend != "rex" {
-			return WithExitCode(fmt.Errorf("--surface %s: %w", opts.Backend, errLegacyBackend), exitUsage)
-		}
-		return WithExitCode(errHandoffNeedsHc, exitUsage)
+		return WithExitCode(fmt.Errorf("--surface %s: %w", opts.Backend, errLegacyBackend), exitUsage)
 	}
 	if opts.DisplayName == "" {
 		return WithExitCode(errHandoffNeedsName, exitUsage)

@@ -12,6 +12,9 @@ import (
 	"github.com/cameronsjo/forgectl/internal/surface/backend"
 )
 
+// forgectl no longer launches in Rex. These tests keep a saved Rex reference
+// decoding, and failing closed when it is malformed.
+//
 // Rex ids as Rex 0.1.0-preview.19 prints them (redacted random bits).
 const (
 	rexSession = "session:01a1db33-daeb-7000-8000-000000000003"
@@ -22,8 +25,8 @@ const (
 
 func rexServerID(t *testing.T, instance string) backend.ServerID {
 	t.Helper()
-	id, err := backend.FingerprintRexServer("unix:///Users/operator/Library/Application%20Support/rex/server.sock",
-		"00000000-0000-4000-8000-000000000002", instance)
+	// Any digest does: a saved reference carries one and nothing recomputes it.
+	id, err := backend.Fingerprint(backend.IncarnationInput{Endpoint: "/tmp/rex/server.sock", Version: instance, Inode: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,13 +72,6 @@ func TestNewRexIdentity_DerivesTheCreationTime(t *testing.T) {
 	}
 	if id.CreatedMS() != rexBlockMS || id.Session() != rexSession || id.Block() != rexBlock {
 		t.Fatalf("identity = %+v", id)
-	}
-	// 0x01a1db33daec ms is 2026-11-14 UTC, the day the ids were measured.
-	if ms, _ := backend.RexBlockCreatedMS(rexBlock); ms/1000 < 1794600000 || ms/1000 > 1794700000 {
-		t.Errorf("creation time %d is not the measurement's", ms)
-	}
-	if ms, ok := backend.RexSessionCreatedMS(rexSession); !ok || ms != 0x01a1db33daeb {
-		t.Errorf("session time = %d, %v", ms, ok)
 	}
 }
 
@@ -163,27 +159,5 @@ func TestDecodeRef_RexFailsClosed(t *testing.T) {
 				t.Fatalf("DecodeRef accepted %s: %v", name, got)
 			}
 		})
-	}
-}
-
-// TestFingerprintRexServer_BindsTheInstance: another instance_id (a restarted
-// server), host or endpoint is another server, and an incomplete identity is
-// refused.
-func TestFingerprintRexServer_BindsTheInstance(t *testing.T) {
-	a := rexServerID(t, "00000000-0000-4000-8000-000000000001")
-	if !a.Matches(rexServerID(t, "00000000-0000-4000-8000-000000000001")) {
-		t.Fatal("the same server does not match itself")
-	}
-	if a.Matches(rexServerID(t, "00000000-0000-4000-8000-0000000000ff")) {
-		t.Error("a restarted server (new instance_id) matches the old one")
-	}
-	other, err := backend.FingerprintRexServer("unix:///other.sock", "00000000-0000-4000-8000-000000000002", "00000000-0000-4000-8000-000000000001")
-	if err != nil || a.Matches(other) {
-		t.Error("another endpoint matches")
-	}
-	for _, in := range [][3]string{{"", "h", "i"}, {"e", "", "i"}, {"e", "h", ""}} {
-		if _, err := backend.FingerprintRexServer(in[0], in[1], in[2]); !errors.Is(err, backend.ErrInvalidServerID) {
-			t.Errorf("FingerprintRexServer(%q) = %v", in, err)
-		}
 	}
 }
