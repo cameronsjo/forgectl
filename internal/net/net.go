@@ -2,9 +2,9 @@
 // probe against a configured endpoint. The baked-in default endpoint
 // (1.1.1.1:443) is a public host, not an internal one — an internal-network
 // answer requires a configured probe_host. It knows nothing of Cobra — that
-// decoupling is the house pattern (see internal/tmux, internal/projects).
+// decoupling is the house pattern (see internal/pr, internal/projects).
 //
-// Unlike tmux/projects, the probe itself doesn't shell out: it dials TCP
+// Unlike projects, the probe itself doesn't shell out: it dials TCP
 // directly via the standard library rather than through the exec.Runner
 // seam. Client still holds a Runner field for consistency with the rest of
 // the codebase (and in case a future probe needs it), but Reachable/Status/

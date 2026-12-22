@@ -2,7 +2,7 @@
 // server-side-rendered local markdown reader. It indexes a closed set of
 // root directories, renders markdown to sanitized HTML, and serves both over
 // loopback HTTP. It knows nothing of Cobra — that decoupling is the house
-// pattern (see internal/tmux, internal/net).
+// pattern (see internal/projects, internal/net).
 //
 // Current scope: render, index, and live reload (a filesystem Watcher rebuilds
 // the Index and notifies browsers over SSE). Mermaid and pan/zoom SVG are still

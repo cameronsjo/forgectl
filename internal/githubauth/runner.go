@@ -294,8 +294,8 @@ func (p pinnedRunner) RunWithInput(ctx context.Context, stdin string, name strin
 
 // RunInteractive refuses `gh` for the same reason RunWithInput does: the
 // interactive mode takes no environment, so an interactive gh would reach the
-// tty on whatever host an ambient GH_HOST named. Non-gh commands (tmux attach,
-// `sesh connect`) delegate untouched.
+// tty on whatever host an ambient GH_HOST named. Non-gh commands (such as
+// `hc attach`) delegate untouched.
 func (p pinnedRunner) RunInteractive(ctx context.Context, name string, args ...string) error {
 	if name == "gh" {
 		if p.host == "" {

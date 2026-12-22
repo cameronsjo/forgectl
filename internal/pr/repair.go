@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"time"
 
 	"charm.land/huh/v2"
@@ -865,18 +864,6 @@ func repairRowFor(member breadcrumbMember, ref Ref, mode, windowID string) Repai
 		WindowID:   windowID,
 		Workspace:  member.breadcrumb.Workspace,
 	}
-}
-
-// baseName is filepath.Base with the package's own name, kept beside its one
-// caller so a future change cannot silently hand writeRecordAtomic a path
-// rather than a basename (which it refuses, loudly, by design).
-func baseName(path string) string {
-	for i := len(path) - 1; i >= 0; i-- {
-		if os.IsPathSeparator(path[i]) {
-			return path[i+1:]
-		}
-	}
-	return path
 }
 
 // finishedTerminalRemains is the refusal reason for a review that has finished

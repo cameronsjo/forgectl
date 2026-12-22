@@ -275,8 +275,8 @@ row whose terminal hc proves gone, such as one on a core whose state was wiped.
 	// The parenthesised list is the DRIVEN set, not the recognised set, and the
 	// difference is the point: parseBackendKind accepts "herdr" so a typo and a
 	// moved backend get different refusals, but naming it here would
-	// advertise something no build can do. It went stale once already — cmux
-	// shipped while this still said "(tmux)" — so it is written next to the
+	// advertise something no build can do. It went stale once already,
+	// so it is written next to the
 	// switch it describes in surfaceAdapterFor, and both change together.
 	cmd.Flags().StringVar(&backendName, "surface", "",
 		"terminal manager to create the surface in (hc) — required, no default")

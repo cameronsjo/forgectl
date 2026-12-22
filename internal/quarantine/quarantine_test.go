@@ -596,7 +596,7 @@ func TestExpandTargets_CaseVariantRoundTrip(t *testing.T) {
 }
 
 // TestRestore_OccupiedDestinationIsNotFatal pins the asymmetry with Hide.
-// discard returns on a Restore error BEFORE sandbox.Teardown, the tmux kill,
+// discard returns on a Restore error BEFORE sandbox.Teardown, ending the review,
 // and the breadcrumb delete — so a fatal Restore would permanently strand the
 // clean room: workspace on disk holding fetched content, `pr list` still
 // showing it, every `pr teardown` retry failing identically.

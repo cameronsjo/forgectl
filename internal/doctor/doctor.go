@@ -97,7 +97,7 @@ func (r Report) Failed() []string {
 
 // Deps carries the seams Run needs. NewDeps wires the real production
 // values; tests inject fakes for LookPath/TrustedStore/Prober so a check can
-// be exercised without a real claude/tmux/ghostty/brew on PATH or a real
+// be exercised without a real claude/ghostty/brew on PATH or a real
 // trust store on disk.
 type Deps struct {
 	Cfg          config.Config
@@ -151,7 +151,6 @@ func Run(ctx context.Context, d Deps) Report {
 	checks = append(checks, checkClaude(d))
 	checks = append(checks, checkConfig(d))
 	checks = append(checks, checkLogPath(d))
-	checks = append(checks, checkBinary(d, "tmux", "tmux not found on PATH — install with `brew install tmux`"))
 	checks = append(checks, checkBinary(d, "ghostty", "ghostty not found on PATH — install from https://ghostty.org"))
 	checks = append(checks, checkMdroll(d))
 	checks = append(checks, checkNotifications(d))
@@ -225,8 +224,8 @@ func checkLogPath(d Deps) Check {
 }
 
 // checkBinary reports whether name resolves on PATH via d.LookPath — the
-// same seam internal/tmux and internal/ghostty already use for their own
-// presence checks, reused here rather than duplicated.
+// same seam internal/ghostty already uses for its own
+// presence check, reused here rather than duplicated.
 func checkBinary(d Deps, name, hint string) Check {
 	if p, err := d.LookPath(name); err == nil {
 		return Check{Name: name, State: StateOK, Detail: p}

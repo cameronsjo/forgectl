@@ -23,7 +23,7 @@ func Normalize(s string) string {
 // Resolver resolves raw tokens against one module's canonical-verb →
 // aliases map (the same shape Manifest.SubAliases and the shared
 // applyAliases helper use). It replaces the old package-level Canonical,
-// which was hardwired to the tmux vocabulary.
+// which was hardwired to one module's vocabulary.
 type Resolver struct {
 	canonical map[string][]string
 	aliasTo   map[string]string
