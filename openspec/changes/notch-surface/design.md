@@ -13,6 +13,8 @@ approved_session_id: 51770461-48e1-4a16-b1f3-36edd6bf865a
 
 # Notch surface for the attention queue
 
+> 2026-12-22: the work queue was removed (`remove-work-queue`), and the drain row and `sources.drain` this design adds went with it. Read every mention of the drain below as history.
+
 ## Context
 
 On the widescreen external monitor, macOS banners appear in the far top-right, so the ones that need action go unseen. Cameron asked for a notch / Dynamic-Island-style surface. A parallel session (worktree `feat/clickable-notifications`, plan `docs/plans/2026-11-22-clickable-notifications.md` on that branch) is moving banners from osascript to terminal-notifier, with a click that runs `forgectl notify open --tab <id>` and a `-remove <group>` when the desk item or drain wait ends. This plan does not edit `internal/notify` or its callers.

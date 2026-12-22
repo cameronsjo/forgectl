@@ -1,5 +1,7 @@
 # 0010. Worker `auto` permission mode: per-machine opt-in behind a hardening floor
 
+**Superseded in part** (2026-12-22): the background work queue and `surface intake gh` are removed, so what this ADR says about the drain, intake and `queue.json` is history. The worker posture stands, and so does `FORGECTL_DRAIN_WORKER`: every worker launch still sets it, and `surface launch`, `brief`, `close` and `forget` refuse when it is set.
+
 **Status: Accepted** (Decisions 1 to 3 superseded by the second 2026-10-07 amendment: `auto` is allowed for workers without the floor. The 2026-10-08 amendment makes workers full harnesses: it supersedes the settings isolation, `--safe-mode`, the `SendMessage`/`RemoteTrigger` deny rules, and every earlier claim here that a merge, `gh api` or another outward command still prompts. The operator's own allow rules now decide that. The first 2026-10-20 amendment adds an optional operator file and tool list that can only trim a worker. The second denied `forgectl tasks done` to every claude worker; it was withdrawn on 2026-11-25 when that command was removed. The 2026-12-18 amendment makes `auto` the built-in worker mode and sends every worker shell command to the classifier.)
 
 Date: 2026-10-05
@@ -114,6 +116,8 @@ What forgectl still sets: the permission-mode ceiling (`auto`; `dontAsk` and `by
 The boundary is the one this ADR already records: accidents, not adversaries. The worker runs as the operator, and its instructions are the only thing asking it not to merge or reach other sessions.
 
 ## Amendment 2026-10-09: intake needs a person at a terminal
+
+**Superseded** (2026-12-22): `surface intake gh` is removed. The worker marker below stays, on the commands that remain.
 
 `forgectl surface intake gh` turns labeled GitHub issues into queue rows, and its author, labeler and edit checks prove only that something holding the operator's `gh` login acted. A worker holds that same login, so a prompt-injected worker could file an issue, apply `queue:drain`, and have the next intake run launch another unattended worker from it. An independent security review raised this, and Cameron ruled that a person confirms at a terminal.
 

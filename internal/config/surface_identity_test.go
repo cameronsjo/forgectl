@@ -11,7 +11,7 @@ const validIdentity = "[surface.identity]\napp_id = 123\ninstallation_id = 456\n
 
 func TestSurfaceIdentity_AbsentMeansOperator(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	if err := os.WriteFile(path, []byte("[surface.intake]\nlabels = [\"queue:drain\"]\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("[surface.profiles.work]\nconfig_dir = \"/cfg/work\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg := LoadPath(path)

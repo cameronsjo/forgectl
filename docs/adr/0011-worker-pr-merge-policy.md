@@ -1,5 +1,7 @@
 # 0011. Worker PR merge policy: a gate check GitHub enforces, off by default
 
+**Superseded** (2026-12-22): forgectl's background work queue, `surface merge`, the `[surface.merge]` policy and the drain's autopilot are removed, so no forgectl command merges a worker's pull request. The record below stays for why the policy was shaped as it was.
+
 **Status: Accepted** (amended 2026-10-09: the `cadence-review` marker is the one approver, `coderabbit` is dropped, the gate App is deferred, forgectl checks the policy and merges itself, and `mode = "auto"` waits for an Opus security review; see the amendment at the end.)
 
 Date: 2026-10-05

@@ -85,7 +85,7 @@ A `--parent` value that is not a local terminal address (`t`, a digit, then `a-z
 - **THEN** the launch is refused with exit 2
 
 ### Requirement: Claude worker session name
-A claude worker launch, on any worker surface and from the drain, SHALL pass `--name <worker name>` to the harness before the prompt, so the session is titled by the worker name. Other harnesses SHALL get no session name. `--dry-run` SHALL show the name the argv carries as `session_name`.
+A claude worker launch SHALL pass `--name <worker name>` to the harness before the prompt, so the session is titled by the worker name. Other harnesses SHALL get no session name. `--dry-run` SHALL show the name the argv carries as `session_name`.
 
 #### Scenario: Claude worker
 - **WHEN** a claude worker named `cos-a` is launched
