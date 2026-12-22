@@ -8,7 +8,10 @@
 // still going" and wrong for "may I send this pid SIGTERM".
 package procstart
 
-import "errors"
+import (
+	"errors"
+	"time"
+)
 
 var (
 	// ErrNoProcess reports a pid with no live process.
@@ -53,4 +56,17 @@ func Matches(pid int, start int64) (bool, error) {
 		return false, err
 	}
 	return got == start, nil
+}
+
+// Near reports whether two start times from Of on this machine are within d
+// of each other. A zero start (unknown) is never near anything.
+func Near(a, b int64, d time.Duration) bool {
+	if a == 0 || b == 0 || unitsPerSecond == 0 {
+		return false
+	}
+	diff := a - b
+	if diff < 0 {
+		diff = -diff
+	}
+	return diff <= int64(d.Seconds()*unitsPerSecond)
 }

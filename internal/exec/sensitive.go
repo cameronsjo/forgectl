@@ -158,7 +158,8 @@ const (
 	// create is `hc run --bg`, reconcile is the labeled `hc ls` after an
 	// ambiguous create, probe is `hc get`, read is `hc read`, send is
 	// `hc send`, keys is `hc keys` (the Escape before a brief, no text),
-	// and cleanup is `hc kill` and `hc rm`. Create carries the sealed cwd,
+	// cleanup is `hc kill` and `hc rm`, and label is `hc label` (agent identity
+	// labels on a terminal, `forgectl resume mark`). Create carries the sealed cwd,
 	// name and bootstrap; read and send carry worker screen text and brief
 	// text, which is why none of them goes through Runner.
 	KindHcReadiness
@@ -169,6 +170,15 @@ const (
 	KindHcSend
 	KindHcKeys
 	KindHcCleanup
+	KindHcLabel
+
+	// KindHerdrApp* drive the herdr-app window CLI: ls is `herdr-app ls` (the
+	// spaces, tabs and panes the window shows), and do is `herdr-app do
+	// <command> <json>` (space.new, tab.new, pane.split), which `forgectl resume
+	// restore` uses to reopen sessions. Do carries a harness argv and a cwd,
+	// which is why neither goes through Runner.
+	KindHerdrAppLs
+	KindHerdrAppDo
 
 	// KindSopsEdit drives `sops <file>` with forgectl re-invoked as the
 	// editor. KindSopsExtract is the read-back that proves what landed.
@@ -234,6 +244,10 @@ var kindNames = [kindCount]string{
 	KindHcSend:      "hc.send",
 	KindHcKeys:      "hc.keys",
 	KindHcCleanup:   "hc.cleanup",
+	KindHcLabel:     "hc.label",
+
+	KindHerdrAppLs: "herdr-app.ls",
+	KindHerdrAppDo: "herdr-app.do",
 
 	KindSopsEdit:    "sops.edit",
 	KindSopsExtract: "sops.extract",

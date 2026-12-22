@@ -12,6 +12,10 @@ import (
 	"strings"
 )
 
+// unitsPerSecond is procStart's resolution: /proc reports start times in
+// USER_HZ ticks, which the kernel ABI fixes at 100 a second.
+const unitsPerSecond = 100
+
 // procStart returns pid's start time in clock ticks since boot (field 22 of
 // /proc/<pid>/stat), and whether it is a zombie. A stat file the kernel will
 // not let this process read is ErrUnreadable; any other read failure is

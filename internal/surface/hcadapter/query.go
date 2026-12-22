@@ -35,6 +35,18 @@ func (a *Adapter) ListJSON(ctx context.Context) ([]byte, error) {
 	return a.query(ctx, "ls", exec.KindHcProbe, exec.MustFixed("ls"), exec.MustFixed("--json"))
 }
 
+// ListAllJSON returns `hc ls --all --json`, finished terminals included.
+func (a *Adapter) ListAllJSON(ctx context.Context) ([]byte, error) {
+	return a.query(ctx, "ls", exec.KindHcProbe, exec.MustFixed("ls"), exec.MustFixed("--all"), exec.MustFixed("--json"))
+}
+
+// ServerStatusJSON returns `hc server status --json` as hc printed it. The
+// call starts a core when none runs; a caller that must not start one checks
+// CoreSocketExists first.
+func (a *Adapter) ServerStatusJSON(ctx context.Context) ([]byte, error) {
+	return a.query(ctx, "server status", exec.KindHcReadiness, exec.MustFixed("server"), exec.MustFixed("status"), exec.MustFixed("--json"))
+}
+
 // ReadText returns `hc read <target>`, the terminal's screen as text. It is
 // untrusted: the caller strips and escapes it before showing it. The read
 // keeps the end of the screen (exec.CaptureTail), where the live prompt and

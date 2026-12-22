@@ -4,6 +4,9 @@ package procstart
 
 import "golang.org/x/sys/unix"
 
+// unitsPerSecond is procStart's resolution: microseconds.
+const unitsPerSecond = 1_000_000
+
 // szomb is p_stat for a zombie (sys/proc.h).
 const szomb = 5
 

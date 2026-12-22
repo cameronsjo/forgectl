@@ -22,6 +22,10 @@ const (
 	LabelAgentSession = "agent.session"
 	LabelAgentWorker  = "agent.worker"
 	LabelAgentRole    = "agent.role"
+	// LabelAgentState is set by `forgectl resume mark` and `resume restore`:
+	// "ended" when the session ended on purpose, "restored" once a restore
+	// relaunched it elsewhere, "dismissed" when the operator declined it.
+	LabelAgentState = "agent.state"
 )
 
 // ErrBadAgentIdentity reports an agent.* label value forgectl will not pass to hc.
@@ -33,7 +37,7 @@ const maxAgentLabelLen = 64
 // AgentIdentity holds the canonical agent.* labels stamped on an hc terminal.
 // Empty fields are omitted when stamping.
 type AgentIdentity struct {
-	// Kind is the harness kind: "claude", "codex", or "pi".
+	// Kind is the harness kind: "claude", "codex", "pi", or "agy".
 	Kind string
 	// Session is the agent session id, when known at launch.
 	Session string
@@ -41,15 +45,51 @@ type AgentIdentity struct {
 	Worker string
 	// Role is the agent role, when specified.
 	Role string
+	// State is the restore state (ValidAgentState), when set.
+	State string
 }
 
 // ValidAgentKind reports whether s is one of the canonical agent.kind values.
 func ValidAgentKind(s string) bool {
 	switch s {
-	case "claude", "codex", "pi":
+	case "claude", "codex", "pi", "agy":
 		return true
 	}
 	return false
+}
+
+// ValidAgentState reports whether s is one of the agent.state values.
+func ValidAgentState(s string) bool {
+	switch s {
+	case "ended", "restored", "dismissed":
+		return true
+	}
+	return false
+}
+
+// ValidHarnessSession reports whether s is a canonical lowercase UUID
+// (8-4-4-4-12 hex), the session id shape of every harness kind (Claude Code,
+// Codex, Pi and agy, measured 2026-12-11). It is stricter than
+// ValidAgentSession: a restore passes this value to a harness's resume flag,
+// and Pi and Codex also accept a path, a partial id or a session name there.
+func ValidHarnessSession(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return false
+			}
+		default:
+			if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // ValidAgentSession reports whether s has the shape of an agent.session id:
@@ -94,7 +134,7 @@ func isAlnum(c byte) bool {
 // Validate checks every non-empty field of id before it can reach hc's argv.
 func (id AgentIdentity) Validate() error {
 	if id.Kind != "" && !ValidAgentKind(id.Kind) {
-		return fmt.Errorf("%w: %s must be claude, codex, or pi", ErrBadAgentIdentity, LabelAgentKind)
+		return fmt.Errorf("%w: %s must be claude, codex, pi, or agy", ErrBadAgentIdentity, LabelAgentKind)
 	}
 	if id.Session != "" && !ValidAgentSession(id.Session) {
 		return fmt.Errorf("%w: %s must be 1-%d letters, digits, '_' or '-'", ErrBadAgentIdentity, LabelAgentSession, maxAgentLabelLen)
@@ -104,6 +144,9 @@ func (id AgentIdentity) Validate() error {
 	}
 	if id.Role != "" && !ValidAgentRole(id.Role) {
 		return fmt.Errorf("%w: %s must be 1-%d letters, digits, '.', '_' or '-'", ErrBadAgentIdentity, LabelAgentRole, maxAgentLabelLen)
+	}
+	if id.State != "" && !ValidAgentState(id.State) {
+		return fmt.Errorf("%w: %s must be ended, restored, or dismissed", ErrBadAgentIdentity, LabelAgentState)
 	}
 	return nil
 }
@@ -122,6 +165,9 @@ func (id AgentIdentity) pairs() []string {
 	}
 	if id.Role != "" {
 		out = append(out, LabelAgentRole+"="+id.Role)
+	}
+	if id.State != "" {
+		out = append(out, LabelAgentState+"="+id.State)
 	}
 	return out
 }
@@ -146,6 +192,9 @@ func ParseAgentLabels(labels map[string]string) AgentIdentity {
 	if v := labels[LabelAgentRole]; ValidAgentRole(v) {
 		out.Role = v
 	}
+	if v := labels[LabelAgentState]; ValidAgentState(v) {
+		out.State = v
+	}
 	return out
 }
 
@@ -165,6 +214,9 @@ func SocketCandidates(getenv func(string) string) []string {
 	}
 	name := session + ".sock"
 	var out []string
+	// hc 0.1.23 keeps the socket in a per-session directory
+	// (<state>/herdr-core/<session>/<session>.sock); older cores kept it
+	// beside that directory. Both layouts are candidates.
 	add := func(p string) {
 		if p == "" {
 			return
@@ -179,16 +231,20 @@ func SocketCandidates(getenv func(string) string) []string {
 	if sock := strings.TrimSpace(getenv("HC_TERMINAL_SOCKET")); sock != "" {
 		add(sock)
 	}
+	addBoth := func(base string) {
+		add(filepath.Join(base, "herdr-core", name))
+		add(filepath.Join(base, "herdr-core", session, name))
+	}
 	if dir := getenv("XDG_RUNTIME_DIR"); dir != "" {
-		add(filepath.Join(dir, "herdr-core", name))
+		addBoth(dir)
 	}
 	if dir := getenv("XDG_STATE_HOME"); dir != "" {
-		add(filepath.Join(dir, "herdr-core", name))
+		addBoth(dir)
 	}
 	if home := getenv("HOME"); home != "" {
-		add(filepath.Join(home, ".local", "state", "herdr-core", name))
-		add(filepath.Join(home, "Library", "Application Support", "herdr-core", name))
-		add(filepath.Join(home, "Library", "Caches", "herdr-core", name))
+		addBoth(filepath.Join(home, ".local", "state"))
+		addBoth(filepath.Join(home, "Library", "Application Support"))
+		addBoth(filepath.Join(home, "Library", "Caches"))
 	}
 	return out
 }
