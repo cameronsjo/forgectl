@@ -170,22 +170,6 @@ const (
 	KindHcKeys
 	KindHcCleanup
 
-	// KindRex* drive Rex's `rex`: readiness is `rex whoami`, preflight is the
-	// `test -d` that proves the target directory exists before Rex is asked
-	// to start in it (Rex starts a missing one in $HOME and reports success),
-	// create is `rex new`, label is `rex block rename`, reconcile is the
-	// listing after an ambiguous create, probe is `rex ls`, `rex block ls`
-	// and `rex block call process`, and cleanup is `rex block close` and
-	// `rex kill`. Preflight and create carry the sealed cwd and display name,
-	// which is why none of them goes through Runner.
-	KindRexReadiness
-	KindRexPreflight
-	KindRexCreate
-	KindRexLabel
-	KindRexReconcile
-	KindRexProbe
-	KindRexCleanup
-
 	// KindSopsEdit drives `sops <file>` with forgectl re-invoked as the
 	// editor. KindSopsExtract is the read-back that proves what landed.
 	//
@@ -251,20 +235,9 @@ var kindNames = [kindCount]string{
 	KindHcKeys:      "hc.keys",
 	KindHcCleanup:   "hc.cleanup",
 
-	KindRexReadiness: "rex.readiness",
-	KindRexPreflight: "rex.preflight",
-	KindRexCreate:    "rex.create",
-	KindRexLabel:     "rex.label",
-	KindRexReconcile: "rex.reconcile",
-	KindRexProbe:     "rex.probe",
-	KindRexCleanup:   "rex.cleanup",
-
 	KindSopsEdit:    "sops.edit",
 	KindSopsExtract: "sops.extract",
 }
-
-// isRex reports whether k drives Rex's `rex`.
-func (k CommandKind) isRex() bool { return k >= KindRexReadiness && k <= KindRexCleanup }
 
 // Valid reports whether k names a real operation. The zero value does not.
 func (k CommandKind) Valid() bool { return k > KindUnspecified && k < kindCount }
@@ -558,8 +531,6 @@ func UnsetLauncherSessionHandles() EnvMutation {
 // an hc call: an hc core that hc starts implicitly passes its own
 // environment to every terminal it later starts, so it must not carry the
 // launcher's Rex session, block or server (forgectl#1459).
-// SensitiveCommand.validated refuses it on a rex call, which keeps an
-// inherited REX_SERVER (docs/hosts.md).
 func UnsetRexHandles() EnvMutation {
 	return EnvMutation{op: envOpUnsetRex}
 }
@@ -693,11 +664,10 @@ func IsLaunchStripKey(key string) bool {
 // REX_BLOCK, REX_SERVER and REX_BIN_DIR (0.1.0-preview.19, docs/hosts.md).
 // They name the launcher's Rex session, block and server, so a surface launch
 // strips them (forgectl#1459): the trampoline replaces the new pane's
-// environment with the launch's, so a worker on hc, or in a Rex block of its
-// own, would otherwise act on the launcher's block. The prefix is not in
-// IsLaunchStripKey, because forgectl's own rex calls share that scrub and
-// keep an inherited REX_SERVER (docs/hosts.md); hc calls drop the prefix
-// separately (UnsetRexHandles, RunStreamingScrubbed).
+// environment with the launch's, so a worker on hc would otherwise act on the
+// launcher's block. The prefix is not in IsLaunchStripKey, because a surface
+// launch keeps the two that name the server (docs/hosts.md); hc calls drop
+// the whole prefix separately (UnsetRexHandles, RunStreamingScrubbed).
 const rexEnvPrefix = "REX_"
 
 // IsRexBlockKey reports whether key is one of Rex's REX_ variables.
@@ -912,9 +882,6 @@ func (c SensitiveCommand) validated() (validated.Command, error) {
 		// start something (run, server) must drop them with the rest.
 		if m.op == envOpKeepHcSender && c.Kind != KindHcSend {
 			return validated.Command{}, errors.New("keeping hc's sender keys is permitted only on an hc send")
-		}
-		if m.op == envOpUnsetRex && c.Kind.isRex() {
-			return validated.Command{}, errors.New("dropping REX_ variables is refused on a rex call, which keeps an inherited REX_SERVER")
 		}
 		env[i] = m.toValidated()
 	}

@@ -948,8 +948,7 @@ func TestBuildEnv_RemovesEveryOccurrenceAndAppendsOnce(t *testing.T) {
 }
 
 // TestBuildEnv_UnsetRexHandles pins forgectl#1459's hc scrub: the op drops
-// every REX_ variable, and the plain handle scrub (which rex calls use)
-// keeps them, REX_SERVER included.
+// every REX_ variable, and the plain handle scrub keeps them.
 func TestBuildEnv_UnsetRexHandles(t *testing.T) {
 	runner := &OSSensitiveRunner{env: []string{
 		"PATH=/usr/bin",
@@ -963,35 +962,9 @@ func TestBuildEnv_UnsetRexHandles(t *testing.T) {
 	if want := []string{"PATH=/usr/bin", "XREX_SESSION=keep"}; !slices.Equal(hc, want) {
 		t.Errorf("hc call env = %q, want %q", hc, want)
 	}
-	rex, _ := runner.buildEnv([]validated.Env{UnsetLauncherSessionHandles().toValidated()})
-	if !slices.Equal(rex, runner.env) {
-		t.Errorf("rex call env = %q, want every REX_ variable kept", rex)
-	}
-}
-
-// TestUnsetRexHandles_RefusedOnRex: a rex call keeps an inherited
-// REX_SERVER (docs/hosts.md), so the REX_ scrub is refused on every rex
-// kind and accepted on hc's.
-func TestUnsetRexHandles_RefusedOnRex(t *testing.T) {
-	// isRex is a range check, so a rex kind added outside the range would
-	// slip past both it and a loop over the same range (forgectl#1569).
-	// Every kind named rex.* must be inside it.
-	for k := KindUnspecified + 1; k < kindCount; k++ {
-		if named := strings.HasPrefix(k.String(), "rex."); named != k.isRex() {
-			t.Errorf("%s: named rex.* is %v, isRex is %v", k, named, k.isRex())
-		}
-	}
-	for k := KindRexReadiness; k <= KindRexCleanup; k++ {
-		c := SensitiveCommand{Kind: k, Path: Secret("/bin/rex"), Env: []EnvMutation{UnsetLauncherSessionHandles(), UnsetRexHandles()}, StdoutCap: 1, StderrCap: 1}
-		if err := c.validate(); err == nil {
-			t.Errorf("%s accepted UnsetRexHandles", k)
-		}
-	}
-	for _, k := range []CommandKind{KindHcReadiness, KindHcCreate, KindHcSend, KindHcCleanup} {
-		c := SensitiveCommand{Kind: k, Path: Secret("/bin/hc"), Env: []EnvMutation{UnsetLauncherSessionHandles(), UnsetRexHandles()}, StdoutCap: 1, StderrCap: 1}
-		if err := c.validate(); err != nil {
-			t.Errorf("%s refused UnsetRexHandles: %v", k, err)
-		}
+	plain, _ := runner.buildEnv([]validated.Env{UnsetLauncherSessionHandles().toValidated()})
+	if !slices.Equal(plain, runner.env) {
+		t.Errorf("plain scrub env = %q, want every REX_ variable kept", plain)
 	}
 }
 

@@ -494,7 +494,7 @@ A handoff MUST run every check the plain interactive launch runs (target, name r
 - **THEN** the launch exits non-zero before hc is called
 
 #### Scenario: Handoff on another surface
-- **WHEN** `--brief @handoff.md` without `--worktree` is given with `--surface rex` or `--surface herdr`
+- **WHEN** `--brief @handoff.md` without `--worktree` is given with `--surface herdr` or an unknown name
 - **THEN** the launch exits 2
 
 ### Requirement: Handoff failure names the brief
@@ -503,3 +503,21 @@ A handoff that fails MUST exit non-zero and print the brief file's absolute path
 #### Scenario: hc refuses the create
 - **WHEN** hc refuses a handoff's `hc run`
 - **THEN** the launch exits non-zero and stderr names the brief file's path
+
+### Requirement: Removed surface names
+`surface launch --surface rex` MUST be refused with the same error as a name that never existed, and that error SHALL name `hc`. A `[surface.rex]` table left in the config file MUST NOT make the file fail to load.
+
+#### Scenario: Launch on a removed surface
+- **WHEN** the user runs `forgectl surface launch . --surface rex`
+- **THEN** it is refused as an unknown surface backend, expecting `hc`, and nothing is created
+
+#### Scenario: Old config table
+- **WHEN** the config file still has `[surface.rex]`
+- **THEN** the file loads and its other tables apply
+
+### Requirement: Saved references to a removed surface
+A ledger row whose reference names Rex MUST still decode. `surface list` SHALL show it as `unreadable` with a reason saying Rex is no longer supported, and MUST NOT fail the list.
+
+#### Scenario: Listing a saved Rex row
+- **WHEN** `surface list` reads a ledger row whose reference names Rex
+- **THEN** the row is listed, its reason says Rex is no longer supported, and the other rows are listed

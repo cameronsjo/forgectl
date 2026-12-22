@@ -115,8 +115,6 @@ const logKeepDays = 7
 //	since = "2026-10-14"             # first day (UTC) whose merges and worker briefs count
 //	briefs = "/abs/path/to/briefs"   # one subdirectory per worker
 //	reviewers = ["pr-reviewer"]      # cadence-review marker names that count (a claim filter)
-//	[surface.rex]        # the Rex terminal multiplexer backend
-//	binary_path = ""                 # absolute path (or ~/...) of the rex binary; empty = PATH, then the installed app bundle
 type Config struct {
 	NoIcons   bool            `toml:"no_icons"`
 	LogLevel  string          `toml:"log_level"`
@@ -161,7 +159,7 @@ type Config struct {
 	// than run against a silently-defaulted github.com — see DecodeDegraded.
 	decodeDegraded bool
 	// execChoiceErr is why the file just read cannot be trusted to pick an
-	// executable ([surface.rex] binary_path); nil when it can, or when no file
+	// executable; nil when it can, or when no file
 	// was read. Judged on the descriptor LoadPath read.
 	execChoiceErr error
 	// decodeErr is the failure behind decodeDegraded, already worded for the

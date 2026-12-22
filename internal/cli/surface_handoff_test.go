@@ -183,7 +183,7 @@ func TestSurfaceHandoffRefusals(t *testing.T) {
 		namesPath string
 	}{
 		"inline text":        {[]string{"--surface", "hc", "--name", "n", "--brief", "do it"}, "must be @<file>", ""},
-		"rex":                {[]string{"--surface", "rex", "--name", "n", "--brief", "@" + brief}, "needs --surface hc", brief},
+		"rex":                {[]string{"--surface", "rex", "--name", "n", "--brief", "@" + brief}, "unknown surface backend", brief},
 		"herdr":              {[]string{"--surface", "herdr", "--name", "n", "--brief", "@" + brief}, "legacy herdr", brief},
 		"unknown surface":    {[]string{"--surface", "screen", "--name", "n", "--brief", "@" + brief}, "unknown surface backend", brief},
 		"herdr with space":   {[]string{"--surface", "herdr", "--name", "n", "--brief", "@" + brief, "--herdr-space", "s1"}, "--herdr-space needs --surface hc", brief},

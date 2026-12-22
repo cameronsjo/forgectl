@@ -311,3 +311,20 @@ func TestCheckGitHubLogin(t *testing.T) {
 		}
 	}
 }
+
+// TestRemovedSurfaceRexBlockStillLoads: forgectl no longer launches in Rex, so
+// a [surface.rex] block left in a config file is ignored and never an error.
+func TestRemovedSurfaceRexBlockStillLoads(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	body := "[surface.rex]\nbinary_path = \"rex\"\n[docs]\naddr = \"127.0.0.1:9\"\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := LoadPath(path)
+	if err := cfg.DecodeError(); err != nil {
+		t.Fatalf("an old [surface.rex] block is an error: %v", err)
+	}
+	if cfg.DecodeDegraded() || cfg.Docs.Addr != "127.0.0.1:9" {
+		t.Errorf("the rest of the file did not load: degraded = %v, docs addr = %q", cfg.DecodeDegraded(), cfg.Docs.Addr)
+	}
+}
