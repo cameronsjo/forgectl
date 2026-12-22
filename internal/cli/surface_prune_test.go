@@ -4,7 +4,10 @@ package cli
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +16,8 @@ import (
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/module"
+	"github.com/cameronsjo/forgectl/internal/surface/backend"
+	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
 	"github.com/cameronsjo/forgectl/internal/surface/worker"
 )
 
@@ -35,6 +40,7 @@ func testPruneDeps(t *testing.T) pruneDeps {
 		cache:   mustStatusCache(t),
 		// The seeded worktree paths do not exist.
 		worktreeGone: func(string) (bool, error) { return true, nil },
+		hc:           func() (pruneHc, error) { return nil, errHcNotOnPath },
 	}
 }
 
@@ -100,18 +106,263 @@ func itemNames(items []worker.PruneItem) string {
 	return strings.Join(out, ",")
 }
 
-func TestRunPruneHerdrUnreadable(t *testing.T) {
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	seedClosedLedger(t, "old", pruneNow.Add(-pruneAge-time.Hour))
-	res, err := runPrune(t.Context(), testPruneDeps(t), pruneNow, pruneAge, false)
+// fakePruneHc answers prune's two hc reads and records what was asked.
+type fakePruneHc struct {
+	reason string
+	err    error
+	probe  backend.ProbeResult
+	asked  []string
+}
+
+func (f *fakePruneHc) Abandoned(_ context.Context, _ backend.Ref, launched string, legacy bool) (string, error) {
+	f.asked = append(f.asked, fmt.Sprintf("abandoned %s legacy=%v", launched, legacy))
+	return f.reason, f.err
+}
+
+func (f *fakePruneHc) Probe(context.Context, backend.Ref) backend.ProbeResult {
+	f.asked = append(f.asked, "probe")
+	return f.probe
+}
+
+// legacyRefs is one encoded reference per host forgectl no longer supports.
+func legacyRefs(t *testing.T) map[string]json.RawMessage {
+	t.Helper()
+	tag, err := backend.NewRecoveryTag()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := ledgerNames(t); got != "old" || len(res.Removed) != 0 {
-		t.Fatalf("ledger left %s, removed %s; herdr unreadable must remove no ledger row", got, itemNames(res.Removed))
+	server, err := backend.Fingerprint(backend.IncarnationInput{Endpoint: "/tmp/old.sock", Version: "1", Inode: 1})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !slices.ContainsFunc(res.Notes, func(n string) bool { return strings.Contains(n, "herdr could not be read") }) {
-		t.Fatalf("notes %q do not say herdr was unreadable", res.Notes)
+	encode := func(ref backend.Ref, err error) json.RawMessage {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := ref.MarshalJSON()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	rex, err := backend.NewRexIdentity("session:01a1db33-daeb-7000-8000-000000000003", "block:01a1db33-daec-7000-8000-000000000005")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmux, err := backend.NewCMuxIdentity("3f2504e0-4f89-41d3-9a0c-0305e82c3301")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return map[string]json.RawMessage{
+		"rex":   encode(backend.NewRexRef(backend.RexDefaultServer(), server, tag, rex)),
+		"cmux":  encode(backend.NewCmuxRef(backend.CmuxDefaultServer(), server, tag, cmux)),
+		"herdr": encode(testHerdrRef(t), nil),
+	}
+}
+
+// TestRunPruneAsksHc: a closed row past the cutoff whose worktree is gone
+// goes only when hc answers that its terminal is gone or finished. Any other
+// answer, and no answer, keeps it and says why.
+func TestRunPruneAsksHc(t *testing.T) {
+	hcRow := launchedHcRow(t)
+	stillThere := fmt.Errorf("%w: run surface close", hcadapter.ErrStillThere)
+	down := backend.NewStartCause(backend.FailureUnavailable, errors.New("no core"))
+	for name, tc := range map[string]struct {
+		hc      fakePruneHc
+		openErr error
+		removed bool
+		why     string
+	}{
+		"gone":             {hc: fakePruneHc{reason: "hc has no terminal at the worker's recorded address"}, removed: true, why: "hc has no terminal"},
+		"finished":         {hc: fakePruneHc{err: stillThere, probe: backend.NewProbeFinished(0)}, removed: true, why: "terminal finished"},
+		"finished, fault":  {hc: fakePruneHc{err: stillThere, probe: backend.NewProbeGone()}, removed: true, why: "terminal finished"},
+		"live":             {hc: fakePruneHc{err: stillThere, probe: backend.NewProbePresent()}, why: "still running"},
+		"unproven":         {hc: fakePruneHc{err: stillThere, probe: backend.NewProbeIdentityMismatch(down)}, why: "hc did not answer"},
+		"probe unreadable": {hc: fakePruneHc{err: stillThere, probe: backend.NewProbeUnreadable(down)}, why: "hc did not answer"},
+		"core unreadable":  {hc: fakePruneHc{err: fmt.Errorf("%w: hc server status: refused", hcadapter.ErrUnreadable)}, why: "hc server status: refused"},
+		"another core":     {hc: fakePruneHc{err: fmt.Errorf("%w: pass --legacy-row", hcadapter.ErrSelectionUnproven)}, why: "a different hc core"},
+		"hc not on PATH":   {openErr: errHcNotOnPath, why: "not found on PATH"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			seedClosedLedger(t, "old", pruneNow.Add(-pruneAge-time.Hour))
+			if err := openPruneLedger(t).Update("old", func(r *worker.Row) { r.Ref, r.HcSelection = hcRow.Ref, hcRow.HcSelection }); err != nil {
+				t.Fatal(err)
+			}
+			hc := tc.hc
+			deps := testPruneDeps(t)
+			deps.hc = func() (pruneHc, error) {
+				if tc.openErr != nil {
+					return nil, tc.openErr
+				}
+				return &hc, nil
+			}
+			// A preview decides the same and removes nothing.
+			for _, dryRun := range []bool{true, false} {
+				res, err := runPrune(t.Context(), deps, pruneNow, pruneAge, dryRun)
+				if err != nil {
+					t.Fatal(err)
+				}
+				items, wantLeft := res.Kept, "old"
+				if tc.removed {
+					items = res.Removed
+					if !dryRun {
+						wantLeft = ""
+					}
+				}
+				if got := ledgerNames(t); got != wantLeft || len(items) != 1 || !strings.Contains(items[0].Reason, tc.why) {
+					t.Fatalf("dry run %v: ledger left %q, result %+v; want %q left and a reason naming %q", dryRun, got, res, wantLeft, tc.why)
+				}
+				if strings.Contains(items[0].Reason, "--legacy-row") {
+					t.Errorf("reason names a flag prune does not have: %q", items[0].Reason)
+				}
+			}
+			if tc.openErr == nil && hc.asked[0] != "abandoned "+hcRow.HcSelection+" legacy=false" {
+				t.Errorf("asked %q; want the row's recorded core selection and no legacy guess", hc.asked)
+			}
+			// The text output says why a closed row stayed.
+			if !tc.removed {
+				res, err := runPrune(t.Context(), deps, pruneNow, pruneAge, true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var out bytes.Buffer
+				if err := reportPrune(&out, res, false); err != nil || !strings.Contains(out.String(), "kept old: ") || !strings.Contains(out.String(), tc.why) {
+					t.Errorf("text %q, %v; want the kept row's reason", out.String(), err)
+				}
+			}
+		})
+	}
+}
+
+// TestRunPruneRowsHcIsNotAskedAbout: a row in a host forgectl no longer
+// supports, or with no terminal recorded, goes without hc, and hc is not
+// even opened for it or for a row another rule keeps.
+func TestRunPruneRowsHcIsNotAskedAbout(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	old := pruneNow.Add(-pruneAge - time.Hour)
+	setRef := func(name string, fill func(*worker.Row)) {
+		t.Helper()
+		if err := openPruneLedger(t).Update(name, fill); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for host, ref := range legacyRefs(t) {
+		seedClosedLedger(t, host, old)
+		setRef(host, func(r *worker.Row) { r.Ref = ref })
+	}
+	seedClosedLedger(t, "never-started", old)
+	seedClosedLedger(t, "recovery", old)
+	setRef("recovery", func(r *worker.Row) { r.Recovery = "0123456789abcdef" })
+	seedClosedLedger(t, "bad-ref", old)
+	setRef("bad-ref", func(r *worker.Row) { r.Ref = json.RawMessage(`{"ref":1}`) })
+	hcRef := launchedHcRow(t).Ref
+	seedClosedLedger(t, "young", pruneNow.Add(-time.Hour))
+	setRef("young", func(r *worker.Row) { r.Ref = hcRef })
+	seedPruneLedger(t, "running", func(r *worker.Row) { r.Stage, r.StartedAt, r.Ref = worker.StageLaunched, old, hcRef })
+	seedClosedLedger(t, "worktree-there", old)
+	setRef("worktree-there", func(r *worker.Row) { r.Ref = hcRef })
+
+	deps := testPruneDeps(t)
+	deps.worktreeGone = func(path string) (bool, error) { return path != "/wt/worktree-there", nil }
+	deps.hc = func() (pruneHc, error) {
+		t.Error("hc was opened for rows that do not need it")
+		return nil, errHcNotOnPath
+	}
+	res, err := runPrune(t.Context(), deps, pruneNow, pruneAge, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := itemNames(res.Removed), "ledger:cmux,ledger:herdr,ledger:never-started,ledger:rex"; got != want {
+		t.Errorf("removed %s, want %s", got, want)
+	}
+	if got, want := ledgerNames(t), "bad-ref,recovery,running,worktree-there,young"; got != want {
+		t.Errorf("ledger left %s, want %s", got, want)
+	}
+	for _, it := range res.Removed {
+		if it.Name != "never-started" && !strings.Contains(it.Reason, it.Name+", which forgectl no longer supports") {
+			t.Errorf("%s removed for %q", it.Name, it.Reason)
+		}
+	}
+}
+
+// TestSurfacePruneAgainstAnHcProgram runs the whole command with an hc on
+// PATH: one row's terminal is gone, one runs, one address was handed out
+// again, and then hc stops answering.
+func TestSurfacePruneAgainstAnHcProgram(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("HC_SESSION", "")
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	selection, err := hcadapter.Selection(os.Getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := backend.FingerprintHcCore("default", "core1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-pruneAge - time.Hour)
+	var liveLabel string
+	for name, addr := range map[string]string{"gone": "t7", "live": "t8", "reused": "t9"} {
+		tag, err := backend.NewRecoveryTag()
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, err := backend.NewHcIdentity(addr, 1793409108596)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ref, err := backend.NewHcRef(backend.HcDefaultSessionServer(), server, tag, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := ref.MarshalJSON()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name == "live" {
+			liveLabel = ref.OwnershipName()
+		}
+		seedClosedLedger(t, name, old)
+		if err := openPruneLedger(t).Update(name, func(r *worker.Row) { r.Ref, r.HcSelection = data, selection }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeHc := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(bin, "hc"), []byte("#!/bin/sh\n"+body), 0o755); err != nil { //nolint:gosec // G306: the stand-in must be executable
+			t.Fatal(err)
+		}
+	}
+	run := func() string {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		cmd := newSurfacePruneCmd(module.Deps{})
+		cmd.SetArgs([]string{"--json"})
+		cmd.SetOut(&out)
+		cmd.SetErr(&errOut)
+		if err := cmd.ExecuteContext(t.Context()); err != nil {
+			t.Fatalf("prune: %v\n%s", err, errOut.String())
+		}
+		return out.String()
+	}
+
+	writeHc("echo 'core is down' >&2\nexit 1\n")
+	if out := run(); ledgerNames(t) != "gone,live,reused" || strings.Count(out, "hc did not answer") != 3 {
+		t.Fatalf("hc down: ledger %s\n%s", ledgerNames(t), out)
+	}
+	writeHc(`case "$*" in
+"server status --json") echo '{"core":{"id":"core1"}}' ;;
+*t7) echo '{"error":{"kind":"not_found","message":"no such terminal"}}' >&2; exit 1 ;;
+*t8) echo '{"address":"t8","created_ms":1793409108596,"state":"live","labels":{"forgectl.surface":"` + liveLabel + `"}}' ;;
+*t9) echo '{"address":"t9","created_ms":1793409999999,"state":"live","labels":{}}' ;;
+*) echo "unexpected: $*" >&2; exit 9 ;;
+esac
+`)
+	if out := run(); ledgerNames(t) != "live" {
+		t.Fatalf("ledger left %s, want only live\n%s", ledgerNames(t), out)
 	}
 }
 

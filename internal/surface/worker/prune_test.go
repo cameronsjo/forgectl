@@ -29,6 +29,9 @@ func closedRow(r Row, at time.Time) Row {
 	return r
 }
 
+// terminalGone answers that every row's terminal is gone.
+func terminalGone(Row) (bool, string) { return true, "terminal gone" }
+
 func pruneNames(items []PruneItem) string {
 	out := make([]string, 0, len(items))
 	for _, it := range items {
@@ -57,7 +60,7 @@ func TestPlanPruneClosedLedgerRows(t *testing.T) {
 	young := now.Add(-pruneAge + time.Hour)
 	withWT := func(r Row, path string) Row { r.Worktree = path; return r }
 	asked := map[string]bool{}
-	in := PruneInput{Now: now, OlderThan: pruneAge,
+	in := PruneInput{Now: now, OlderThan: pruneAge, TerminalGone: terminalGone,
 		Ledgers: []PruneLedger{{ID: pruneID, Rows: []Row{
 			withWT(closedRow(ledgerRow("closed-yesterday", "", StageClosed, old, false), young), "/wt/a"),
 			withWT(closedRow(ledgerRow("closed-long-ago", "", StageClosed, old, false), old), "/wt/b"),
@@ -127,7 +130,7 @@ func TestPlanPruneKeepsRowsNotClosed(t *testing.T) {
 func TestPlanPruneLedgerAndCacheCutoffBoundary(t *testing.T) {
 	now := pruneT0.Add(60 * 24 * time.Hour)
 	at := now.Add(-pruneAge)
-	p := PlanPrune(PruneInput{Now: now, OlderThan: pruneAge,
+	p := PlanPrune(PruneInput{Now: now, OlderThan: pruneAge, TerminalGone: terminalGone,
 		Ledgers: []PruneLedger{{ID: pruneID, Rows: []Row{
 			closedRow(ledgerRow("at", "", StageClosed, at, false), at),
 			closedRow(ledgerRow("past", "", StageClosed, at, false), at.Add(-time.Second)),
@@ -145,23 +148,54 @@ func TestPlanPruneLedgerAndCacheCutoffBoundary(t *testing.T) {
 	}
 }
 
-// With herdr unreadable no ledger row goes, and the plan says so; cache
-// entries do not depend on herdr and still go.
-func TestPlanPruneLedgerHerdrUnreadable(t *testing.T) {
+// The terminal is asked about last, and only for a row everything else would
+// remove; a row it does not clear stays with its reason. With no way to ask,
+// no ledger row goes. Cache entries do not depend on it.
+func TestPlanPruneAsksAboutTheTerminal(t *testing.T) {
 	now := pruneT0.Add(60 * 24 * time.Hour)
-	old := now.Add(-pruneAge - time.Hour)
-	p := PlanPrune(PruneInput{Now: now, OlderThan: pruneAge, HerdrErr: "herdr session not running",
-		Ledgers: []PruneLedger{{ID: pruneID, Rows: []Row{closedRow(ledgerRow("closed-old", "", StageClosed, old, false), old)}}},
-		Cache:   []StatusCacheEntry{{Head: "h", ModTime: old}},
-	})
-	if got := pruneNames(p.Remove); got != "status-cache:h" {
+	old, young := now.Add(-pruneAge-time.Hour), now.Add(-time.Hour)
+	withWT := func(r Row, path string) Row { r.Worktree = path; return r }
+	var asked []string
+	in := PruneInput{Now: now, OlderThan: pruneAge,
+		Ledgers: []PruneLedger{{ID: pruneID, Rows: []Row{
+			closedRow(ledgerRow("gone", "", StageClosed, old, true), old),
+			closedRow(ledgerRow("live", "", StageClosed, old, true), old),
+			withWT(ledgerRow("untimed", "", StageClosed, old, true), "/wt/gone"),
+			closedRow(ledgerRow("young", "", StageClosed, old, true), young),
+			ledgerRow("running", "", StageLaunched, old, true),
+			withWT(closedRow(ledgerRow("kept-worktree", "", StageClosed, old, true), old), "/wt/present"),
+		}}},
+		Cache:        []StatusCacheEntry{{Head: "h", ModTime: old}},
+		WorktreeGone: func(path string) (bool, error) { return path != "/wt/present", nil },
+		TerminalGone: func(r Row) (bool, string) {
+			asked = append(asked, r.Name)
+			if r.Name == "live" {
+				return false, "still live"
+			}
+			return true, "terminal gone"
+		},
+	}
+	p := PlanPrune(in)
+	if got := pruneNames(p.Remove); got != "ledger:gone,ledger:untimed,status-cache:h" {
 		t.Fatalf("remove %s", got)
 	}
-	if got := pruneReason(t, p.Keep, PruneKindLedger, "closed-old"); !strings.Contains(got, "herdr could not be read") {
-		t.Fatalf("closed-old kept for %q", got)
+	if got := pruneReason(t, p.Remove, PruneKindLedger, "gone"); !strings.HasSuffix(got, "; terminal gone") {
+		t.Errorf("gone removed for %q; want the terminal's reason too", got)
 	}
-	if len(p.Notes) != 1 || !strings.Contains(p.Notes[0], "herdr session not running") {
-		t.Fatalf("notes %q", p.Notes)
+	if got := pruneReason(t, p.Keep, PruneKindLedger, "live"); got != "still live" {
+		t.Errorf("live kept for %q", got)
+	}
+	if got := strings.Join(asked, ","); got != "gone,live,untimed" {
+		t.Errorf("asked about %s; want only the rows everything else would remove", got)
+	}
+
+	in.TerminalGone = nil
+	p = PlanPrune(in)
+	if got := pruneNames(p.Remove); got != "status-cache:h" {
+		t.Fatalf("with no way to ask: remove %s", got)
+	}
+	if got := pruneReason(t, p.Keep, PruneKindLedger, "gone"); !strings.Contains(got, "terminal cannot be checked") {
+		t.Errorf("gone kept for %q", got)
 	}
 }
 

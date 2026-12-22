@@ -6,9 +6,8 @@ import (
 )
 
 // This file decides which old ledger rows and status cache entries `surface
-// prune` removes: closed rows whose worktree is gone, and cache entries,
-// older than a cutoff. When herdr cannot be read no ledger row is removed at
-// all.
+// prune` removes: closed rows whose worktree and terminal are gone, and cache
+// entries, older than a cutoff. A row stays when either cannot be checked.
 
 // PruneLedger is one ledger as prune read it.
 type PruneLedger struct {
@@ -23,9 +22,6 @@ type PruneInput struct {
 	Now       time.Time
 	OlderThan time.Duration
 	Ledgers   []PruneLedger
-	// HerdrErr, when set, says herdr cannot be read: no ledger row is
-	// removed.
-	HerdrErr string
 	// Cache is the status cache's entries. One older than the cutoff goes:
 	// an entry serves only the head it names, and rows do not record heads.
 	Cache []StatusCacheEntry
@@ -33,6 +29,10 @@ type PruneInput struct {
 	// path no longer exists; an error means it cannot say. It is asked only
 	// for a closed row older than the cutoff.
 	WorktreeGone func(path string) (bool, error)
+	// TerminalGone reports whether nothing runs in the row's terminal any
+	// more, with the reason either way; false means it runs, or nothing could
+	// say. It is asked last, only for a row everything else would remove.
+	TerminalGone func(Row) (gone bool, why string)
 }
 
 // Prune item kinds.
@@ -69,12 +69,12 @@ func (it PruneItem) CacheEntry() StatusCacheEntry { return it.cache }
 type PrunePlan struct {
 	Remove []PruneItem
 	Keep   []PruneItem
-	// Notes say what was skipped wholesale: herdr unreadable, a ledger
-	// that could not be read.
+	// Notes say what was skipped wholesale: a ledger that could not be read.
 	Notes []string
 }
 
-// PlanPrune decides what to remove. It is pure but for in.WorktreeGone.
+// PlanPrune decides what to remove. It is pure but for
+// in.WorktreeGone and in.TerminalGone.
 func PlanPrune(in PruneInput) PrunePlan {
 	var p PrunePlan
 	cutoff := in.Now.Add(-in.OlderThan)
@@ -83,9 +83,6 @@ func PlanPrune(in PruneInput) PrunePlan {
 			p.Notes = append(p.Notes, fmt.Sprintf("the ledger for %s (herdr session %s) could not be read, so none of its rows is removed: %s", l.ID.Repo, l.ID.Session, l.Err))
 		}
 	}
-	if in.HerdrErr != "" {
-		p.Notes = append(p.Notes, "herdr could not be read, so no ledger row is removed: "+in.HerdrErr)
-	}
 
 	for _, l := range in.Ledgers {
 		for _, r := range l.Rows {
@@ -93,38 +90,12 @@ func PlanPrune(in PruneInput) PrunePlan {
 			if r.ClosedAt != nil {
 				it.At = *r.ClosedAt
 			}
-			switch {
-			case in.HerdrErr != "":
-				it.Reason = "herdr could not be read; no ledger row is removed"
-			case r.Stage != StageClosed:
-				it.Reason = fmt.Sprintf("stage %s is not pruned (only closed rows are)", r.Stage)
-			case !it.At.Before(cutoff):
-				it.Reason = fmt.Sprintf("closed %s, not older than the cutoff %s", it.At.UTC().Format(time.RFC3339), cutoff.UTC().Format(time.RFC3339))
-				if r.ClosedAt == nil {
-					it.Reason = fmt.Sprintf("started %s and has no closed_at, not older than the cutoff %s", it.At.UTC().Format(time.RFC3339), cutoff.UTC().Format(time.RFC3339))
-				}
-			case r.ClosedAt != nil:
-				// The row is the only record of a worktree its close kept, so
-				// it stays while that worktree exists.
-				if why := keptWorktreeReason(r, in.WorktreeGone); why != "" {
-					it.Reason = why
-					break
-				}
-				it.Reason = fmt.Sprintf("closed %s, older than the cutoff", it.At.UTC().Format(time.RFC3339))
+			var remove bool
+			if remove, it.Reason = in.ledgerRowGoes(r, it.At, cutoff); remove {
 				p.Remove = append(p.Remove, it)
-				continue
-			default:
-				// Closed before closed_at was recorded: the close time is
-				// unknown, and the row is the only record of the worktree it
-				// kept, so it goes only once that worktree is gone.
-				it.Reason = closedWithoutTimeReason(r, in.WorktreeGone)
-				if it.Reason == "" {
-					it.Reason = fmt.Sprintf("closed with no closed_at, started %s, and its worktree %s no longer exists", it.At.UTC().Format(time.RFC3339), r.Worktree)
-					p.Remove = append(p.Remove, it)
-					continue
-				}
+			} else {
+				p.Keep = append(p.Keep, it)
 			}
-			p.Keep = append(p.Keep, it)
 		}
 	}
 
@@ -135,6 +106,42 @@ func PlanPrune(in PruneInput) PrunePlan {
 		}
 	}
 	return p
+}
+
+// ledgerRowGoes decides one ledger row dated at, and says why.
+func (in PruneInput) ledgerRowGoes(r Row, at, cutoff time.Time) (bool, string) {
+	atText, cutoffText := at.UTC().Format(time.RFC3339), cutoff.UTC().Format(time.RFC3339)
+	why := fmt.Sprintf("closed %s, older than the cutoff", atText)
+	switch {
+	case r.Stage != StageClosed:
+		return false, fmt.Sprintf("stage %s is not pruned (only closed rows are)", r.Stage)
+	case !at.Before(cutoff) && r.ClosedAt == nil:
+		return false, fmt.Sprintf("started %s and has no closed_at, not older than the cutoff %s", atText, cutoffText)
+	case !at.Before(cutoff):
+		return false, fmt.Sprintf("closed %s, not older than the cutoff %s", atText, cutoffText)
+	case r.ClosedAt != nil:
+		// The row is the only record of a worktree its close kept, so it
+		// stays while that worktree exists.
+		if keep := keptWorktreeReason(r, in.WorktreeGone); keep != "" {
+			return false, keep
+		}
+	default:
+		// Closed before closed_at was recorded: the close time is unknown,
+		// and the row is the only record of the worktree it kept, so it goes
+		// only once that worktree is gone.
+		if keep := closedWithoutTimeReason(r, in.WorktreeGone); keep != "" {
+			return false, keep
+		}
+		why = fmt.Sprintf("closed with no closed_at, started %s, and its worktree %s no longer exists", atText, r.Worktree)
+	}
+	if in.TerminalGone == nil {
+		return false, "closed, and its terminal cannot be checked"
+	}
+	gone, terminal := in.TerminalGone(r)
+	if !gone {
+		return false, terminal
+	}
+	return true, why + "; " + terminal
 }
 
 // closedWithoutTimeReason returns why a closed ledger row with no closed_at
