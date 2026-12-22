@@ -36,7 +36,7 @@ import (
 var surfaceModule = module.Manifest{
 	Name: "surface",
 	Tier: module.TierExtension,
-	// [surface] holds [surface.drain] only. There is still no default
+	// [surface] holds worker profiles and identity. There is still no default
 	// backend, no auto-detection, and no persisted preference: every launch
 	// names its manager explicitly.
 	ConfigKey: "surface",
@@ -62,40 +62,16 @@ exists.
 
 The backend is always explicit. There is no default and no detection.
 
-enqueue, dequeue and queue manage the machine's queue of briefs, which
-surface drain launches as claude, codex, or pi workers in herdr:
-
-  forgectl surface enqueue --repo forgectl --name fix-login --brief brief.md
-  forgectl surface queue
-
-intake gh queues a brief for each open GitHub issue the operator labeled:
-
-  forgectl surface intake gh --repo forgectl --dry-run
-
-drain start runs the detached process that launches them; drain status,
-events and stop inspect and end it:
-
-  forgectl surface drain start
-  forgectl surface drain status
-
-status shows a worker's PR and what the merge policy ([surface.merge])
-decides about it; merge merges it when the policy passes, and audit prints
-its merge-audit lines; merge-machine prints this machine's policy value:
+status shows a worker's PR, its checks and its review markers:
 
   forgectl surface status fix-login --json
-  forgectl surface merge fix-login --dry-run
-  forgectl surface audit --pr cameronsjo/forgectl#1204
-  forgectl surface merge-machine
 
-prune removes old closed, failed and expired queue rows and closed ledger
-rows, recording their cost in usage-daily.jsonl; the drain runs it daily:
+prune removes old closed ledger rows:
 
   forgectl surface prune --dry-run
 
-usage sums what the drain's workers cost by UTC day, or prices one worker's
-transcript with no GitHub call:
+usage prices one worker's transcript with no GitHub call:
 
-  forgectl surface usage --days 7
   forgectl surface usage fix-login --json
 
 tag stamps display tokens on a worker's herdr pane for the sidebar:
@@ -118,16 +94,7 @@ reports, PRs, and the selected worker's screen:
 	cmd.AddCommand(newSurfaceListCmd(deps))
 	cmd.AddCommand(newSurfaceCloseCmd(deps))
 	cmd.AddCommand(newSurfaceForgetCmd(deps))
-	cmd.AddCommand(newSurfaceEnqueueCmd(deps))
-	cmd.AddCommand(newSurfaceDequeueCmd(deps))
-	cmd.AddCommand(newSurfaceQueueCmd(deps))
-	cmd.AddCommand(newSurfaceIntakeCmd(deps))
-	cmd.AddCommand(newSurfaceDrainCmd(deps))
-	cmd.AddCommand(newSurfaceDrainProcessCmd(deps))
 	cmd.AddCommand(newSurfaceStatusCmd(deps))
-	cmd.AddCommand(newSurfaceMergeCmd(deps))
-	cmd.AddCommand(newSurfaceAuditCmd(deps))
-	cmd.AddCommand(newSurfaceMergeMachineCmd(deps))
 	cmd.AddCommand(newSurfacePruneCmd(deps))
 	cmd.AddCommand(newSurfaceUsageCmd(deps))
 	cmd.AddCommand(newSurfaceTagCmd(deps))

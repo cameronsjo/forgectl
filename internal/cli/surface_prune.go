@@ -2,38 +2,33 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/pr"
-	"github.com/cameronsjo/forgectl/internal/surface/drain"
+	"github.com/cameronsjo/forgectl/internal/surface/backend"
+	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
 	"github.com/cameronsjo/forgectl/internal/surface/worker"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
-// `surface prune` removes old closed, failed, expired and reported queue rows
-// and old closed ledger rows (atelier P4, T10.3), adding the removed rows' cost to
-// usage-daily.jsonl first, one line per row. The drain runs it once a UTC
-// day.
+// `surface prune` removes old closed ledger rows and leftover status cache
+// entries.
 
-// pruneTimeout bounds one `surface prune`: the herdr listing and the state
-// files.
+// maxPruneReasonLen bounds a kept row's printed reason, which may hold a
+// worktree path, an hc error and a command to run.
+const maxPruneReasonLen = 1200
+
+// pruneTimeout bounds one `surface prune`.
 const pruneTimeout = 2 * time.Minute
-
-// drainPruneTimeout bounds the drain's daily prune, which runs inside a tick:
-// under the 3 intervals after which drain status calls the drain stale (45 s
-// at the default 15 s interval). An interval set below 10 s can still read as
-// stale during the one daily prune.
-const drainPruneTimeout = 30 * time.Second
 
 // pruneResult is what `surface prune --json` prints. Additive changes only
 // (ADR-0008 rule 2).
@@ -42,17 +37,9 @@ type pruneResult struct {
 	OlderThan string    `json:"older_than"`
 	Cutoff    time.Time `json:"cutoff"`
 	// Removed is what was removed, or with --dry-run what would be.
-	Removed []drain.PruneItem `json:"removed"`
-	Kept    []drain.PruneItem `json:"kept"`
-	// Usage is the lines appended to usage-daily.jsonl, or that would be.
-	Usage []drain.UsageLine `json:"usage"`
-	Notes []string          `json:"notes"`
-}
-
-// pruneQueue is the slice of *worker.Queue prune uses.
-type pruneQueue interface {
-	Rows() ([]worker.QueueRow, error)
-	PruneIf(remove func(worker.QueueRow) bool, before func([]worker.QueueRow) error) ([]worker.QueueRow, error)
+	Removed []worker.PruneItem `json:"removed"`
+	Kept    []worker.PruneItem `json:"kept"`
+	Notes   []string           `json:"notes"`
 }
 
 // pruneLedger is the slice of *worker.Ledger prune uses.
@@ -63,18 +50,24 @@ type pruneLedger interface {
 
 // pruneDeps are prune's seams.
 type pruneDeps struct {
-	queue   pruneQueue
 	ledgers func() ([]worker.LedgerID, []string, error)
 	ledger  func(worker.LedgerID) (pruneLedger, error)
-	// workspace returns herdr's view of ledger rows' workspaces, or an
-	// error when herdr cannot be read.
-	workspace   func(ctx context.Context) (func(worker.LedgerID, worker.Row) drain.Workspace, error)
-	appendUsage func([]byte) error
 	// cache is the status cache; nil prunes none.
 	cache pruneCache
-	// worktreeGone reports whether a closed ledger row's recorded worktree
-	// path no longer exists (worker.PruneInput.WorktreeGone).
-	worktreeGone func(path string) (bool, error)
+	// worktreeHeld says what still holds a closed row's worktree
+	// (worker.PruneInput.WorktreeHeld).
+	worktreeHeld func(ctx context.Context, id worker.LedgerID, name, path string) (string, error)
+	// session is the ledger session this environment's surface verbs open.
+	session string
+	// hc opens the hc adapter. It is called only when a row needs hc's
+	// answer, so a prune with nothing to ask runs without hc.
+	hc func() (pruneHc, error)
+}
+
+// pruneHc is the slice of *hcadapter.Adapter prune asks. Both read only.
+type pruneHc interface {
+	Abandoned(ctx context.Context, ref backend.Ref, launched string, legacy bool) (string, error)
+	Probe(ctx context.Context, ref backend.Ref) backend.ProbeResult
 }
 
 // pruneCache is the slice of worker.StatusCache prune uses.
@@ -83,7 +76,7 @@ type pruneCache interface {
 	Remove(worker.StatusCacheEntry) error
 }
 
-func newSurfacePruneCmd(_ module.Deps) *cobra.Command {
+func newSurfacePruneCmd(deps module.Deps) *cobra.Command {
 	var (
 		olderThan string
 		dryRun    bool
@@ -91,41 +84,39 @@ func newSurfacePruneCmd(_ module.Deps) *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "prune",
-		Short: "Remove old closed, failed, expired and reported queue rows, closed ledger rows and status cache entries",
-		Long: `prune removes queue rows in state closed, failed, expired or reported whose
-state_at is older than --older-than (default 30d), ledger rows at stage
-closed whose closed_at is older than it, from every ledger in the state
-directory, and surface status cache entries last written before the cutoff.
-A reported row normally waits for the drain's closers or surface close; one
-neither settled for the whole cutoff goes like the others. A closed ledger
-row from before closed_at existed goes only when its started_at is older
-than the cutoff and its recorded worktree path no longer exists.
+		Short: "Remove old closed ledger rows and status cache entries",
+		Long: `prune removes ledger rows at stage closed whose closed_at is older than
+--older-than (default 30d), whose worktree is proven gone and whose terminal
+is gone too, from every ledger in the state directory. It also removes surface
+status cache entries that older builds left there, last written before the
+cutoff. A closed ledger row from before closed_at existed ages by its
+started_at. prune never removes a worktree.
 
-A queue row whose own ledger row (same name and launch id) still has a
-herdr workspace that herdr says is live, or cannot rule out, is kept, and so
-is every launched queue row whose ledger is not readable while any ledger
-file cannot be read at all. When herdr cannot be read (no herdr session, or
-the server is down), no ledger row is removed, and prune says so.
+A worktree is proven gone when the ledger's repository directory exists,
+nothing is at the worktree's path and git no longer lists it. A row that
+recorded no path is judged by the path forgectl uses for its name. Otherwise
+the row stays, with the reason.
 
-Before a queue row with a cost_usd is removed, its cost is added to
-usage-daily.jsonl in the state directory: one line per removed row,
-{"day","name","launch_id","costUsd"}, day being the UTC day of its state_at.
-The lines are written under the queue lock before the rows go, and nothing
-is removed when they cannot be written. A prune that fails after writing can
-write a row's line again on the next run, so read the file by summing the
-unique (name, launch_id) lines per day. The file is append-only and never
-pruned; it is the long-term cost record.
+hc is asked about the terminal, and only for a row that would go otherwise. As
+with surface list, asking starts an hc core when none runs. The row goes when
+hc has no such terminal any more or says it finished. It stays, with the
+reason, when the terminal still runs or hc does not answer (hc is not on PATH,
+its core cannot be read, or HC_SESSION or the environment picks another core
+than the one the worker ran on). A row whose terminal was in a host forgectl no
+longer supports (tmux, herdr, cmux, rex) goes without asking. A row that
+recorded no terminal goes only when its launch recorded a failure; one whose
+launch never finished stays. surface forget <name> --repo <repo> drops a
+closed row by hand.
 
 --dry-run reads everything and writes nothing. --json prints {"dry_run",
-"older_than","cutoff","removed":[...],"kept":[...],"usage":[{"day","name",
-"launch_id","costUsd"}],"notes"}, each row {"kind","name","repo","session","state","at",
-"cost_usd","reason"}; kind is queue, ledger or status-cache (named by head), and with --dry-run removed is
-what would be removed. The drain runs prune with the default cutoff once
-each UTC day.
+"older_than","cutoff","removed":[...],"kept":[...],"notes"}, each row
+{"kind","name","repo","session","state","at","reason"}; kind is ledger or
+status-cache (named by head), and with --dry-run removed is what would be
+removed.
 
 Exit 0: pruned (or previewed). Exit 1: the state could not be read or
-written (the queue, the drain files, the status cache or the ledger
-directory). Exit 2: a usage error only, such as --older-than under 1h.
+written (the status cache or the ledger directory). Exit 2: a usage error
+only, such as --older-than under 1h.
 
   forgectl surface prune --dry-run
   forgectl surface prune --older-than 14d --json`,
@@ -135,7 +126,7 @@ directory). Exit 2: a usage error only, such as --older-than under 1h.
 			if err != nil {
 				return WithExitCode(fmt.Errorf("--older-than: %w", err), exitUsage)
 			}
-			d, err := realPruneDeps()
+			d, err := realPruneDeps(deps.Runner)
 			if err != nil {
 				// The state could not be opened: the verb ran and failed (ADR-0015
 				// exit 1), not a call to fix.
@@ -153,67 +144,173 @@ directory). Exit 2: a usage error only, such as --older-than under 1h.
 	}
 	cmd.Flags().StringVar(&olderThan, "older-than", "30d", "remove rows older than this (30d, 720h; at least 1h)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print what would be removed and write nothing")
-	cmd.Flags().BoolVar(&asJSON, "json", false, `print {"dry_run","older_than","cutoff","removed","kept","usage","notes"} as JSON`)
+	cmd.Flags().BoolVar(&asJSON, "json", false, `print {"dry_run","older_than","cutoff","removed","kept","notes"} as JSON`)
 	return cmd
 }
 
-// realPruneDeps wires prune to the machine's queue, ledgers and herdr.
-func realPruneDeps() (pruneDeps, error) {
-	q, err := worker.OpenQueue()
-	if err != nil {
-		return pruneDeps{}, err
-	}
-	files, err := worker.OpenDrainFiles()
-	if err != nil {
-		return pruneDeps{}, err
-	}
+// realPruneDeps wires prune to the machine's ledgers and status cache.
+func realPruneDeps(run worker.GitRunner) (pruneDeps, error) {
 	cache, err := worker.OpenStatusCache()
 	if err != nil {
 		return pruneDeps{}, err
 	}
 	return pruneDeps{
-		queue:   q,
 		ledgers: worker.ListLedgers,
 		ledger: func(id worker.LedgerID) (pruneLedger, error) {
 			return worker.Open(id.Repo, id.Session)
 		},
-		workspace:    herdrWorkspaces,
-		appendUsage:  files.AppendUsage,
 		cache:        cache,
-		worktreeGone: pathGone,
+		worktreeHeld: worktreeHeld(run, hcadapter.LedgerSession(os.Getenv)),
+		session:      hcadapter.LedgerSession(os.Getenv),
+		hc:           openPruneHc,
 	}, nil
 }
 
-// pathGone reports whether path no longer exists, without following a
-// final symlink. Any error other than "does not exist" means it cannot say.
-func pathGone(path string) (bool, error) {
-	_, err := os.Lstat(path)
-	switch {
-	case err == nil:
-		return false, nil
-	case errors.Is(err, fs.ErrNotExist):
-		return true, nil
+// worktreeHeld answers worker.PruneInput.WorktreeHeld with the read surface
+// forget uses (readWorktreePresence), and names the step that clears each case.
+// A missing repository directory, as on an unmounted drive, proves nothing
+// about a worktree under or beside it. session is the ledger session this
+// environment's surface verbs open.
+func worktreeHeld(run worker.GitRunner, session string) func(context.Context, worker.LedgerID, string, string) (string, error) {
+	return func(ctx context.Context, id worker.LedgerID, name, path string) (string, error) {
+		if _, err := os.Stat(id.Repo); errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("the ledger's repository directory is missing, so the row stays until the repository is back at that path: %w", err)
+		} else if err != nil {
+			return "", fmt.Errorf("the ledger's repository directory: %w", err)
+		}
+		wt, err := readWorktreePresence(ctx, run, path, id.Repo)
+		git := "git -C " + termsafe.QuotePath(id.Repo) + " worktree "
+		const again = ", then forgectl surface prune again"
+		switch {
+		case err != nil:
+			return "", err
+		case wt.onDisk && !wt.listed:
+			return "exists but git does not list it as a worktree; look in " + termsafe.QuotePath(path) + " and remove it by hand", nil
+		case wt.onDisk:
+			command, note, ok := surfaceCommand(id, "close", name, session)
+			if !ok {
+				return "still exists; " + note + "; save its work, ignored files included, then run " + git + "remove " + termsafe.QuotePath(path) + again, nil
+			}
+			return "still exists; run " + command + " once its work is saved" + note, nil
+		case wt.listed:
+			return "is gone from disk but git still lists it; run " + git + "remove " + termsafe.QuotePath(path) + again, nil
+		}
+		return "", nil
 	}
-	return false, err
 }
 
-// herdrWorkspaces previously probed legacy herdr workspaces; herdr moved to a
-// plugin (#1518), so prune reports it unavailable and keeps ledger rows safely.
-func herdrWorkspaces(context.Context) (func(worker.LedgerID, worker.Row) drain.Workspace, error) {
-	return nil, errLegacyBackend
-}
-
-// runPrune reads the queue and every ledger, decides with drain.PlanPrune,
-// and, unless dryRun, removes the queue rows (appending their cost to
-// usage-daily.jsonl under the queue lock first) and then the ledger rows,
-// each only if it is still the row read. An error means the queue or the
-// ledger directory could not be read, or the queue could not be written.
-func runPrune(ctx context.Context, d pruneDeps, now time.Time, olderThan time.Duration, dryRun bool) (pruneResult, error) {
-	res := pruneResult{DryRun: dryRun, Cutoff: now.Add(-olderThan).UTC(), Removed: []drain.PruneItem{}, Kept: []drain.PruneItem{}, Usage: []drain.UsageLine{}, Notes: []string{}}
-	rows, err := d.queue.Rows()
+// openPruneHc opens the hc adapter for this environment's core.
+func openPruneHc() (pruneHc, error) {
+	a, err := newHcClient()
 	if err != nil {
-		return res, fmt.Errorf("read the queue: %w", err)
+		return nil, err
 	}
+	return a, nil
+}
+
+// terminalGone answers worker.PruneInput.TerminalGone: whether the terminal a
+// closed row recorded is gone or finished. A host other than hc is one
+// forgectl no longer drives, so nothing can be asked and the row is history.
+// Anything short of an answer from hc keeps the row. A row with no recorded
+// terminal goes only when its launch recorded a failure: close overwrites the
+// stage, and a launch killed partway may have left a terminal running. session
+// is the ledger session this environment's surface verbs open.
+func terminalGone(ctx context.Context, open func() (pruneHc, error), session string) func(worker.LedgerID, worker.Row) (bool, string) {
+	type opened struct {
+		hc  pruneHc
+		err error
+	}
+	hcOnce := sync.OnceValue(func() opened {
+		hc, err := open()
+		return opened{hc, err}
+	})
+	noAnswer := func(err error) string {
+		return "hc did not answer whether its terminal is gone, so the row stays: " + termsafe.SafeLineMax(err.Error(), maxLedgerFailureLen)
+	}
+	return func(id worker.LedgerID, r worker.Row) (bool, string) {
+		byHand := forgetHint(id, r.Name, session)
+		unanswered := func(err error) (bool, string) {
+			return false, noAnswer(err) + "; " + byHand
+		}
+		if len(r.Ref) == 0 {
+			if r.Recovery != "" {
+				return false, "no terminal was recorded, and a failed launch may have left one labeled " + r.Recovery
+			}
+			if r.Failure == "" {
+				return false, "no terminal was recorded and its launch never finished, so one may still be running; " + byHand
+			}
+			return true, "no terminal was recorded, and its launch failed"
+		}
+		ref, err := backend.DecodeRef(r.Ref)
+		if err != nil {
+			return false, "the ledger reference does not decode, so its terminal cannot be checked"
+		}
+		if ref.Kind() != backend.KindHc {
+			return true, "its terminal was in " + ref.Kind().String() + ", which forgectl no longer supports"
+		}
+		o := hcOnce()
+		if o.err != nil {
+			// surface forget needs hc too, so it is no way out here.
+			return false, noAnswer(o.err)
+		}
+		// Abandoned first: an address hc handed out again reads as another
+		// worker's to Probe, and is proof of a gone terminal to Abandoned.
+		reason, err := o.hc.Abandoned(ctx, ref, r.HcSelection, false)
+		switch {
+		case err == nil:
+			return true, reason
+		case errors.Is(err, hcadapter.ErrSelectionUnproven):
+			return unanswered(errors.New("this environment reaches a different hc core than the one the worker ran on"))
+		case !errors.Is(err, hcadapter.ErrStillThere):
+			return unanswered(err)
+		}
+		stillThere := err
+		res := o.hc.Probe(ctx, ref)
+		switch res.State() {
+		case backend.ProbeIdentityMismatch:
+			return false, "hc answered, but the terminal at its recorded address is not this row's, so the row stays: " +
+				termsafe.SafeLineMax(stillThere.Error(), maxLedgerFailureLen) + "; " + byHand
+		case backend.ProbeGone:
+			return true, "hc says its terminal finished"
+		case backend.ProbePresent:
+			return false, "hc says its terminal is still running"
+		default:
+			return unanswered(errors.New(causeText(res)))
+		}
+	}
+}
+
+// surfaceCommand is `forgectl surface <verb>` for the row name of the ledger
+// id, complete from any directory. session is the one this environment opens;
+// a row in another needs HC_SESSION, and note says so. ok is false when the
+// verb cannot open the ledger at all, and note then says that instead.
+func surfaceCommand(id worker.LedgerID, verb, name, session string) (command, note string, ok bool) {
+	other, isHc := strings.CutPrefix(id.Session, hcadapter.LedgerPrefix)
+	if !isHc {
+		return "", "surface " + verb + " cannot open the ledger of session " + id.Session, false
+	}
+	command = "forgectl surface " + verb + " " + name + " --repo " + termsafe.QuotePath(id.Repo)
+	if id.Session != session {
+		command, note = "HC_SESSION="+other+" "+command, " (the row is in session "+id.Session+")"
+	}
+	return command, note, true
+}
+
+// forgetHint names the command that drops the row name of the ledger id by
+// hand.
+func forgetHint(id worker.LedgerID, name, session string) string {
+	command, note, ok := surfaceCommand(id, "forget", name, session)
+	if !ok {
+		return note
+	}
+	return command + " drops it by hand" + note
+}
+
+// runPrune reads every ledger, decides with worker.PlanPrune, and, unless
+// dryRun, removes the ledger rows and cache entries, each only if it is still
+// as read. An error means the ledger directory could not be read.
+func runPrune(ctx context.Context, d pruneDeps, now time.Time, olderThan time.Duration, dryRun bool) (pruneResult, error) {
+	res := pruneResult{DryRun: dryRun, Cutoff: now.Add(-olderThan).UTC(), Removed: []worker.PruneItem{}, Kept: []worker.PruneItem{}, Notes: []string{}}
 	ids, bad, err := d.ledgers()
 	if err != nil {
 		return res, fmt.Errorf("list the ledgers: %w", err)
@@ -221,7 +318,11 @@ func runPrune(ctx context.Context, d pruneDeps, now time.Time, olderThan time.Du
 	for _, name := range bad {
 		res.Notes = append(res.Notes, "skipped a ledger file that could not be read: "+name)
 	}
-	in := drain.PruneInput{Now: now, OlderThan: olderThan, Queue: rows, BadLedgers: bad, WorktreeGone: d.worktreeGone}
+	in := worker.PruneInput{Now: now, OlderThan: olderThan,
+		WorktreeHeld: func(id worker.LedgerID, name, path string) (string, error) {
+			return d.worktreeHeld(ctx, id, name, path)
+		},
+		TerminalGone: terminalGone(ctx, d.hc, d.session)}
 	stores := map[worker.LedgerID]pruneLedger{}
 	for _, id := range ids {
 		pl := worker.PruneLedger{ID: id}
@@ -241,48 +342,21 @@ func runPrune(ctx context.Context, d pruneDeps, now time.Time, olderThan time.Du
 			res.Notes = append(res.Notes, "the status cache could not be listed: "+termsafe.SafeLineMax(err.Error(), maxLedgerFailureLen))
 		}
 	}
-	if ws, err := d.workspace(ctx); err != nil {
-		in.HerdrErr = termsafe.SafeLineMax(err.Error(), maxLedgerFailureLen)
-	} else {
-		in.Workspace = ws
-	}
-	plan := drain.PlanPrune(in)
+	plan := worker.PlanPrune(in)
 	res.Kept = append(res.Kept, plan.Keep...)
 	res.Notes = append(res.Notes, plan.Notes...)
 
-	var queueItems, ledgerItems, cacheItems []drain.PruneItem
-	for _, it := range plan.Remove {
-		switch it.Kind {
-		case drain.PruneKindQueue:
-			queueItems = append(queueItems, it)
-		case worker.PruneKindLedger:
-			ledgerItems = append(ledgerItems, it)
-		default:
-			cacheItems = append(cacheItems, it)
-		}
-	}
 	if dryRun {
 		res.Removed = append(res.Removed, plan.Remove...)
-		res.Usage = append(res.Usage, drain.UsageLines(pruneItemRows(queueItems))...)
 		return res, nil
 	}
-
-	removed, err := pruneQueueRows(d, queueItems)
-	if err != nil {
-		return res, err
-	}
-	res.Usage = append(res.Usage, drain.UsageLines(removed)...)
-	gone := map[string]bool{}
-	for _, r := range removed {
-		gone[r.Name] = true
-	}
-	for _, it := range queueItems {
-		if gone[it.Name] {
-			res.Removed = append(res.Removed, it)
-			continue
+	var ledgerItems, cacheItems []worker.PruneItem
+	for _, it := range plan.Remove {
+		if it.Kind == worker.PruneKindLedger {
+			ledgerItems = append(ledgerItems, it)
+		} else {
+			cacheItems = append(cacheItems, it)
 		}
-		it.Reason = "the row changed since prune read it"
-		res.Kept = append(res.Kept, it)
 	}
 	for _, it := range ledgerItems {
 		id, row := it.LedgerRow()
@@ -309,55 +383,6 @@ func runPrune(ctx context.Context, d pruneDeps, now time.Time, olderThan time.Du
 	return res, nil
 }
 
-// pruneQueueRows removes the planned queue rows that are still as read, in
-// one write under the queue lock, appending the cost of those it removes to
-// usage-daily.jsonl first.
-func pruneQueueRows(d pruneDeps, items []drain.PruneItem) ([]worker.QueueRow, error) {
-	if len(items) == 0 {
-		return nil, nil
-	}
-	planned := make(map[string]worker.QueueRow, len(items))
-	for _, it := range items {
-		planned[it.Name] = it.QueueRow()
-	}
-	removed, err := d.queue.PruneIf(func(r worker.QueueRow) bool {
-		was, ok := planned[r.Name]
-		return ok && worker.SameRead(was)(r)
-	}, func(rows []worker.QueueRow) error {
-		lines, err := usageLines(drain.UsageLines(rows))
-		if err != nil || len(lines) == 0 {
-			return err
-		}
-		return d.appendUsage(lines)
-	})
-	if err != nil {
-		return nil, fmt.Errorf("remove queue rows (nothing was removed): %w", err)
-	}
-	return removed, nil
-}
-
-func pruneItemRows(items []drain.PruneItem) []worker.QueueRow {
-	out := make([]worker.QueueRow, 0, len(items))
-	for _, it := range items {
-		out = append(out, it.QueueRow())
-	}
-	return out
-}
-
-// usageLines renders usage-daily.jsonl lines.
-func usageLines(lines []drain.UsageLine) ([]byte, error) {
-	var b []byte
-	for _, u := range lines {
-		// termsafe:allow-raw-json private 0600 usage file of numbers and a date, read back as data
-		line, err := json.Marshal(u)
-		if err != nil {
-			return nil, err
-		}
-		b = append(append(b, line...), '\n')
-	}
-	return b, nil
-}
-
 func reportPrune(out io.Writer, r pruneResult, asJSON bool) error {
 	if asJSON {
 		return writeJSON(out, r)
@@ -371,17 +396,14 @@ func reportPrune(out io.Writer, r pruneResult, asJSON bool) error {
 	for _, it := range r.Removed {
 		count[it.Kind]++
 	}
-	fmt.Fprintf(&b, "%s %d queue rows, %d ledger rows and %d status cache entries older than %s\n", verb,
-		count[drain.PruneKindQueue], count[worker.PruneKindLedger], count[worker.PruneKindCache], r.Cutoff.Format(time.RFC3339))
+	fmt.Fprintf(&b, "%s %d ledger rows and %d status cache entries older than %s\n", verb,
+		count[worker.PruneKindLedger], count[worker.PruneKindCache], r.Cutoff.Format(time.RFC3339))
 	for _, it := range r.Removed {
 		fmt.Fprintf(&b, "  %s %s %s (%s)\n", it.Kind, termsafe.SafeLineMax(it.Name, 64), termsafe.SafeLineMax(it.State, 16), safeColumnPath(it.Repo))
 	}
-	for _, u := range r.Usage {
-		fmt.Fprintf(&b, "usage %s %s: $%.2f\n", u.Day, termsafe.SafeLineMax(u.Name, 64), u.CostUSD)
-	}
 	for _, it := range r.Kept {
-		if it.Kind == drain.PruneKindQueue && (it.State == string(worker.QueueClosed) || it.State == string(worker.QueueFailed) || it.State == string(worker.QueueExpired)) {
-			fmt.Fprintf(&b, "  kept %s: %s\n", termsafe.SafeLineMax(it.Name, 64), termsafe.SafeLineMax(it.Reason, 300))
+		if it.Kind == worker.PruneKindCache || it.State == string(worker.StageClosed) {
+			fmt.Fprintf(&b, "  kept %s: %s\n", termsafe.SafeLineMax(it.Name, 64), termsafe.SafeLineMax(it.Reason, maxPruneReasonLen))
 		}
 	}
 	for _, n := range r.Notes {

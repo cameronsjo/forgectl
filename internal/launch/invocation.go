@@ -453,14 +453,14 @@ var workerEnvKeys = []string{
 }
 
 // DrainWorkerEnv marks a worker's environment: BuildInvocation sets it to "1"
-// on every worker launch (the drain's, and `surface launch --worktree`'s,
-// which share that path), after the allowlist and the profile's env, so the
-// harness and the shells it starts inherit it. `surface intake gh` refuses to run when it
-// is set, so a worker cannot queue work for the next worker by accident.
+// on every worker launch (`surface launch --worktree`), after the allowlist
+// and the profile's env, so the harness and the shells it starts inherit it.
+// surface launch, brief, close and forget refuse to run when it is set, so a
+// worker cannot start or drive another worker by accident. The name is from
+// the removed work queue; the variable is not.
 //
 // It is a courtesy refusal, not a control: a worker runs as the operator and
-// can unset it. The gate is intake's requirement that a person type "yes" at
-// a terminal (docs/herdr.md § Intake).
+// can unset it.
 const DrainWorkerEnv = "FORGECTL_DRAIN_WORKER"
 
 // QuestionAutoOpenEnv turns off the familiar mod's opening of a waiting

@@ -19,7 +19,7 @@ import (
 // A malformed hex resolves to luminance 0 rather than panicking. It should not
 // occur: a generated colour is validated by palettegen, and an override by
 // theme.FromConfig — which is the check that actually runs at startup, since
-// config.Load is tolerant and never calls config.ThemeConfig.Validate. Citing
+// config.LoadPath is tolerant and never calls config.ThemeConfig.Validate. Citing
 // that one here would name a gate this path does not pass through.
 func (t Theme) Contrast(r Role) float64 {
 	return contrastRatio(t.Hex(r), t.Hex(t.contrastAgainst(r)))

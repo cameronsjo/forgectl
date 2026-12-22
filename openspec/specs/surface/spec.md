@@ -1,7 +1,7 @@
 # surface Specification
 
 ## Purpose
-The `surface` command group starts a harness (claude, codex, or pi) inside a herdr-core (`hc`) terminal without exposing its invocation, and lets a coordinator drive the herdr and hc workers it launched: wait for them, brief them, read their reports, message them, close them, merge their pull requests under policy, and watch chief-of-staff workers live (`surface watch`).
+The `surface` command group starts a harness (claude, codex, or pi) inside a herdr-core (`hc`) terminal without exposing its invocation, and lets a coordinator drive the herdr and hc workers it launched: wait for them, brief them, read their reports, message them, close them, see their pull requests and cost, prune their old ledger rows, and watch chief-of-staff workers live (`surface watch`).
 
 ## Requirements
 
@@ -216,35 +216,6 @@ A claude, codex or pi launch MUST be refused before anything is created when its
 #### Scenario: Recipient not ready
 - **WHEN** the recipient's harness cannot take the message yet
 - **THEN** the message stays queued and `surface send` exits 75
-
-### Requirement: Policy-gated merge
-`surface merge <name>` SHALL merge a worker's PR only when the `[surface.merge]` policy, which is `off` unless set, passes at one head, and only after a person types `yes` at `/dev/tty` with stdin also a terminal; no flag skips this. It MUST refuse with exit 2 inside a drain worker (`FORGECTL_DRAIN_WORKER` set). Exit 0 merged or would-merge, 1 refused, unreadable, or not confirmed merged, 2 usage or setup.
-
-#### Scenario: No terminal
-- **WHEN** `surface merge` runs with stdin piped and no terminal
-- **THEN** nothing merges, a refusal is audited, and the exit is 2
-
-#### Scenario: Dry run
-- **WHEN** `surface merge <name> --dry-run` runs and the policy passes
-- **THEN** `--json` reports `result: would-merge`, nothing merges, and no audit line is written
-
-### Requirement: Merge execution guards
-Before merging, `surface merge` MUST re-read the PR and required check runs and refuse on any change since the verdict, MUST write the audit attempt line to `merge-audit.jsonl` and merge nothing if it cannot, and SHALL merge with `gh pr merge --squash --match-head-commit <head>`, never `--admin` or `--auto`, using a forgectl-written body and a subject taken only from a conventional PR title.
-
-#### Scenario: Head moved during confirmation
-- **WHEN** a commit is pushed to the PR between the verdict and the merge
-- **THEN** the merge is refused and nothing merges
-
-### Requirement: Drain events by run
-`surface drain events` SHALL print the events file oldest first. `seq` counts from 1 in each drain process. With `--since <n>` above 0 it MUST print only the latest run's events with `seq` above `n`. With no `--since`, or `--since 0`, it SHALL print every run. `--latest-run` MUST limit the output to the latest run, from its last `seq` 1 event on.
-
-#### Scenario: Latest run only
-- **WHEN** the events file holds two runs and `surface drain events --latest-run --json` runs
-- **THEN** only the second run's events print, starting at its `seq` 1
-
-#### Scenario: Zero cursor reads every run
-- **WHEN** the events file holds two runs and `surface drain events --since 0 --json` runs
-- **THEN** both runs' events print
 
 ### Requirement: hc backend
 `--surface hc` SHALL start the trampoline with `hc run --bg --outlive-parent --no-notify`, naming the terminal after the display name and labeling it `forgectl.surface=<ownership marker>`. A display name outside hc's name rules MUST be refused before anything is created. forgectl MUST NOT stop or restart an hc core.
@@ -521,3 +492,80 @@ A ledger row whose reference names Rex or cmux MUST still decode. `surface list`
 #### Scenario: Listing a saved Rex row
 - **WHEN** `surface list` reads a ledger row whose reference names Rex or cmux
 - **THEN** the row is listed, its reason says that surface is no longer supported, and the other rows are listed
+
+### Requirement: Removed work queue
+`surface enqueue`, `dequeue`, `queue`, `drain`, `intake`, `merge`, `audit` and `merge-machine` MUST fail as unknown commands. A `[surface.drain]`, `[surface.intake]` or `[surface.merge]` table left in the config file MUST NOT make the file fail to load, whatever it holds. No command SHALL read, change or remove the files the queue left in the state directory. No forgectl command SHALL merge a worker's pull request.
+
+#### Scenario: Removed command
+- **WHEN** the user runs `forgectl surface drain start`
+- **THEN** it exits 2 naming an unknown command, and nothing starts
+
+#### Scenario: Old config table with a bad value
+- **WHEN** the config file has `[surface.drain]` with `cap = 999` and `[surface.merge]` with `mode = "auto"`
+- **THEN** the file loads, its other tables apply, and nothing merges
+
+### Requirement: Workers do not drive workers
+Every worker launch SHALL set `FORGECTL_DRAIN_WORKER=1` in the worker's environment, after the allowlist and the profile's env. `surface launch`, `surface brief`, `surface close` and `surface forget` MUST refuse with exit 2, before doing anything, when it is set.
+
+#### Scenario: A worker closes a sibling
+- **WHEN** `surface close other` runs with `FORGECTL_DRAIN_WORKER` set
+- **THEN** it exits 2 and the sibling's terminal, worktree and ledger row are unchanged
+
+### Requirement: Worker pull request status
+`surface status <name>` SHALL show the worker's pull request, its GitHub Actions check runs, its cadence-review markers and its session's cost, and MUST give no verdict on merging it. Only markers posted by the account `gh` is authenticated as SHALL be listed. Exit 0 read, 1 GitHub could not be read, 2 usage or no recorded repository.
+
+#### Scenario: Merged pull request
+- **WHEN** the worker's pull request is merged
+- **THEN** `--json` reports `pr.state` `MERGED` with its checks and markers, no `policy` key, and exit 0
+
+#### Scenario: Marker by another account
+- **WHEN** another account posts a review whose first line is a valid marker
+- **THEN** it is not in `reviews`
+
+### Requirement: Which pull request is the worker's
+`surface status` MUST find the pull request by the worker's branch on the repository recorded at launch, not a fork's, by the account `gh` is authenticated as, and created since the launch started. More than one open one SHALL be reported as none, with the reason. Every read MUST be bound to one head commit.
+
+#### Scenario: Earlier launch of the same name
+- **WHEN** the branch's only pull request was created before this launch started
+- **THEN** `pr` is null and `notes` says why
+
+#### Scenario: Repository id changed
+- **WHEN** GitHub gives the recorded repository name another id
+- **THEN** `surface status` exits 1
+
+### Requirement: Worker usage
+`surface usage <name>` SHALL price that worker's session from the transcript its ledger row records, asking nothing of GitHub. Exit 0 priced, 1 not priced with the reason, 2 usage, including no name.
+
+#### Scenario: No name
+- **WHEN** `surface usage` runs with no worker name
+- **THEN** it exits 2 saying to give one
+
+### Requirement: Ledger prune
+`surface prune` SHALL remove a `closed` row only when it is older than `--older-than`, its worktree is proven gone, and hc says its terminal is gone or finished, it names a host forgectl no longer supports, or it recorded no terminal and its launch recorded a failure. Otherwise the row MUST stay and the output MUST say why. hc SHALL be asked only about a row that would go otherwise. `--dry-run` MUST remove nothing.
+
+#### Scenario: Launch never finished
+- **WHEN** a closed row past the cutoff recorded no terminal and no launch failure
+- **THEN** the row stays, with a reason naming `surface forget`
+
+#### Scenario: Terminal gone
+- **WHEN** a closed row past the cutoff names an hc terminal hc no longer has, and its worktree is gone
+- **THEN** the row is removed
+
+#### Scenario: Address handed out again
+- **WHEN** the row's recorded hc address now holds a terminal created at another time
+- **THEN** the row is removed
+
+#### Scenario: hc does not answer
+- **WHEN** hc is not on `PATH`, or its core cannot be read
+- **THEN** the row stays, with a reason saying hc did not answer
+
+#### Scenario: Unsupported host
+- **WHEN** a closed row past the cutoff names a tmux, herdr, cmux or Rex terminal and its worktree is gone
+- **THEN** the row is removed without asking hc
+
+### Requirement: Prune worktree proof
+A worktree is proven gone only when the ledger's repository directory exists, nothing is at the worktree's path and git no longer lists it. A row that recorded no path MUST be judged by the path forgectl uses for its name. `surface prune` MUST NOT remove a worktree.
+
+#### Scenario: Worktree not proven gone
+- **WHEN** a closed row past the cutoff has a worktree that git still lists or that exists on disk, or its repository directory is missing
+- **THEN** the row stays, with the reason

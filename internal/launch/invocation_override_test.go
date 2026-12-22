@@ -704,7 +704,7 @@ func TestWorkerEnvCarriesTheDrainWorkerMarker(t *testing.T) {
 		return built.Invocation.Env
 	}
 	if DrainWorkerEnv != "FORGECTL_DRAIN_WORKER" {
-		t.Fatalf("DrainWorkerEnv is %q; intake and the docs name FORGECTL_DRAIN_WORKER", DrainWorkerEnv)
+		t.Fatalf("DrainWorkerEnv is %q; the surface verbs and the docs name FORGECTL_DRAIN_WORKER", DrainWorkerEnv)
 	}
 	marker := DrainWorkerEnv + "=1"
 	env := build(true, []string{"PATH=/usr/bin", DrainWorkerEnv + "=0"}, map[string]string{DrainWorkerEnv: ""})

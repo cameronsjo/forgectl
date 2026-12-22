@@ -256,6 +256,22 @@ func TestRunDir_SocketPathIsEmptyAfterClose(t *testing.T) {
 	}
 }
 
+// TestNewRunDir_RefusesASymlinkedBase: a base that is itself a symlink, as
+// macOS's /tmp is, is refused rather than followed (forgectl#1188).
+func TestNewRunDir_RefusesASymlinkedBase(t *testing.T) {
+	link := filepath.Join(shortBase(t), "l")
+	if err := os.Symlink(filepath.Dir(link), link); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := surface.NewRunDir(link)
+	if err == nil {
+		_ = dir.Close()
+	}
+	if !errors.Is(err, surface.ErrRunDir) {
+		t.Errorf("NewRunDir with a symlinked base = %v, want ErrRunDir", err)
+	}
+}
+
 // TestNewRunDir_RefusesARelativeBase keeps the run directory from landing
 // wherever the process happened to be started.
 func TestNewRunDir_RefusesARelativeBase(t *testing.T) {

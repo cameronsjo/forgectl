@@ -73,10 +73,6 @@ type closeResult struct {
 	Forgotten bool   `json:"forgotten"`
 	Reason    string `json:"reason,omitempty"`
 	Note      string `json:"note,omitempty"`
-	// ledgerFailed reports that the ledger row could not be marked closed or
-	// removed: it still says the worker is open. The drain's closers then
-	// leave the queue row reported and try again.
-	ledgerFailed bool
 }
 
 type closeOptions struct {
@@ -193,8 +189,7 @@ func runSurfaceClose(cmd *cobra.Command, deps module.Deps, opts closeOptions) er
 }
 
 // realCloseSteps wires close's steps to herdr, git and the ledger for row in
-// the repository top. `surface close` and the drain's closers both close
-// through it, so the two cannot differ.
+// the repository top.
 func realCloseSteps(run exec.Runner, herdr backend.Closer, led *worker.Ledger, top string, row worker.Row) closeSteps {
 	return closeSteps{
 		close: herdr.Close,
@@ -246,7 +241,7 @@ func inspectForClose(ctx context.Context, run exec.Runner, top string, row worke
 	ghCtx, cancel := context.WithTimeout(ctx, mergeProofTimeout)
 	defer cancel()
 	gh := merge.Reader{GH: githubauth.Runner(run, githubauth.DefaultHost)}
-	number, err := gh.MergedAtTip(ghCtx, mergeRow(row, nil), facts.Branch, facts.Tip)
+	number, err := gh.MergedAtTip(ghCtx, prRow(row), facts.Branch, facts.Tip)
 	switch {
 	case errors.Is(err, merge.ErrNoRecordedRepo):
 		slog.Debug("Skipping the merged pull request check; the ledger row records no GitHub repository.", "worker", row.Name)
@@ -408,13 +403,11 @@ func closeWorker(ctx context.Context, row worker.Row, keepWorktree bool, now tim
 	if res.Worktree == closeWorktreeKept {
 		if err := s.markClosed(now); err != nil {
 			res.Note = joinNote(res.Note, "the ledger row could not be marked closed: "+termsafe.SafeLineMax(err.Error(), maxLedgerFailureLen))
-			res.ledgerFailed = true
 		}
 		return res
 	}
 	if err := s.forget(); err != nil && !errors.Is(err, worker.ErrNoRow) {
 		res.Note = joinNote(res.Note, "the ledger row could not be removed: "+termsafe.SafeLineMax(err.Error(), maxLedgerFailureLen))
-		res.ledgerFailed = true
 		return res
 	}
 	res.Forgotten = true

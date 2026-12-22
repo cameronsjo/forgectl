@@ -42,7 +42,7 @@ add_dir = ["~/Projects/infrastructure/homelab"]
 		t.Fatalf("write config: %v", err)
 	}
 
-	got := Load()
+	got := load(t)
 
 	if got.Launch.Defaults.Model != "opus" {
 		t.Errorf("Defaults.Model = %q, want %q", got.Launch.Defaults.Model, "opus")

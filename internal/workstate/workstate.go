@@ -2,10 +2,8 @@
 // vocabulary, so every --json row says the same thing in the same words:
 // where the work stands, and while it is open, who owes the next step.
 //
-// The native states stay what each store records. queue.json and drain.json
-// decode strictly, so a renamed value would make them unreadable to an older
-// binary after a rollback; the shared words are computed on read and printed
-// beside the native state, never stored.
+// The native states stay what each store records; the shared words are
+// computed on read and printed beside the native state, never stored.
 //
 // The vocabulary (docs/status-vocabulary.md):
 //
@@ -29,8 +27,8 @@ const (
 	Delivered Status = "delivered"
 	// Blocked: it cannot move until the party On names acts.
 	Blocked Status = "blocked"
-	// Stalled: nobody is acting on it and nobody is named to: a lost run, a
-	// stale drain. Unowned work is the operator's to look at.
+	// Stalled: nobody is acting on it and nobody is named to: a lost
+	// run. Unowned work is the operator's to look at.
 	Stalled Status = "stalled"
 
 	// Resolved: the goal was met. Evidence says how that is known.

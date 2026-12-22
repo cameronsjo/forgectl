@@ -6,9 +6,9 @@ Every `--json` row that tracks a piece of work carries a `work` object beside it
 "work": {"status": "blocked", "on": "operator", "reason": "failed: retry or drop"}
 ```
 
-`work` is computed on read and never stored. `queue.json` and `drain.json` decode strictly, so a renamed state value would make them unreadable to an older binary after a rollback. The vocabulary and the desk mapping live in `internal/workstate`; the queue and drain mapping lives in `internal/surface/drain/drainwork`.
+`work` is computed on read and never stored. The vocabulary and the desk mapping live in `internal/workstate`.
 
-Today `work` is on `surface queue --json`, `surface enqueue --json`, `surface dequeue --json`, `surface drain status --json` (the drain itself and each `attention` row), and each item of `desk status --json`.
+Today `work` is on each item of `desk status --json`.
 
 ## Fields
 
@@ -29,7 +29,7 @@ Open:
 | `working` | an agent or process is acting on it now |
 | `delivered` | the actor says it is finished and nobody has verified it; `on` names the verifier |
 | `blocked` | it cannot move until the party `on` names acts |
-| `stalled` | nobody is acting on it and nobody is named to: a lost desk run, a stale drain |
+| `stalled` | nobody is acting on it and nobody is named to: a lost desk run |
 
 Ended:
 
@@ -46,33 +46,10 @@ There is no `done`. A worker that reports, or a script that ran, is not finished
 | `on` | Means |
 | --- | --- |
 | `operator` | the person at the machine. The needs-you inbox is every row `on: operator`, plus every `stalled` row |
-| `chief-of-staff` | the chief-of-staff session that queued the row (batch `cos-…`) and verifies its report |
-| `system` | forgectl or a service it retries by itself, such as herdr or GitHub |
+| `chief-of-staff` | the chief-of-staff session that asked for the work and verifies its report; nothing prints it today |
+| `system` | forgectl or a service it retries by itself, such as herdr or GitHub; nothing prints it today |
 
 ## How native states map
-
-Queue rows (`queue.json`):
-
-| `state` | `work` |
-| --- | --- |
-| `queued` | `queued` |
-| `claimed`, `launched` | `working` |
-| `needs-you` | `blocked` on `operator` |
-| `reported` | `delivered` on `chief-of-staff` for a `cos-` batch, else on `operator`; on `operator` once its PR closed unmerged |
-| `failed` | `blocked` on `operator`: a failure waits for a retry or a drop |
-| `closed` | `resolved` with `merged PR #N` when the closer closed it after a merge; `dropped` otherwise |
-| `expired` | `expired` |
-
-A queue row records a merge only in the reason the drain's closer writes when it closes the row. A row closed any other way, by `surface close` included, reads `dropped` with the reason `closed with no merge recorded`, even if its PR merged later.
-
-The drain (`drain.json`):
-
-| `status` | `work` |
-| --- | --- |
-| `running` | `working` |
-| `paused` | `blocked`: on `system` when every pause kind retries by itself (`herdr`, `github`), else on `operator` (`config`, `github-auth`, `launch-config`, or a kind this binary does not know) |
-| `stale` | `stalled` |
-| `stopped` | `blocked` on `operator` while rows are queued or live; no `work` at all when nothing waits |
 
 Desk items:
 

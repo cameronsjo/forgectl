@@ -151,8 +151,6 @@ type Config struct {
 	// herdrOrganizeSet records that [herdr.organize] is present in the file,
 	// even as an empty table (what `forgectl init` writes).
 	herdrOrganizeSet bool
-	// mergeSet records that [surface.merge] is present in the file.
-	mergeSet bool
 	// decodeDegraded records that the config file existed but failed to
 	// decode, so this Config may be missing sections the operator wrote.
 	// Host-sensitive consumers (projects, review) must refuse loudly rather
@@ -166,7 +164,7 @@ type Config struct {
 }
 
 // DecodeDegraded reports whether the loaded config file failed to decode and
-// this Config is a partial fallback. A tolerant Load() is right for launch
+// this Config is a partial fallback. A tolerant LoadPath is right for launch
 // profiles, but a GitHub-Enterprise deployment whose [github] host line was
 // lost to a parse error would silently query public github.com and stamp rows
 // as that host's data — so the projects and review seams check this flag and
@@ -1243,30 +1241,15 @@ func (d LaunchDefaults) isZero() bool {
 		d.CodexBinaryPath == "" && d.PiBinaryPath == ""
 }
 
-// Load reads the config file. A missing file is not an error — it yields
-// defaults. Load itself stays tolerant of a malformed file (and records the
-// parse failure in DecodeError); cli.Execute is what refuses to run most
-// commands on it. On a malformed file, Load logs a loud warning instead of silently
-// returning a zero Config (which would also wipe the [launch] profiles); it
-// returns whatever the decoder populated before erroring. Load runs before
-// SetupLogger, so the warning reaches the default stderr handler regardless of
-// the configured log_level.
-func Load() Config {
-	path, err := ConfigPath()
-	if err != nil {
-		// The config file could not even be LOCATED — any [github] host the
-		// operator wrote is unreadable, so the host-sensitive seams must
-		// refuse rather than silently query github.com with tokens
-		// unscrubbed. This is the sibling of the malformed-file case below,
-		// reached one step earlier.
-		return Config{decodeDegraded: true}
-	}
-	return LoadPath(path)
-}
-
-// LoadPath reads the already-resolved config path for a process attempt. It
-// keeps Load's tolerant startup behavior while preventing migration callers
-// from recomputing HOME/XDG after their authoritative boundary was captured.
+// LoadPath reads the config file at the already-resolved path of a process
+// attempt. A missing file is not an error: it yields defaults. It stays
+// tolerant of a malformed file, logging a loud warning, recording the parse
+// failure in DecodeError and returning whatever the decoder populated, so the
+// [launch] profiles are not wiped; cli.Execute is what refuses to run most
+// commands on it. It runs before SetupLogger, so the warning reaches the
+// default stderr handler regardless of the configured log_level. Taking the
+// path keeps migration callers from recomputing HOME/XDG after their
+// authoritative boundary was captured.
 func LoadPath(path string) Config {
 	data, trust, err := readPathTrust(path)
 	if os.IsNotExist(err) {
@@ -1351,7 +1334,6 @@ func DecodeStrict(data []byte) (Config, error) {
 	meta, err := toml.Decode(string(data), &cfg)
 	cfg.launchSet = meta.IsDefined("launch")
 	cfg.herdrOrganizeSet = meta.IsDefined("herdr", "organize")
-	cfg.mergeSet = meta.IsDefined("surface", "merge")
 	cfg.Surface.Identity.set = meta.IsDefined("surface", "identity")
 	for _, k := range meta.Undecoded() {
 		// A top-level on_update table is collected too, so Validate can point
@@ -1361,16 +1343,6 @@ func DecodeStrict(data []byte) (Config, error) {
 		}
 		if len(k) > 1 && k[0] == "launch" {
 			cfg.launchUnknown = append(cfg.launchUnknown, k.String())
-		}
-		// A misspelled [surface.intake] key would select a default that
-		// widens whose issues intake takes, so Resolve refuses it.
-		if len(k) > 2 && k[0] == "surface" && k[1] == "intake" {
-			cfg.Surface.Intake.unknown = append(cfg.Surface.Intake.unknown, k.String())
-		}
-		// A misspelled [surface.merge] key would leave a policy field at its
-		// zero value, so Resolve refuses it and the mode resolves to off.
-		if len(k) > 2 && k[0] == "surface" && k[1] == "merge" {
-			cfg.Surface.Merge.unknown = append(cfg.Surface.Merge.unknown, k.String())
 		}
 		// A misspelled [surface.identity] key would leave a field at zero,
 		// so Resolve refuses it rather than guess.
@@ -1404,19 +1376,6 @@ func DecodeStrict(data []byte) (Config, error) {
 			invalid = invalidValueError{message: err.Error()}
 		}
 	}
-	// [surface.intake] decides whose GitHub issue text becomes a worker's
-	// brief, so a bad value is refused at load too. The section is kept, not
-	// dropped: dropping it would select the defaults, and intake resolves it
-	// again and refuses the same value.
-	if err := cfg.Surface.Intake.Validate(); err != nil && invalid == nil {
-		invalid = invalidValueError{message: err.Error()}
-	}
-	// [surface.merge] decides when a worker's PR merges without the
-	// operator. A bad value is refused at load like [surface.intake]'s, and
-	// ResolveMerge resolves the mode to off on it again.
-	if err := cfg.Surface.Merge.Validate(); err != nil && invalid == nil {
-		invalid = invalidValueError{message: err.Error()}
-	}
 	// [surface.identity] decides which GitHub identity a worker acts as. A
 	// bad value is refused at load and kept, so a worker launch resolves it
 	// again and refuses instead of falling back to the operator.
@@ -1428,7 +1387,7 @@ func DecodeStrict(data []byte) (Config, error) {
 
 // Validate decodes the config file and checks the sections that carry semantic
 // rules — see ValidatePath. A missing file is valid (built-in defaults). Used
-// by `forgectl launch doctor` to surface a config that Load() tolerated with a
+// by `forgectl launch doctor` to surface a config that LoadPath tolerated with a
 // warning, whether it was malformed or merely unlaunchable.
 func Validate() error {
 	path, err := ConfigPath()
@@ -1440,7 +1399,7 @@ func Validate() error {
 
 // ValidatePath strictly decodes the already-resolved config path, then asks
 // each section that owns a semantic rule to check itself — [docs], [proxy],
-// [herdr.organize], [surface.drain], [surface.intake], [surface.merge], [surface.identity], [resume], and [theme]. log_level is checked
+// [herdr.organize], [surface.identity], [resume], and [theme]. log_level is checked
 // by the decode itself. A missing file remains valid and selects built-in defaults.
 //
 // The semantic half is the point for `launch doctor`: a config can decode
@@ -1465,15 +1424,6 @@ func ValidatePath(path string) error {
 		return err
 	}
 	if err := cfg.Herdr.Organize.Validate(); err != nil {
-		return err
-	}
-	if err := cfg.Surface.Drain.Validate(); err != nil {
-		return err
-	}
-	if err := cfg.Surface.Intake.Validate(); err != nil {
-		return err
-	}
-	if err := cfg.Surface.Merge.Validate(); err != nil {
 		return err
 	}
 	if err := cfg.Surface.Identity.Validate(); err != nil {

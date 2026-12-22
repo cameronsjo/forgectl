@@ -18,6 +18,7 @@
 package hcadapter
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -55,9 +56,9 @@ const maxSpaceIDLen = 64
 // ErrBadSpace reports a herdr-app space id forgectl will not pass to hc.
 var ErrBadSpace = errors.New("hc: a herdr-app space id is 1-64 letters, digits, hyphens or underscores, such as one herdr-app ls prints")
 
-// ledgerPrefix keeps an hc session's worker ledger apart from a herdr session
+// LedgerPrefix keeps an hc session's worker ledger apart from a herdr session
 // of the same name: the ledger is keyed by the session string alone.
-const ledgerPrefix = "hc:"
+const LedgerPrefix = "hc:"
 
 // defaultSession is the session name used when HC_SESSION is unset. It only
 // names the ledger and seeds the fingerprint; hc itself is never told it.
@@ -300,7 +301,13 @@ func (a *Adapter) Kind() backend.Kind { return backend.KindHc }
 
 // Session is the worker-ledger key for this adapter's core: "hc:" and the
 // session name, so it never collides with a herdr session's ledger.
-func (a *Adapter) Session() string { return ledgerPrefix + a.session }
+func (a *Adapter) Session() string { return LedgerPrefix + a.session }
+
+// LedgerSession is Session for the core getenv's HC_SESSION selects, for a
+// caller that names a ledger's session without opening hc.
+func LedgerSession(getenv func(string) string) string {
+	return LedgerPrefix + cmp.Or(getenv("HC_SESSION"), defaultSession)
+}
 
 // ErrBadName reports a display name hc would refuse.
 var ErrBadName = errors.New("hc: the name must be 1-32 of a-z 0-9 - _ ., start with a letter or digit, and not look like a terminal address (t7)")

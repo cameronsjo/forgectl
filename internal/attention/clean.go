@@ -1,7 +1,6 @@
 // Package attention is the per-machine attention queue behind `forgectl
 // attention`: `attention list` merges the desk's waiting items, the
-// operator's open desk asks, the chief-of-staff sweep and a stuck drain into
-// one queue, ordered by what a delay costs.
+// operator's open desk asks and the chief-of-staff sweep into one queue, ordered by what a delay costs.
 package attention
 
 import (

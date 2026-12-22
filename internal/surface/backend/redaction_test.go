@@ -89,14 +89,14 @@ func TestStartCause_ComparingUncomparableCausesDoesNotPanic(t *testing.T) {
 	right := backend.NewStartCause(backend.FailureInternal, sliceError{Frames: []string{"a", "b"}})
 
 	// Distinct causes: must be unequal and must not panic.
-	if errors.Is(&backend.LaunchError{Cause: left}, right) {
+	if errors.Is(left, right) {
 		t.Error("two independently constructed causes compared equal")
 	}
 
 	// The same cause: identity comparison must still work, or errors.Is
 	// against a specific cause becomes useless.
-	if !errors.Is(&backend.LaunchError{Cause: left}, left) {
-		t.Error("a launch error does not match its own cause")
+	if !errors.Is(fmt.Errorf("launch: %w", left), left) {
+		t.Error("a wrapped cause does not match itself")
 	}
 
 	// And classification still reaches the original.
@@ -104,34 +104,6 @@ func TestStartCause_ComparingUncomparableCausesDoesNotPanic(t *testing.T) {
 	wrapped := backend.NewStartCause(backend.FailureTimeout, fmt.Errorf("dial: %w", sentinel))
 	if !errors.Is(wrapped, sentinel) {
 		t.Error("errors.Is cannot classify through the boxed cause")
-	}
-}
-
-// TestLaunchError_OmitsAnUnrecordedCleanup keeps a dangling clause out of the
-// operator's message. Before rollback runs, Cleanup is the zero value, and
-// appending its name produced "; unspecified" — which reads as a cleanup
-// verdict rather than the absence of one.
-func TestLaunchError_OmitsAnUnrecordedCleanup(t *testing.T) {
-	err := &backend.LaunchError{
-		Phase:    backend.PhaseCreate,
-		Backend:  backend.KindTmux,
-		Mutation: backend.RefKnown,
-		Cause:    backend.NewStartCause(backend.FailureTimeout, nil),
-	}
-
-	msg := err.Error()
-	if strings.Contains(msg, "unspecified") {
-		t.Errorf("message carries an unrecorded cleanup: %q", msg)
-	}
-	if !strings.Contains(msg, "timeout") {
-		t.Errorf("message dropped the cause: %q", msg)
-	}
-
-	// The control: a recorded outcome still appears, so the check above is not
-	// simply suppressing the clause entirely.
-	err.Cleanup = backend.CleanupClosed
-	if !strings.Contains(err.Error(), "closed") {
-		t.Errorf("a recorded cleanup outcome is missing: %q", err.Error())
 	}
 }
 

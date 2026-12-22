@@ -1,7 +1,7 @@
 # attention Specification
 
 ## Purpose
-`forgectl attention` keeps one machine-wide queue of everything waiting on the operator: `list` merges waiting desk items, open desk asks, the last sweep ledger and a stuck drain, ordered by delay cost, and reads every source without writing.
+`forgectl attention` keeps one machine-wide queue of everything waiting on the operator: `list` merges waiting desk items, open desk asks and the last sweep ledger, ordered by delay cost, and reads every source without writing.
 
 ## Requirements
 
@@ -59,11 +59,19 @@ When `FORGECTL_DESK_ASKS_HOST` is set and neither `DESK_DIR` nor `CLAUDE_DESK_DI
 - **THEN** `list` shows no ask rows and `sources.asks` is `remote`
 
 ### Requirement: Queue order
-`forgectl attention list` SHALL order rows by delay cost: 1 a blocked worker or a stuck drain, 2 a waiting desk item, 3 a `marker-clean` PR, 4 an open desk ask; ties go oldest first. `--json` MUST print `{"rows": [...], "skipped": N, "sources": {...}}` with `sources` reporting `desk`, `asks`, `herdr` and `sweep`.
+`forgectl attention list` SHALL order rows by delay cost: 1 a blocked worker, 2 a waiting desk item, 3 a `marker-clean` PR, 4 an open desk ask; ties go oldest first. `--json` MUST print `{"rows": [...], "skipped": N, "sources": {...}}` with `sources` reporting `desk`, `asks`, `herdr`, `core` and `sweep`. It MUST NOT report a `drain` source or list a `drain` row.
 
 #### Scenario: Desk item and ask
 - **WHEN** the queue holds a waiting desk item and an open ask
 - **THEN** the desk row is listed before the ask row
+
+#### Scenario: All clear
+- **WHEN** nothing waits and every source was read or has nothing yet
+- **THEN** `rows` is `[]`, every source reads `ok` or `absent`, and there is no `drain` key
+
+#### Scenario: Status file of the removed drain
+- **WHEN** the state directory still holds a `drain.json`
+- **THEN** `list` does not read it, and its rows and sources are the same as without it
 
 ### Requirement: A blocked worker joins its desk row
 A desk item SHALL absorb a worker the sweep reports `blockedBy: desk` from the same pane, and the merged row SHALL take the worker's cost.

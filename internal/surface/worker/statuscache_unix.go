@@ -12,23 +12,6 @@ import (
 	"github.com/cameronsjo/forgectl/internal/privdir"
 )
 
-// Read returns the entry for head, or nil when there is none.
-func (c StatusCache) Read(head string) ([]byte, error) {
-	name, err := statusCacheName(head)
-	if err != nil {
-		return nil, err
-	}
-	dir, err := fileStore{stateBase: c.stateBase}.pin(false)
-	if errors.Is(err, privdir.ErrAbsent) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("worker: status cache directory: %w", err)
-	}
-	defer unix.Close(dir) //nolint:errcheck // read-only descriptor
-	return readAt(dir, name)
-}
-
 // Entries lists the cache's entries with their modification times. A
 // directory that does not exist yet holds none.
 func (c StatusCache) Entries() ([]StatusCacheEntry, error) {
@@ -60,7 +43,7 @@ func (c StatusCache) Entries() ([]StatusCacheEntry, error) {
 }
 
 // Remove deletes the entry for head when it still has the modification
-// time listed, so an entry status rewrote meanwhile stays. A missing entry
+// time listed, so an entry an older build rewrote meanwhile stays. A missing entry
 // is not an error.
 func (c StatusCache) Remove(e StatusCacheEntry) error {
 	name, err := statusCacheName(e.Head)
@@ -88,21 +71,4 @@ func (c StatusCache) Remove(e StatusCacheEntry) error {
 		return fmt.Errorf("worker: remove %s: %w", name, err)
 	}
 	return nil
-}
-
-// Write replaces the entry for head atomically.
-func (c StatusCache) Write(head string, data []byte) error {
-	name, err := statusCacheName(head)
-	if err != nil {
-		return err
-	}
-	if len(data) > maxLedgerBytes {
-		return fmt.Errorf("worker: a status cache entry of %d bytes is over the %d-byte cap", len(data), maxLedgerBytes)
-	}
-	dir, err := fileStore{stateBase: c.stateBase}.pin(true)
-	if err != nil {
-		return fmt.Errorf("worker: status cache directory: %w", err)
-	}
-	defer unix.Close(dir) //nolint:errcheck // nothing to flush on a directory fd
-	return writeAt(dir, name+".tmp", name, data)
 }
