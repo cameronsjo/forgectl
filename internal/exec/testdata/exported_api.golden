@@ -14,18 +14,11 @@ file internal/exec/sensitive_run.go build=any
 file internal/exec/streaming.go build=any
 file internal/exec/transform.go build=any
 file internal/tmux/tmuxesc/tmuxesc.go build=any
-const CaptureCmuxWorkspaceList CaptureMode
 const CaptureRaw CaptureMode
 const CaptureTail CaptureMode
 const EnvSopsNonce untyped string
 const EnvSopsPath untyped string
 const EnvSopsWorkdir untyped string
-const KindCmuxCleanup CommandKind
-const KindCmuxCreate CommandKind
-const KindCmuxProbe CommandKind
-const KindCmuxReadiness CommandKind
-const KindCmuxReconcile CommandKind
-const KindCmuxSnapshot CommandKind
 const KindHcCleanup CommandKind
 const KindHcCreate CommandKind
 const KindHcKeys CommandKind
@@ -93,7 +86,6 @@ func MustFixed(v constantArg) Arg
 func NewOSSensitiveRunner() *OSSensitiveRunner
 func Opaque(v string) Arg
 func PaneIdentityEnv(backend string) []string
-func ReplaceCmuxSocketPath(path string) EnvMutation
 func ReplaceHerdrConfigPath(path string) EnvMutation
 func ReplaceSopsEditor(command string) EnvMutation
 func ReplaceSopsNonce(nonce string) EnvMutation
@@ -102,7 +94,6 @@ func ReplaceSopsTmpdir(path string) EnvMutation
 func ReplaceSopsWorkdir(path string) EnvMutation
 func Secret(v string) SecretArg
 func SensitiveErrorForTest(kind CommandKind, outcome Outcome) *SensitiveError
-func SetCmuxQuiet() EnvMutation
 func TmuxDirOperand() Transform
 func TmuxSubcommand(args []string) []string
 func UnsetLauncherSessionHandles() EnvMutation
@@ -296,7 +287,6 @@ type opaqueKey struct{}
 type opaqueSpan struct{from int; n int}
 type outputBuf struct{n int; read func() []byte}
 type processGroupKey struct{}
-type projectedCmuxWorkspace struct{ID string "json:\"id\""; Description string "json:\"description\""}
 type streamPipes struct{childEnds []*os.File; readEnds []*onceCloser; stdinW *onceCloser; outputs []copyJob; stdin io.Reader; results chan copyResult; nOut int; nIn int}
 type tailBuffer struct{limit int; buf []byte; dropped int64}
 var ErrCanceled error

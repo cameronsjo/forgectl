@@ -44,12 +44,12 @@ var (
 
 	// errLegacyBackend reports a legacy surface backend whose adapter moved out
 	// of core into a plugin (#1518).
-	errLegacyBackend = errors.New("hc is the only native surface; legacy herdr, cmux, and tmux adapters moved to plugins")
+	errLegacyBackend = errors.New("hc is the only native surface; legacy herdr and tmux adapters moved to plugins")
 )
 
 // surfaceAdapterFor maps a backend name onto its adapter.
 //
-// hc is the only native surface (#1518). Legacy names (tmux, cmux, herdr)
+// hc is the only native surface (#1518). Legacy names (tmux, herdr)
 // return an actionable error wrapping errBackendNotImplemented and
 // errLegacyBackend.
 //
@@ -62,13 +62,14 @@ func surfaceAdapterFor(name string) (backend.Adapter, error) {
 		return nil, err
 	}
 	switch kind {
-	case backend.KindTmux, backend.KindCmux, backend.KindHerdr:
+	case backend.KindTmux, backend.KindHerdr:
 		return nil, fmt.Errorf("%w: %s: %w", errBackendNotImplemented, kind, errLegacyBackend)
 	case backend.KindHc:
 		return newHcAdapter()
-	case backend.KindRex, backend.KindUnspecified:
-		// parseBackendKind never returns either: Rex was removed, and its
-		// kind stays only so a saved reference still decodes.
+	case backend.KindCmux, backend.KindRex, backend.KindUnspecified:
+		// parseBackendKind never returns any of these: cmux and Rex were
+		// removed, and their kinds stay only so a saved reference still
+		// decodes.
 	}
 	return nil, fmt.Errorf("%w: %s (forgectl#332)", errBackendNotImplemented, kind)
 }
@@ -78,8 +79,6 @@ func parseBackendKind(name string) (backend.Kind, error) {
 	switch name {
 	case "tmux":
 		return backend.KindTmux, nil
-	case "cmux":
-		return backend.KindCmux, nil
 	case "herdr":
 		return backend.KindHerdr, nil
 	case "hc":

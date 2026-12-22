@@ -230,7 +230,7 @@ and `codex exec`. Clean-room reviews accept `--agent codex` only for
 Pi launches as `pi [--provider <name>] [--model <pattern>]`, with operator
 arguments appended last so an explicit command-line selector wins. Surface
 placement stays separate: use `forgectl surface launch <target> --surface
-tmux|cmux|herdr`; forgectl does not add Pi-specific pane management or start,
+hc`; forgectl does not add Pi-specific pane management or start,
 probe, or supervise a local model server.
 
 > **`--agent codex` requires you to assert authorship, by design.** The Claude

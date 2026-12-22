@@ -14,7 +14,7 @@
 // API token"; read it as "will not be written down".
 //
 // Killing is process-scoped, not process-group-scoped, and deliberately so:
-// for tmux and cmux the surviving server is the point of the call. A killed
+// for tmux the surviving server is the point of the call. A killed
 // command's descendants keep running, and keep their own argv in the process
 // table; the runner bounds the *call*, not the descendant's lifetime.
 package exec
@@ -47,10 +47,7 @@ const Redacted = redact.Marker
 const MaxOutputBytes int64 = 64 << 10
 
 // CaptureMode selects how stdout is retained. The zero mode preserves the raw
-// bounded capture every existing caller uses. CaptureCmuxWorkspaceList is a
-// closed, schema-specific projection for cmux's workspace-list envelope: the
-// runner streams past fields the adapter never reads and retains only workspace
-// id and description values under the same output ceiling. CaptureTail
+// bounded capture every existing caller uses. CaptureTail
 // reads the stream to its end and keeps its last cap bytes, for output whose
 // end is the part that matters (a terminal screen, whose live bottom holds
 // the prompt): a longer stream is not an output-limit failure, and the
@@ -59,7 +56,6 @@ type CaptureMode uint8
 
 const (
 	CaptureRaw CaptureMode = iota
-	CaptureCmuxWorkspaceList
 	CaptureTail
 	captureModeCount
 )
@@ -70,8 +66,6 @@ func (m CaptureMode) String() string {
 	switch m {
 	case CaptureRaw:
 		return "raw"
-	case CaptureCmuxWorkspaceList:
-		return "cmux_workspace_list"
 	case CaptureTail:
 		return "tail"
 	default:
@@ -101,13 +95,6 @@ const (
 	KindTmuxReconcile
 	KindTmuxProbe
 	KindTmuxCleanup
-
-	KindCmuxReadiness
-	KindCmuxSnapshot
-	KindCmuxCreate
-	KindCmuxReconcile
-	KindCmuxProbe
-	KindCmuxCleanup
 
 	KindHerdrReadiness
 	KindHerdrSnapshot
@@ -198,13 +185,6 @@ var kindNames = [kindCount]string{
 	KindTmuxReconcile: "tmux.reconcile",
 	KindTmuxProbe:     "tmux.probe",
 	KindTmuxCleanup:   "tmux.cleanup",
-
-	KindCmuxReadiness: "cmux.readiness",
-	KindCmuxSnapshot:  "cmux.snapshot",
-	KindCmuxCreate:    "cmux.create",
-	KindCmuxReconcile: "cmux.reconcile",
-	KindCmuxProbe:     "cmux.probe",
-	KindCmuxCleanup:   "cmux.cleanup",
 
 	KindHerdrReadiness:   "herdr.readiness",
 	KindHerdrSnapshot:    "herdr.snapshot",
@@ -421,10 +401,8 @@ func (a Arg) set() bool { return a.v.Set() && a.kind != argUnset }
 // Environment keys the seam is allowed to touch. There is no constructor that
 // takes a key, so an unknown key is unrepresentable rather than rejected.
 const (
-	envKeyCmuxSocketPath = "CMUX_SOCKET_PATH"
-	envKeyCmuxQuiet      = "CMUX_QUIET"
-	envKeyHerdrConfig    = "HERDR_CONFIG_PATH"
-	envKeyTmux           = "TMUX"
+	envKeyHerdrConfig = "HERDR_CONFIG_PATH"
+	envKeyTmux        = "TMUX"
 
 	// The sops editor protocol. Three variables, not five: the work directory
 	// is named once and the value file, the result file, the nonce file, and
@@ -479,18 +457,6 @@ type EnvMutation struct {
 	key   string
 	value SecretArg
 	op    envOp
-}
-
-// ReplaceCmuxSocketPath pins cmux to a resolved endpoint instead of letting it
-// auto-discover one after its identity was fingerprinted.
-func ReplaceCmuxSocketPath(path string) EnvMutation {
-	return EnvMutation{key: envKeyCmuxSocketPath, value: Secret(path), op: envOpReplace}
-}
-
-// SetCmuxQuiet sets the fixed CMUX_QUIET=1. Its value is a constant, so it is
-// the one mutation whose payload is not caller-supplied.
-func SetCmuxQuiet() EnvMutation {
-	return EnvMutation{key: envKeyCmuxQuiet, value: Secret("1"), op: envOpReplace}
 }
 
 // ReplaceHerdrConfigPath replaces HERDR_CONFIG_PATH.

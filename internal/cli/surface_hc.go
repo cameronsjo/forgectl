@@ -39,7 +39,7 @@ const (
 )
 
 // errUnknownWorkerSurface refuses a --surface the worker verbs do not drive.
-var errUnknownWorkerSurface = errors.New("--surface must be hc (hc is the only native surface; legacy herdr, cmux, and tmux adapters moved to plugins)")
+var errUnknownWorkerSurface = errors.New("--surface must be hc (hc is the only native surface; legacy herdr and tmux adapters moved to plugins)")
 
 // addWorkerSurfaceFlag adds the worker verbs' --surface flag.
 func addWorkerSurfaceFlag(cmd *cobra.Command, target *string) {
@@ -52,7 +52,7 @@ func checkWorkerSurface(name string) error {
 	switch name {
 	case workerSurfaceHc:
 		return nil
-	case workerSurfaceHerdr, "cmux", "tmux":
+	case workerSurfaceHerdr, "tmux":
 		return WithExitCode(fmt.Errorf("--surface %s: %w", name, errLegacyBackend), exitUsage)
 	default:
 		return WithExitCode(errUnknownWorkerSurface, exitUsage)

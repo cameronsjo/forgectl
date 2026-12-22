@@ -76,7 +76,7 @@ deep-dive get a link here.
 | `review` | Cross-project work inventory: open issues and PRs across your repos; `review releases` is the release radar | [projects and review](docs/commands/projects-and-review.md) |
 | `preflight` | Align enabled plugins to the skill catalog's core-tier default set | Usage below |
 | `update` | Weekly package-manager + OS maintenance, independently-scoped steps | Usage below |
-| `doctor` | Ecosystem health check: claude, tmux/ghostty/cmux, gh auth, config, the bench, the trust store | Usage below |
+| `doctor` | Ecosystem health check: claude, tmux/ghostty, gh auth, config, the bench, the trust store | Usage below |
 | `upgrade` | Update forgectl itself via the Homebrew tap | Usage below |
 | `y` | Clipboard (macOS only) + read-only zsh history recall | Usage below |
 
@@ -412,7 +412,7 @@ forgectl preflight --apply               # write the COMPLETE aligned enabledPlu
                                           #   see § preflight below before running this)
 forgectl preflight --json                # machine-readable report for scripting
 
-# doctor — ecosystem health check: claude, tmux/ghostty/cmux, gh auth, config,
+# doctor — ecosystem health check: claude, tmux/ghostty, gh auth, config,
 #   the local bench (hearth/chronicle), the trust store, forgectl's own currency
 forgectl doctor                          # one line per check, with a remediation hint on any warn/fail
 forgectl doctor --json                   # machine-readable report for scripting
