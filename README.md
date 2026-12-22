@@ -50,7 +50,7 @@ deep-dive get a link here.
 | `pr` | Clean-room pull-request review, the flagship review family | [pr](docs/commands/pr.md) |
 | `launch` | Per-project Claude Code / Codex CLI / Pi launcher (alias: `cl`) | [launch](docs/commands/launch.md) |
 | `resume` | Get back into a Claude Code session after a terminal restart | [resume](docs/commands/resume.md) |
-| `surface` | Start a harness inside a native terminal manager (`hc` or `rex`) without exposing its invocation | Usage below |
+| `surface` | Start a harness inside a native terminal manager (`hc`) without exposing its invocation | Usage below |
 | `herdr` *(plugin: `forgectl-herdr`)* | Helpers for the legacy herdr (v1) terminal multiplexer: group tabs into workspaces by rule (dispatched via Rung B) | [herdr](docs/commands/herdr.md) |
 | `desk` | Operator queue: scripts Claude stages, you approve and run from a dashboard, each checked against the hash it was queued with | [desk](docs/commands/desk.md) |
 | `sweep` | Chief-of-staff ledger: workers, open PRs and what waits on you, written where `attention list` reads it | [sweep](docs/commands/sweep.md) |
@@ -192,7 +192,7 @@ forgectl resume hooks install      # install the launchd watcher that runs the h
 forgectl resume hooks status       # watcher installed/loaded, recorded versions, last hook runs (--json)
 
 # surface — start a harness inside a terminal manager without exposing its invocation
-forgectl surface launch <target> --surface tmux           # tmux, cmux, herdr, hc, or rex — always explicit, never a default
+forgectl surface launch <target> --surface tmux           # tmux, cmux, herdr, or hc — always explicit, never a default
 forgectl surface launch . --surface tmux --name review     # override the display name (defaults to the target dir's name)
 forgectl surface launch . --surface tmux --harness codex   # run codex here instead of the profile's harness (claude, codex, or pi)
 forgectl surface launch . --surface tmux --here      # start claude in the target, not at its repo root

@@ -97,3 +97,34 @@ func TestReconcileRowOrphans(t *testing.T) {
 		})
 	}
 }
+
+// TestReconcileRow_RemovedRexSurface: a saved ledger row naming Rex still
+// decodes and lists, and says the surface is no longer supported. No adapter is
+// asked about it, so a probe that would call it gone changes nothing.
+func TestReconcileRow_RemovedRexSurface(t *testing.T) {
+	server, err := backend.Fingerprint(backend.IncarnationInput{Endpoint: "/tmp/rex.sock", Version: "1", Inode: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tag, err := backend.NewRecoveryTag()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := backend.NewRexIdentity("session:01a1db33-daeb-7000-8000-000000000003", "block:01a1db33-daec-7000-8000-000000000005")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, err := backend.NewRexRef(backend.RexDefaultServer(), server, tag, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := ref.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := worker.Row{Name: "w", Branch: "feat", Stage: worker.StageLaunched, Ref: encoded}
+	got := reconcileRow(context.Background(), fakeProber{backend.NewProbeGone()}, row, "/r", nil, time.Unix(1e9, 0))
+	if got.State != workerUnreadable || got.Orphan || !strings.Contains(got.Reason, "rex, is no longer supported") {
+		t.Fatalf("state %q orphan %v reason %q", got.State, got.Orphan, got.Reason)
+	}
+}

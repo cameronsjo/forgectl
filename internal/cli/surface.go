@@ -48,7 +48,7 @@ func newSurfaceCmd(deps module.Deps) *cobra.Command {
 		Use:   "surface",
 		Short: "Start a harness in a terminal manager, invocation hidden",
 		Long: `surface starts a harness (claude, codex, pi) inside a terminal manager —
-tmux, cmux, herdr, hc (herdr-core), or rex (Rex) — without the manager ever
+tmux, cmux, herdr, or hc (herdr-core) — without the manager ever
 seeing the harness invocation.
 
 A manager necessarily learns the target directory and the command it is asked
@@ -324,7 +324,7 @@ row whose terminal hc proves gone, such as one on a core whose state was wiped.
 	// shipped while this still said "(tmux)" — so it is written next to the
 	// switch it describes in surfaceAdapterFor, and both change together.
 	cmd.Flags().StringVar(&backendName, "surface", "",
-		"terminal manager to create the surface in (hc, rex) — required, no default")
+		"terminal manager to create the surface in (hc) — required, no default")
 	cmd.Flags().StringVar(&displayName, "name", "",
 		"display name for the surface (defaults to the target's directory name)")
 	cmd.Flags().BoolVar(&allowPATH, "allow-path-binary", false,
@@ -453,7 +453,7 @@ func refuseWorkerOnlyFlags(opts surfaceLaunchOptions) error {
 // handoff whose first prompt is h's brief. Every check below applies to both;
 // a handoff adds the prompt and, under hc, its --herdr-space and --parent.
 func runInteractiveLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOptions, h *handoffBrief) error {
-	adapter, err := surfaceAdapterForWithWarnings(cmd.Context(), opts.Backend, cmd.ErrOrStderr())
+	adapter, err := surfaceAdapterFor(opts.Backend)
 	if err != nil {
 		return WithExitCode(err, exitUsage)
 	}
@@ -646,18 +646,6 @@ func paneIdentityEnv(env []string, getenv func(string) string) []string {
 		}
 		out = append(out, key+"="+value)
 	}
-	// A Rex block's own session and block ids, which Rex set when it opened
-	// the block, cross into a Rex launch; the launch stripped the launcher's.
-	if backend == "rex" {
-		for _, key := range rexBlockEnv {
-			if value := getenv(key); validRexHandle(value) && !slices.ContainsFunc(out, func(e string) bool {
-				k, _, _ := strings.Cut(e, "=")
-				return k == key
-			}) {
-				out = append(out, key+"="+value)
-			}
-		}
-	}
 	// hc run does not forward the launcher's environment, and the worker
 	// allowlist does not carry HC_SESSION, so an hc worker would otherwise
 	// lose the session its terminal runs in and its own `hc send` would reach
@@ -697,36 +685,10 @@ func validHcSocketPath(v string) bool {
 	return true
 }
 
-// rexServerEnv are the REX_ variables a surface launch keeps: they name the
+// rexServerEnv are the REX_ variables a surface launch keeps: they name a
 // Rex server and its bin directory, which the launcher and the new surface
-// share. rexBlockEnv name the block a process runs in; a Rex launch puts the
-// new block's own back from the trampoline's environment (paneIdentityEnv).
-var (
-	rexServerEnv = []string{"REX_SERVER", "REX_BIN_DIR"}
-	rexBlockEnv  = []string{"REX_SESSION", "REX_BLOCK"}
-)
-
-// maxRexHandleLen bounds a Rex session or block id carried into a harness.
-// Rex's ids are a short prefix and a UUID ("block:01a1db33-...").
-const maxRexHandleLen = 128
-
-// validRexHandle accepts a non-empty Rex id of at most maxRexHandleLen bytes
-// from letters, digits and ":_.-". The ids' shape in a block's environment
-// is not measured, so this is a character check, not a format check.
-func validRexHandle(v string) bool {
-	if v == "" || len(v) > maxRexHandleLen {
-		return false
-	}
-	for i := 0; i < len(v); i++ {
-		c := v[i]
-		switch {
-		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == ':', c == '_', c == '.', c == '-':
-		default:
-			return false
-		}
-	}
-	return true
-}
+// share when forgectl itself is run from inside Rex.
+var rexServerEnv = []string{"REX_SERVER", "REX_BIN_DIR"}
 
 // hcSessionEnv selects an hc core. It crosses into an hc worker from the
 // trampoline's own environment (paneIdentityEnv).
@@ -776,9 +738,8 @@ func validPaneIdentity(v string) bool {
 // Rex's REX_ variables go too (exec.IsRexBlockKey, forgectl#1459), except
 // the two that name the server and its binaries (rexServerEnv), which the
 // launcher and the new surface share, as HERDR_SOCKET_PATH stays. REX_SESSION
-// and REX_BLOCK name the launcher's block, so a worker would act on it; a
-// Rex launch gets its new block's own back (paneIdentityEnv). An unknown REX_
-// variable goes by default.
+// and REX_BLOCK name the launcher's block, so a worker would act on it. An
+// unknown REX_ variable goes by default.
 //
 // exec.IsLaunchStripKey is the one list shared with hc calls. hc calls drop
 // every REX_ variable too: through exec.UnsetRexHandles in the hc adapter,

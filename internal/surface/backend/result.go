@@ -362,7 +362,7 @@ type ProbeResult struct {
 	restored bool
 	// finished marks a gone probe whose object is still listed, but whose
 	// program has exited with exitCode: a manager that keeps a finished
-	// terminal open (Rex with --keep-open) can say how it ended, where one
+	// terminal open (hc) can say how it ended, where one
 	// that removes it cannot tell finished from never-existed.
 	finished bool
 	exitCode int

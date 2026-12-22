@@ -114,32 +114,6 @@ func TestSurfaceInvocationRequest_DropsRexBlockEnv(t *testing.T) {
 	}
 }
 
-// TestPaneIdentityEnv_Rex: a Rex launch gets its new block's own session and
-// block ids back from the trampoline's environment, shape-checked; no other
-// backend does, and a value the invocation already names is not replaced.
-func TestPaneIdentityEnv_Rex(t *testing.T) {
-	own := map[string]string{
-		"REX_SESSION": "session:01a1db33-0000-4000-8000-000000000001",
-		"REX_BLOCK":   "block:01a1db33-0000-4000-8000-000000000002",
-		"REX_SERVER":  "/tmp/own.sock",
-	}
-	getenv := func(k string) string { return own[k] }
-	got := paneIdentityEnv(markPane([]string{"PATH=/bin", "REX_SERVER=/tmp/shared.sock"}, "rex"), getenv)
-	want := []string{"PATH=/bin", "REX_SERVER=/tmp/shared.sock", "REX_SESSION=" + own["REX_SESSION"], "REX_BLOCK=" + own["REX_BLOCK"]}
-	if !slices.Equal(got, want) {
-		t.Fatalf("env = %q, want %q", got, want)
-	}
-	if got := paneIdentityEnv(markPane([]string{"PATH=/bin"}, "hc"), getenv); !slices.Equal(got, []string{"PATH=/bin"}) {
-		t.Errorf("an hc launch took Rex ids: %q", got)
-	}
-	for _, bad := range []string{"", "a b", "s\x1b", "s/1", "s=1", strings.Repeat("a", maxRexHandleLen+1)} {
-		own["REX_BLOCK"] = bad
-		if got := paneIdentityEnv(markPane(nil, "rex"), getenv); slices.ContainsFunc(got, func(e string) bool { return strings.HasPrefix(e, "REX_BLOCK=") }) {
-			t.Errorf("block id %q crossed into the harness", bad)
-		}
-	}
-}
-
 // The launcher's Claude inbox must not reach the new surface, or a Codex or
 // pi agent there resolves the launcher's mail ledger and sends as the
 // coordinator (security review on #674).
@@ -470,4 +444,17 @@ func asEnv(keys []string) []string {
 		env = append(env, k+"=x")
 	}
 	return env
+}
+
+// TestPaneIdentityEnv_NoRexBlockIDs: no surface takes Rex's block ids from the
+// trampoline's environment, so the launch's scrub of them stands.
+func TestPaneIdentityEnv_NoRexBlockIDs(t *testing.T) {
+	getenv := func(k string) string {
+		return map[string]string{"REX_SESSION": "session:s", "REX_BLOCK": "block:b"}[k]
+	}
+	for _, surfaceName := range []string{"hc", "rex"} {
+		if got := paneIdentityEnv(markPane([]string{"PATH=/bin"}, surfaceName), getenv); !slices.Equal(got, []string{"PATH=/bin"}) {
+			t.Errorf("%s launch took Rex ids: %q", surfaceName, got)
+		}
+	}
 }

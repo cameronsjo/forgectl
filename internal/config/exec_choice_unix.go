@@ -12,7 +12,7 @@ import (
 
 // execChoiceVerdict says whether someone other than the user could have
 // written the config file whose descriptor produced info, for a setting that
-// picks an executable to run ([surface.rex] binary_path): the owner must be
+// picks an executable to run: the owner must be
 // uid or root, and the file must not be writable by group or other. A symlink
 // is judged by the file it reached, because info comes from the open
 // descriptor. [surface.merge] asks for more (exactly 0600) because it grants

@@ -117,7 +117,7 @@ func TestReadPathTrust_RootAndSymlinks(t *testing.T) {
 // verdict, so a caller never re-stats the path.
 func TestLoadPath_RecordsTheVerdictFromTheDescriptorItRead(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
-	if err := os.WriteFile(path, []byte("[surface.rex]\nbinary_path = \"/nonexistent/rex\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("[docs]\naddr = \"127.0.0.1:9\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := LoadPath(path).ExecChoiceFileError(); err != nil {
@@ -130,8 +130,8 @@ func TestLoadPath_RecordsTheVerdictFromTheDescriptorItRead(t *testing.T) {
 	if err := cfg.ExecChoiceFileError(); err == nil {
 		t.Fatal("a world-writable config was trusted")
 	}
-	if cfg.Surface.Rex.BinaryPath != "/nonexistent/rex" {
-		t.Errorf("the verdict must not stop the decode: binary_path = %q", cfg.Surface.Rex.BinaryPath)
+	if cfg.Docs.Addr != "127.0.0.1:9" {
+		t.Errorf("the verdict must not stop the decode: docs addr = %q", cfg.Docs.Addr)
 	}
 	if err := LoadPath(filepath.Join(t.TempDir(), "absent.toml")).ExecChoiceFileError(); err != nil {
 		t.Errorf("a missing file produced a verdict: %v", err)
