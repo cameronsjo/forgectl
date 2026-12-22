@@ -386,7 +386,7 @@ func TestLaunchPicked_AllReviewed_NothingLaunched(t *testing.T) {
 	}
 }
 
-func TestLaunchPicked_CapQueuesTruncatedRemainder(t *testing.T) {
+func TestLaunchPicked_CapNamesTheRemainderNotStarted(t *testing.T) {
 	fakeClaudeBin(t)
 
 	fake := prepareRunner()
@@ -412,30 +412,20 @@ func TestLaunchPicked_CapQueuesTruncatedRemainder(t *testing.T) {
 	if len(windows) != 2 {
 		t.Errorf("want exactly 2 launched windows under cap 2, got %d: %v", len(windows), windows)
 	}
-	if !strings.Contains(errOut.String(), "1 PR(s) queued by the concurrency cap (max 2) — start them with 'forgectl pr drain --once'") {
-		t.Errorf("want queued note on stderr, got %q", errOut.String())
+	if !strings.Contains(errOut.String(), "1 PR(s) not started, over the review cap (max 2):\n  cameronsjo/forgectl#3\n") {
+		t.Errorf("want the not-started note on stderr, got %q", errOut.String())
 	}
 
 	summaries, unreadable, err := client.List(context.Background())
 	if err != nil || unreadable != 0 {
 		t.Fatalf("List: %+v, %d, %v", summaries, unreadable, err)
 	}
-	queuedRef := pr.Ref{Owner: "cameronsjo", Repo: "forgectl", Number: 3}
-	found := false
-	for _, s := range summaries {
-		if s.Ref().String() == queuedRef.String() {
-			found = true
-			if s.Phase() != pr.PhaseQueued {
-				t.Errorf("queued remainder phase = %q, want %q", s.Phase(), pr.PhaseQueued)
-			}
-		}
-	}
-	if !found {
-		t.Errorf("truncated remainder %s was not queued; summaries=%+v", queuedRef.String(), summaries)
+	if len(summaries) != 2 {
+		t.Errorf("records = %d, want only the 2 launched; summaries=%+v", len(summaries), summaries)
 	}
 }
 
-func TestLaunchPicked_FreeZeroQueuesAllSelected(t *testing.T) {
+func TestLaunchPicked_FreeZeroStartsNothingAndExitsOne(t *testing.T) {
 	fakeClaudeBin(t)
 
 	ledger := newTmuxLedger("forgectl")
@@ -448,8 +438,9 @@ func TestLaunchPicked_FreeZeroQueuesAllSelected(t *testing.T) {
 
 	cmd, out, errOut := newTestCmd()
 	cfg := config.Config{Pr: config.PrConfig{MaxConcurrent: 1}}
-	if err := launchPicked(context.Background(), client, cfg, cmd, pickRefs(1, 2), store, false); err != nil {
-		t.Fatalf("launchPicked: %v", err)
+	err := launchPicked(context.Background(), client, cfg, cmd, pickRefs(1, 2), store, false)
+	if err == nil || ExitCode(err) != 1 {
+		t.Fatalf("launchPicked = %v, want exit 1: nothing was started", err)
 	}
 
 	if windows := tmuxWindows(fake.Calls); len(windows) != 0 {
@@ -458,22 +449,16 @@ func TestLaunchPicked_FreeZeroQueuesAllSelected(t *testing.T) {
 	if out.Len() != 0 {
 		t.Errorf("stdout = %q, want no launch lines when free == 0", out.String())
 	}
-	if !strings.Contains(errOut.String(), "2 PR(s) queued by the concurrency cap (max 1) — start them with 'forgectl pr drain --once'") {
-		t.Errorf("want queued note on stderr, got %q", errOut.String())
+	if !strings.Contains(errOut.String(), "2 PR(s) not started, over the review cap (max 1):\n  cameronsjo/forgectl#1\n  cameronsjo/forgectl#2\n") {
+		t.Errorf("want the not-started note on stderr, got %q", errOut.String())
 	}
 
 	summaries, unreadable, err := client.List(context.Background())
 	if err != nil || unreadable != 0 {
 		t.Fatalf("List: %+v, %d, %v", summaries, unreadable, err)
 	}
-	queued := 0
-	for _, s := range summaries {
-		if s.Phase() == pr.PhaseQueued {
-			queued++
-		}
-	}
-	if queued != 2 {
-		t.Errorf("queued records = %d, want 2; summaries=%+v", queued, summaries)
+	if len(summaries) != 0 {
+		t.Errorf("records = %+v, want none — nothing was prepared", summaries)
 	}
 }
 

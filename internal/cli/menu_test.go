@@ -56,7 +56,7 @@ func menuFixtureDoc(t *testing.T) (menuJSON, tui.HubHeader) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	header := tui.HubHeader{Project: "forgectl", Branch: "main", HasTmux: true, TmuxSessions: 3, HasReviews: true, ReviewsRunning: 1, ReviewsQueued: 2}
+	header := tui.HubHeader{Project: "forgectl", Branch: "main", HasTmux: true, TmuxSessions: 3, HasReviews: true, ReviewsRunning: 1}
 	return menuDocument(root, collectHubSections(root, true, []*cobra.Command{prs}), header), header
 }
 
@@ -119,7 +119,7 @@ func TestMenu_Golden(t *testing.T) {
 // menuHeader; copy h.Project without termsafe.SafeLineMax; emit the branch
 // when the project is empty.
 func TestMenuHeader_NullsEscapesAndCaps(t *testing.T) {
-	raw, err := json.Marshal(menuHeader(tui.HubHeader{Branch: "main", TmuxSessions: 4, ReviewsQueued: 9}))
+	raw, err := json.Marshal(menuHeader(tui.HubHeader{Branch: "main", TmuxSessions: 4, ReviewsRunning: 9}))
 	if err != nil {
 		t.Fatal(err)
 	}

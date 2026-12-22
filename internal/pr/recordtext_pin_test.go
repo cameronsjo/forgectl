@@ -39,18 +39,15 @@ var uncappedRecordTextAllowlist = map[string]struct {
 // TestRecordTextFieldsAreCappedAtTheSource is #963 B's pin: every write to
 // Error, Refusal, LastError or RepairReason in the package — an assignment,
 // a keyed or unkeyed composite-literal element — is capped at the source
-// (recordTextWrites says what counts). The sites #963 named (the drain claim
-// refusal and pr repair's four item.Error writes) reached --json raw because
+// (recordTextWrites says what counts). The sites #963 named (among them
+// pr repair's four item.Error writes) reached --json raw because
 // nothing checked this.
 //
-// Mutations that turn it red: set report.Refusal = err.Error() in
-// claimQueued (drain.go); set item.Error = safeErrString(err) in any of
+// Mutations that turn it red: set item.Error = safeErrString(err) in any of
 // repair.go's four failure arms, or route it through a local
-// (x := safeErrString(err); item.Error = x), even one named lastError; set
-// the exhausted-attempts RepairReason in settleDrainFailure with a bare
-// fmt.Sprintf; write bc.RepairReason with recordText in
-// markNeedsRepairLocked (the rune cap without the byte cap); pass
-// cause.Error() as recordParkedAttempt's lastError.
+// (x := safeErrString(err); item.Error = x), even one named lastError; write
+// bc.RepairReason with recordText in markNeedsRepairLocked (the rune cap
+// without the byte cap).
 func TestRecordTextFieldsAreCappedAtTheSource(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {

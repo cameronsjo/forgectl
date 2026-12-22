@@ -20,7 +20,9 @@ import (
 type Phase string
 
 const (
-	// PhaseQueued is intent only: no workspace, no slot, waiting for a drainer.
+	// PhaseQueued is a record an older build wrote for a review it deferred.
+	// Nothing writes or starts one now. It holds no slot and blocks no launch:
+	// launching the same ref replaces it, and `pr teardown` discards it.
 	PhaseQueued Phase = "queued"
 	// PhasePreparing is a reserved slot with the clone in flight.
 	PhasePreparing Phase = "preparing"

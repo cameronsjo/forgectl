@@ -25,7 +25,7 @@ var errPickerOptedOut = errors.New("this command takes no value from the picker;
 //
 //   - Refusal by resolution. runHubVerb re-dispatches the argv exactly as a
 //     typed command, so a value equal to a child's name or alias would run
-//     that child — "drain" in the `pr <ref>` picker is `forgectl pr drain`,
+//     that child — "cleanup" in the `pr <ref>` picker is `forgectl pr cleanup`,
 //     which launches every queued review. The argv is resolved the way
 //     dispatch resolves it (hubDispatchTarget: the launch intercept, then
 //     cobra's own Find) and refused unless it lands on the row's command.

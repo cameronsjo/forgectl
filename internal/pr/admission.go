@@ -39,7 +39,7 @@ func MaxConcurrentReviews(cfgMax int) int {
 // feed a "gone" verdict or anything that destroys state: a refused connect
 // proves no server listens now, not that a crashed server's panes died with
 // it (#746, #765). WindowsLive — which gates repair's rollback and forget,
-// prune, and drain's retry — and VerifyDispatched, which reports reviews
+// and prune — and VerifyDispatched, which reports reviews
 // gone, keep the strict ListWindows for exactly that reason.
 func (c *Client) countableWindows(ctx context.Context) ([]tmux.Window, error) {
 	wins, err := c.tmuxClient.ListWindows(ctx)
@@ -411,6 +411,9 @@ func (c *Client) reserveFrom(res *reservation, ref Ref, cfgMax int, opts Prepare
 			"max", maxN, "occupied", res.occupied, "ref", ref.String())
 		return "", &errReviewCapReached{Max: maxN, Live: res.occupied}
 	}
+	if i, ok := queuedRecordForRef(summaries, ref); ok {
+		return c.reserveQueuedRecord(res, i, ref, maxN, opts)
+	}
 	bc := Breadcrumb{
 		Ref:        ref.String(),
 		Host:       c.recordHost(ref),
@@ -456,7 +459,7 @@ func (c *Client) occupancyFrom(ctx context.Context, summaries []SessionSummary) 
 // since the server moves between them.
 //
 // Every caller holds the lifecycle lock (admit, reserve, PrepareMany's batch
-// reserve, drain's claim), so the read is bounded by lockedTmuxBudget; a
+// reserve), so the read is bounded by lockedTmuxBudget; a
 // timeout is ok=false, which refuses the admission rather than granting a slot.
 func (c *Client) reviewWindowSnapshot(ctx context.Context) (live int, names map[string]bool, ok bool) {
 	tctx, done := c.boundedTmux(ctx)
@@ -499,10 +502,51 @@ func occupancyFromSnapshot(summaries []SessionSummary, liveWindows int, names ma
 	return liveWindows + reserved
 }
 
+// reserveQueuedRecord takes over the `queued` record an older build left for
+// ref: it rewrites that record in place as this launch's reservation, in one
+// atomic write, so there is never a second record for the ref. Everything the
+// new launch decides replaces what was queued, including the creation time
+// that `pr cleanup <date>` selects on.
+func (c *Client) reserveQueuedRecord(res *reservation, i int, ref Ref, maxN int, opts PrepareOpts) (string, error) {
+	path := res.summaries[i].path
+	createdAt := time.Now().UTC()
+	if err := c.transitionLocked(path, PhaseQueued, PhasePreparing, func(bc *Breadcrumb) error {
+		bc.Ref = ref.String()
+		bc.Host = c.recordHost(ref)
+		bc.Agent = opts.Agent
+		bc.CreatedAt = createdAt
+		bc.Local = ref.IsLocal()
+		bc.Provenance = EffectiveProvenance(ref, opts.Provenance).persisted()
+		bc.Attempts, bc.LastError, bc.LastAttempt = 0, "", time.Time{}
+		return nil
+	}); err != nil {
+		return "", err
+	}
+	res.occupied++
+	res.summaries[i] = SessionSummary{
+		ref: ref, path: path, createdAt: createdAt,
+		availability: workspaceAvailabilityNone, phase: PhasePreparing,
+	}
+	slog.Info("Successfully reserved a review slot over a queued record.",
+		"ref", ref.String(), "path", path, "max", maxN, "occupied", res.occupied)
+	return path, nil
+}
+
+// queuedRecordForRef finds the `queued` record a launch of ref replaces.
+func queuedRecordForRef(summaries []SessionSummary, ref Ref) (int, bool) {
+	for i, s := range summaries {
+		if s.Phase() == PhaseQueued && s.Ref().sameIdentity(ref) {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
 // recordForRef finds an existing record for ref that BLOCKS a new reservation.
 // A needs-repair record does not block: it is the state an operator is
 // expected to settle, and refusing a fresh launch on it would make a crashed
-// session permanently un-relaunchable.
+// session permanently un-relaunchable. A queued record does not block either:
+// nothing will ever start it, and the launch replaces it.
 func recordForRef(summaries []SessionSummary, ref Ref) (SessionSummary, bool) {
 	for _, s := range summaries {
 		// Host is not part of the session identity: the record and the new
@@ -511,7 +555,7 @@ func recordForRef(summaries []SessionSummary, ref Ref) (SessionSummary, bool) {
 		if !s.Ref().sameIdentity(ref) {
 			continue
 		}
-		if s.Phase() == PhaseNeedsRepair {
+		if s.Phase() == PhaseNeedsRepair || s.Phase() == PhaseQueued {
 			continue
 		}
 		return s, true
@@ -519,23 +563,12 @@ func recordForRef(summaries []SessionSummary, ref Ref) (SessionSummary, bool) {
 	return SessionSummary{}, false
 }
 
-// duplicateRecordRefusal renders the refusal both admission surfaces give when
-// a ref already holds a blocking record — `reserve` (a launch) and `queueLocked`
-// (a queue entry) — so the two can never drift apart on the remedy they name.
-//
-// The remedy is phase-dependent, and that is the whole point: `pr repair` only
-// settles records with a workspace behind them, so it does not list a `queued`
-// record at all. Offering it there would send the operator to a command that
-// prints nothing, with no second suggestion to fall back on. `pr teardown
-// <path>` clears every phase, so it is always named first and, for a queued
-// record, named alone.
+// duplicateRecordRefusal is the refusal `reserve` gives when a ref already
+// holds a blocking record.
 func duplicateRecordRefusal(ref Ref, existing SessionSummary) error {
-	remedy := fmt.Sprintf("discard it with 'forgectl pr teardown %s'", existing.Path())
-	if existing.Phase() != PhaseQueued {
-		remedy += " or settle it with 'forgectl pr repair'"
-	}
-	return fmt.Errorf("%s already has a session record at %s (phase %s); %s",
-		ref.String(), existing.Path(), phaseOrLegacy(existing.Phase()), remedy)
+	return fmt.Errorf("%s already has a session record at %s (phase %s); "+
+		"discard it with 'forgectl pr teardown %s' or settle it with 'forgectl pr repair'",
+		ref.String(), existing.Path(), phaseOrLegacy(existing.Phase()), existing.Path())
 }
 
 // phaseOrLegacy renders a phase for an operator-facing message, naming the one

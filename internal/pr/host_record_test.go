@@ -99,8 +99,9 @@ func TestRecordHost_QueuedAndReservedRecordsKeepTheirHost(t *testing.T) {
 		name  string
 		write func(c *Client, ref Ref) (string, error)
 	}{
-		{"queued", func(c *Client, ref Ref) (string, error) {
-			return c.Queue(context.Background(), ref, PrepareOpts{Agent: "claude"})
+		{"reserved over a queued record", func(c *Client, ref Ref) (string, error) {
+			seedPhaseRecord(t, c, ref, PhaseQueued, "")
+			return c.Reserve(context.Background(), ref, 4, PrepareOpts{Agent: "claude"})
 		}},
 		{"reserved", func(c *Client, ref Ref) (string, error) {
 			return c.Reserve(context.Background(), ref, 4, PrepareOpts{Agent: "claude"})

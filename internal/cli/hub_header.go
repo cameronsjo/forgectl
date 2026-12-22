@@ -31,7 +31,7 @@ const hubHeaderBudget = 750 * time.Millisecond
 type hubHeaderSources struct {
 	git     func(ctx context.Context) (project, branch string, ok bool)
 	tmux    func(ctx context.Context) (sessions int, ok bool)
-	reviews func(ctx context.Context) (running, queued int, ok bool)
+	reviews func(ctx context.Context) (running int, ok bool)
 }
 
 // gatherHubHeader runs every source concurrently under one budget. A source
@@ -65,8 +65,8 @@ func gatherHubHeader(ctx context.Context, src hubHeaderSources, budget time.Dura
 	if src.reviews != nil {
 		pending++
 		go func() {
-			running, queued, ok := src.reviews(ctx)
-			results <- func(h *tui.HubHeader) { h.ReviewsRunning, h.ReviewsQueued, h.HasReviews = running, queued, ok }
+			running, ok := src.reviews(ctx)
+			results <- func(h *tui.HubHeader) { h.ReviewsRunning, h.HasReviews = running, ok }
 		}()
 	}
 
@@ -88,7 +88,7 @@ func gatherHubHeader(ctx context.Context, src hubHeaderSources, budget time.Dura
 //
 // Nothing here writes: the project and branch come from reading .git files,
 // not from a subprocess, and the review counts from pr's lock-free,
-// read-only PeekCounts. A read that fails is logged at debug and its field
+// read-only PeekRunning. A read that fails is logged at debug and its field
 // omitted.
 func liveHubHeaderSources(client *tmux.Client, reviews *pr.Client) hubHeaderSources {
 	return hubHeaderSources{
@@ -111,16 +111,16 @@ func liveHubHeaderSources(client *tmux.Client, reviews *pr.Client) hubHeaderSour
 			}
 			return len(sessions), true
 		},
-		reviews: func(context.Context) (int, int, bool) {
+		reviews: func(context.Context) (int, bool) {
 			if reviews == nil {
-				return 0, 0, false
+				return 0, false
 			}
-			running, queued, err := reviews.PeekCounts()
+			running, err := reviews.PeekRunning()
 			if err != nil {
-				slog.Debug("Hub header has no review counts.", "error", err)
-				return 0, 0, false
+				slog.Debug("Hub header has no review count.", "error", err)
+				return 0, false
 			}
-			return running, queued, true
+			return running, true
 		},
 	}
 }
