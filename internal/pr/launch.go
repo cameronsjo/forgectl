@@ -764,7 +764,7 @@ func (c *Client) launchInline(ctx context.Context, sess Session, cfg config.Conf
 	// ErrReviewNotStarted proves otherwise.
 	windowOpening = true
 	review, err := c.host.Start(ctx, ReviewSpec{
-		Name: name, Target: sess.windowID, Dir: sess.Workspace, Env: windowEnv, Unset: relocUnset,
+		Name: name, Target: sess.windowID, Dir: sess.Workspace, Env: windowEnv, Unset: relocUnset, Keep: reviewProviderEnv,
 		Command: append([]string{claudePath}, claudeArgs...),
 	})
 	if errors.Is(err, ErrReviewNotStarted) {

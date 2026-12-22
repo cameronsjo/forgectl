@@ -456,10 +456,13 @@ func claudeSandboxSupported() error {
 //
 // Other configured commands remain (diff and filter drivers, gpg.program,
 // among others). Enumerating them is the deny-by-text approach forgectl#694
-// rejects; the sandbox narrows what they can do. GIT_CONFIG_GLOBAL and
-// GIT_CONFIG_PARAMETERS are left alone: they are operator-controlled (the
-// operator's own global config, and whatever the tmux server's environment
-// carries), not PR-supplied, and tmux cannot unset a variable anyway.
+// rejects; the sandbox narrows what they can do. GIT_CONFIG_GLOBAL is left
+// alone: it is the operator's own global config, not PR-supplied.
+//
+// The variables that point git at another repository or carry a parent git's
+// `-c` options (GIT_DIR, GIT_CONFIG_PARAMETERS and the rest) are not pinned
+// here. The herdr-core host removes them from the environment these go on top
+// of (reviewEnvironment in internal/cli).
 var reviewGitEnv = []string{
 	"GIT_CONFIG_NOSYSTEM=1",
 	"GIT_CONFIG_COUNT=2",
@@ -467,6 +470,19 @@ var reviewGitEnv = []string{
 	"GIT_CONFIG_VALUE_0=false",
 	"GIT_CONFIG_KEY_1=core.hooksPath",
 	"GIT_CONFIG_VALUE_1=/dev/null",
+}
+
+// reviewProviderEnv are the operator's variables that say how Claude Code
+// reaches and signs in to its model, and whether it may send anything else. A
+// launch drops CLAUDE_ variables because the user settings file brings the
+// configured ones back, but the reviewer loads no settings file
+// (reviewSettingSources), so for it they would be lost.
+var reviewProviderEnv = []string{
+	"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_SKIP_BEDROCK_AUTH",
+	"CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_SKIP_VERTEX_AUTH",
+	"CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_SKIP_FOUNDRY_AUTH",
+	"CLAUDE_CODE_OAUTH_TOKEN",
+	"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
 }
 
 // pinReviewGitEnv returns env with reviewGitEnv applied: any entry env carries

@@ -1,17 +1,22 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/gitenv"
 	"github.com/cameronsjo/forgectl/internal/herdr"
 	"github.com/cameronsjo/forgectl/internal/launch"
 	"github.com/cameronsjo/forgectl/internal/pr"
@@ -44,9 +49,17 @@ type hcReviewHost struct {
 	environ func() []string
 	// space is the herdr-app space to show a new review in, or "".
 	space func(context.Context) string
-	// attach shows the terminal at an address in this one.
-	attach func(ctx context.Context, address string) error
-	isTTY  func() bool
+	// spaces holds what space answered for each Target not yet started.
+	spaces sync.Map
+	// hc runs the two calls the adapter's bounded runner cannot: attaching this
+	// terminal, and reading a whole review.
+	hc interface {
+		hcadapter.InteractiveRunner
+		hcadapter.EventStreamer
+	}
+	// out is where a finished review's text goes.
+	out   io.Writer
+	isTTY func() bool
 	// self is the forgectl hc re-enters, "" for this executable.
 	self string
 }
@@ -57,10 +70,9 @@ func newHcReviewHost(run exec.Runner) *hcReviewHost {
 		answers: func(ctx context.Context) bool { return hcadapter.CoreAnswers(ctx, os.Getenv) },
 		environ: os.Environ,
 		space:   func(ctx context.Context) string { return currentHerdrSpace(ctx, run, os.Getenv) },
-		attach: func(ctx context.Context, address string) error {
-			return run.RunInteractive(ctx, "hc", "attach", address)
-		},
-		isTTY: launch.IsInteractiveTTY,
+		hc:      exec.OSRunner{},
+		out:     os.Stdout,
+		isTTY:   launch.IsInteractiveTTY,
 	}
 }
 
@@ -92,7 +104,9 @@ func (h *hcReviewHost) Check(ctx context.Context) error {
 }
 
 // Target names the core a review will start on and the tag its terminal will
-// carry.
+// carry. It also looks up the space to show it in: the caller records the
+// review as launching as soon as this returns, and a teardown between that and
+// `hc run` finds no terminal, so nothing slow may be left for Start.
 func (h *hcReviewHost) Target(ctx context.Context) (string, error) {
 	a, err := h.open()
 	if err != nil {
@@ -106,6 +120,7 @@ func (h *hcReviewHost) Target(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	h.spaces.Store(origin.Tag.String(), h.space(ctx))
 	return id.String(), nil
 }
 
@@ -142,7 +157,11 @@ func (h *hcReviewHost) OpenShell(ctx context.Context, name, dir string) error {
 	if err != nil {
 		return err
 	}
-	return h.attach(ctx, started.Label)
+	a, err := h.open()
+	if err != nil {
+		return err
+	}
+	return a.Attach(ctx, h.hc, started.Label)
 }
 
 func (h *hcReviewHost) start(ctx context.Context, spec pr.ReviewSpec, target backend.Ref, shell bool) (pr.HostedReview, error) {
@@ -154,7 +173,8 @@ func (h *hcReviewHost) start(ctx context.Context, spec pr.ReviewSpec, target bac
 		return pr.HostedReview{}, notStarted(err)
 	}
 	a.RequireCore(target.Server())
-	if id := h.space(ctx); id != "" {
+	space, _ := h.spaces.LoadAndDelete(target.Tag().String())
+	if id, _ := space.(string); id != "" {
 		if err := a.ShowInSpace(id); err != nil {
 			slog.Warn("Starting the review outside the herdr-app window: its space id is not usable.", "error", err)
 		}
@@ -182,17 +202,39 @@ func (h *hcReviewHost) start(ctx context.Context, spec pr.ReviewSpec, target bac
 // notStarted marks an error that proves nothing is running.
 func notStarted(err error) error { return fmt.Errorf("%w: %w", pr.ErrReviewNotStarted, err) }
 
+// reviewDropPrefixes cover every variable of a program that says where the
+// launching session runs, its server and core included. A review drives none of
+// them, so it needs no exceptions the way a surface launch does. forgectl's own
+// hc calls still see HC_SESSION and HC_SOCKET.
+var reviewDropPrefixes = []string{"HC_", "OSC7577_", "HERDR_", "CMUX_", "TMUX", "FORGECTL_"}
+
+// reviewDrops reports whether key describes the launching session: an agent
+// session, a terminal or its server, a worker, or a desk item.
+// FORGECTL_DRAIN_WORKER stays, because it is a restriction and not an identity.
+func reviewDrops(key string) bool {
+	if key == mail.EnvDrainWorker {
+		return false
+	}
+	return deskRunRefusedKey(key) || exec.IsRexBlockKey(key) ||
+		slices.ContainsFunc(reviewDropPrefixes, func(p string) bool { return strings.HasPrefix(key, p) })
+}
+
 // reviewEnvironment is the reviewer's whole environment: the calling shell's
 // without what describes the session it runs in, then the spec's Env, then its
 // Unset. hc hands a program nothing, so what is missing here is missing for the
 // reviewer.
 //
-// surfaceLaunchEnvironment keeps a worker's own identity and CLAUDECODE. Both
-// go too: tmux never passed the caller's on, and a review is no worker's child.
-// FORGECTL_DRAIN_WORKER stays, because it is a restriction and not an identity.
+// The variables that point git at a repository or configure it go as well. A
+// git alias or hook exports them for its own repository, and with GIT_DIR set
+// the reviewer's git would read that one instead of the workspace.
+// GIT_EXTERNAL_DIFF is not in gitenv's list: it names a program, not a
+// repository.
 func reviewEnvironment(environ []string, spec pr.ReviewSpec) []string {
-	env := launch.StripEnv(surfaceLaunchEnvironment(environ),
-		[]string{"CLAUDECODE", mail.EnvWorker, mail.EnvLedger, mail.EnvInbox})
+	env := slices.DeleteFunc(slices.Clone(environ), func(entry string) bool {
+		key, _, _ := strings.Cut(entry, "=")
+		return reviewDrops(key) && !slices.Contains(spec.Keep, key)
+	})
+	env = launch.StripEnv(env, append(gitenv.Unset(gitenv.Local, env), "GIT_EXTERNAL_DIFF"))
 	set := map[string]string{"PWD": spec.Dir}
 	for _, entry := range spec.Env {
 		k, v, _ := strings.Cut(entry, "=")
@@ -330,12 +372,39 @@ func coreChanged(id pr.HcReviewID) error {
 	return fmt.Errorf("%w; check HC_SESSION, then %s", hcadapter.ErrCoreChanged, where)
 }
 
-// Focus attaches this terminal to the review.
+// Focus attaches this terminal to a running review. hc attaches only to a live
+// terminal, so a finished review's text is printed instead, which needs no
+// terminal here.
 func (h *hcReviewHost) Focus(ctx context.Context, review pr.HostedReview) error {
-	if !h.isTTY() {
-		return fmt.Errorf("attaching needs a terminal; run `hc attach %[1]s` in one, or read the review with `hc read %[1]s`", review.Label)
+	finished := review.State == pr.StateFinished
+	if !finished && !h.isTTY() {
+		return fmt.Errorf("attaching needs a terminal; run `hc attach %s` in one, or read the review with `%s`",
+			review.Label, readReviewCommand(review.Label))
 	}
-	return h.attach(ctx, review.Label)
+	a, err := h.open()
+	if err != nil {
+		return err
+	}
+	if !finished {
+		return a.Attach(ctx, h.hc, review.Label)
+	}
+	var text bytes.Buffer
+	if err := a.ReadHistory(ctx, h.hc, &text, review.Label); err != nil {
+		return fmt.Errorf("the review has finished, but its text could not be read; try `%s`: %w", readReviewCommand(review.Label), err)
+	}
+	// The reviewer read someone else's code, so its text is not trusted with
+	// this terminal.
+	for line := range strings.SplitSeq(strings.TrimRight(text.String(), "\r\n"), "\n") {
+		if _, err := fmt.Fprintln(h.out, termsafe.SafeLine(strings.TrimSuffix(line, "\r"))); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// readReviewCommand is how to read a whole review by hand.
+func readReviewCommand(address string) string {
+	return "hc read --lines " + hcadapter.HistoryLines + " " + address
 }
 
 // End ends the review's program if it still runs and removes its terminal.
@@ -393,7 +462,8 @@ func reviewDigest(name string) string { return name[strings.LastIndexByte(name, 
 
 // reviewDisplayName is what hc and herdr-app show: "pr-", as much of the
 // repository and number as fits in hc's 32 characters, and six characters of
-// the launch's tag, because hc refuses a name a finished terminal still holds.
+// the launch's tag, because hc refuses a name another live terminal holds and
+// two reviews of one PR can run at once.
 func reviewDisplayName(name, tag string) string {
 	const prefix, limit = "pr-", 32
 	label := strings.TrimSuffix(name, "-"+reviewDigest(name))

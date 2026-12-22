@@ -54,13 +54,17 @@ run)
 	( cd "$cwd" && env -i PATH="$PATH" CORE_ONLY=1 GH_TOKEN=the-cores sh -c "$2"; touch "$T/finished" ) </dev/null >/dev/null 2>&1 &
 	echo $! > "$T/pid"
 	printf '{"address":"t%s"}\n' "$n" ;;
-get) [ -d "$T" ] || missing; record "$T" ;;
+get)
+	case "$last" in */*) echo '{"error":{"kind":"internal","message":"no such machine"}}' >&2; exit 1 ;; esac
+	[ -d "$T" ] || missing; record "$T" ;;
 ls)
 	printf '{"hidden_finished":0,"terminals":['; sep=
 	for t in "$D"/t/*; do
 		[ -d "$t" ] && grep -qxF "$last" "$t/labels" && { printf '%s' "$sep"; record "$t"; sep=,; }
 	done
+	[ -e "$D/remote" ] && printf '%s{"address":"m5/t7"}' "$sep"
 	printf ']}\n' ;;
+read) [ -d "$T" ] || missing; cat "$D/screen" ;;
 kill) [ -d "$T" ] || missing; touch "$T/finished"; echo '{}' ;;
 rm) [ -d "$T" ] || missing; mv "$T" "$D/removed-$last-$$"; echo '{}' ;;
 *) echo "unscripted: $*" >&2; exit 9 ;;
@@ -71,8 +75,26 @@ esac
 type hcBench struct {
 	dir  string
 	host *hcReviewHost
-	// attached is every address the host attached to.
-	attached []string
+	// attached is every address the host attached to, and attachPath the hc it ran.
+	attached   []string
+	attachPath string
+	out        bytes.Buffer
+}
+
+// benchHcRunner reads through the real scrubbed runner and records an attach,
+// which would need a terminal.
+type benchHcRunner struct {
+	exec.OSRunner
+	b *hcBench
+}
+
+func (r benchHcRunner) RunInteractiveScrubbed(_ context.Context, name string, args ...string) error {
+	if len(args) != 2 || args[0] != "attach" {
+		return errors.New("unexpected interactive command: " + strings.Join(args, " "))
+	}
+	r.b.attachPath = name
+	r.b.attached = append(r.b.attached, args[1])
+	return nil
 }
 
 func newHcBench(t *testing.T) *hcBench {
@@ -93,7 +115,8 @@ func newHcBench(t *testing.T) *hcBench {
 		answers: func(context.Context) bool { return true },
 		environ: os.Environ,
 		space:   func(context.Context) string { return "sp1" },
-		attach:  func(_ context.Context, address string) error { b.attached = append(b.attached, address); return nil },
+		hc:      benchHcRunner{b: b},
+		out:     &b.out,
 		isTTY:   func() bool { return true },
 		self:    builtBinPath,
 	}
@@ -209,6 +232,9 @@ func TestHcReviewHost_StartListFocusFinishEnd(t *testing.T) {
 	if err := b.host.Focus(ctx, review); err != nil || !slices.Equal(b.attached, []string{"t1"}) {
 		t.Errorf("Focus = %v, attached %v", err, b.attached)
 	}
+	if !filepath.IsAbs(b.attachPath) || filepath.Base(b.attachPath) != "hc" {
+		t.Errorf("attach ran %q, want the hc path the adapter resolved", b.attachPath)
+	}
 	b.host.isTTY = func() bool { return false }
 	if err := b.host.Focus(ctx, review); err == nil || !strings.Contains(err.Error(), "hc attach t1") || len(b.attached) != 1 {
 		t.Errorf("Focus off a terminal = %v, attached %v; want a refusal naming the command", err, b.attached)
@@ -221,6 +247,15 @@ func TestHcReviewHost_StartListFocusFinishEnd(t *testing.T) {
 	found, err := b.host.Find(ctx, key)
 	if err != nil || found.State != pr.StateFinished {
 		t.Fatalf("Find = %+v, %v; want finished", found, err)
+	}
+	// hc attaches only to a live terminal. A finished review is printed, all of
+	// it, with nothing in it able to drive this terminal, and off a terminal too.
+	b.write(t, "screen", "Finding 1\n\x1b[31mFinding 2 é\n\n")
+	if err := b.host.Focus(ctx, found); err != nil || b.out.String() != "Finding 1\n\\x1b[31mFinding 2 é\n" || len(b.attached) != 1 {
+		t.Errorf("Focus on a finished review = %v, printed %q, attached %v; want its text", err, b.out.String(), b.attached)
+	}
+	if calls := b.read(t, "calls"); !strings.Contains(calls, "read --lines "+hcadapter.HistoryLines+" -- t1\n") {
+		t.Errorf("calls:\n%s\nwant hc read with the history", calls)
 	}
 	if err := b.host.End(ctx, found); err != nil || len(b.terminals(t)) != 0 {
 		t.Errorf("End = %v, terminals left %v", err, b.terminals(t))
@@ -273,6 +308,21 @@ func TestHcReviewHost_OnlyTheRecordedCoreProvesGone(t *testing.T) {
 				t.Errorf("End = %v, want a refusal", err)
 			}
 		})
+	}
+}
+
+// TestReviewEnvironment_TheReviewsOwnSettingsWin: a variable kept for the
+// reviewer is still the caller's, so what the review sets or removes beats it.
+func TestReviewEnvironment_TheReviewsOwnSettingsWin(t *testing.T) {
+	got := envMap(reviewEnvironment(
+		[]string{"CLAUDE_KEPT=caller", "CLAUDE_PINNED=caller", "CLAUDE_REMOVED=caller", "CLAUDE_OTHER=caller"},
+		pr.ReviewSpec{
+			Dir: "/w", Env: []string{"CLAUDE_PINNED=review"}, Unset: []string{"CLAUDE_REMOVED"},
+			Keep: []string{"CLAUDE_KEPT", "CLAUDE_PINNED", "CLAUDE_REMOVED"},
+		}))
+	want := map[string]string{"PWD": "/w", "CLAUDE_KEPT": "caller", "CLAUDE_PINNED": "review"}
+	if !maps.Equal(got, want) {
+		t.Errorf("environment = %v, want %v", got, want)
 	}
 }
 
@@ -384,6 +434,49 @@ func TestHcReviewHost_ListNeverStartsACore(t *testing.T) {
 	}
 }
 
+// TestHcReviewHost_IgnoresOtherMachinesTerminals: `hc ls` also lists the
+// terminals of connected machines, as machine/t7. No record here can name one,
+// so one that cannot be read must take no slot and block no teardown.
+func TestHcReviewHost_IgnoresOtherMachinesTerminals(t *testing.T) {
+	ctx := context.Background()
+	b := newHcBench(t)
+	b.write(t, "remote", "")
+	if rows, err := b.host.List(ctx, nil); err != nil || len(rows) != 0 {
+		t.Errorf("List = %+v, %v; want no review", rows, err)
+	}
+	crashed, err := b.host.Target(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.host.Find(ctx, pr.ReviewKey{Name: hcReviewName, ID: crashed}); !errors.Is(err, pr.ErrReviewGone) {
+		t.Errorf("Find for a launch that created nothing = %v, want gone", err)
+	}
+	if calls := b.read(t, "calls"); strings.Contains(calls, "m5/t7") {
+		t.Errorf("hc was asked about another machine's terminal:\n%s", calls)
+	}
+}
+
+// TestHcReviewHost_FindsTheSpaceBeforeTheLaunch: the record says "launching"
+// from Target's return until hc has the terminal, and a teardown in that gap
+// reads the review as gone. The space lookup can take seconds, so it is done by
+// then.
+func TestHcReviewHost_FindsTheSpaceBeforeTheLaunch(t *testing.T) {
+	ctx := context.Background()
+	b := newHcBench(t)
+	asked := 0
+	b.host.space = func(context.Context) string { asked++; return "sp1" }
+	target, err := b.host.Target(ctx)
+	if err != nil || asked != 1 {
+		t.Fatalf("Target = %v, having looked up the space %d times; want once", err, asked)
+	}
+	if _, err := b.host.Start(ctx, pr.ReviewSpec{Name: hcReviewName, Target: target, Dir: t.TempDir(), Command: []string{"/bin/sh", "-c", "exit 0"}}); err != nil {
+		t.Fatal(err)
+	}
+	if asked != 1 || !strings.Contains(b.read(t, "calls"), "--label herdr.space=sp1 ") {
+		t.Errorf("space looked up %d times, calls:\n%s\nwant one lookup and its label on hc run", asked, b.read(t, "calls"))
+	}
+}
+
 // TestPrCmd_WithNoHcRefusesBeforeAnything drives `forgectl pr` as it is wired.
 func TestPrCmd_WithNoHcRefusesBeforeAnything(t *testing.T) {
 	fakeClaudeBin(t)
@@ -476,6 +569,30 @@ func TestHcLaunch_MatchesTheTmuxLaunchSettingBySetting(t *testing.T) {
 			} {
 				t.Setenv(k, v)
 			}
+			// What describes the launching session, or points git at its
+			// repository. None of it may reach the reviewer.
+			launchers := []string{
+				"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_KEY_7", "GIT_EXTERNAL_DIFF",
+				"OSC7577_TOKEN", "HC_SESSION", "HC_SOCKET", "HC_SCOPE", "HC_TERMINAL_SOCKET",
+				"HERDR_ENV", "HERDR_SOCKET_PATH", "HERDR_SESSION", "HERDR_PANE_ID", "CMUX_SOCKET_PATH", "TMUX", "TMUX_PANE",
+				"REX_SESSION", "REX_SERVER", "REX_BIN_DIR",
+				"CODEX_THREAD_ID", "CODEX_SESSION_ID", "PI_SESSION_ID", "AI_AGENT",
+				"FORGECTL_DESK_ITEM", "FORGECTL_DESK_ASKER", "FORGECTL_SESSIONS_DSN",
+			}
+			for _, k := range launchers {
+				t.Setenv(k, "the-callers")
+			}
+			t.Setenv(paneMarkerEnv, "hc")
+			t.Setenv(legacyHerdrPaneMarkerEnv, "1")
+			// How the Claude reviewer reaches its model. It loads no settings
+			// file that could bring these back, and no other reviewer needs them.
+			providers := []string{
+				"CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_SKIP_FOUNDRY_AUTH", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+			}
+			shared := []string{"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"}
+			for _, k := range slices.Concat(providers, shared) {
+				t.Setenv(k, "provider-setting")
+			}
 			windowEnv := pr.WithWindowEnv(func() ([]string, error) { return []string{"HTTPS_PROXY=http://proxy:1", "NO_PROXY="}, nil })
 			b := newHcBench(t)
 
@@ -565,14 +682,20 @@ func TestHcLaunch_MatchesTheTmuxLaunchSettingBySetting(t *testing.T) {
 					t.Errorf("%s = %q, want the caller's %q", k, env[k], v)
 				}
 			}
-			for _, k := range []string{
-				"CORE_ONLY", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "HC_TERMINAL_ID", "FORGECTL_WORKER", "FORGECTL_INBOX", "FORGECTL_LEDGER", paneMarkerEnv,
-			} {
+			for _, k := range slices.Concat(providers, shared) {
+				if want := agent == "claude" || slices.Contains(shared, k); (env[k] == "provider-setting") != want {
+					t.Errorf("%s = %q, want the caller's = %v", k, env[k], want)
+				}
+			}
+			for _, k := range append(launchers,
+				"CORE_ONLY", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "HC_TERMINAL_ID", "FORGECTL_WORKER", "FORGECTL_INBOX", "FORGECTL_LEDGER",
+				paneMarkerEnv, legacyHerdrPaneMarkerEnv,
+			) {
 				if v, ok := env[k]; ok {
 					t.Errorf("%s = %q reached the reviewer", k, v)
 				}
 			}
-			for _, secret := range []string{"_callers", "sk-callers", "proxy:1", "--settings", bin} {
+			for _, secret := range []string{"_callers", "sk-callers", "provider-setting", "the-callers", "proxy:1", "--settings", bin} {
 				if strings.Contains(b.read(t, "calls"), secret) {
 					t.Errorf("an hc command line holds %q", secret)
 				}

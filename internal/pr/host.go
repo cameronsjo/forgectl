@@ -85,6 +85,10 @@ type ReviewSpec struct {
 	// two to a base of its own. Unset wins when a name is in both.
 	Env   []string
 	Unset []string
+	// Keep names variables of the operator's that the command needs, for a host
+	// that builds the environment from the operator's own and would drop them.
+	// Env and Unset both win over it. tmux ignores it.
+	Keep []string
 }
 
 // HostedReview is one review as its host sees it.
