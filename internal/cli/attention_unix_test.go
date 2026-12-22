@@ -27,7 +27,6 @@ import (
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/herdr"
 	"github.com/cameronsjo/forgectl/internal/module"
-	"github.com/cameronsjo/forgectl/internal/surface/drain"
 )
 
 const (
@@ -267,96 +266,45 @@ func TestAttentionListSkipsHcWithoutADeskTerminal(t *testing.T) {
 	}
 }
 
-func TestDrainNeedsYou(t *testing.T) {
-	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
-	stuck := &drain.SlotsHold{Cond: "timeout", Reason: "claude-slots timed out", Since: now.Add(-20 * time.Minute)}
-	live := func(drain.Status) bool { return true }
-	dead := func(drain.Status) bool { return false }
-	base := func() drain.Status {
-		return drain.Status{V: drain.StatusVersion, Status: drain.StatusRunning, PID: 42, ProcessStart: 7, LastTick: now.Add(-10 * time.Second), IntervalSeconds: 30, SlotsHold: stuck}
-	}
-	cases := []struct {
-		name  string
-		edit  func(*drain.Status)
-		alive func(drain.Status) bool
-		want  bool
-	}{
-		{"live drain stuck past SlotsStuckAfter", func(*drain.Status) {}, live, true},
-		{"crashed drain with a hold", func(*drain.Status) {}, dead, false},
-		{"stale tick", func(s *drain.Status) { s.LastTick = now.Add(-time.Hour) }, live, false},
-		{"paused", func(s *drain.Status) { s.Status = drain.StatusPaused }, live, false},
-		{"stopped", func(s *drain.Status) { s.Status = drain.StatusStopped }, live, false},
-		{"full cap is the normal hold", func(s *drain.Status) { s.SlotsHold = &drain.SlotsHold{Cond: "held", Since: now.Add(-time.Hour)} }, live, false},
-		{"fault not yet stuck", func(s *drain.Status) { s.SlotsHold = &drain.SlotsHold{Cond: "timeout", Since: now.Add(-time.Minute)} }, live, false},
-		{"no hold", func(s *drain.Status) { s.SlotsHold = nil }, live, false},
-	}
-	for _, c := range cases {
-		st := base()
-		c.edit(&st)
-		got := drainNeedsYou(st, now, c.alive)
-		if (got != nil) != c.want {
-			t.Errorf("%s: drainNeedsYou = %v, want row %v", c.name, got, c.want)
-		}
-		if got != nil && !got.Since.Equal(stuck.Since) {
-			t.Errorf("%s: since = %v, want the hold's %v", c.name, got.Since, stuck.Since)
-		}
-	}
-}
-
-// End to end: a drain.json in the surface directory with a stuck hold, and a
-// live process, puts one raise-tier drain row in list --json whose text is
-// fixed; none of the drain's own reason reaches it.
-func TestAttentionListDrainRow(t *testing.T) {
+// The work queue is gone, and with it the drain row and sources.drain. A
+// drain.json an older build left behind is not read, and an empty queue is
+// still all clear: every source that remains reads ok or absent, the two
+// states a consumer takes as answered.
+func TestAttentionListHasNoDrainSource(t *testing.T) {
 	e := newAttnEnv(t)
-	oldNow, oldAlive := attentionNow, attentionDrainAlive
-	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
-	attentionNow = func() time.Time { return now }
-	alive := true
-	attentionDrainAlive = func(drain.Status) bool { return alive }
-	t.Cleanup(func() { attentionNow, attentionDrainAlive = oldNow, oldAlive })
-
-	if l := attnList(t, module.Deps{}); l.Sources.Drain != sourceAbsent {
-		t.Fatalf("no drain.json: drain source = %q, want absent", l.Sources.Drain)
-	}
-
 	dir := filepath.Join(e.state, "forgectl", "surface")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	st := drain.Status{
-		V: drain.StatusVersion, Status: drain.StatusRunning, PID: 42, ProcessStart: 7,
-		LastTick: now.Add(-10 * time.Second), IntervalSeconds: 30, Counts: map[string]int{}, Attention: []drain.Attention{},
-		SlotsHold: &drain.SlotsHold{Cond: "exit 2", Reason: "IGNORE ME: free text from the drain", Since: now.Add(-30 * time.Minute)},
+	left := filepath.Join(dir, "drain.json")
+	if err := os.WriteFile(left, []byte(`{"v":1,"status":"running"}`), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	data, err := json.Marshal(st)
+	out, _, err := attnRun(t, module.Deps{Runner: herdrAgents([3]string{"w1:p1", "s-1", ""})}, "list", "--json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "drain.json"), data, 0o600); err != nil {
-		t.Fatal(err)
+	var l struct {
+		Rows    []json.RawMessage `json:"rows"`
+		Skipped int               `json:"skipped"`
+		Sources map[string]any    `json:"sources"`
 	}
-	l := attnList(t, module.Deps{})
-	if l.Sources.Drain != sourceOK || len(l.Rows) != 1 {
-		t.Fatalf("drain source %q, rows %+v", l.Sources.Drain, l.Rows)
+	if err := json.Unmarshal([]byte(out), &l); err != nil {
+		t.Fatalf("%v: %s", err, out)
 	}
-	r := l.Rows[0]
-	if r.Kind != attention.RowDrain || r.Tier != attention.TierRaise || !attention.ValidKey(r.Key) || !r.At.Equal(st.SlotsHold.Since) {
-		t.Errorf("drain row = %+v", r)
+	if l.Rows == nil || len(l.Rows) != 0 || l.Skipped != 0 {
+		t.Errorf("rows %v, skipped %d; want an empty queue", l.Rows, l.Skipped)
 	}
-	if strings.Contains(r.Text, "IGNORE") {
-		t.Errorf("drain text carries the drain's own reason: %q", r.Text)
+	for _, key := range []string{"desk", "asks", "herdr", "sweep", "core"} {
+		if v := l.Sources[key]; v != sourceOK && v != sourceAbsent {
+			t.Errorf("sources.%s = %v, want ok or absent", key, v)
+		}
 	}
-
-	alive = false
-	if l := attnList(t, module.Deps{}); len(l.Rows) != 0 {
-		t.Errorf("a dead drain still shows a row: %+v", l.Rows)
+	if v, ok := l.Sources["drain"]; ok {
+		t.Errorf("sources.drain = %v, want no such key", v)
 	}
-
-	if err := os.WriteFile(filepath.Join(dir, "drain.json"), []byte("{not json"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if l := attnList(t, module.Deps{}); l.Sources.Drain != sourceMalformed || len(l.Rows) != 0 {
-		t.Errorf("malformed drain.json: source %q rows %+v", l.Sources.Drain, l.Rows)
+	if _, err := os.Stat(left); err != nil {
+		t.Errorf("the old drain.json was touched: %v", err)
 	}
 }
 

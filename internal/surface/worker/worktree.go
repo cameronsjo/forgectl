@@ -174,36 +174,6 @@ func AddWorktree(ctx context.Context, run GitRunner, top, name, branch string, b
 	return Worktree{Path: resolved, Branch: branch, Base: strings.TrimSpace(head), BranchFrom: from}, nil
 }
 
-// ErrBranchExists reports a drain launch whose branch already exists, in
-// the checkout or on origin. A drain worker's branch must be new: the merge
-// policy binds a PR's head to a branch the drain created, so a branch that
-// was already there (a stale one, or one a worker pushed ahead of time) is
-// refused before anything is created.
-var ErrBranchExists = errors.New("worker: the branch already exists")
-
-// CheckBranchNew refuses a branch that exists in the checkout as a local
-// branch or as origin/<branch>. It reads refs only and writes nothing. A
-// branch on GitHub that the checkout has not fetched is the caller's to ask
-// GitHub about.
-func CheckBranchNew(ctx context.Context, run GitRunner, top, branch string) error {
-	switch branchSource(ctx, run, top, branch) {
-	case BranchLocal:
-		return fmt.Errorf("%w: %q is a local branch in %s; a drain worker starts on a new branch: %s", ErrBranchExists, branch, top, BranchExistsRemedy(top, branch))
-	case BranchOrigin:
-		return fmt.Errorf("%w: origin/%s exists in %s; a drain worker starts on a new branch: %s", ErrBranchExists, branch, top, BranchExistsRemedy(top, branch))
-	}
-	return nil
-}
-
-// BranchExistsRemedy is the way out of ErrBranchExists for a queued row: the
-// old branch goes, locally and on origin, and the row is queued again, or
-// the work is queued under another name (and so another branch). A branch
-// left by `surface close` is the usual case: close keeps the branch.
-func BranchExistsRemedy(top, branch string) string {
-	return fmt.Sprintf("delete the old branch locally and on origin (git -C %s branch -D %s, then git -C %s push origin --delete %s) and run surface dequeue and surface enqueue again, or enqueue under a new name",
-		top, branch, top, branch)
-}
-
 // Where a worker's branch comes from.
 const (
 	// BranchLocal checks out a local branch that already exists.

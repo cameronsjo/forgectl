@@ -135,27 +135,8 @@ func PaneRun(ctx context.Context, run exec.SensitiveRunner, herdrPath, paneID, c
 // this source took.
 const DeskAgentSource = "forgectl-desk"
 
-// DrainAgentSource is the label the surface drain reports a worker's pane
-// under. It is not the desk's, so a drain release never clears a desk signal
-// on the same pane, nor the other way round.
-const DrainAgentSource = "forgectl-drain"
-
-// AgentSource selects the --source and --agent label of a pane-state verb.
-// It is a closed set so every label stays a constant on the argv.
-type AgentSource int
-
-const (
-	// SourceDesk is [DeskAgentSource].
-	SourceDesk AgentSource = iota
-	// SourceDrain is [DrainAgentSource].
-	SourceDrain
-)
-
-// label is the source's --source and --agent operands.
-func (s AgentSource) label() []exec.Arg {
-	if s == SourceDrain {
-		return []exec.Arg{exec.MustFixed("--source"), exec.MustFixed(DrainAgentSource), exec.MustFixed("--agent"), exec.MustFixed(DrainAgentSource)}
-	}
+// deskAgentLabel is the --source and --agent operands of a pane-state verb.
+func deskAgentLabel() []exec.Arg {
 	return []exec.Arg{exec.MustFixed("--source"), exec.MustFixed(DeskAgentSource), exec.MustFixed("--agent"), exec.MustFixed(DeskAgentSource)}
 }
 
@@ -165,14 +146,14 @@ func (s AgentSource) label() []exec.Arg {
 
 // ReportBlockedArgs is the argv, after the binary and any --session pin, of
 // `pane report-agent PANE --source S --agent S --state blocked [--message M]`,
-// which puts paneID in herdr's needs-you state under src. The pane is always
+// which puts paneID in herdr's needs-you state under [DeskAgentSource]. The pane is always
 // named by the caller. message is untrusted text and is rendered inert and
 // capped first.
-func ReportBlockedArgs(src AgentSource, paneID, message string) ([]exec.Arg, error) {
+func ReportBlockedArgs(paneID, message string) ([]exec.Arg, error) {
 	if err := checkID("pane id", paneID); err != nil {
 		return nil, err
 	}
-	args := append([]exec.Arg{exec.MustFixed("pane"), exec.MustFixed("report-agent"), exec.Opaque(paneID)}, src.label()...)
+	args := append([]exec.Arg{exec.MustFixed("pane"), exec.MustFixed("report-agent"), exec.Opaque(paneID)}, deskAgentLabel()...)
 	args = append(args, exec.MustFixed("--state"), exec.MustFixed("blocked"))
 	if text := notificationText(message); text != "" {
 		args = append(args, exec.MustFixed("--message"), exec.Opaque(text))
@@ -182,12 +163,12 @@ func ReportBlockedArgs(src AgentSource, paneID, message string) ([]exec.Arg, err
 
 // ReleaseAgentArgs is the argv, after the binary and any --session pin, of
 // `pane release-agent PANE --source S --agent S`, clearing what
-// [ReportBlockedArgs] set under the same src.
-func ReleaseAgentArgs(src AgentSource, paneID string) ([]exec.Arg, error) {
+// [ReportBlockedArgs] set.
+func ReleaseAgentArgs(paneID string) ([]exec.Arg, error) {
 	if err := checkID("pane id", paneID); err != nil {
 		return nil, err
 	}
-	return append([]exec.Arg{exec.MustFixed("pane"), exec.MustFixed("release-agent"), exec.Opaque(paneID)}, src.label()...), nil
+	return append([]exec.Arg{exec.MustFixed("pane"), exec.MustFixed("release-agent"), exec.Opaque(paneID)}, deskAgentLabel()...), nil
 }
 
 // PaneReportBlocked runs `herdr pane report-agent --source forgectl-desk
@@ -195,7 +176,7 @@ func ReleaseAgentArgs(src AgentSource, paneID string) ([]exec.Arg, error) {
 // the pane in herdr's needs-you state. message is untrusted text (an item
 // name) and is rendered inert and capped first.
 func PaneReportBlocked(ctx context.Context, run exec.SensitiveRunner, herdrPath, paneID, message string) error {
-	args, err := ReportBlockedArgs(SourceDesk, paneID, message)
+	args, err := ReportBlockedArgs(paneID, message)
 	if err != nil {
 		return err
 	}
@@ -206,7 +187,7 @@ func PaneReportBlocked(ctx context.Context, run exec.SensitiveRunner, herdrPath,
 // PaneReleaseDesk runs `herdr pane release-agent --source forgectl-desk
 // --agent forgectl-desk PANE`, clearing what [PaneReportBlocked] set.
 func PaneReleaseDesk(ctx context.Context, run exec.SensitiveRunner, herdrPath, paneID string) error {
-	args, err := ReleaseAgentArgs(SourceDesk, paneID)
+	args, err := ReleaseAgentArgs(paneID)
 	if err != nil {
 		return err
 	}

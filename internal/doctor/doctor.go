@@ -238,9 +238,8 @@ func checkBinary(d Deps, name, hint string) Check {
 // notifications (internal/notify). terminal-notifier is the one whose
 // banners a click can act on; with only osascript, a click opens Script
 // Editor. It runs no sender: macOS reports a notification permission only to
-// the app asking, so whether terminal-notifier is allowed is left to
-// `forgectl surface drain notify-test`, which sends one and says which
-// sender posted it.
+// the app asking, so the check cannot say whether terminal-notifier is
+// allowed, and names the setting instead.
 func checkNotifications(d Deps) Check {
 	const name = "notifications"
 	opts := []notify.Option{notify.WithLookPath(d.LookPath)}
@@ -253,7 +252,7 @@ func checkNotifications(d Deps) Check {
 		return Check{Name: name, State: StateSkip, Detail: "macOS only"}
 	case notify.SenderTerminalNotifier:
 		p, _ := c.SenderPath()
-		return Check{Name: name, State: StateOK, Detail: "terminal-notifier (" + p + "); a click shows the herdr-app tab that raised it. If none arrive, allow terminal-notifier in System Settings > Notifications; `forgectl surface drain notify-test` sends one"}
+		return Check{Name: name, State: StateOK, Detail: "terminal-notifier (" + p + "); a click shows the herdr-app tab that raised it. If none arrive, allow terminal-notifier in System Settings > Notifications"}
 	}
 	return Check{
 		Name:   name,
@@ -578,7 +577,7 @@ func checkForgectlVersion(ctx context.Context, d Deps) Check {
 	return Check{Name: "forgectl version", State: StateOK, Detail: "up to date"}
 }
 
-// checkIdentity reports the drain workers' GitHub App identity
+// checkIdentity reports the workers' GitHub App identity
 // ([surface.identity]). It reads the App key and asks GitHub whether the
 // App, the installation, the bot login and the bot user id agree, minting no
 // token. It never prints key or token material.
@@ -592,7 +591,7 @@ func checkIdentity(ctx context.Context, d Deps) Check {
 		return Check{Name: name, State: StateFail, Detail: err.Error(), Hint: "fix [surface.identity] in config.toml, or remove the table to run workers as you"}
 	}
 	if !s.Configured {
-		return Check{Name: name, State: StateSkip, Detail: "[surface.identity] not set; drain workers act on GitHub as you"}
+		return Check{Name: name, State: StateSkip, Detail: "[surface.identity] not set; workers act on GitHub as you"}
 	}
 	probe := d.IdentityProbe
 	if probe == nil {

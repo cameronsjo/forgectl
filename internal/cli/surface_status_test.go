@@ -12,16 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/surface/merge"
 	"github.com/cameronsjo/forgectl/internal/surface/worker"
 )
 
-const (
-	status1204Head = "3afe70e8bff88488d3aebd691ffb943829bf676c"
-	status1204Base = "a398e7258d0a755b14f2599afb277b7b8132b86e"
-)
+const status1204Head = "3afe70e8bff88488d3aebd691ffb943829bf676c"
 
 func mergeFixture(t *testing.T, name string) string {
 	t.Helper()
@@ -47,14 +43,6 @@ func statusGH(t *testing.T, fail bool) *exec.FakeRunner {
 			return mergeFixture(t, "pr_1204.json"), nil
 		case strings.Contains(j, "checkSuites(first: 50)"):
 			return mergeFixture(t, "checks_1204.json"), nil
-		case strings.Contains(j, "compare/"+status1204Base+"..."+status1204Head):
-			return mergeFixture(t, "compare_1204.json"), nil
-		case strings.Contains(j, "compare/"):
-			return mergeFixture(t, "compare_ahead.json"), nil
-		case strings.Contains(j, "git/trees/"):
-			ref := j[strings.Index(j, "git/trees/")+len("git/trees/"):]
-			sha, dir, _ := strings.Cut(ref, ":")
-			return mergeFixture(t, "tree_"+sha[:8]+"_"+strings.ReplaceAll(dir, "/", "_")+".json"), nil
 		}
 		t.Fatalf("unexpected call %s %s", name, j)
 		return "", nil
@@ -65,7 +53,7 @@ func statusRow1204() worker.Row {
 	return worker.Row{
 		Name: "gh1175-forgectl", Branch: "worker/gh1175-forgectl", BranchFrom: worker.BranchNew, Stage: worker.StageLaunched,
 		Base: "2e469107d375d1977085887813de99ce18bc91bf", GitHubRepo: "cameronsjo/forgectl", GitHubRepoID: 1252924951,
-		LaunchID: "launch-abc", Transcript: "/t/session.jsonl", StartedAt: time.Date(2026, 10, 9, 16, 0, 0, 0, time.UTC),
+		Transcript: "/t/session.jsonl", StartedAt: time.Date(2026, 10, 9, 16, 0, 0, 0, time.UTC),
 	}
 }
 
@@ -80,14 +68,12 @@ func runStatusCmd(t *testing.T, d statusDeps, args ...string) (string, error) {
 	return out.String(), err
 }
 
-func statusTestDeps(t *testing.T, row worker.Row, gh *exec.FakeRunner, settings config.MergeSettings) statusDeps {
-	q := &worker.QueueRow{Name: row.Name, LaunchID: "launch-abc", State: worker.QueueReported}
+func statusTestDeps(t *testing.T, row worker.Row, gh *exec.FakeRunner) statusDeps {
 	return statusDeps{
-		rows: func(context.Context, io.Writer, string, string) (worker.Row, *worker.QueueRow, error) {
-			return row, q, nil
+		row: func(context.Context, io.Writer, string, string) (worker.Row, error) {
+			return row, nil
 		},
-		settings: func() config.MergeSettings { return settings },
-		reader:   func() merge.Reader { return merge.Reader{GH: gh} },
+		reader: func() merge.Reader { return merge.Reader{GH: gh} },
 		usage: func(_ context.Context, transcript string) *statusUsage {
 			if transcript != "/t/session.jsonl" {
 				t.Errorf("priced %q", transcript)
@@ -97,16 +83,8 @@ func statusTestDeps(t *testing.T, row worker.Row, gh *exec.FakeRunner, settings 
 	}
 }
 
-func manualSettings() config.MergeSettings {
-	return config.MergeSettings{
-		Mode: config.MergeManual, Approvers: []string{config.MergeApproverCadenceReview}, MarkerAuthorID: 4084915,
-		RequiredReviewers: []string{"polish"}, Method: config.MergeMethodSquash,
-		Repos: []config.MergeRepo{{Name: "cameronsjo/forgectl", Workflow: ".github/workflows/ci.yml", RequiredChecks: []string{"build-test", "lint"}, Paths: []string{"docs/**"}}},
-	}
-}
-
 func TestSurfaceStatusJSON(t *testing.T) {
-	out, err := runStatusCmd(t, statusTestDeps(t, statusRow1204(), statusGH(t, false), manualSettings()), "gh1175-forgectl", "--json")
+	out, err := runStatusCmd(t, statusTestDeps(t, statusRow1204(), statusGH(t, false)), "gh1175-forgectl", "--json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,11 +110,6 @@ func TestSurfaceStatusJSON(t *testing.T) {
 			Imp      int    `json:"imp"`
 			URL      string `json:"url"`
 		} `json:"reviews"`
-		Policy struct {
-			Mode    string   `json:"mode"`
-			Verdict string   `json:"verdict"`
-			Reasons []string `json:"reasons"`
-		} `json:"policy"`
 		Usage *struct {
 			CostUSD float64        `json:"costUsd"`
 			ByModel map[string]any `json:"byModel"`
@@ -156,86 +129,81 @@ func TestSurfaceStatusJSON(t *testing.T) {
 	if len(v.Reviews) != 1 || v.Reviews[0].Reviewer != "chief-of-staff" || v.Reviews[0].Sha != status1204Head || v.Reviews[0].URL == "" {
 		t.Fatalf("reviews %+v", v.Reviews)
 	}
-	if v.Policy.Mode != "manual" || v.Policy.Verdict != "refuse" || !strings.Contains(strings.Join(v.Policy.Reasons, "\n"), "the PR is MERGED") {
-		t.Fatalf("policy %+v", v.Policy)
-	}
 	if v.Usage == nil || v.Usage.CostUSD != 1.25 {
 		t.Fatalf("usage %+v", v.Usage)
 	}
-	for _, key := range []string{`"name"`, `"repo"`, `"pr"`, `"checks"`, `"reviews"`, `"policy"`, `"usage"`, `"isDraft"`, `"mergeStateStatus"`, `"costUsd"`, `"byModel"`} {
+	for _, key := range []string{`"name"`, `"repo"`, `"pr"`, `"checks"`, `"reviews"`, `"usage"`, `"isDraft"`, `"mergeStateStatus"`, `"costUsd"`, `"byModel"`} {
 		if !strings.Contains(out, key) {
 			t.Errorf("JSON lacks %s", key)
+		}
+	}
+	for _, gone := range []string{"policy", "verdict", "queue"} {
+		if strings.Contains(out, `"`+gone+`"`) {
+			t.Errorf("JSON still carries %q: %s", gone, out)
 		}
 	}
 }
 
 func TestSurfaceStatusText(t *testing.T) {
-	out, err := runStatusCmd(t, statusTestDeps(t, statusRow1204(), statusGH(t, false), manualSettings()), "gh1175-forgectl")
+	out, err := runStatusCmd(t, statusTestDeps(t, statusRow1204(), statusGH(t, false)), "gh1175-forgectl")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"cameronsjo/forgectl#1204 MERGED head 3afe70e8bff8", "checks: ", "markers: chief-of-staff 3afe70e8bff8 crit=0 imp=0", "policy: manual, refuse", "  - the PR is MERGED", "cost: $1.25"} {
+	for _, want := range []string{"cameronsjo/forgectl#1204 MERGED head 3afe70e8bff8", "checks: ", "markers: chief-of-staff 3afe70e8bff8 crit=0 imp=0", "cost: $1.25"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("text lacks %q:\n%s", want, out)
 		}
 	}
+	if strings.Contains(out, "policy") {
+		t.Errorf("text still carries a merge verdict:\n%s", out)
+	}
 }
 
 func TestSurfaceStatusOutcomes(t *testing.T) {
-	t.Run("mode off is a verdict, exit 0", func(t *testing.T) {
-		off := config.MergeSettings{Mode: config.MergeOff, OffReason: "[surface.merge] is not set"}
-		out, err := runStatusCmd(t, statusTestDeps(t, statusRow1204(), statusGH(t, false), off), "gh1175-forgectl", "--json")
-		if err != nil || !strings.Contains(out, `"verdict": "off"`) || !strings.Contains(out, "is not set") {
-			t.Fatalf("%v: %s", err, out)
-		}
-	})
 	t.Run("GitHub unreadable exits 1", func(t *testing.T) {
-		_, err := runStatusCmd(t, statusTestDeps(t, statusRow1204(), statusGH(t, true), manualSettings()), "gh1175-forgectl")
+		_, err := runStatusCmd(t, statusTestDeps(t, statusRow1204(), statusGH(t, true)), "gh1175-forgectl")
 		if err == nil || ExitCode(err) != 1 || !errors.Is(err, merge.ErrRead) {
 			t.Fatalf("err %v, exit %d", err, ExitCode(err))
 		}
 	})
-	t.Run("markers are listed by marker_author_id, not the gh account", func(t *testing.T) {
-		other := manualSettings()
-		other.MarkerAuthorID = 556
-		out, err := runStatusCmd(t, statusTestDeps(t, statusRow1204(), statusGH(t, false), other), "gh1175-forgectl", "--json")
-		if err != nil || !strings.Contains(out, `"reviews": []`) {
-			t.Fatalf("another marker author: %v: %s", err, out)
-		}
-		unset := config.MergeSettings{Mode: config.MergeOff, OffReason: "[surface.merge] is not set"}
-		out, err = runStatusCmd(t, statusTestDeps(t, statusRow1204(), statusGH(t, false), unset), "gh1175-forgectl", "--json")
-		if err != nil || !strings.Contains(out, `"reviews": []`) || !strings.Contains(out, "marker_author_id is not set") {
-			t.Fatalf("no marker author: %v: %s", err, out)
-		}
-		text, err := runStatusCmd(t, statusTestDeps(t, statusRow1204(), statusGH(t, false), unset), "gh1175-forgectl")
-		if err != nil || !strings.Contains(text, "note: no review markers listed") || strings.Contains(text, "markers: ") {
-			t.Fatalf("no marker author, text: %v: %s", err, text)
-		}
-	})
-	t.Run("a recorded base GitHub does not have is a refusal, exit 0", func(t *testing.T) {
+	t.Run("only the operator's markers are listed", func(t *testing.T) {
 		gh := statusGH(t, false)
 		inner := gh.RunFunc
 		gh.RunFunc = func(name string, args []string) (string, error) {
-			if strings.Contains(strings.Join(args, " "), "compare/"+statusRow1204().Base) {
-				return "", &exec.CommandError{Name: "gh", Args: args, Stderr: "gh: Not Found (HTTP 404)", ExitCode: 1, Err: errors.New("exit status 1")}
+			out, err := inner(name, args)
+			if strings.Contains(strings.Join(args, " "), "reviews(first: 100)") {
+				// The same review by another account.
+				swapped := strings.ReplaceAll(out, "4084915", "556")
+				if swapped == out {
+					t.Fatal("the fixture edit did not apply")
+				}
+				return swapped, err
 			}
-			return inner(name, args)
+			return out, err
 		}
-		out, err := runStatusCmd(t, statusTestDeps(t, statusRow1204(), gh, manualSettings()), "gh1175-forgectl", "--json")
-		if err != nil || !strings.Contains(out, "recorded base 2e469107d375 is not on GitHub") || !strings.Contains(out, `"verdict": "refuse"`) {
-			t.Fatalf("%v: %s", err, out)
+		out, err := runStatusCmd(t, statusTestDeps(t, statusRow1204(), gh), "gh1175-forgectl", "--json")
+		if err != nil || !strings.Contains(out, `"reviews": []`) {
+			t.Fatalf("another marker author: %v: %s", err, out)
+		}
+	})
+	t.Run("a recorded repository whose id changed exits 1", func(t *testing.T) {
+		row := statusRow1204()
+		row.GitHubRepoID = 7
+		_, err := runStatusCmd(t, statusTestDeps(t, row, statusGH(t, false)), "gh1175-forgectl")
+		if ExitCode(err) != exitFailed || !strings.Contains(err.Error(), "id changed on GitHub") {
+			t.Fatalf("err %v, exit %d", err, ExitCode(err))
 		}
 	})
 	t.Run("a row with no recorded repository exits 2", func(t *testing.T) {
 		row := statusRow1204()
 		row.GitHubRepo, row.GitHubRepoID = "", 0
-		_, err := runStatusCmd(t, statusTestDeps(t, row, statusGH(t, false), manualSettings()), "gh1175-forgectl")
+		_, err := runStatusCmd(t, statusTestDeps(t, row, statusGH(t, false)), "gh1175-forgectl")
 		if ExitCode(err) != exitUsage || !strings.Contains(err.Error(), "records no GitHub repository") {
 			t.Fatalf("err %v, exit %d", err, ExitCode(err))
 		}
 	})
 	t.Run("a bad name exits 2", func(t *testing.T) {
-		_, err := runStatusCmd(t, statusTestDeps(t, statusRow1204(), statusGH(t, false), manualSettings()), "Bad Name")
+		_, err := runStatusCmd(t, statusTestDeps(t, statusRow1204(), statusGH(t, false)), "Bad Name")
 		if ExitCode(err) != exitUsage {
 			t.Fatalf("err %v, exit %d", err, ExitCode(err))
 		}
@@ -243,11 +211,11 @@ func TestSurfaceStatusOutcomes(t *testing.T) {
 	t.Run("no PR on the branch", func(t *testing.T) {
 		row := statusRow1204()
 		row.Name, row.Branch = "other", "worker/other"
-		out, err := runStatusCmd(t, statusTestDeps(t, row, statusGH(t, false), manualSettings()), "other", "--json")
-		if err != nil || !strings.Contains(out, `"pr": null`) || !strings.Contains(out, "no PR: merge: no pull request on the worker's branch") || !strings.Contains(out, `"verdict": "refuse"`) {
+		out, err := runStatusCmd(t, statusTestDeps(t, row, statusGH(t, false)), "other", "--json")
+		if err != nil || !strings.Contains(out, `"pr": null`) || !strings.Contains(out, "no PR: merge: no pull request on the worker's branch") {
 			t.Fatalf("%v: %s", err, out)
 		}
-		text, err := runStatusCmd(t, statusTestDeps(t, row, statusGH(t, false), manualSettings()), "other")
+		text, err := runStatusCmd(t, statusTestDeps(t, row, statusGH(t, false)), "other")
 		if err != nil || !strings.Contains(text, "no PR") {
 			t.Fatalf("%v: %s", err, text)
 		}
@@ -255,7 +223,7 @@ func TestSurfaceStatusOutcomes(t *testing.T) {
 	t.Run("a merged PR from an earlier launch is not shown", func(t *testing.T) {
 		row := statusRow1204()
 		row.StartedAt = time.Date(2026, 10, 10, 0, 0, 0, 0, time.UTC)
-		out, err := runStatusCmd(t, statusTestDeps(t, row, statusGH(t, false), manualSettings()), row.Name, "--json")
+		out, err := runStatusCmd(t, statusTestDeps(t, row, statusGH(t, false)), row.Name, "--json")
 		if err != nil || !strings.Contains(out, `"pr": null`) || !strings.Contains(out, "created since the launch started") {
 			t.Fatalf("%v: %s", err, out)
 		}
@@ -263,53 +231,13 @@ func TestSurfaceStatusOutcomes(t *testing.T) {
 	t.Run("no transcript, no usage", func(t *testing.T) {
 		row := statusRow1204()
 		row.Transcript = ""
-		d := statusTestDeps(t, row, statusGH(t, false), manualSettings())
+		d := statusTestDeps(t, row, statusGH(t, false))
 		d.usage = func(context.Context, string) *statusUsage { t.Fatal("priced with no transcript"); return nil }
 		out, err := runStatusCmd(t, d, "gh1175-forgectl", "--json")
 		if err != nil || !strings.Contains(out, `"usage": null`) {
 			t.Fatalf("%v: %s", err, out)
 		}
 	})
-}
-
-type statusMemCache map[string][]byte
-
-func (m statusMemCache) Read(head string) ([]byte, error) { return m[head], nil }
-func (m statusMemCache) Write(head string, data []byte) error {
-	m[head] = data
-	return nil
-}
-
-// TestStatusReadNeverPassesOnCache: a planted cache entry whose file list
-// would pass is read again fresh, so the verdict comes from GitHub's file
-// list; a cached read that refuses is kept.
-func TestStatusReadNeverPassesOnCache(t *testing.T) {
-	planted := statusMemCache{status1204Head: []byte(`{"head":"` + status1204Head + `","base":"` + status1204Base +
-		`","merge_base":"` + status1204Base + `","files":[{"Path":"docs/x.md","Status":"modified","BaseMode":"100644","HeadMode":"100644"}]}`)}
-	planted1 := func(f merge.Facts) bool { return len(f.Files) == 1 && f.Files[0].Path == "docs/x.md" }
-	row := mergeRow(statusRow1204(), nil)
-
-	gh := statusGH(t, false)
-	snap, err := statusRead(context.Background(), merge.Reader{GH: gh, Cache: planted}, row, planted1)
-	if err != nil || snap.Cached || len(snap.Facts.Files) != 4 {
-		t.Fatalf("a would-pass cached read: cached %v, %d files, %v; want a fresh read of the 4 real files", snap.Cached, len(snap.Facts.Files), err)
-	}
-	compares := 0
-	for _, c := range gh.Calls {
-		if strings.Contains(strings.Join(c.Args, " "), "compare/"+status1204Base+"..."+status1204Head) {
-			compares++
-		}
-	}
-	if compares != 1 {
-		t.Fatalf("%d file-list compares; want the one fresh read", compares)
-	}
-
-	// Control: a cached read that refuses is kept as it is.
-	refuses := func(merge.Facts) bool { return false }
-	snap, err = statusRead(context.Background(), merge.Reader{GH: statusGH(t, false), Cache: planted}, row, refuses)
-	if err != nil || !snap.Cached || len(snap.Facts.Files) != 1 {
-		t.Fatalf("a refusing cached read: cached %v, %d files, %v", snap.Cached, len(snap.Facts.Files), err)
-	}
 }
 
 func TestPriceTranscript(t *testing.T) {
@@ -361,7 +289,7 @@ func TestPriceTranscript(t *testing.T) {
 		t.Fatalf("two names that strip to one: %+v, want nil", u)
 	}
 	var b strings.Builder
-	if err := renderWorkerStatus(&b, workerStatusView{Name: "w", Repo: "o/r", Policy: statusPolicy{Mode: "off", Verdict: "off"},
+	if err := renderWorkerStatus(&b, workerStatusView{Name: "w", Repo: "o/r",
 		Usage: &statusUsage{CostUSD: 1.5, Priced: false, UnpricedModels: []string{"local-llm"}}}); err != nil {
 		t.Fatal(err)
 	}

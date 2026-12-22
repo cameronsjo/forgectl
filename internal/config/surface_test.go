@@ -6,82 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
-
-func TestSurfaceDrainConfig_Resolve(t *testing.T) {
-	n := func(v int) *int { return &v }
-	off := false
-	cases := map[string]struct {
-		in      SurfaceDrainConfig
-		want    DrainSettings
-		wantErr []string
-	}{
-		"absent section takes every default": {in: SurfaceDrainConfig{}, want: DefaultDrainSettings()},
-		"every field set": {
-			in:   SurfaceDrainConfig{Interval: "30s", Cap: n(10), PerRepo: n(2), Notify: &off, IdleMinutes: n(45)},
-			want: DrainSettings{Interval: 30 * time.Second, Cap: 10, PerRepo: 2, Notify: false, Idle: 45 * time.Minute},
-		},
-		"interval at the floor":     {in: SurfaceDrainConfig{Interval: "5s"}, want: withInterval(5 * time.Second)},
-		"interval below the floor":  {in: SurfaceDrainConfig{Interval: "4s"}, wantErr: []string{"interval", "5s", "4s"}},
-		"interval not a duration":   {in: SurfaceDrainConfig{Interval: "fast"}, wantErr: []string{"interval", "fast"}},
-		"cap zero":                  {in: SurfaceDrainConfig{Cap: n(0)}, wantErr: []string{"cap", "1 to 10", "got 0"}},
-		"cap above the max":         {in: SurfaceDrainConfig{Cap: n(11)}, wantErr: []string{"cap", "got 11"}},
-		"per_repo zero":             {in: SurfaceDrainConfig{PerRepo: n(0)}, wantErr: []string{"per_repo", "got 0"}},
-		"idle_minutes zero":         {in: SurfaceDrainConfig{IdleMinutes: n(0)}, wantErr: []string{"idle_minutes", "got 0"}},
-		"idle_minutes past one day": {in: SurfaceDrainConfig{IdleMinutes: n(1441)}, wantErr: []string{"idle_minutes", "got 1441"}},
-	}
-	for name, c := range cases {
-		t.Run(name, func(t *testing.T) {
-			got, err := c.in.Resolve()
-			if len(c.wantErr) > 0 {
-				if err == nil {
-					t.Fatalf("Resolve() = %+v, want an error", got)
-				}
-				for _, w := range c.wantErr {
-					if !strings.Contains(err.Error(), w) {
-						t.Errorf("error %q does not name %q", err, w)
-					}
-				}
-				if got != (DrainSettings{}) {
-					t.Errorf("an invalid value returned settings %+v; it must never fall back to a default", got)
-				}
-				return
-			}
-			if err != nil || got != c.want {
-				t.Fatalf("Resolve() = %+v, %v; want %+v", got, err, c.want)
-			}
-		})
-	}
-}
-
-func withInterval(d time.Duration) DrainSettings {
-	s := DefaultDrainSettings()
-	s.Interval = d
-	return s
-}
-
-// TestValidatePath_SurfaceDrain pins that an out-of-range [surface.drain]
-// value makes the file invalid for `launch doctor`, and a valid one does not.
-func TestValidatePath_SurfaceDrain(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
-	if err := os.WriteFile(path, []byte("[surface.drain]\ncap = 3\nper_repo = 1\ninterval = \"15s\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := ValidatePath(path); err != nil {
-		t.Fatalf("valid [surface.drain]: %v", err)
-	}
-	if err := os.WriteFile(path, []byte("[surface.drain]\ncap = 11\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := ValidatePath(path); err == nil || !strings.Contains(err.Error(), "cap") {
-		t.Fatalf("cap = 11: err %v, want one naming cap", err)
-	}
-	cfg := LoadPath(path)
-	if cfg.Surface.Drain.Cap == nil || *cfg.Surface.Drain.Cap != 11 {
-		t.Fatalf("LoadPath dropped [surface.drain] cap: %+v", cfg.Surface.Drain)
-	}
-}
 
 func TestSurfaceProfiles_Validate(t *testing.T) {
 	cases := map[string]struct {
@@ -209,122 +134,36 @@ func TestCheckModelName(t *testing.T) {
 	}
 }
 
-func TestSurfaceIntakeConfig_Resolve(t *testing.T) {
-	s, err := SurfaceIntakeConfig{}.Resolve()
-	if err != nil || len(s.Authors) != 0 || len(s.Labels) != 1 || s.Labels[0] != "queue:drain" || s.MaxPerRun != DefaultIntakeMaxPerRun {
-		t.Fatalf("defaults: %+v, %v", s, err)
-	}
-	seven := 7
-	s, err = SurfaceIntakeConfig{Authors: []string{"alice", "Bob-2"}, Labels: []string{"ready"}, MaxPerRun: &seven}.Resolve()
-	if err != nil || len(s.Authors) != 2 || s.Labels[0] != "ready" || s.MaxPerRun != 7 {
-		t.Fatalf("set: %+v, %v", s, err)
-	}
-	zero, big := 0, MaxIntakeMaxPerRun+1
-	for name, c := range map[string]SurfaceIntakeConfig{
-		"bot author":          {Authors: []string{"dependabot[bot]"}},
-		"author with dash":    {Authors: []string{"-alice"}},
-		"author too long":     {Authors: []string{strings.Repeat("a", 40)}},
-		"empty author":        {Authors: []string{""}},
-		"empty label list":    {Labels: []string{}},
-		"padded label":        {Labels: []string{" ready"}},
-		"control in label":    {Labels: []string{"re\x1bady"}},
-		"label too long":      {Labels: []string{strings.Repeat("l", 51)}},
-		"max_per_run zero":    {MaxPerRun: &zero},
-		"max_per_run too big": {MaxPerRun: &big},
+// TestRemovedSurfaceBlocksStillLoad: a table left over from a removed feature
+// is ignored and never an error, whatever it holds: a value or a key the old
+// build refused must not take the rest of the file with it.
+func TestRemovedSurfaceBlocksStillLoad(t *testing.T) {
+	for name, block := range map[string]string{
+		"rex":                      "[surface.rex]\nbinary_path = \"rex\"\n",
+		"drain":                    "[surface.drain]\ninterval = \"15s\"\ncap = 3\nper_repo = 1\nnotify = true\nidle_minutes = 10\n",
+		"drain, out of range":      "[surface.drain]\ncap = 999\ninterval = \"soon\"\n",
+		"drain, wrong type":        "[surface.drain]\ncap = \"three\"\n",
+		"intake":                   "[surface.intake]\nauthors = [\"alice\"]\nlabels = [\"queue:drain\"]\nmax_per_run = 5\n",
+		"intake, unknown key":      "[surface.intake]\nlables = [\"x\"]\nmax_per_run = 0\n",
+		"merge, mode auto":         "[surface.merge]\nmode = \"auto\"\nmachine = \"f8e7a19c22c0\"\nmarker_author_id = 1\nrepos = [\"o/r\"]\n[surface.merge.paths]\n\"o/r\" = [\"docs/**\"]\n",
+		"merge, refused by an old": "[surface.merge]\nmode = \"sometimes\"\napprovers = [\"nobody\"]\nunknown = 1\n",
 	} {
-		if _, err := c.Resolve(); err == nil || !strings.Contains(err.Error(), "[surface.intake]") {
-			t.Errorf("%s: %v, want a [surface.intake] error", name, err)
-		}
-	}
-}
-
-// TestSurfaceIntake_RefusedAtLoad pins that a bad [surface.intake] value
-// makes the file invalid at load, and that the section is kept rather than
-// dropped to defaults, which would widen who can write a brief.
-func TestSurfaceIntake_RefusedAtLoad(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
-	if err := os.WriteFile(path, []byte("[surface.intake]\nauthors = [\"alice\"]\nmax_per_run = 3\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := ValidatePath(path); err != nil {
-		t.Fatalf("valid intake: %v", err)
-	}
-	if cfg := LoadPath(path); cfg.DecodeError() != nil || cfg.Surface.Intake.Authors[0] != "alice" {
-		t.Fatalf("LoadPath: %+v, %v", cfg.Surface.Intake, cfg.DecodeError())
-	}
-	if err := os.WriteFile(path, []byte("[surface.intake]\nauthors = [\"alice\", \"bot[bot]\"]\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := ValidatePath(path); err == nil || !strings.Contains(err.Error(), "[surface.intake] authors") {
-		t.Fatalf("bot author: ValidatePath %v", err)
-	}
-	cfg := LoadPath(path)
-	if err := cfg.DecodeError(); err == nil || !strings.Contains(err.Error(), "is not valid") {
-		t.Fatalf("LoadPath decode error %v", err)
-	}
-	if _, err := cfg.Surface.Intake.Resolve(); err == nil {
-		t.Fatal("the loaded section resolves; a caller that goes on would use it")
-	}
-}
-
-// TestSurfaceIntake_UnknownKeyRefused pins security review N2: a misspelled
-// key under [surface.intake] makes the file invalid instead of leaving its
-// field absent, which would select the default labels.
-func TestSurfaceIntake_UnknownKeyRefused(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
-	for name, body := range map[string]string{
-		"misspelled key": "[surface.intake]\nlables = [\"ready\"]\n",
-		"nested table":   "[surface.intake.labels_extra]\nx = 1\n",
-	} {
-		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := ValidatePath(path); err == nil || !strings.Contains(err.Error(), "[surface.intake]: unknown key") {
-			t.Errorf("%s: ValidatePath %v, want an unknown-key error", name, err)
-		}
-		cfg := LoadPath(path)
-		if err := cfg.DecodeError(); err == nil || !strings.Contains(err.Error(), "is not valid") {
-			t.Errorf("%s: LoadPath decode error %v, want the file reported invalid", name, err)
-		}
-		if _, err := cfg.Surface.Intake.Resolve(); err == nil {
-			t.Errorf("%s: the loaded section resolves to defaults", name)
-		}
-	}
-	// The correctly spelled key still loads.
-	if err := os.WriteFile(path, []byte("[surface.intake]\nlabels = [\"ready\"]\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := ValidatePath(path); err != nil {
-		t.Fatalf("valid intake: %v", err)
-	}
-}
-
-func TestCheckGitHubLogin(t *testing.T) {
-	for _, ok := range []string{"cameronsjo", "Alice-B", "alice_acme", "a"} {
-		if err := CheckGitHubLogin(ok); err != nil {
-			t.Errorf("CheckGitHubLogin(%q) = %v, want nil", ok, err)
-		}
-	}
-	for _, bad := range []string{"", "-alice", "alice-", "dependabot[bot]", "a b", "al.ice", strings.Repeat("a", 40)} {
-		if err := CheckGitHubLogin(bad); err == nil {
-			t.Errorf("CheckGitHubLogin(%q) = nil, want an error", bad)
-		}
-	}
-}
-
-// TestRemovedSurfaceRexBlockStillLoads: forgectl no longer launches in Rex, so
-// a [surface.rex] block left in a config file is ignored and never an error.
-func TestRemovedSurfaceRexBlockStillLoads(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.toml")
-	body := "[surface.rex]\nbinary_path = \"rex\"\n[docs]\naddr = \"127.0.0.1:9\"\n"
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg := LoadPath(path)
-	if err := cfg.DecodeError(); err != nil {
-		t.Fatalf("an old [surface.rex] block is an error: %v", err)
-	}
-	if cfg.DecodeDegraded() || cfg.Docs.Addr != "127.0.0.1:9" {
-		t.Errorf("the rest of the file did not load: degraded = %v, docs addr = %q", cfg.DecodeDegraded(), cfg.Docs.Addr)
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.toml")
+			body := block + "[surface.profiles.work]\nconfig_dir = \"/cfg/work\"\n[docs]\naddr = \"127.0.0.1:9\"\n"
+			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := ValidatePath(path); err != nil {
+				t.Fatalf("ValidatePath: %v", err)
+			}
+			cfg := LoadPath(path)
+			if err := cfg.DecodeError(); err != nil {
+				t.Fatalf("an old block is an error: %v", err)
+			}
+			if cfg.DecodeDegraded() || cfg.Docs.Addr != "127.0.0.1:9" || cfg.Surface.Profiles["work"].ConfigDir != "/cfg/work" {
+				t.Errorf("the rest of the file did not load: degraded = %v, docs addr = %q, profiles %v", cfg.DecodeDegraded(), cfg.Docs.Addr, cfg.Surface.Profiles)
+			}
+		})
 	}
 }

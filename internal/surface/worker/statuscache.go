@@ -8,11 +8,10 @@ import (
 	"github.com/cameronsjo/forgectl/internal/config"
 )
 
-// `surface status` caches only what cannot change for a head commit: a
-// PR's changed-file list and modes. One file per head,
-// status-cache-<head>.json, sits beside the queue in the surface directory
-// and goes through the same pinned directory and verified open. `surface
-// merge` and the drain's merge never read it.
+// Older builds of `surface status` cached a PR's changed-file list per head
+// commit, one status-cache-<head>.json beside the ledgers in the surface
+// directory. Nothing writes them now; `surface prune` lists and removes the
+// ones left behind, through the same pinned directory as the ledgers.
 
 // ErrBadCacheKey reports a cache key that is not a full lowercase commit id.
 var ErrBadCacheKey = errors.New("worker: a status cache key is a 40-character lowercase commit id")

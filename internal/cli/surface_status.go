@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"os"
 	osexec "os/exec"
 	"strings"
 	"time"
@@ -15,7 +14,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/githubauth"
 	"github.com/cameronsjo/forgectl/internal/module"
@@ -24,10 +22,8 @@ import (
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
-// `surface status <name>` shows a worker's PR, its checks, the review
-// markers at its head, the merge policy's verdict with reasons, and the
-// session's cost (atelier P4, T10.2). It reads GitHub and writes nothing but
-// its cache of head-immutable file data.
+// `surface status <name>` shows a worker's PR, its checks, its review markers
+// and the session's cost. It reads GitHub and writes nothing.
 
 const (
 	// statusTimeout bounds every GitHub read status makes.
@@ -46,9 +42,9 @@ type workerStatusView struct {
 	PR      *statusPR      `json:"pr"`
 	Checks  []statusCheck  `json:"checks"`
 	Reviews []statusReview `json:"reviews"`
-	Policy  statusPolicy   `json:"policy"`
 	Usage   *statusUsage   `json:"usage"`
-	Notes   []string       `json:"notes,omitempty"`
+	// Notes say why pr is null.
+	Notes []string `json:"notes,omitempty"`
 }
 
 type statusPR struct {
@@ -78,12 +74,6 @@ type statusReview struct {
 	URL      string `json:"url"`
 }
 
-type statusPolicy struct {
-	Mode    string   `json:"mode"`
-	Verdict string   `json:"verdict"`
-	Reasons []string `json:"reasons"`
-}
-
 // statusUsage is the session's cost. Priced is false when the transcript
 // used a model cadence-hooks has no price for: CostUSD then covers only the
 // priced models and is not the session's cost.
@@ -104,11 +94,8 @@ type statusOptions struct {
 // real ones.
 type statusDeps struct {
 	module.Deps
-	// rows returns the worker's ledger row and its queue row (nil when the
-	// queue holds none).
-	rows func(ctx context.Context, warn io.Writer, repo, name string) (worker.Row, *worker.QueueRow, error)
-	// settings resolves [surface.merge] from the config file, fresh.
-	settings func() config.MergeSettings
+	// row returns the worker's ledger row.
+	row func(ctx context.Context, warn io.Writer, repo, name string) (worker.Row, error)
 	// reader reads GitHub.
 	reader func() merge.Reader
 	// usage prices a transcript, or returns nil.
@@ -118,16 +105,11 @@ type statusDeps struct {
 func newSurfaceStatusCmd(deps module.Deps) *cobra.Command {
 	return newSurfaceStatusCmdWith(statusDeps{
 		Deps: deps,
-		rows: func(ctx context.Context, warn io.Writer, repo, name string) (worker.Row, *worker.QueueRow, error) {
-			return statusRows(ctx, warn, deps, repo, name)
+		row: func(ctx context.Context, warn io.Writer, repo, name string) (worker.Row, error) {
+			return statusRow(ctx, warn, deps, repo, name)
 		},
-		settings: localMergeSettings,
 		reader: func() merge.Reader {
-			r := merge.Reader{GH: githubauth.Runner(deps.Runner, githubauth.DefaultHost)}
-			if c, err := worker.OpenStatusCache(); err == nil {
-				r.Cache = c
-			}
-			return r
+			return merge.Reader{GH: githubauth.Runner(deps.Runner, githubauth.DefaultHost)}
 		},
 		usage: func(ctx context.Context, transcript string) *statusUsage {
 			return priceTranscript(ctx, deps.Runner, osexec.LookPath, transcript)
@@ -139,9 +121,10 @@ func newSurfaceStatusCmdWith(d statusDeps) *cobra.Command {
 	opts := statusOptions{}
 	cmd := &cobra.Command{
 		Use:   "status <name>",
-		Short: "Show a worker's PR, checks, review markers, merge verdict and cost",
-		Long: `status reads the named worker's pull request from GitHub and shows what the
-merge policy ([surface.merge], ADR-0011) decides about it, with every reason.
+		Short: "Show a worker's PR, checks, review markers and cost",
+		Long: `status reads the named worker's pull request from GitHub and shows its
+state, its GitHub Actions check runs and its cadence-review markers. It says
+nothing about whether the PR should be merged, and forgectl never merges it.
 
 The PR is found by its head branch, worker/<name>, on the repository the
 worker's ledger row recorded at launch (GitHub's own name and id, never
@@ -149,8 +132,8 @@ the checkout's origin). Only a PR from that repository, not a fork, by the
 account gh is authenticated as counts; more than one open PR on the branch
 is refused. A PR number from a worker's report is never used. Every read is
 bound to one head commit; a push during the read makes status fail and ask
-to be run again. The file list and modes are cached per head commit in the
-state directory.
+to be run again. A recorded repository that GitHub now gives another id was
+deleted and re-created or its name was reused, so status fails.
 
 usage is the session's cost from "cadence-hooks metrics price" when
 cadence-hooks is on PATH and the row has a transcript, else null. When the
@@ -160,16 +143,15 @@ only the priced models: it is not the session's cost.
 --json prints {"name","repo","pr":{"number","url","state","isDraft",
 "headSha","baseRef","mergeable","mergeStateStatus","changedFiles"},
 "checks":[{"name","workflow","event","conclusion"}],"reviews":[{"reviewer",
-"sha","crit","imp","url"}],"policy":{"mode","verdict","reasons"},"usage":
-{"costUsd","byModel","priced","unpricedModels"}}; pr is null when the branch
-has no PR, and usage is null when it could not be priced. verdict is pass,
-refuse or off. reviews lists the markers by [surface.merge]
-marker_author_id, the ones the verdict counts.
+"sha","crit","imp","url"}],"usage":{"costUsd","byModel","priced",
+"unpricedModels"},"notes"}; pr is null when the branch has no PR, with the
+reason in notes, and usage is null when it could not be priced. reviews lists
+the markers posted by the account gh is authenticated as, at any head: compare
+sha with headSha.
 
-Exit 0: status was read, whatever the verdict (a recorded base GitHub does
-not have is a refusal reason). Exit 1: GitHub could not be
-read. Exit 2: a usage or setup error (no such worker, a row that records no
-GitHub repository).
+Exit 0: status was read. Exit 1: GitHub could not be read, or the recorded
+repository's id changed. Exit 2: a usage or setup error (no such worker, a row
+that records no GitHub repository).
 
   forgectl surface status fix-login
   forgectl surface status gh1175-forgectl --repo forgectl --json`,
@@ -180,88 +162,51 @@ GitHub repository).
 		},
 	}
 	cmd.Flags().StringVar(&opts.Repo, "repo", ".", "repository the worker was launched from (project name or path)")
-	cmd.Flags().BoolVar(&opts.JSON, "json", false, `print {"name","repo","pr","checks","reviews","policy","usage"} as JSON`)
+	cmd.Flags().BoolVar(&opts.JSON, "json", false, `print {"name","repo","pr","checks","reviews","usage","notes"} as JSON`)
 	return cmd
 }
 
-// localMergeSettings resolves [surface.merge] from this machine's config
-// file, for this host and user. Any failure resolves to off.
-func localMergeSettings() config.MergeSettings {
-	path, err := config.ConfigPath()
-	if err != nil {
-		return config.MergeSettings{Mode: config.MergeOff, OffReason: "the config file cannot be located: " + err.Error()}
-	}
-	host, err := os.Hostname()
-	if err != nil {
-		return config.MergeSettings{Mode: config.MergeOff, OffReason: "the host name cannot be read: " + err.Error()}
-	}
-	return config.ResolveMerge(path, host, config.LocalMergeFileCheck())
-}
-
-// statusRows reads the worker's ledger row, through the same ledger
-// list and close read, and its queue row.
-func statusRows(ctx context.Context, warn io.Writer, deps module.Deps, repo, name string) (worker.Row, *worker.QueueRow, error) {
+// statusRow reads the worker's ledger row, through the same ledger list and
+// close read.
+func statusRow(ctx context.Context, warn io.Writer, deps module.Deps, repo, name string) (worker.Row, error) {
 	w, err := openWorkerLedger(ctx, warn, deps, repo)
 	if err != nil {
-		return worker.Row{}, nil, err
+		return worker.Row{}, err
 	}
 	rows, err := w.led.Rows()
 	if err != nil {
-		return worker.Row{}, nil, WithExitCode(err, exitUsage)
+		return worker.Row{}, WithExitCode(err, exitUsage)
 	}
 	row, ok := findRow(rows, name)
 	if !ok {
-		return worker.Row{}, nil, WithExitCode(fmt.Errorf("no worker named %q in %s's ledger; forgectl surface list shows the workers", name, w.top), exitUsage)
+		return worker.Row{}, WithExitCode(fmt.Errorf("no worker named %q in %s's ledger; forgectl surface list shows the workers", name, w.top), exitUsage)
 	}
-	q, err := worker.OpenQueue()
-	if err != nil {
-		return worker.Row{}, nil, WithExitCode(err, exitUsage)
-	}
-	qrows, err := q.Rows()
-	if err != nil {
-		return worker.Row{}, nil, WithExitCode(termsafe.Error(err), exitUsage)
-	}
-	for i := range qrows {
-		if qrows[i].Name == name && qrows[i].Repo == w.top {
-			return row, &qrows[i], nil
-		}
-	}
-	return row, nil, nil
+	return row, nil
 }
 
-// mergeRow is the policy's view of the ledger and queue rows.
-func mergeRow(row worker.Row, q *worker.QueueRow) merge.Row {
-	r := merge.Row{
-		Name: row.Name, Branch: row.Branch, BranchFrom: row.BranchFrom, LaunchID: row.LaunchID, Stage: string(row.Stage), StartedAt: row.StartedAt,
-		Base: row.Base, GitHubRepo: row.GitHubRepo, GitHubRepoID: row.GitHubRepoID,
-	}
-	if q != nil {
-		r.QueueLaunchID, r.QueueState = q.LaunchID, string(q.State)
-	}
-	return r
+// prRow is what the GitHub reads need from a ledger row.
+func prRow(row worker.Row) merge.Row {
+	return merge.Row{Name: row.Name, Branch: row.Branch, StartedAt: row.StartedAt, GitHubRepo: row.GitHubRepo, GitHubRepoID: row.GitHubRepoID}
 }
 
 func runSurfaceStatus(cmd *cobra.Command, d statusDeps, opts statusOptions) error {
 	if err := worker.ValidName(opts.Name); err != nil {
 		return WithExitCode(fmt.Errorf("name: %w", err), exitUsage)
 	}
-	row, qrow, err := d.rows(cmd.Context(), cmd.ErrOrStderr(), opts.Repo, opts.Name)
+	row, err := d.row(cmd.Context(), cmd.ErrOrStderr(), opts.Repo, opts.Name)
 	if err != nil {
 		return err
 	}
-	settings := d.settings()
 	ctx, cancel := context.WithTimeout(cmd.Context(), statusTimeout)
 	defer cancel()
-	snap, err := statusRead(ctx, d.reader(), mergeRow(row, qrow), func(f merge.Facts) bool {
-		return merge.Evaluate(f, merge.Policy{Settings: settings}).Result == merge.Pass
-	})
+	snap, err := d.reader().Read(ctx, prRow(row))
 	switch {
 	case errors.Is(err, merge.ErrNoRecordedRepo):
 		return WithExitCode(fmt.Errorf("worker %q: %w; it was launched before forgectl recorded one, or its origin is not on github.com", opts.Name, err), exitUsage)
 	case err != nil:
 		return termsafe.Error(err)
 	}
-	view := buildWorkerStatus(row, snap, settings)
+	view := buildWorkerStatus(row, snap)
 	if row.Transcript != "" {
 		view.Usage = d.usage(cmd.Context(), row.Transcript)
 	}
@@ -271,69 +216,33 @@ func runSurfaceStatus(cmd *cobra.Command, d statusDeps, opts statusOptions) erro
 	return renderWorkerStatus(cmd.OutOrStdout(), view)
 }
 
-// statusRead reads row through r. The cache holds only the file list and
-// modes, and any session on the operator's account can write it, so a pass
-// is never shown on cached data: when a read that used the cache would
-// pass, everything is read again without it. A refusal keeps the cached
-// read.
-func statusRead(ctx context.Context, r merge.Reader, row merge.Row, passes func(merge.Facts) bool) (merge.Snapshot, error) {
-	snap, err := r.Read(ctx, row)
-	if err != nil || !snap.Cached || !snap.HasPR || !passes(snap.Facts) {
-		return snap, err
-	}
-	fresh := r
-	fresh.Cache = nil
-	return fresh.Read(ctx, row)
-}
-
-// buildWorkerStatus turns a read into the view, and decides the verdict: Evaluate
-// for a PR, else off (mode off) or refuse naming why there is no PR.
-func buildWorkerStatus(row worker.Row, snap merge.Snapshot, settings config.MergeSettings) workerStatusView {
-	view := workerStatusView{
-		Name: row.Name, Repo: row.GitHubRepo, Checks: []statusCheck{}, Reviews: []statusReview{},
-		Policy: statusPolicy{Mode: string(settings.Mode)},
+// buildWorkerStatus turns a read into the view.
+func buildWorkerStatus(row worker.Row, snap merge.Snapshot) workerStatusView {
+	view := workerStatusView{Name: row.Name, Repo: row.GitHubRepo, Checks: []statusCheck{}, Reviews: []statusReview{}}
+	if !snap.HasPR {
+		view.Notes = append(view.Notes, "no PR: "+snap.NoPR)
+		return view
 	}
 	f := snap.Facts
-	var v merge.Verdict
-	if snap.HasPR {
-		pr := f.PR
-		view.PR = &statusPR{
-			Number: pr.Number, URL: pr.URL, State: pr.State, IsDraft: pr.IsDraft, HeadSha: pr.HeadRefOid, BaseRef: pr.BaseRefName,
-			Mergeable: pr.Mergeable, MergeStateStatus: pr.MergeStateStatus, ChangedFiles: pr.ChangedFiles,
-		}
-		for _, c := range f.Checks {
-			if !c.HasWorkflowRun {
-				continue
-			}
-			view.Checks = append(view.Checks, statusCheck{Name: c.Name, Workflow: c.WorkflowPath, Event: c.Event, Conclusion: c.Conclusion})
-		}
-		// The markers listed are the ones Evaluate counts: by
-		// marker_author_id, never by whoever gh is logged in as.
-		if settings.MarkerAuthorID > 0 {
-			for _, r := range f.Reviews {
-				if r.Author.Typename != "User" || r.Author.DatabaseID != settings.MarkerAuthorID {
-					continue
-				}
-				if m, ok := merge.ParseMarker(r.Body); ok {
-					view.Reviews = append(view.Reviews, statusReview{Reviewer: m.Reviewer, Sha: m.Head, Crit: m.Crit, Imp: m.Imp, URL: r.URL})
-				}
-			}
-		} else {
-			view.Notes = append(view.Notes, "no review markers listed: [surface.merge] marker_author_id is not set (or the policy did not resolve), so no account's markers count")
-		}
-		v = merge.Evaluate(f, merge.Policy{Settings: settings})
-		if snap.Cached {
-			view.Notes = append(view.Notes, "file list and modes from the cache for this head")
-		}
-	} else {
-		v = merge.Evaluate(f, merge.Policy{Settings: settings})
-		if v.Result != merge.Off {
-			v = merge.Verdict{Result: merge.Refuse, Reasons: []string{"no PR: " + snap.NoPR}}
-		}
+	view.PR = &statusPR{
+		Number: f.PR.Number, URL: f.PR.URL, State: f.PR.State, IsDraft: f.PR.IsDraft, HeadSha: f.PR.HeadRefOid, BaseRef: f.PR.BaseRefName,
+		Mergeable: f.PR.Mergeable, MergeStateStatus: f.PR.MergeStateStatus, ChangedFiles: f.PR.ChangedFiles,
 	}
-	view.Policy.Verdict, view.Policy.Reasons = string(v.Result), v.Reasons
-	if view.Policy.Reasons == nil {
-		view.Policy.Reasons = []string{}
+	for _, c := range f.Checks {
+		if !c.HasWorkflowRun {
+			continue
+		}
+		view.Checks = append(view.Checks, statusCheck{Name: c.Name, Workflow: c.WorkflowPath, Event: c.Event, Conclusion: c.Conclusion})
+	}
+	// Anyone can post text shaped like a marker on a public PR, so only the
+	// operator's own are listed.
+	for _, r := range f.Reviews {
+		if r.Author.Typename != "User" || r.Author.DatabaseID != f.OperatorID {
+			continue
+		}
+		if m, ok := merge.ParseMarker(r.Body); ok {
+			view.Reviews = append(view.Reviews, statusReview{Reviewer: m.Reviewer, Sha: m.Head, Crit: m.Crit, Imp: m.Imp, URL: r.URL})
+		}
 	}
 	return view
 }
@@ -363,10 +272,6 @@ func renderWorkerStatus(out io.Writer, v workerStatusView) error {
 	}
 	for _, n := range v.Notes {
 		fmt.Fprintf(&b, "note: %s\n", safe(n))
-	}
-	fmt.Fprintf(&b, "policy: %s, %s\n", safe(v.Policy.Mode), safe(v.Policy.Verdict))
-	for _, r := range v.Policy.Reasons {
-		fmt.Fprintf(&b, "  - %s\n", termsafe.SafeLineMax(r, 400))
 	}
 	if u := v.Usage; u != nil {
 		if u.Priced {

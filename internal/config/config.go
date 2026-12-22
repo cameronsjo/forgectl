@@ -151,8 +151,6 @@ type Config struct {
 	// herdrOrganizeSet records that [herdr.organize] is present in the file,
 	// even as an empty table (what `forgectl init` writes).
 	herdrOrganizeSet bool
-	// mergeSet records that [surface.merge] is present in the file.
-	mergeSet bool
 	// decodeDegraded records that the config file existed but failed to
 	// decode, so this Config may be missing sections the operator wrote.
 	// Host-sensitive consumers (projects, review) must refuse loudly rather
@@ -1351,7 +1349,6 @@ func DecodeStrict(data []byte) (Config, error) {
 	meta, err := toml.Decode(string(data), &cfg)
 	cfg.launchSet = meta.IsDefined("launch")
 	cfg.herdrOrganizeSet = meta.IsDefined("herdr", "organize")
-	cfg.mergeSet = meta.IsDefined("surface", "merge")
 	cfg.Surface.Identity.set = meta.IsDefined("surface", "identity")
 	for _, k := range meta.Undecoded() {
 		// A top-level on_update table is collected too, so Validate can point
@@ -1361,16 +1358,6 @@ func DecodeStrict(data []byte) (Config, error) {
 		}
 		if len(k) > 1 && k[0] == "launch" {
 			cfg.launchUnknown = append(cfg.launchUnknown, k.String())
-		}
-		// A misspelled [surface.intake] key would select a default that
-		// widens whose issues intake takes, so Resolve refuses it.
-		if len(k) > 2 && k[0] == "surface" && k[1] == "intake" {
-			cfg.Surface.Intake.unknown = append(cfg.Surface.Intake.unknown, k.String())
-		}
-		// A misspelled [surface.merge] key would leave a policy field at its
-		// zero value, so Resolve refuses it and the mode resolves to off.
-		if len(k) > 2 && k[0] == "surface" && k[1] == "merge" {
-			cfg.Surface.Merge.unknown = append(cfg.Surface.Merge.unknown, k.String())
 		}
 		// A misspelled [surface.identity] key would leave a field at zero,
 		// so Resolve refuses it rather than guess.
@@ -1404,19 +1391,6 @@ func DecodeStrict(data []byte) (Config, error) {
 			invalid = invalidValueError{message: err.Error()}
 		}
 	}
-	// [surface.intake] decides whose GitHub issue text becomes a worker's
-	// brief, so a bad value is refused at load too. The section is kept, not
-	// dropped: dropping it would select the defaults, and intake resolves it
-	// again and refuses the same value.
-	if err := cfg.Surface.Intake.Validate(); err != nil && invalid == nil {
-		invalid = invalidValueError{message: err.Error()}
-	}
-	// [surface.merge] decides when a worker's PR merges without the
-	// operator. A bad value is refused at load like [surface.intake]'s, and
-	// ResolveMerge resolves the mode to off on it again.
-	if err := cfg.Surface.Merge.Validate(); err != nil && invalid == nil {
-		invalid = invalidValueError{message: err.Error()}
-	}
 	// [surface.identity] decides which GitHub identity a worker acts as. A
 	// bad value is refused at load and kept, so a worker launch resolves it
 	// again and refuses instead of falling back to the operator.
@@ -1440,7 +1414,7 @@ func Validate() error {
 
 // ValidatePath strictly decodes the already-resolved config path, then asks
 // each section that owns a semantic rule to check itself — [docs], [proxy],
-// [herdr.organize], [surface.drain], [surface.intake], [surface.merge], [surface.identity], [resume], and [theme]. log_level is checked
+// [herdr.organize], [surface.identity], [resume], and [theme]. log_level is checked
 // by the decode itself. A missing file remains valid and selects built-in defaults.
 //
 // The semantic half is the point for `launch doctor`: a config can decode
@@ -1465,15 +1439,6 @@ func ValidatePath(path string) error {
 		return err
 	}
 	if err := cfg.Herdr.Organize.Validate(); err != nil {
-		return err
-	}
-	if err := cfg.Surface.Drain.Validate(); err != nil {
-		return err
-	}
-	if err := cfg.Surface.Intake.Validate(); err != nil {
-		return err
-	}
-	if err := cfg.Surface.Merge.Validate(); err != nil {
 		return err
 	}
 	if err := cfg.Surface.Identity.Validate(); err != nil {

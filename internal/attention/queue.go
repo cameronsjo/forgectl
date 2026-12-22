@@ -277,11 +277,8 @@ type Input struct {
 	Core  Core
 	Desk  []DeskItem
 	// Asks are the open (not answered, not snoozed) desk asks.
-	Asks  []AskItem
-	Sweep *Sweep
-	// Drain, when set, is a live drain whose claude launches have been held
-	// by a claude-slots check that cannot answer for long enough to need you.
-	Drain        *DrainHold
+	Asks         []AskItem
+	Sweep        *Sweep
 	WorkerPrefix string
 	// Session, when set, keeps only that session's rows.
 	Session string
@@ -395,9 +392,6 @@ func Build(in Input) []Row {
 	}
 	for _, d := range desk {
 		rows = append(rows, d.row)
-	}
-	if in.Drain != nil {
-		rows = append(rows, drainRow(*in.Drain))
 	}
 	if in.Session != "" {
 		rows = slices.DeleteFunc(rows, func(r Row) bool { return r.Session != in.Session })

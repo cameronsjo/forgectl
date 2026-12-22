@@ -39,8 +39,8 @@ type workerLedger interface {
 // ledger bookkeeping between them can be tested without git or herdr.
 type workerSteps struct {
 	// identify reads the repository identity the row records, before the
-	// row is written; a drain launch also refuses a branch that exists.
-	identify    func(ctx context.Context) (repoIdentity, error)
+	// row is written.
+	identify    func(ctx context.Context) repoIdentity
 	addWorktree func(ctx context.Context) (worker.Worktree, error)
 	build       func(cwd string) (launch.BuiltInvocation, error)
 	launch      func(ctx context.Context, inv launch.Invocation) (backend.Ref, error)
@@ -48,9 +48,6 @@ type workerSteps struct {
 	// brief is the first brief's ledger record, or nil for a launch with
 	// none. It is written with the pending row, before anything starts.
 	brief *worker.Brief
-	// launchID is the queue claim the launch is for, written with the
-	// pending row; empty for a CLI launch.
-	launchID string
 	// showName, when set, runs once the launched row is recorded: it shows
 	// the worker's name in herdr's sidebar (forgectl#1047). It is cosmetic
 	// and reports its own failure, so it returns nothing.
@@ -74,13 +71,8 @@ func runWorkerSteps(ctx context.Context, led workerLedger, name, branch string, 
 	if s.identify == nil {
 		return workerLaunched{}, errNoIdentityStep
 	}
-	// Before Begin: a failed read, or a drain branch that already exists,
-	// leaves no row and nothing else.
-	id, err := s.identify(ctx)
-	if err != nil {
-		return workerLaunched{}, err
-	}
-	if err := led.Begin(worker.Row{Name: name, Branch: branch, StartedAt: s.now().UTC(), Brief: s.brief, LaunchID: s.launchID,
+	id := s.identify(ctx)
+	if err := led.Begin(worker.Row{Name: name, Branch: branch, StartedAt: s.now().UTC(), Brief: s.brief,
 		GitHubRepo: id.NameWithOwner, GitHubRepoID: id.DatabaseID, HcSelection: s.hcSelection}); err != nil {
 		return workerLaunched{}, err
 	}
@@ -122,13 +114,13 @@ func runWorkerSteps(ctx context.Context, led workerLedger, name, branch string, 
 
 	built, err := s.build(wt.Path)
 	if err != nil {
-		return fail(launchConfigError{err})
+		return fail(err)
 	}
 	// A worker must be built as one: that is what applies the posture floor,
 	// the worker settings and the environment allowlist. A build step that
 	// skipped it would launch a worker with the launcher's posture and env.
 	if !built.Worker {
-		return fail(launchConfigError{errors.New("forgectl: the worker invocation was not built as a worker launch")})
+		return fail(errors.New("forgectl: the worker invocation was not built as a worker launch"))
 	}
 	if err := led.Update(name, func(r *worker.Row) {
 		r.Harness = built.Invocation.Harness
@@ -180,20 +172,6 @@ func postureSettings(values []launch.PostureValue) []worker.PostureSetting {
 	return out
 }
 
-// errLaunchConfig marks a launch that failed because its configuration
-// cannot build a worker: the build step (posture, harness profile, binary
-// resolution) or a build that is not a worker. It fails the same way for
-// every worker, so the drain pauses on it rather than failing row after row.
-var errLaunchConfig = errors.New("forgectl: the launch configuration cannot build a worker")
-
-// launchConfigError wraps a build-step error as errLaunchConfig without
-// changing its text, which the CLI prints and the ledger records.
-type launchConfigError struct{ err error }
-
-func (e launchConfigError) Error() string        { return e.err.Error() }
-func (e launchConfigError) Unwrap() error        { return e.err }
-func (e launchConfigError) Is(target error) bool { return target == errLaunchConfig }
-
 // hcSelectionOf is an hc adapter's core selection digest, or "" for any
 // other backend.
 func hcSelectionOf(a backend.Adapter) string {
@@ -214,26 +192,19 @@ var errParentNeedsHc = errors.New("--parent needs --surface hc; it names the hc 
 // sessionNamer is implemented by the herdr and hc adapters.
 type sessionNamer interface{ Session() string }
 
-// workerSpec is one worker launch: the CLI builds it from its flags, and an
-// in-process caller (the drain) builds it directly.
+// workerSpec is one worker launch, built from the CLI's flags.
 type workerSpec struct {
 	target    string // repo, as a project name or path
 	name      string
 	branch    string
 	harness   string
 	allowPATH bool
-	// launchID is the drain's queue claim; empty for the CLI.
-	launchID string
 	// configDir is the resolved [surface.profiles] config_dir, the worker's
 	// CLAUDE_CONFIG_DIR, or empty for the launcher's own.
 	configDir string
 	// model replaces the launch profile's model, or is empty.
 	model string
-	// drain marks the drain's launch: its branch must not exist yet, in the
-	// checkout or on GitHub (worker.ErrBranchExists).
-	drain bool
-	// surface is the worker surface, herdr or hc. Empty is herdr, which is
-	// what the drain launches into.
+	// surface is the worker surface. Empty is hc.
 	surface string
 	// launcherMode is --inherit-mode: the launching session's permission
 	// mode, or empty.
@@ -378,8 +349,8 @@ func (s workerSetup) steps(deps module.Deps, spec workerSpec, prompt string, bri
 	service := surface.NewService(s.adapter, surface.Policy{AllowPATHBinary: spec.allowPATH}, "")
 	var builtSessionID string
 	return workerSteps{
-		identify: func(ctx context.Context) (repoIdentity, error) {
-			return workerRepoIdentity(ctx, deps.Runner, warn, s.top, spec.branch, spec.drain)
+		identify: func(ctx context.Context) repoIdentity {
+			return workerRepoIdentity(ctx, deps.Runner, warn, s.top)
 		},
 		addWorktree: func(ctx context.Context) (worker.Worktree, error) {
 			return worker.AddWorktree(ctx, deps.Runner, s.top, spec.name, spec.branch, func() (string, error) {
@@ -427,7 +398,6 @@ func (s workerSetup) steps(deps module.Deps, spec workerSpec, prompt string, bri
 		},
 		now:         time.Now,
 		brief:       brief,
-		launchID:    spec.launchID,
 		hcSelection: hcSelectionOf(s.adapter),
 		showName: func(ctx context.Context, ref backend.Ref) {
 			showWorkerName(ctx, s.adapter, ref, spec.name, warn)
@@ -470,17 +440,6 @@ type workerAttempt struct {
 	rowErr error
 }
 
-// createdNothing reports whether the attempt is known to have created
-// nothing: it wrote no row, or its row is a failed one naming no worktree,
-// workspace, or recovery tag (worker.CreatedNothing). A row that could not be
-// read back is not known to be empty.
-func (a workerAttempt) createdNothing() bool {
-	if a.rowErr != nil {
-		return false
-	}
-	return a.row == nil || worker.CreatedNothing(*a.row)
-}
-
 // beginWatch records whether Begin wrote the attempt's row.
 type beginWatch struct {
 	workerLedger
@@ -513,22 +472,6 @@ func attemptWorker(ctx context.Context, led *worker.Ledger, name, branch string,
 		attempt.rowErr = fmt.Errorf("worker %q: the row this launch wrote is no longer in the ledger", name)
 	}
 	return attempt, err
-}
-
-// launchWorker is the in-process worker launch, for a caller with no cobra
-// command: the brief arrives as text, not as a --brief argument, and is
-// checked with worker.CheckBrief. warn takes the launch's setup warnings and
-// notes. It returns the attempt alongside any error.
-func launchWorker(ctx context.Context, warn io.Writer, deps module.Deps, spec workerSpec, briefText string) (workerAttempt, error) {
-	setup, err := prepareWorker(ctx, warn, deps, spec)
-	if err != nil {
-		return workerAttempt{}, err
-	}
-	prompt, brief, err := composeLaunchBrief(briefText, time.Now)
-	if err != nil {
-		return workerAttempt{}, err
-	}
-	return attemptWorker(ctx, setup.led, spec.name, spec.branch, setup.steps(deps, spec, prompt, brief, warn))
 }
 
 // runWorkerLaunch wires the real steps: hc only, a validated name, the repo
@@ -741,8 +684,7 @@ func workerMachineDigest() string {
 
 // launchBrief turns --brief into the prompt argument and its ledger record:
 // the checked text with the report instruction under a fresh marker. An empty
-// flag is no brief. The @path form is read here only; an in-process caller
-// passes text to composeLaunchBrief.
+// flag is no brief.
 func launchBrief(arg string, now func() time.Time) (string, *worker.Brief, error) {
 	if arg == "" {
 		return "", nil, nil
