@@ -375,7 +375,7 @@ func TestHcScrubAndLaunchStripAgree(t *testing.T) {
 		stripped = append(stripped, ids...)
 	}
 	stripped = append(stripped, exec.LauncherFocusEnv()...)
-	stripped = append(stripped, claudeCodeChildSessionEnv, "HC_TERMINAL_SOCKET")
+	stripped = append(stripped, claudeCodeChildSessionEnv, "HC_TERMINAL_SOCKET", "OSC7577_TOKEN")
 	stripped = append(stripped, claudeMessagingEnv...)
 	if got := surfaceLaunchEnvironment(asEnv(stripped)); len(got) != 0 {
 		t.Fatalf("the launch strip kept %v; this list no longer matches it", got)
