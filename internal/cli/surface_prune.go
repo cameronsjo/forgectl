@@ -56,7 +56,7 @@ type pruneDeps struct {
 	cache pruneCache
 	// worktreeHeld says what still holds a closed row's worktree
 	// (worker.PruneInput.WorktreeHeld).
-	worktreeHeld func(ctx context.Context, repo, path string) (string, error)
+	worktreeHeld func(ctx context.Context, id worker.LedgerID, name, path string) (string, error)
 	// session is the ledger session this environment's surface verbs open.
 	session string
 	// hc opens the hc adapter. It is called only when a row needs hc's
@@ -160,28 +160,40 @@ func realPruneDeps(run worker.GitRunner) (pruneDeps, error) {
 			return worker.Open(id.Repo, id.Session)
 		},
 		cache:        cache,
-		worktreeHeld: worktreeHeld(run),
+		worktreeHeld: worktreeHeld(run, hcadapter.LedgerSession(os.Getenv)),
 		session:      hcadapter.LedgerSession(os.Getenv),
 		hc:           openPruneHc,
 	}, nil
 }
 
 // worktreeHeld answers worker.PruneInput.WorktreeHeld with the read surface
-// forget uses (readWorktreePresence). A missing repository directory, as on
-// an unmounted drive, proves nothing about a worktree under or beside it.
-func worktreeHeld(run worker.GitRunner) func(context.Context, string, string) (string, error) {
-	return func(ctx context.Context, repo, path string) (string, error) {
-		if _, err := os.Stat(repo); err != nil {
+// forget uses (readWorktreePresence), and names the step that clears each case.
+// A missing repository directory, as on an unmounted drive, proves nothing
+// about a worktree under or beside it. session is the ledger session this
+// environment's surface verbs open.
+func worktreeHeld(run worker.GitRunner, session string) func(context.Context, worker.LedgerID, string, string) (string, error) {
+	return func(ctx context.Context, id worker.LedgerID, name, path string) (string, error) {
+		if _, err := os.Stat(id.Repo); errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("the ledger's repository directory is missing, so the row stays until the repository is back at that path: %w", err)
+		} else if err != nil {
 			return "", fmt.Errorf("the ledger's repository directory: %w", err)
 		}
-		wt, err := readWorktreePresence(ctx, run, path, repo)
+		wt, err := readWorktreePresence(ctx, run, path, id.Repo)
+		git := "git -C " + termsafe.QuotePath(id.Repo) + " worktree "
+		const again = ", then forgectl surface prune again"
 		switch {
 		case err != nil:
 			return "", err
+		case wt.onDisk && !wt.listed:
+			return "exists but git does not list it as a worktree; look in " + termsafe.QuotePath(path) + " and remove it by hand", nil
 		case wt.onDisk:
-			return "still exists", nil
+			command, note, ok := surfaceCommand(id, "close", name, session)
+			if !ok {
+				return "still exists; " + note + "; save its work, then run " + git + "remove " + termsafe.QuotePath(path) + again, nil
+			}
+			return "still exists; run " + command + " once its work is saved" + note, nil
 		case wt.listed:
-			return "is gone from disk but git still lists it", nil
+			return "is gone from disk but git still lists it; run " + git + "prune" + again, nil
 		}
 		return "", nil
 	}
@@ -268,18 +280,30 @@ func terminalGone(ctx context.Context, open func() (pruneHc, error), session str
 	}
 }
 
-// forgetHint names the command that drops the row name of the ledger id by
-// hand. session is the one this environment opens; another needs HC_SESSION.
-func forgetHint(id worker.LedgerID, name, session string) string {
+// surfaceCommand is `forgectl surface <verb>` for the row name of the ledger
+// id, complete from any directory. session is the one this environment opens;
+// a row in another needs HC_SESSION, and note says so. ok is false when the
+// verb cannot open the ledger at all, and note then says that instead.
+func surfaceCommand(id worker.LedgerID, verb, name, session string) (command, note string, ok bool) {
 	other, isHc := strings.CutPrefix(id.Session, hcadapter.LedgerPrefix)
 	if !isHc {
-		return "surface forget cannot open the ledger of session " + id.Session
+		return "", "surface " + verb + " cannot open the ledger of session " + id.Session, false
 	}
-	command := "forgectl surface forget " + name + " --repo " + termsafe.QuotePath(id.Repo)
-	if id.Session == session {
-		return command + " drops it by hand"
+	command = "forgectl surface " + verb + " " + name + " --repo " + termsafe.QuotePath(id.Repo)
+	if id.Session != session {
+		command, note = "HC_SESSION="+other+" "+command, " (the row is in session "+id.Session+")"
 	}
-	return "HC_SESSION=" + other + " " + command + " drops it by hand (the row is in session " + id.Session + ")"
+	return command, note, true
+}
+
+// forgetHint names the command that drops the row name of the ledger id by
+// hand.
+func forgetHint(id worker.LedgerID, name, session string) string {
+	command, note, ok := surfaceCommand(id, "forget", name, session)
+	if !ok {
+		return note
+	}
+	return command + " drops it by hand" + note
 }
 
 // runPrune reads every ledger, decides with worker.PlanPrune, and, unless
@@ -295,7 +319,9 @@ func runPrune(ctx context.Context, d pruneDeps, now time.Time, olderThan time.Du
 		res.Notes = append(res.Notes, "skipped a ledger file that could not be read: "+name)
 	}
 	in := worker.PruneInput{Now: now, OlderThan: olderThan,
-		WorktreeHeld: func(repo, path string) (string, error) { return d.worktreeHeld(ctx, repo, path) },
+		WorktreeHeld: func(id worker.LedgerID, name, path string) (string, error) {
+			return d.worktreeHeld(ctx, id, name, path)
+		},
 		TerminalGone: terminalGone(ctx, d.hc, d.session)}
 	stores := map[worker.LedgerID]pruneLedger{}
 	for _, id := range ids {

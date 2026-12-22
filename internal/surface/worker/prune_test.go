@@ -74,10 +74,10 @@ func TestPlanPruneClosedLedgerRows(t *testing.T) {
 			closedRow(ledgerRow("no-path-there", "", StageClosed, old, false), old),
 			withWT(ledgerRow("untimed-young", "", StageClosed, young, false), "/wt/gone-young"),
 		}}},
-		WorktreeHeld: func(repo, path string) (string, error) {
+		WorktreeHeld: func(id LedgerID, _, path string) (string, error) {
 			asked[path] = true
 			switch path {
-			case "/wt/present", WorktreePath(repo, "no-path-there"), WorktreePath(repo, "untimed-no-path-there"):
+			case "/wt/present", WorktreePath(id.Repo, "no-path-there"), WorktreePath(id.Repo, "untimed-no-path-there"):
 				return "still exists", nil
 			case "/wt/unknown":
 				return "", errors.New("permission denied")
@@ -135,7 +135,7 @@ func TestPlanPruneLedgerAndCacheCutoffBoundary(t *testing.T) {
 	now := pruneT0.Add(60 * 24 * time.Hour)
 	at := now.Add(-pruneAge)
 	p := PlanPrune(PruneInput{Now: now, OlderThan: pruneAge, TerminalGone: terminalGone,
-		WorktreeHeld: func(string, string) (string, error) { return "", nil },
+		WorktreeHeld: func(LedgerID, string, string) (string, error) { return "", nil },
 		Ledgers: []PruneLedger{{ID: pruneID, Rows: []Row{
 			closedRow(ledgerRow("at", "", StageClosed, at, false), at),
 			closedRow(ledgerRow("past", "", StageClosed, at, false), at.Add(-time.Second)),
@@ -171,7 +171,7 @@ func TestPlanPruneAsksAboutTheTerminal(t *testing.T) {
 			withWT(closedRow(ledgerRow("kept-worktree", "", StageClosed, old, true), old), "/wt/present"),
 		}}},
 		Cache: []StatusCacheEntry{{Head: "h", ModTime: old}},
-		WorktreeHeld: func(_, path string) (string, error) {
+		WorktreeHeld: func(_ LedgerID, _, path string) (string, error) {
 			if path == "/wt/present" {
 				return "still exists", nil
 			}

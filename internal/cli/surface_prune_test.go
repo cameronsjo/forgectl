@@ -58,7 +58,7 @@ func testPruneDeps(t *testing.T) pruneDeps {
 		ledger:  func(id worker.LedgerID) (pruneLedger, error) { return worker.Open(id.Repo, id.Session) },
 		cache:   mustStatusCache(t),
 		// The seeded worktrees are gone.
-		worktreeHeld: func(context.Context, string, string) (string, error) { return "", nil },
+		worktreeHeld: func(context.Context, worker.LedgerID, string, string) (string, error) { return "", nil },
 		session:      pruneSession,
 		hc:           func() (pruneHc, error) { return nil, errHcNotOnPath },
 	}
@@ -287,7 +287,7 @@ func TestRunPruneRowsHcIsNotAskedAbout(t *testing.T) {
 	setRef("worktree-there", func(r *worker.Row) { r.Ref = hcRef })
 
 	deps := testPruneDeps(t)
-	deps.worktreeHeld = func(_ context.Context, _, path string) (string, error) {
+	deps.worktreeHeld = func(_ context.Context, _ worker.LedgerID, _, path string) (string, error) {
 		if path == "/wt/worktree-there" {
 			return "still exists", nil
 		}
@@ -410,7 +410,7 @@ func TestRunPruneClosedRowWithoutClosedAt(t *testing.T) {
 		})
 	}
 	deps := testPruneDeps(t)
-	deps.worktreeHeld = worktreeHeld(exec.OSRunner{})
+	deps.worktreeHeld = worktreeHeld(exec.OSRunner{}, pruneSession)
 	res, err := runPrune(t.Context(), deps, pruneNow, pruneAge, false)
 	if err != nil {
 		t.Fatal(err)
@@ -606,5 +606,19 @@ func TestForgetHint(t *testing.T) {
 	id.Session = "default"
 	if got := forgetHint(id, "w", "hc:default"); !strings.Contains(got, "cannot open") {
 		t.Errorf("a ledger forget cannot open: %q", got)
+	}
+}
+
+// A close command for a row in another session carries HC_SESSION, and a
+// ledger hc's verbs cannot open gets no command.
+func TestSurfaceCommand(t *testing.T) {
+	id := worker.LedgerID{Repo: "/repo/p", Session: "hc:other"}
+	command, note, ok := surfaceCommand(id, "close", "w", "hc:default")
+	if want := `HC_SESSION=other forgectl surface close w --repo "/repo/p"`; !ok || command != want || !strings.Contains(note, "hc:other") {
+		t.Errorf("command %q, note %q, %v; want %q", command, note, ok, want)
+	}
+	id.Session = "default"
+	if command, note, ok := surfaceCommand(id, "close", "w", "hc:default"); ok || command != "" || !strings.Contains(note, "cannot open") {
+		t.Errorf("command %q, note %q, %v; want none", command, note, ok)
 	}
 }

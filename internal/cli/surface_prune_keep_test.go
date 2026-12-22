@@ -78,42 +78,80 @@ func TestSurfacePruneKeepsARowUnlessItsWorktreeIsProvenGone(t *testing.T) {
 		t.Fatal(err)
 	}
 	seed(repo, "listed", true, recorded(listed))
+	kept := worker.WorktreePath(repo, "kept")
+	git("worktree", "add", "-q", "-b", "worker/kept", kept)
+	seed(repo, "kept", true, recorded(kept))
 	seed(unmounted, "unmounted", true, recorded(worker.WorktreePath(unmounted, "unmounted")))
 
-	var out, errOut bytes.Buffer
-	cmd := newSurfacePruneCmd(module.Deps{Runner: exec.OSRunner{}})
-	cmd.SetArgs(nil)
-	cmd.SetOut(&out)
-	cmd.SetErr(&errOut)
-	if err := cmd.ExecuteContext(t.Context()); err != nil {
-		t.Fatalf("prune: %v\n%s", err, errOut.String())
-	}
-	var left []string
-	for _, r := range []string{repo, unmounted} {
-		led, err := worker.Open(r, pruneSession)
-		if err != nil {
-			t.Fatal(err)
+	prune := func() string {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		cmd := newSurfacePruneCmd(module.Deps{Runner: exec.OSRunner{}})
+		cmd.SetArgs(nil)
+		cmd.SetOut(&out)
+		cmd.SetErr(&errOut)
+		if err := cmd.ExecuteContext(t.Context()); err != nil {
+			t.Fatalf("prune: %v\n%s", err, errOut.String())
 		}
-		rows, err := led.Rows()
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, row := range rows {
-			left = append(left, row.Name)
-		}
+		return out.String()
 	}
-	slices.Sort(left)
-	if got, want := strings.Join(left, ","), "listed,there-dated,there-undated,unfinished,unmounted"; got != want {
-		t.Errorf("ledger rows left %s, want %s\n%s", got, want, out.String())
+	left := func() string {
+		t.Helper()
+		var names []string
+		for _, r := range []string{repo, unmounted} {
+			led, err := worker.Open(r, pruneSession)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows, err := led.Rows()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, row := range rows {
+				names = append(names, row.Name)
+			}
+		}
+		slices.Sort(names)
+		return strings.Join(names, ",")
 	}
-	for _, want := range []string{
-		"git still lists it",
-		"the ledger's repository directory",
-		"its launch never finished",
-		"forgectl surface forget unfinished --repo \"" + repo + "\"",
+	out := prune()
+	if got, want := left(), "kept,listed,there-dated,there-undated,unfinished,unmounted"; got != want {
+		t.Errorf("ledger rows left %s, want %s\n%s", got, want, out)
+	}
+	reason := func(name string) string {
+		for line := range strings.SplitSeq(out, "\n") {
+			if rest, ok := strings.CutPrefix(line, "  kept "+name+": "); ok {
+				return rest
+			}
+		}
+		return ""
+	}
+	gitPrune := "git -C \"" + repo + "\" worktree prune, then forgectl surface prune again"
+	for name, want := range map[string]string{
+		"listed":      "is gone from disk but git still lists it; run " + gitPrune,
+		"kept":        "run forgectl surface close kept --repo \"" + repo + "\" once its work is saved",
+		"there-dated": "git does not list it as a worktree; look in \"" + worker.WorktreePath(repo, "there-dated") + "\" and remove it by hand",
+		"unmounted":   "the row stays until the repository is back at that path",
+		"unfinished":  "its launch never finished",
 	} {
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("output does not say %q:\n%s", want, out.String())
+		if got := reason(name); !strings.Contains(got, want) {
+			t.Errorf("%s: reason %q, want %q", name, got, want)
 		}
+	}
+	if got := reason("listed"); strings.Contains(got, "once its work is saved") || strings.Contains(got, "surface close") {
+		t.Errorf("listed: nothing is on disk to save or close: %q", got)
+	}
+	if want := "forgectl surface forget unfinished --repo \"" + repo + "\""; !strings.Contains(out, want) {
+		t.Errorf("output does not say %q:\n%s", want, out)
+	}
+	if !strings.Contains(out, "the ledger's repository directory") {
+		t.Errorf("output does not name the missing repository:\n%s", out)
+	}
+
+	// The advice for the listed worktree, followed, clears its row.
+	git("worktree", "prune")
+	out = prune()
+	if got, want := left(), "kept,there-dated,there-undated,unfinished,unmounted"; got != want {
+		t.Errorf("after git worktree prune: rows left %s, want %s\n%s", got, want, out)
 	}
 }

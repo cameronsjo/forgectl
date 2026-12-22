@@ -26,10 +26,11 @@ type PruneInput struct {
 	// Cache is the status cache's entries. One older than the cutoff goes:
 	// an entry serves only the head it names, and rows do not record heads.
 	Cache []StatusCacheEntry
-	// WorktreeHeld says what still holds the worktree at path for the
-	// repository repo; "" means it is proven gone, and an error means it
-	// cannot say. It is asked only for a closed row older than the cutoff.
-	WorktreeHeld func(repo, path string) (string, error)
+	// WorktreeHeld says what still holds the worktree at path for the row
+	// name of the ledger id, and what to do about it; "" means it is proven
+	// gone, and an error means it cannot say. It is asked only for a closed
+	// row older than the cutoff.
+	WorktreeHeld func(id LedgerID, name, path string) (string, error)
 	// TerminalGone reports whether nothing runs in the row's terminal any
 	// more, with the reason either way; false means it runs, or nothing could
 	// say. It is asked last, only for a row everything else would remove.
@@ -123,7 +124,7 @@ func (in PruneInput) ledgerRowGoes(id LedgerID, r Row, at, cutoff time.Time) (bo
 	}
 	// The row is the only record of a worktree its close kept, so it stays
 	// until that worktree is proven gone.
-	if keep := in.keptWorktreeReason(id.Repo, r); keep != "" {
+	if keep := in.keptWorktreeReason(id, r); keep != "" {
 		return false, keep
 	}
 	if r.ClosedAt == nil {
@@ -139,17 +140,17 @@ func (in PruneInput) ledgerRowGoes(id LedgerID, r Row, at, cutoff time.Time) (bo
 	return true, why + "; " + terminal
 }
 
-// keptWorktreeReason returns why the closed row r of the ledger for repo must
+// keptWorktreeReason returns why the closed row r of the ledger id must
 // stay because its worktree is not proven gone, or "" when it is. A row that
 // recorded no worktree path is judged by the path forgectl would have used for
 // its name (WorktreePath).
-func (in PruneInput) keptWorktreeReason(repo string, r Row) string {
+func (in PruneInput) keptWorktreeReason(id LedgerID, r Row) string {
 	what, path, unrecorded := "its kept worktree", r.Worktree, ""
 	if r.ClosedAt == nil {
 		what = "its worktree"
 	}
 	if path == "" {
-		what, path, unrecorded = "the worktree for its name", WorktreePath(repo, r.Name), " (no path was recorded)"
+		what, path, unrecorded = "the worktree for its name", WorktreePath(id.Repo, r.Name), " (no path was recorded)"
 	}
 	lead := "closed"
 	if r.ClosedAt == nil {
@@ -159,12 +160,12 @@ func (in PruneInput) keptWorktreeReason(repo string, r Row) string {
 	if in.WorktreeHeld == nil {
 		return subject + " cannot be checked"
 	}
-	held, err := in.WorktreeHeld(repo, path)
+	held, err := in.WorktreeHeld(id, r.Name, path)
 	switch {
 	case err != nil:
 		return fmt.Sprintf("%s cannot be checked: %v", subject, err)
 	case held != "":
-		return fmt.Sprintf("%s %s; run surface close %s once its work is saved", subject, held, r.Name)
+		return subject + " " + held
 	}
 	return ""
 }
