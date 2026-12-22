@@ -85,7 +85,7 @@ func localReviewPrompt(findingsDir string, writesEnforced bool) string {
 		"to that file."
 }
 
-// ReviewWindowName is the tmux window name for ref's review window, derived from
+// ReviewWindowName is the name of ref's review on its host, derived from
 // ref's logical key (sessionkey.go) through the name codec (sessionname.go).
 //
 // It reads Ref.IsLocal() rather than the owner spelling, which is the whole of
@@ -130,8 +130,8 @@ func refWindowName(ref Ref, role nameRole) (string, error) {
 	return name, nil
 }
 
-// resolveReviewWindow finds ref's review on the host by its derived name.
-// recordedID is the identity the caller's record holds, or "".
+// resolveReviewWindow finds ref's review on the host its record names, by its
+// derived name and the identity the record holds.
 //
 // A nil error means the host still holds the review, live or finished.
 // ErrReviewGone is the only error that means it does not. A host that answers
@@ -143,12 +143,18 @@ func refWindowName(ref Ref, role nameRole) (string, error) {
 // whatever the caller does with the window as one unit. `pr attach` runs
 // outside the lock and passes its own ctx. Two reviews with the name refuse
 // with ErrReviewAmbiguous rather than resolving to either.
-func (c *Client) resolveReviewWindow(ctx context.Context, ref Ref, recordedID string) (HostedReview, error) {
+func (c *Client) resolveReviewWindow(ctx context.Context, ref Ref, at reviewAt) (HostedReview, error) {
 	name, err := ReviewWindowName(ref)
 	if err != nil {
 		return HostedReview{}, err
 	}
-	review, err := c.host.Find(ctx, ReviewKey{Name: name, ID: recordedID})
+	if at.neverStarted() {
+		return HostedReview{}, fmt.Errorf("%w: its record says it was never started", ErrReviewGone)
+	}
+	if at.unreadable() {
+		return HostedReview{}, fmt.Errorf("%w: its recorded identity cannot be read", errReviewStateUnknown)
+	}
+	review, err := c.hostFor(at.terminalHost).Find(ctx, ReviewKey{Name: name, ID: at.id})
 	if err != nil {
 		return HostedReview{}, err
 	}
@@ -162,8 +168,7 @@ func (c *Client) resolveReviewWindow(ctx context.Context, ref Ref, recordedID st
 	}
 }
 
-// Launch dispatches the review agent for sess into a fresh tmux window under
-// the client's session. Agent A (InlineSeeded) runs `claude -p <reviewPrompt>`
+// Launch dispatches the review agent for sess on the client's host. Agent A (InlineSeeded) runs `claude -p <reviewPrompt>`
 // with the profile-resolved posture; agent B (BareTUIEscalation) is NOT YET
 // WIRED and returns a clear error here rather than dispatching. Launch never
 // posts a review — that is PostReview's job, behind the approval gate.
@@ -183,8 +188,8 @@ func (c *Client) Launch(ctx context.Context, sess Session, cfg config.Config) (D
 	// is one comparison against the cost of a future caller that builds a
 	// Session literal and gets the declaration wrong.
 	//
-	// The refusal is placed before every launch-time effect below: no tmux
-	// capability probe, session, or window, and no process. It does NOT clean up
+	// The refusal is placed before every launch-time effect below: no host
+	// probe, no terminal, and no process. It does NOT clean up
 	// the workspace or breadcrumb — those predate this call, and Claude,
 	// `pr attach`, and `pr teardown` all still need them.
 	if err := CheckAgentForReview(sess.Agent, EffectiveProvenance(sess.Ref, sess.Provenance)); err != nil {
@@ -213,18 +218,31 @@ func (c *Client) Launch(ctx context.Context, sess Session, cfg config.Config) (D
 	// PHASE ORDER IS THE CRASH-SAFETY PROPERTY, and it is why the record write
 	// brackets the dispatch rather than following it:
 	//
-	//	prepared --(fsynced)--> launching --> tmux new-window --> active
+	//	prepared --(fsynced)--> launching --> host starts it --> active
 	//
 	// A crash anywhere in that span leaves `launching`, which says exactly where
-	// it died and which `pr repair` settles by looking the window up by its
-	// derived name. Writing `active` first — or writing nothing until after the
-	// window exists — leaves a record that cannot distinguish "no window was
-	// ever created" from "a window exists and nobody recorded it".
+	// it died, and holds the identity the host was about to be asked for, which
+	// is how the next command finds the review. Writing `active` first — or
+	// writing nothing until after the review exists — leaves a record that cannot
+	// distinguish "nothing was ever started" from "a review is running and nobody
+	// recorded it".
+	target, err := c.host.Target(ctx)
+	if err != nil {
+		c.parkNeedsRepair(ctx, sess, "launch failed: "+err.Error())
+		return Dispatch{}, err
+	}
+	sess.windowID, sess.terminalHost = target, c.terminalHost
 	if err := c.beginLaunch(ctx, sess); err != nil {
 		return Dispatch{}, err
 	}
 	dispatch, err := c.dispatch(ctx, sess, cfg)
 	if err != nil {
+		// Only a failed Start leaves a review that may be running. Every other
+		// failure proves nothing was started, and the record says so by holding no
+		// identity: the next teardown then has nothing to ask a host about.
+		if !errors.Is(err, errReviewMayBeRunning) {
+			sess.windowID = ""
+		}
 		c.parkNeedsRepair(ctx, sess, "launch failed: "+err.Error())
 		return Dispatch{}, err
 	}
@@ -250,35 +268,40 @@ func (c *Client) dispatch(ctx context.Context, sess Session, cfg config.Config) 
 	}
 }
 
-// beginLaunch fsyncs `launching` before any window can exist. A session with
+// beginLaunch fsyncs `launching`, with the identity Target gave, before anything
+// can be started. A session with
 // no record path (a caller that built a Session literal, or a dry-run plan) has
 // nothing to bracket and passes through.
 func (c *Client) beginLaunch(ctx context.Context, sess Session) error {
 	if sess.Path == "" {
 		return nil
 	}
-	if err := c.transition(ctx, sess.Path, PhasePrepared, PhaseLaunching, nil); err != nil {
+	if err := c.transition(ctx, sess.Path, PhasePrepared, PhaseLaunching, func(bc *Breadcrumb) error {
+		bc.TerminalHost, bc.WindowID = sess.terminalHost, sess.windowID
+		return nil
+	}); err != nil {
 		slog.Error("Refusing to dispatch a review: the session record could not be moved to launching.",
 			"ref", sess.Ref.String(), "path", sess.Path, "error", err)
-		return fmt.Errorf("record the launch of %s before opening its window: %w", sess.Ref.String(), err)
+		return fmt.Errorf("record the launch of %s before opening its %s: %w", sess.Ref.String(), sess.at().words().noun, err)
 	}
 	return nil
 }
 
-// completeLaunch records the window that now exists. Both failures here are
-// the dangerous ones — a real window with no record of it — so each parks the
-// record in needs-repair with a reason naming the window, which is the only
-// pointer `pr repair --adopt-window` has left.
+// completeLaunch records the review that now exists. Both failures here are
+// the dangerous ones — a real review with no record of it — so each parks the
+// record in needs-repair with a reason naming the window or terminal. A
+// herdr-core record also keeps the best identity there is.
 func (c *Client) completeLaunch(ctx context.Context, sess Session, dispatch Dispatch) error {
 	if sess.Path == "" {
 		return nil
 	}
+	noun := sess.at().words().noun
 	if !validWindowID(dispatch.WindowID) {
 		reason := fmt.Sprintf("windowId failed validation: got %s", termsafe.QuotePath(dispatch.WindowID))
-		slog.Error("A review window was created but its identity is not generation-qualified.",
+		slog.Error("A review was started but its identity is not one its host writes.",
 			"ref", sess.Ref.String(), "path", sess.Path)
 		c.parkNeedsRepair(ctx, sess, reason)
-		return fmt.Errorf("review window for %s was created but %s", sess.Ref.String(), reason)
+		return fmt.Errorf("review %s for %s was created but %s", noun, sess.Ref.String(), reason)
 	}
 	err := c.transition(ctx, sess.Path, PhaseLaunching, PhaseActive, func(bc *Breadcrumb) error {
 		bc.WindowID = dispatch.WindowID
@@ -287,11 +310,12 @@ func (c *Client) completeLaunch(ctx context.Context, sess Session, dispatch Disp
 	if err == nil {
 		return nil
 	}
-	reason := fmt.Sprintf("rename after window created: %v; window %s exists", err, dispatch.windowLabel())
-	slog.Error("A review window exists but the session record could not be moved to active.",
-		"ref", sess.Ref.String(), "path", sess.Path, "window", dispatch.windowLabel(), "error", err)
+	reason := fmt.Sprintf("rename after %[1]s created: %[2]v; %[1]s %[3]s exists", noun, err, dispatch.windowLabel())
+	slog.Error("A review is running but the session record could not be moved to active.",
+		"ref", sess.Ref.String(), "path", sess.Path, noun, dispatch.windowLabel(), "error", err)
+	sess.windowID = dispatch.WindowID
 	c.parkNeedsRepair(ctx, sess, reason)
-	return fmt.Errorf("review window for %s was created but the record could not be updated: %w", sess.Ref.String(), err)
+	return fmt.Errorf("review %s for %s was created but the record could not be updated: %w", noun, sess.Ref.String(), err)
 }
 
 // windowLabel names the dispatched window in a human message. It never becomes
@@ -311,7 +335,7 @@ func (c *Client) parkNeedsRepair(ctx context.Context, sess Session, reason strin
 	if sess.Path == "" {
 		return
 	}
-	if err := c.markNeedsRepair(ctx, sess.Path, reason); err != nil {
+	if err := c.markNeedsRepair(ctx, sess.Path, reason, sess.at()); err != nil {
 		slog.Error("Failed to park a session record in needs-repair; its clean room may be unaccounted for.",
 			"ref", sess.Ref.String(), "path", sess.Path, "reason", reason, "error", err)
 	}
@@ -422,14 +446,14 @@ func (c *Client) launchCodex(ctx context.Context, sess Session, cfg config.Confi
 		return Dispatch{}, err
 	}
 	review, err := c.host.Start(ctx, ReviewSpec{
-		Name: name, Dir: sess.Workspace, Env: windowEnv,
+		Name: name, Target: sess.windowID, Dir: sess.Workspace, Env: windowEnv,
 		Command: append([]string{codexPath}, codexArgs...),
 	})
 	if errors.Is(err, ErrReviewNotStarted) {
 		return Dispatch{}, err
 	}
 	if err != nil {
-		return Dispatch{}, fmt.Errorf("open Codex review window: %w", err)
+		return Dispatch{}, &hostError{errReviewMayBeRunning, fmt.Errorf("open Codex review %s: %w", sess.at().words().noun, err)}
 	}
 	slog.Info("Successfully dispatched Codex clean-room review.",
 		"ref", sess.Ref.String(), "window_id", review.Label, "window", name)
@@ -468,10 +492,9 @@ func (c *Client) launchCodex(ctx context.Context, sess Session, cfg config.Confi
 // If a future change reverts #237 and lets a NAME reach a `-t` operand again,
 // this refusal has to come back with it.
 
-// launchInline composes the claude argv and opens it in a tmux window rooted
-// at the workspace. It uses launch.ClaudePath/Resolve/BuilderArgs — never
-// launch.Exec (which would replace this process); the review runs in its own
-// tmux window via the Runner.
+// launchInline composes the claude argv and starts it on the host, rooted at
+// the workspace. It uses launch.ClaudePath/Resolve/BuilderArgs — never
+// launch.Exec (which would replace this process).
 func (c *Client) launchInline(ctx context.Context, sess Session, cfg config.Config) (Dispatch, error) {
 	claudePath, err := launch.ClaudePath(cfg.Launch.Defaults)
 	if err != nil {
@@ -741,7 +764,7 @@ func (c *Client) launchInline(ctx context.Context, sess Session, cfg config.Conf
 	// ErrReviewNotStarted proves otherwise.
 	windowOpening = true
 	review, err := c.host.Start(ctx, ReviewSpec{
-		Name: name, Dir: sess.Workspace, Env: windowEnv, Unset: relocUnset,
+		Name: name, Target: sess.windowID, Dir: sess.Workspace, Env: windowEnv, Unset: relocUnset,
 		Command: append([]string{claudePath}, claudeArgs...),
 	})
 	if errors.Is(err, ErrReviewNotStarted) {
@@ -749,7 +772,7 @@ func (c *Client) launchInline(ctx context.Context, sess Session, cfg config.Conf
 		return Dispatch{}, err
 	}
 	if err != nil {
-		return Dispatch{}, fmt.Errorf("open review window: %w", err)
+		return Dispatch{}, &hostError{errReviewMayBeRunning, fmt.Errorf("open review %s: %w", sess.at().words().noun, err)}
 	}
 	slog.Info("Successfully dispatched clean-room review.",
 		"ref", sess.Ref.String(), "window_id", review.Label, "window", name)

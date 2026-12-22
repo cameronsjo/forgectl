@@ -86,11 +86,17 @@ type Breadcrumb struct {
 	// Revision is the compare-and-write counter, starting at 1.
 	Revision int `json:"revision,omitempty"`
 	// WindowID is the review host's own identity for the review
-	// (HostedReview.ID), stored and compared but never read inside here; for
-	// tmux it is what tmuxWindowID spells. Required on an active record,
-	// forbidden elsewhere. It is NEVER authority for an action on its own;
-	// every consumer finds the review by its derived name first.
+	// (HostedReview.ID): for tmux what tmuxWindowID spells, for herdr-core
+	// what HcReviewID spells. An active record always holds one. A tmux record
+	// holds none in any other phase. A herdr-core record also holds one while
+	// launching and keeps it when it is parked, because that is what finds the
+	// review again (validateHostIdentity). It is NEVER authority for an action
+	// on its own; the host has to confirm it first.
 	WindowID string `json:"windowId,omitempty"`
+	// TerminalHost says which program runs the review: "hc" for herdr-core,
+	// absent for tmux, so a tmux record stays byte-identical. Every record this
+	// build creates carries it from its first write.
+	TerminalHost string `json:"terminalHost,omitempty"`
 	// RepairReason names the expectation that broke, written at the throw
 	// site. Required exactly when Phase is needs-repair.
 	RepairReason string `json:"repairReason,omitempty"`
@@ -497,7 +503,7 @@ func validateLifecycleFields(bc Breadcrumb) error {
 	switch bc.Version {
 	case 0:
 		if bc.Phase != "" || bc.Revision != 0 || bc.WindowID != "" || bc.RepairReason != "" ||
-			bc.Attempts != 0 || bc.LastError != "" || !bc.LastAttempt.IsZero() {
+			bc.TerminalHost != "" || bc.Attempts != 0 || bc.LastError != "" || !bc.LastAttempt.IsZero() {
 			return fmt.Errorf("lifecycle fields present on a record with no version; a versioned record must declare version %d", breadcrumbVersion)
 		}
 		return nil
@@ -515,21 +521,52 @@ func validateLifecycleFields(bc Breadcrumb) error {
 	if bc.Revision < 1 {
 		return fmt.Errorf("version %d record has no revision", breadcrumbVersion)
 	}
-	if bc.Phase == PhaseActive && bc.WindowID == "" {
-		return fmt.Errorf("active record has no windowId")
-	}
-	if bc.Phase != PhaseActive && bc.WindowID != "" {
-		return fmt.Errorf("windowId is only valid on an active record (phase is %q)", string(bc.Phase))
-	}
-	if bc.WindowID != "" && !validWindowID(bc.WindowID) {
-		// Categorical (#658): bc.WindowID is read from disk.
-		return errors.New("windowId is not a generation-qualified window identity")
+	if err := validateHostIdentity(bc); err != nil {
+		return err
 	}
 	if bc.Phase == PhaseNeedsRepair && bc.RepairReason == "" {
 		return fmt.Errorf("needs-repair record has no repairReason")
 	}
 	if bc.Phase != PhaseNeedsRepair && bc.RepairReason != "" {
 		return fmt.Errorf("repairReason is only valid on a needs-repair record (phase is %q)", string(bc.Phase))
+	}
+	return nil
+}
+
+// validateHostIdentity checks the record's windowId against the host that wrote
+// it and the phase it is in.
+func validateHostIdentity(bc Breadcrumb) error {
+	if bc.Phase == PhaseActive && bc.WindowID == "" {
+		return fmt.Errorf("active record has no windowId")
+	}
+	switch bc.TerminalHost {
+	case "":
+		if bc.Phase != PhaseActive && bc.WindowID != "" {
+			return fmt.Errorf("windowId is only valid on an active record (phase is %q)", string(bc.Phase))
+		}
+		if bc.WindowID != "" && !validTmuxWindowID(bc.WindowID) {
+			// Categorical (#658): bc.WindowID is read from disk.
+			return errors.New("windowId is not a generation-qualified window identity")
+		}
+	case terminalHostHc:
+		switch bc.Phase {
+		case PhaseActive, PhaseLaunching:
+			// A launching record holds the pending form, and always holds it: one
+			// without would claim nothing started when something may have.
+			if !validHcReviewID(bc.WindowID, bc.Phase == PhaseActive) {
+				return errors.New("windowId is not a herdr-core review identity")
+			}
+		case PhaseNeedsRepair:
+			if bc.WindowID != "" && !validHcReviewID(bc.WindowID, false) {
+				return errors.New("windowId is not a herdr-core review identity")
+			}
+		default:
+			if bc.WindowID != "" {
+				return fmt.Errorf("windowId is not valid before launch (phase is %q)", string(bc.Phase))
+			}
+		}
+	default:
+		return errors.New("the record names a terminal host this build does not know; upgrade forgectl")
 	}
 	return nil
 }

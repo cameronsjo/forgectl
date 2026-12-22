@@ -12,9 +12,14 @@ import (
 	"github.com/cameronsjo/forgectl/internal/tmux"
 )
 
-// tmuxHost is the ReviewHost that runs each review in a window of one tmux
-// session. Nothing else in this package's production code calls tmux; client.go
-// only builds this.
+// tmuxHost is the ReviewHost earlier versions ran reviews on, one window of one
+// tmux session each. forgectl starts nothing here any more: every client it
+// builds passes another host in, and this one only finds and ends the reviews
+// an older forgectl started. The starting half stays for this package's tests,
+// which drive the review lifecycle through it, until tmux goes altogether.
+//
+// Nothing else in this package's production code calls tmux; client.go only
+// builds this.
 type tmuxHost struct {
 	client *tmux.Client
 	// session is the review session's name as tmux stores it
@@ -27,6 +32,9 @@ func (h *tmuxHost) Check(ctx context.Context) error {
 	_, err := h.client.CheckGenerationCapability(ctx)
 	return err
 }
+
+// Target records nothing: a tmux review is found again by its window's name.
+func (h *tmuxHost) Target(context.Context) (string, error) { return "", nil }
 
 // Start opens the review's window. tmux can set a variable for a window but
 // not unset one, so Unset is done by wrapping the command (unsetEnvCommand).
@@ -223,22 +231,16 @@ func tmuxWindowID(pid, start, window string) string {
 	return strings.Join([]string{pid, start, window}, tmux.FieldSep)
 }
 
-// widestWindowID is the longest id tmuxWindowID writes: a tmux server pid and
-// start time and a window id, each at most a decimal int64. A second host must
-// extend this and validWindowID together, or a record holding its longer id may
-// be too big to park.
-var widestWindowID = tmuxWindowID(
+// widestTmuxWindowID is the longest id tmuxWindowID writes: a tmux server pid
+// and start time and a window id, each at most a decimal int64.
+var widestTmuxWindowID = tmuxWindowID(
 	strconv.Itoa(math.MaxInt64), strconv.Itoa(math.MaxInt64), "@"+strconv.Itoa(math.MaxInt64))
 
-// validWindowID accepts exactly the spelling tmuxWindowID produces: three
+// validTmuxWindowID accepts exactly the spelling tmuxWindowID produces: three
 // non-empty fields joined by tmux.FieldSep, the first two numeric and the third
 // a native window id "@N". A bare "@N" is refused because it names a different
 // window after a server restart.
-//
-// It is what a record's windowId is checked against. A host with another
-// spelling has to be added here, or its records are refused as unreadable, and
-// to widestWindowID, which reserves room for it.
-func validWindowID(id string) bool {
+func validTmuxWindowID(id string) bool {
 	parts := strings.Split(id, tmux.FieldSep)
 	if len(parts) != 3 {
 		return false

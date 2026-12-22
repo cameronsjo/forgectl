@@ -37,7 +37,7 @@ package pr
 //       client's review
 //   [x] Happy: WindowsLive over a mixed set answers each ref correctly from
 //       exactly ONE list-windows invocation
-//   [x] Unhappy: WindowsLive on an error returns a nil map, never a map of
+//   [x] Unhappy: WindowsLive on an error returns unknown, never a map of
 //       falses (which would read as "all gone")
 //
 // Admit (Classification: concurrency gate, fail-closed, single resolution)
@@ -436,11 +436,8 @@ func TestWindowsLive_MixedSet_OneListWindowsCall(t *testing.T) {
 	)
 	c := New(fake, WithTmuxSession("forgectl"))
 
-	got, ok := c.WindowsLive(context.Background(), []Ref{liveRef, goneRef, otherSessionRef})
-	if !ok {
-		t.Fatal("WindowsLive() ok = false, want true")
-	}
-	want := map[Ref]bool{liveRef: true, goneRef: false, otherSessionRef: false}
+	got := c.WindowsLive(context.Background(), []Ref{liveRef, goneRef, otherSessionRef}, nil)
+	want := map[Ref]ReviewState{liveRef: StateLive, goneRef: StateGone, otherSessionRef: StateGone}
 	for ref, wantLive := range want {
 		if got[ref] != wantLive {
 			t.Errorf("WindowsLive()[%s] = %v, want %v", ref, got[ref], wantLive)
@@ -461,7 +458,7 @@ func TestWindowsLive_MixedSet_OneListWindowsCall(t *testing.T) {
 	}
 }
 
-func TestWindowsLive_ListWindowsErrors_NilMap(t *testing.T) {
+func TestWindowsLive_ListWindowsErrors_Unknown(t *testing.T) {
 	fake := &exec.FakeRunner{RunFunc: func(name string, args []string) (string, error) {
 		if name == "tmux" && len(args) > 0 && args[0] == "list-windows" {
 			return "", errors.New("boom: tmux exploded")
@@ -469,12 +466,9 @@ func TestWindowsLive_ListWindowsErrors_NilMap(t *testing.T) {
 		return "", nil
 	}}
 	c := New(fake, WithTmuxSession("forgectl"))
-	got, ok := c.WindowsLive(context.Background(), []Ref{{Owner: "o", Repo: "r", Number: 1}})
-	if ok {
-		t.Fatal("WindowsLive() ok = true on a list-windows error, want false")
-	}
-	if got != nil {
-		t.Errorf("WindowsLive() map = %v, want nil — a map of falses would read as \"all gone\"", got)
+	ref := Ref{Owner: "o", Repo: "r", Number: 1}
+	if got := c.WindowsLive(context.Background(), []Ref{ref}, nil); got[ref] != StateUnknown || len(got) != 1 {
+		t.Errorf("WindowsLive() = %v on a list-windows error, want unknown — anything else would read as gone", got)
 	}
 }
 

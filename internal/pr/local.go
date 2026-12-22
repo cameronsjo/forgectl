@@ -190,6 +190,8 @@ func (c *Client) PrepareLocal(ctx context.Context, path string, opts PrepareLoca
 		Version:    breadcrumbVersion,
 		Phase:      PhasePrepared,
 		Revision:   1,
+
+		TerminalHost: c.terminalHost,
 	}
 	bcPath, createdAt, err := c.recordPrepared(ctx, ref, bc, opts.RecordPath)
 	if err != nil {

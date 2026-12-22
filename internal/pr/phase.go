@@ -11,7 +11,7 @@ import (
 )
 
 // Phase is the durable lifecycle state of one review-session record. It is
-// what the record SAYS; whether a tmux window actually exists is observed
+// what the record SAYS; whether the review is still on its host is observed
 // separately (WindowsLive) and rendered beside it, never folded into it.
 //
 // A legacy record (no version field) has no phase. Every consumer that needs
@@ -28,8 +28,9 @@ const (
 	PhasePreparing Phase = "preparing"
 	// PhasePrepared has a live workspace and no launch yet.
 	PhasePrepared Phase = "prepared"
-	// PhaseLaunching is fsynced BEFORE tmux new-window, so a crash between the
-	// two leaves a record that says exactly where it died.
+	// PhaseLaunching is fsynced BEFORE the host is asked to start anything, and
+	// holds the identity the host will be asked for, so a crash between the two
+	// leaves a record that says exactly where it died.
 	PhaseLaunching Phase = "launching"
 	// PhaseActive carries a validated native window identity.
 	PhaseActive Phase = "active"
@@ -220,19 +221,31 @@ func (c *Client) assertDirectSessionsDirEntry(path string) error {
 // markNeedsRepair parks the record at path in needs-repair with the reason
 // written at the throw site — the state a transition enters when it could not
 // prove its own outcome. It accepts any current phase by design.
-func (c *Client) markNeedsRepair(ctx context.Context, path, reason string) error {
+//
+// at is what the caller knows about where the review is. When it names
+// herdr-core its identity replaces the record's, and an empty one there says
+// the launch proved it started nothing. The zero value leaves the record's
+// identity alone.
+func (c *Client) markNeedsRepair(ctx context.Context, path, reason string, at reviewAt) error {
 	return c.withLifecycleLock(ctx, "repair-mark", func() error {
-		return c.markNeedsRepairLocked(path, reason)
+		return c.markNeedsRepairLocked(path, reason, at)
 	})
 }
 
 // markNeedsRepairLocked is markNeedsRepair's core for a lock holder.
-func (c *Client) markNeedsRepairLocked(path, reason string) error {
+func (c *Client) markNeedsRepairLocked(path, reason string, at reviewAt) error {
 	return c.transitionLocked(path, anyPhase, PhaseNeedsRepair, func(bc *Breadcrumb) error {
 		bc.RepairReason = breadcrumbText(reason)
-		// A host that relies on the ID to find a review (ReviewKey.ID) must keep
-		// it on needs-repair records; tmux finds by name.
-		bc.WindowID = ""
+		if at.terminalHost != "" && at.terminalHost == bc.TerminalHost {
+			bc.WindowID = at.id
+		}
+		// A herdr-core record keeps its identity: without it the next teardown
+		// would have nothing to look for, read the review as gone, and remove the
+		// record and workspace of one that is still running. tmux finds a window by
+		// name, and older builds refuse a parked tmux record that holds an id.
+		if bc.TerminalHost == "" {
+			bc.WindowID = ""
+		}
 		return nil
 	})
 }

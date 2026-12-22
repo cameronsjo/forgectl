@@ -721,7 +721,7 @@ func pinAsideCandidate(root *os.Root, cand *asideCandidate) error {
 	return nil
 }
 
-// screenLiveWindows asks tmux ONCE about every ref the candidates carry, and
+// screenLiveWindows asks each host ONCE about every ref the candidates carry, and
 // returns the ones still eligible for removal.
 //
 // Two refusals, and neither is allowed to widen past the file it is about. A
@@ -733,7 +733,8 @@ func pinAsideCandidate(root *os.Root, cand *asideCandidate) error {
 func (c *Client) screenLiveWindows(ctx context.Context, candidates []*asideCandidate) []*asideCandidate {
 	var eligible []*asideCandidate
 	var refs []Ref
-	recorded := make(map[Ref][]string)
+	recorded := make(map[string][]reviewAt)
+	first := make(map[*asideCandidate]reviewAt)
 	for _, cand := range candidates {
 		if cand.item.Outcome != "" {
 			continue
@@ -741,35 +742,36 @@ func (c *Client) screenLiveWindows(ctx context.Context, candidates []*asideCandi
 		eligible = append(eligible, cand)
 		if cand.hasRef {
 			refs = append(refs, cand.ref)
-			if id := idFromRawRecord(cand.bytes); id != "" {
-				recorded[cand.ref] = append(recorded[cand.ref], id)
+			ats := c.placesFromRawRecord(cand.bytes)
+			first[cand] = ats[0]
+			if name, err := ReviewWindowName(cand.ref); err == nil {
+				recorded[name] = append(recorded[name], ats...)
 			}
 		}
 	}
 	if len(refs) == 0 {
 		return eligible
 	}
-	// The strict listing, with the error kept so the refusal can name its
+	// The strict listings, with the error kept so the refusal can name its
 	// remedy (forgectl#805).
-	states, listErr := c.reviewStates(ctx, refs, recorded)
+	views := c.reviewViews(ctx, refs, recorded)
 	var out []*asideCandidate
 	for _, cand := range eligible {
-		switch {
-		case !cand.hasRef:
+		if !cand.hasRef {
 			out = append(out, cand)
-		case listErr != nil:
+			continue
+		}
+		switch view := views[cand.ref]; view.state {
+		case StateUnknown:
 			cand.item.Outcome = pruneOutcomeRefused
-			cand.item.Reason = windowListUnreadable(listErr)
-		case states[cand.ref] == StateUnknown:
+			cand.item.Reason = windowListUnreadable(first[cand], view.err)
+		case StateFinished:
 			cand.item.Outcome = pruneOutcomeRefused
-			cand.item.Reason = windowListUnreadable(errReviewStateUnknown)
-		case states[cand.ref] == StateFinished:
+			cand.item.Reason = fmt.Sprintf("it names %s, and %s", cand.refString(), finishedRemains(first[cand]))
+		case StateLive:
 			cand.item.Outcome = pruneOutcomeRefused
-			cand.item.Reason = fmt.Sprintf("it names %s, and %s", cand.refString(), finishedReviewRemains)
-		case states[cand.ref] == StateLive:
-			cand.item.Outcome = pruneOutcomeRefused
-			cand.item.Reason = fmt.Sprintf("it names %s, whose review window is still live — "+
-				"the build that can read this record is the one that should settle it", cand.refString())
+			cand.item.Reason = fmt.Sprintf("it names %s, whose review %s is still live — "+
+				"the build that can read this record is the one that should settle it", cand.refString(), first[cand].words().noun)
 		default:
 			out = append(out, cand)
 		}

@@ -575,7 +575,7 @@ func TestMarkNeedsRepair_ParksAReservationWithNoWorkspace(t *testing.T) {
 	ref := Ref{Owner: "o", Repo: "r", Number: 1}
 	path := seedPhaseRecord(t, c, ref, PhasePreparing, "")
 
-	if err := c.markNeedsRepair(context.Background(), path, "prepare failed: gh said no"); err != nil {
+	if err := c.markNeedsRepair(context.Background(), path, "prepare failed: gh said no", reviewAt{}); err != nil {
 		t.Fatalf("markNeedsRepair on a reservation: %v", err)
 	}
 	bc := readRecord(t, path)

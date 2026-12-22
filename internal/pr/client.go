@@ -25,10 +25,18 @@ const defaultTmuxSession = "forgectl"
 type Client struct {
 	run exec.Runner
 
-	// host is where reviews run (host.go). New builds the tmux host from
-	// tmuxClient and tmuxSession unless WithReviewHost supplied one.
-	host       ReviewHost
-	tmuxClient *tmux.Client
+	// host is where new reviews start (host.go), WithReviewHost's. older is
+	// tmux, which holds the reviews an older forgectl started; it is asked only
+	// about records that say so (hostFor). terminalHost is what a new record
+	// says (Breadcrumb.TerminalHost).
+	//
+	// Without WithReviewHost the two are the same tmux host. No shipped command
+	// builds a client that way (internal/cli's newPrClient is the only builder,
+	// and a test holds it to that); this package's tests do.
+	host         ReviewHost
+	older        ReviewHost
+	terminalHost string
+	tmuxClient   *tmux.Client
 
 	// githubHost is the configured [github] host: what an empty Ref.Host
 	// means, and the host the @me searches (which name no repository) run
@@ -137,10 +145,9 @@ type Client struct {
 	//     harness. Resolving at construction would make `pr list` and
 	//     `pr teardown` fail on a config neither one reads.
 	//
-	// nil means the window inherits the tmux SERVER's environment, which is the
-	// behaviour of every release before this field existed. A review on a
-	// proxy-only network fails at its first request under that default, which
-	// is what this field exists to fix.
+	// nil means the review gets only what its host supplies (ReviewSpec.Env). A
+	// review on a proxy-only network fails at its first request under that
+	// default, which is what this field exists to fix.
 	windowEnv func() ([]string, error)
 }
 
@@ -169,13 +176,12 @@ func WithFindingsDir(dir string) Option {
 }
 
 // WithWindowEnv supplies the resolver for the environment every review window
-// is created with — see Client.windowEnv for why it is a function. Entries are
-// validated by the tmux boundary, not here, so one refusal covers every caller.
+// is created with — see Client.windowEnv for why it is a function.
 //
-// DISCLOSURE: these reach the tmux command line, and process command lines are
-// readable by other accounts on the machine. This package does not inspect
-// values; the production resolver (internal/cli's injectedWindowEnv) refuses
-// a URL carrying user:pass@ before it gets here.
+// This package does not inspect values; the production resolver
+// (internal/cli's injectedWindowEnv) refuses a URL carrying user:pass@ before
+// it gets here. herdr-core never sees the entries at all: they reach the
+// reviewer over a private socket, not on a command line.
 func WithWindowEnv(resolve func() ([]string, error)) Option {
 	return func(c *Client) { c.windowEnv = resolve }
 }
@@ -232,9 +238,8 @@ func WithTmuxSession(name string) Option {
 	return func(c *Client) { c.tmuxSession = tmux.StoredSessionName(name) }
 }
 
-// WithReviewHost supplies the host reviews run on. nil leaves tmux in place;
-// anything else makes WithTmuxSession and WithTmuxClient irrelevant, in
-// whatever order the options are given.
+// WithReviewHost supplies the herdr-core host new reviews start on. The tmux
+// options then only configure how reviews an older forgectl started are found.
 func WithReviewHost(host ReviewHost) Option {
 	return func(c *Client) { c.host = host }
 }
@@ -348,8 +353,11 @@ func New(run exec.Runner, opts ...Option) *Client {
 		opt(c)
 	}
 	// Built after options, which may have replaced either half of it.
+	c.older = &tmuxHost{client: c.tmuxClient, session: c.tmuxSession}
 	if c.host == nil {
-		c.host = &tmuxHost{client: c.tmuxClient, session: c.tmuxSession}
+		c.host = c.older
+	} else {
+		c.terminalHost = terminalHostHc
 	}
 	// The default gate is installed after options so it can read the theme one
 	// of them may have supplied. WithApprover still wins: an approver it set is
@@ -361,6 +369,39 @@ func New(run exec.Runner, opts ...Option) *Client {
 		c.confirmRemoval = func(prompt string) (bool, error) { return confirmRemoval(prompt, c.approvalTheme) }
 	}
 	return c
+}
+
+// hostFor is the host that holds the review a record describes.
+func (c *Client) hostFor(terminalHost string) ReviewHost {
+	switch {
+	case terminalHost == "":
+		return c.older
+	case terminalHost == c.terminalHost:
+		return c.host
+	default:
+		return blindHost{}
+	}
+}
+
+// blindHost answers for a record whose host this client was not given: it can
+// tell nothing, so nothing is removed.
+type blindHost struct{ ReviewHost }
+
+func (blindHost) List(_ context.Context, known []ReviewKey) ([]HostedReview, error) {
+	return unknownRows(known), nil
+}
+
+func (blindHost) Find(context.Context, ReviewKey) (HostedReview, error) {
+	return HostedReview{}, errReviewStateUnknown
+}
+
+// unknownRows says "could not tell" about every key.
+func unknownRows(known []ReviewKey) []HostedReview {
+	rows := make([]HostedReview, 0, len(known))
+	for _, key := range known {
+		rows = append(rows, HostedReview{ID: key.ID, Name: key.Name, State: StateUnknown})
+	}
+	return rows
 }
 
 // SessionsDir returns the resolved breadcrumb directory.

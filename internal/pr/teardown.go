@@ -84,11 +84,16 @@ func rereadPinnedMember(root *os.Root, name string, member breadcrumbMember) ([]
 // load-bearing:
 //
 //	membership -> record validation -> workspace classification
-//	  missing -> identity/byte/field recheck -> breadcrumb-ONLY unlink
-//	  live    -> strict live reload -> bounded tmux kill (a timeout parks the
-//	          record in needs-repair and stops) -> quarantine restore
+//	  missing -> bounded end of a herdr-core review -> identity/byte/field
+//	          recheck -> breadcrumb-ONLY unlink
+//	  live    -> strict live reload -> bounded end of the review (a timeout
+//	          parks the record in needs-repair and stops) -> quarantine restore
 //	          -> sandbox teardown -> breadcrumb unlink
 //	  invalid -> refusal
+//
+// The missing branch ends the review only when herdr-core holds it, because
+// herdr-core keeps a finished terminal until something removes it. A tmux record
+// with no workspace goes without a tmux call, as it always has.
 //
 // The stale decision happens BEFORE any live teardown facility, and the live
 // branch never falls back to the stale unlink once quarantine restore, sandbox
@@ -121,6 +126,12 @@ type teardownPlan struct {
 	member breadcrumbMember
 	kind   teardownKind
 	sess   Session
+}
+
+// asksHost reports whether carrying the plan out asks a host to end a review.
+func (p teardownPlan) asksHost() bool {
+	return p.kind == teardownKindLive ||
+		(p.member.breadcrumb.TerminalHost != "" && p.member.breadcrumb.WindowID != "")
 }
 
 // planTeardownLocked runs every check and every refusal, and mutates nothing.
@@ -166,6 +177,18 @@ func (c *Client) planTeardownLocked(path string) (teardownPlan, error) {
 // budget is the tmux time the live arm's window kill may draw on; a sweep
 // passes the one it shares across every candidate.
 func (c *Client) executeTeardownLocked(ctx context.Context, plan teardownPlan, budget *tmuxBudget) error {
+	if plan.kind != teardownKindLive && plan.asksHost() {
+		ref, err := refFromRecord(plan.member.breadcrumb)
+		if err != nil {
+			return err
+		}
+		if err := c.endReview(ctx, Session{
+			Ref: ref, Path: plan.member.path,
+			windowID: plan.member.breadcrumb.WindowID, terminalHost: plan.member.breadcrumb.TerminalHost,
+		}, budget); err != nil {
+			return err
+		}
+	}
 	switch plan.kind {
 	case teardownKindRecordOnly:
 		return c.discardRecordOnly(plan.member)
@@ -220,7 +243,7 @@ func (c *Client) auditedTeardownLocked(ctx context.Context, verb, path string, b
 	if err != nil {
 		return err
 	}
-	if plan.kind == teardownKindLive && budget.exhausted() {
+	if plan.asksHost() && budget.exhausted() {
 		return ErrTmuxBudgetSpent
 	}
 	row := teardownRowFor(verb, plan.member)
@@ -622,10 +645,28 @@ func sameBreadcrumbRecord(a, b Breadcrumb) bool {
 		a.Phase == b.Phase &&
 		a.Revision == b.Revision &&
 		a.WindowID == b.WindowID &&
+		a.TerminalHost == b.TerminalHost &&
 		a.RepairReason == b.RepairReason
 }
 
-// ErrWindowKillTimedOut is what a live teardown returns when tmux did not
+// unsettledReview is a teardown that failed closed because the host could not
+// settle the review. It names the host, so a caller can word its advice; its
+// text and causes are the wrapped error's.
+type unsettledReview struct {
+	error
+	terminalHost string
+}
+
+func (e *unsettledReview) Unwrap() error { return e.error }
+
+// UnsettledOnHerdrCore reports whether err is a teardown herdr-core could not
+// settle, rather than tmux.
+func UnsettledOnHerdrCore(err error) bool {
+	var u *unsettledReview
+	return errors.As(err, &u) && u.terminalHost == terminalHostHc
+}
+
+// ErrWindowKillTimedOut is what a live teardown returns when the host did not
 // answer within lockedTmuxBudget, so it cannot say whether the review window
 // still exists. The record has been parked in needs-repair and the workspace
 // left in place; nothing was discarded.
@@ -641,7 +682,7 @@ var ErrRecordNotParked = errors.New("the record could not be parked in needs-rep
 // ErrTmuxBudgetSpent is what a sweep returns for a live session it did not
 // attempt: an earlier tmux call in the same sweep already timed out, so the
 // session was left exactly as it was — record, window and workspace.
-var ErrTmuxBudgetSpent = errors.New("skipped: tmux stopped answering earlier in this sweep")
+var ErrTmuxBudgetSpent = errors.New("skipped: the terminal host stopped answering earlier in this sweep")
 
 // windowKillTimeoutReason is the needs-repair reason such a record carries,
 // followed by the window it could not account for (see unknownWindow).
@@ -657,6 +698,21 @@ var ErrWindowStateUnreadable = errors.New("the review window's state could not b
 // windowUnreadableReason is the needs-repair reason such a record carries,
 // followed by the window it could not account for (see unknownWindow).
 const windowUnreadableReason = "review window state could not be read from tmux"
+
+// The herdr-core forms of the three reasons.
+const (
+	terminalKillTimeoutReason = "ending the review timed out (herdr-core unresponsive)"
+	terminalUnreadableReason  = "review terminal state could not be read from herdr-core"
+	terminalAmbiguousReason   = "more than one herdr-core terminal carries this review's label; close the one that is not this review, then tear it down again"
+)
+
+// parkReasons is the timed-out, unreadable and ambiguous reason for a host.
+func parkReasons(terminalHost string) (timedOut, unreadable, ambiguous string) {
+	if terminalHost == terminalHostHc {
+		return terminalKillTimeoutReason, terminalUnreadableReason, terminalAmbiguousReason
+	}
+	return windowKillTimeoutReason, windowUnreadableReason, windowAmbiguousReason
+}
 
 // windowAmbiguousReason is the needs-repair reason a teardown parks with when
 // more than one window in the review session carries the review's name.
@@ -717,11 +773,19 @@ func (c *Client) killReviewWindow(ctx context.Context, sess Session, budget *tmu
 	}
 	tctx, done := budget.bound(ctx)
 	defer done()
-	resolved, err := c.resolveReviewWindow(tctx, ref, sess.windowID)
+	at := sess.at()
+	noun := at.words().noun
+	unreadable := func(err error) error {
+		if at.terminalHost == "" {
+			return fmt.Errorf("%w: %w", ErrWindowStateUnreadable, err)
+		}
+		return &hostError{ErrWindowStateUnreadable, fmt.Errorf("the review's state could not be read from herdr-core: %w", err)}
+	}
+	resolved, err := c.resolveReviewWindow(tctx, ref, at)
 	if err != nil {
 		if tctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
 			slog.Warn("Timed out resolving the review window under the lifecycle lock.", "budget", budget.limit)
-			return true, unknownWindow(ref, ""), nil
+			return true, unknownWindow(ref, noun, ""), nil
 		}
 		if errors.Is(err, ErrReviewAmbiguous) {
 			slog.Warn("More than one review window carries this review's name; refusing to pick one.",
@@ -732,15 +796,15 @@ func (c *Client) killReviewWindow(ctx context.Context, sess Session, budget *tmu
 			slog.Debug("No review window to kill (already gone).", "window", name, "error", err)
 			return false, "", nil
 		}
-		slog.Warn("Could not read the review window's state from tmux; refusing to treat it as gone.",
+		slog.Warn("Could not read the review's state from its host; refusing to treat it as gone.",
 			"window", name, "error", err)
-		return false, unknownWindow(ref, ""), fmt.Errorf("%w: %w", ErrWindowStateUnreadable, err)
+		return false, unknownWindow(ref, noun, ""), unreadable(err)
 	}
-	if err := c.host.End(tctx, resolved); err != nil {
+	if err := c.hostFor(at.terminalHost).End(tctx, resolved); err != nil {
 		if tctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
 			slog.Warn("Timed out killing the review window under the lifecycle lock.",
 				"window_id", resolved.Label, "budget", budget.limit)
-			return true, unknownWindow(ref, resolved.Label), nil
+			return true, unknownWindow(ref, noun, resolved.Label), nil
 		}
 		if errors.Is(err, ErrReviewGone) {
 			slog.Debug("Review window was already gone at kill time.", "window_id", resolved.Label, "error", err)
@@ -748,26 +812,26 @@ func (c *Client) killReviewWindow(ctx context.Context, sess Session, budget *tmu
 		}
 		slog.Warn("Could not kill the review window; refusing to treat it as gone.",
 			"window_id", resolved.Label, "error", err)
-		return false, unknownWindow(ref, resolved.Label), fmt.Errorf("%w: %w", ErrWindowStateUnreadable, err)
+		return false, unknownWindow(ref, noun, resolved.Label), unreadable(err)
 	}
 	return false, "", nil
 }
 
 // unknownWindow names a review window whose state a teardown could not settle,
-// for the needs-repair reason and the error (forgectl#648). The record schema
-// allows a windowId only on an active record, so the park carries the window
-// in its reason — the pointer completeLaunch leaves for the same situation.
-// The derived name is always known; label is the host's "@N" when resolution got
-// that far, and is omitted otherwise rather than guessed.
-func unknownWindow(ref Ref, label string) string {
+// for the needs-repair reason and the error (forgectl#648). A parked tmux
+// record holds no windowId, so the park carries the window in its reason — the
+// pointer completeLaunch leaves for the same situation. The derived name is
+// always known; label is the host's "@N" or "t7" when resolution got that far,
+// and is omitted otherwise rather than guessed.
+func unknownWindow(ref Ref, noun, label string) string {
 	name, err := ReviewWindowName(ref)
 	if err != nil {
 		name = "<no derivable identity>"
 	}
 	if label == "" {
-		return fmt.Sprintf("review window %s", name)
+		return fmt.Sprintf("review %s %s", noun, name)
 	}
-	return fmt.Sprintf("review window %s (%s)", name, label)
+	return fmt.Sprintf("review %s %s (%s)", noun, name, label)
 }
 
 // parkForUnknownWindow fails a live teardown closed: it parks the record in
@@ -781,10 +845,11 @@ func unknownWindow(ref Ref, label string) string {
 // without that, a legacy record whose window could not be settled had no
 // repair path at all — only an error naming the window.
 func (c *Client) parkForUnknownWindow(sess Session, reason string, cause error) error {
+	cause = &unsettledReview{cause, sess.terminalHost}
 	if sess.Path == "" {
 		return fmt.Errorf("%w; %w", cause, ErrRecordNotParked)
 	}
-	err := c.markNeedsRepairLocked(sess.Path, reason)
+	err := c.markNeedsRepairLocked(sess.Path, reason, sess.at())
 	if errors.Is(err, errLegacyRecordNoTransition) {
 		err = c.parkLegacyRecordLocked(sess.Path, reason)
 	}
@@ -811,6 +876,35 @@ func (c *Client) parkLegacyRecordLocked(path, reason string) error {
 	})
 }
 
+// endReview ends the review sess's record names. A nil return means nothing of
+// it is left on its host. Anything unproven — a host that did not answer, a
+// listing that could not be read, more than one match — fails closed: the
+// record is parked in needs-repair and the caller removes nothing, because the
+// record and the clean room are what let the operator find and finish this
+// later.
+func (c *Client) endReview(ctx context.Context, sess Session, budget *tmuxBudget) error {
+	reasonTimedOut, reasonUnreadable, reasonAmbiguous := parkReasons(sess.terminalHost)
+	timedOut, window, unsettled := c.killReviewWindow(ctx, sess, budget)
+	switch {
+	case timedOut:
+		// The window is named in both the parked reason and the error, so it is
+		// recorded even when the park itself fails (a failed write): the
+		// operator reads it on stderr instead.
+		cause := fmt.Errorf("%w: %s may still be running", ErrWindowKillTimedOut, window)
+		if sess.terminalHost != "" {
+			cause = &hostError{ErrWindowKillTimedOut, fmt.Errorf("%s: %s may still be running", reasonTimedOut, window)}
+		}
+		return c.parkForUnknownWindow(sess, reasonTimedOut+"; "+window+" may still be running", cause)
+	case errors.Is(unsettled, ErrReviewAmbiguous):
+		return c.parkForUnknownWindow(sess, reasonAmbiguous,
+			fmt.Errorf("refusing to tear down %s, nothing was removed: %w", sess.Ref.String(), unsettled))
+	case unsettled != nil:
+		return c.parkForUnknownWindow(sess, reasonUnreadable+"; "+window+" may still be running",
+			fmt.Errorf("refusing to tear down %s, nothing was removed: %w", sess.Ref.String(), unsettled))
+	}
+	return nil
+}
+
 // discard performs the actual teardown for an already-validated session: undo
 // the quarantine (recomputed precisely from the sandbox's canonical
 // scheme+targets), remove the workspace, kill the window, delete the
@@ -818,26 +912,10 @@ func (c *Client) parkLegacyRecordLocked(path, reason string) error {
 func (c *Client) discard(ctx context.Context, sess Session, budget *tmuxBudget) error {
 	slog.Debug("Preparing to tear down review session.", "ref", sess.Ref.String(), "workspace", sess.Workspace)
 
-	// The window goes first, so a tmux that cannot answer, a window list that
-	// cannot be read, or a window name that resolves to more than one window
-	// stops the teardown BEFORE anything is removed. Failing closed here means parking the record in
-	// needs-repair with the workspace intact: the record and the clean room are
-	// what let the operator find and finish this later.
-	timedOut, window, unsettled := c.killReviewWindow(ctx, sess, budget)
-	if timedOut {
-		// The window is named in both the parked reason and the error, so it is
-		// recorded even when the park itself fails (a failed write): the
-		// operator reads it on stderr instead.
-		return c.parkForUnknownWindow(sess, windowKillTimeoutReason+"; "+window+" may still be running",
-			fmt.Errorf("%w: %s may still be running", ErrWindowKillTimedOut, window))
-	}
-	if errors.Is(unsettled, ErrReviewAmbiguous) {
-		return c.parkForUnknownWindow(sess, windowAmbiguousReason,
-			fmt.Errorf("refusing to tear down %s, nothing was removed: %w", sess.Ref.String(), unsettled))
-	}
-	if unsettled != nil {
-		return c.parkForUnknownWindow(sess, windowUnreadableReason+"; "+window+" may still be running",
-			fmt.Errorf("refusing to tear down %s, nothing was removed: %w", sess.Ref.String(), unsettled))
+	// The review goes first, so a host that cannot answer stops the teardown
+	// BEFORE anything is removed.
+	if err := c.endReview(ctx, sess, budget); err != nil {
+		return err
 	}
 
 	// Restore quarantined files, while the workspace still exists.
@@ -916,7 +994,7 @@ func (c *Client) Cleanup(ctx context.Context, date string) (CleanupReport, error
 			if err := c.auditedTeardownLocked(ctx, auditVerbCleanup, sum.Path(), budget); err != nil {
 				if errors.Is(err, ErrTmuxBudgetSpent) {
 					if !warnedSkip {
-						slog.Warn("tmux stopped answering during cleanup; skipping the remaining live sessions.",
+						slog.Warn("The terminal host stopped answering during cleanup; skipping the remaining live sessions.",
 							"budget", budget.limit)
 						warnedSkip = true
 					}

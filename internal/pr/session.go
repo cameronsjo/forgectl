@@ -43,10 +43,15 @@ type Session struct {
 	Provenance ReviewProvenance
 
 	// windowID is the host identity the record held when loadSession read it
-	// (Breadcrumb.WindowID), for the host to find the review with. It is ""
-	// for a record that holds none and for a Session that was never loaded.
+	// (Breadcrumb.WindowID), or the one Launch is about to record, for the host
+	// to find or start the review with. It is "" for a record that holds none.
 	windowID string
+	// terminalHost is Breadcrumb.TerminalHost.
+	terminalHost string
 }
+
+// at is where the session's record says its review is.
+func (s Session) at() reviewAt { return reviewAt{terminalHost: s.terminalHost, id: s.windowID} }
 
 // PrepareOpts are the knobs for one Prepare call.
 type PrepareOpts struct {
@@ -176,9 +181,10 @@ func (c *Client) Prepare(ctx context.Context, ref Ref, opts PrepareOpts) (Sessio
 		Provenance: provenance.persisted(),
 		// Local stays false: this is a remote PR. The zero value is the
 		// deliberate answer here, not an omission.
-		Version:  breadcrumbVersion,
-		Phase:    PhasePrepared,
-		Revision: 1,
+		Version:      breadcrumbVersion,
+		Phase:        PhasePrepared,
+		Revision:     1,
+		TerminalHost: c.terminalHost,
 	}
 	path, createdAt, err := c.recordPrepared(ctx, ref, bc, opts.RecordPath)
 	if err != nil {
@@ -376,5 +382,5 @@ func (c *Client) ResolveLocalHead(ctx context.Context, path string) (Ref, string
 // (discover.go); the single-ref launch paths in internal/cli reach it through
 // here, so a transient `gh` or clone failure costs a retry rather than a slot.
 func (c *Client) ParkFailedReservation(ctx context.Context, recordPath, reason string) error {
-	return c.markNeedsRepair(ctx, recordPath, reason)
+	return c.markNeedsRepair(ctx, recordPath, reason, reviewAt{})
 }
