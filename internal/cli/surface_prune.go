@@ -82,10 +82,11 @@ func newSurfacePruneCmd(_ module.Deps) *cobra.Command {
 		Short: "Remove old closed ledger rows and status cache entries",
 		Long: `prune removes ledger rows at stage closed whose closed_at is older than
 --older-than (default 30d), whose recorded worktree is gone and whose terminal
-is gone too, from every ledger in the state directory, and surface status cache entries older builds
-left there, last written before the cutoff. A closed ledger row from before
-closed_at existed goes only when its started_at is older than the cutoff and
-its recorded worktree path no longer exists.
+is gone too, from every ledger in the state directory. It also removes surface
+status cache entries that older builds left there, last written before the
+cutoff. A closed ledger row from before closed_at existed goes only when its
+started_at is older than the cutoff and its recorded worktree path no longer
+exists.
 
 hc is asked about the terminal, and only for a row that would go otherwise. As
 with surface list, asking starts an hc core when none runs. The row goes when
@@ -103,7 +104,8 @@ status-cache (named by head), and with --dry-run removed is what would be
 removed.
 
 Exit 0: pruned (or previewed). Exit 1: the state could not be read or
-written (the status cache or the ledger directory). Exit 2: a usage error only, such as --older-than under 1h.
+written (the status cache or the ledger directory). Exit 2: a usage error
+only, such as --older-than under 1h.
 
   forgectl surface prune --dry-run
   forgectl surface prune --older-than 14d --json`,
@@ -187,9 +189,11 @@ func terminalGone(ctx context.Context, open func() (pruneHc, error)) func(worker
 		hc, err := open()
 		return opened{hc, err}
 	})
+	noAnswer := func(err error) string {
+		return "hc did not answer whether its terminal is gone, so the row stays: " + termsafe.SafeLineMax(err.Error(), maxLedgerFailureLen)
+	}
 	unanswered := func(name string, err error) (bool, string) {
-		return false, "hc did not answer whether its terminal is gone, so the row stays: " + termsafe.SafeLineMax(err.Error(), maxLedgerFailureLen) +
-			"; surface forget " + name + " drops it by hand"
+		return false, noAnswer(err) + "; surface forget " + name + " drops it by hand"
 	}
 	return func(r worker.Row) (bool, string) {
 		if len(r.Ref) == 0 {
@@ -207,7 +211,8 @@ func terminalGone(ctx context.Context, open func() (pruneHc, error)) func(worker
 		}
 		o := hcOnce()
 		if o.err != nil {
-			return unanswered(r.Name, o.err)
+			// surface forget needs hc too, so it is no way out here.
+			return false, noAnswer(o.err)
 		}
 		// Abandoned first: an address hc handed out again reads as another
 		// worker's to Probe, and is proof of a gone terminal to Abandoned.

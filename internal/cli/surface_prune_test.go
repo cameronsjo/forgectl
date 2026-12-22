@@ -366,6 +366,30 @@ esac
 	}
 }
 
+// TestRunPruneClosedRowWithoutClosedAt pins, against real paths, that a
+// closed ledger row from before closed_at existed goes only once its recorded
+// worktree is gone.
+func TestRunPruneClosedRowWithoutClosedAt(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	old := pruneNow.Add(-pruneAge - time.Hour)
+	present, gone := t.TempDir(), filepath.Join(t.TempDir(), "removed")
+	for name, wt := range map[string]string{"untimed-present": present, "untimed-gone": gone} {
+		seedPruneLedger(t, name, func(r *worker.Row) { r.Stage, r.StartedAt, r.Worktree = worker.StageClosed, old, wt })
+	}
+	deps := testPruneDeps(t)
+	deps.worktreeGone = pathGone
+	res, err := runPrune(t.Context(), deps, pruneNow, pruneAge, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := itemNames(res.Removed); got != "ledger:untimed-gone" {
+		t.Fatalf("removed %s", got)
+	}
+	if got := ledgerNames(t); got != "untimed-present" {
+		t.Fatalf("ledger left %s", got)
+	}
+}
+
 func TestSurfacePruneUsageErrors(t *testing.T) {
 	for _, arg := range []string{"30m", "0d", "soon"} {
 		cmd := newSurfacePruneCmd(module.Deps{})
