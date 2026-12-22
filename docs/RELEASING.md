@@ -19,7 +19,9 @@ Releases are driven by [Release Please](https://github.com/googleapis/release-pl
    and the Forge Bellows App cannot approve its own PR. The next `ship.yml` run
    (nightly at 11:00 UTC, or dispatched by hand) then merges it. Without the
    approval, Ship passes its gate and fails at the merge with HTTP 405.
-   An approval stays valid when later merges to `main` update the PR.
+   An approval stays valid when later merges to `main` update the PR. The nightly
+   run merges only while the repo variable `SHIP_NIGHTLY` is `on`; a run
+   dispatched by hand ignores it.
 3. Ship's merge updates `CHANGELOG.md` and bumps
    `.release-please-manifest.json` — it does **not** tag or publish anything.
 4. That manifest bump triggers `.github/workflows/auto-tag.yml`, which reads the
@@ -84,7 +86,10 @@ To recover (first run 2026-09-30, #887 → #900 → #902):
    the CHANGELOG ownership check by design, because the revert removes the
    release's CHANGELOG section and only the release bot may edit that file.
    That failure is expected; `lint` is not a required check on `main`, so the
-   revert can still merge.
+   revert can still merge. The Auto Tag run on the revert's merge also fails, at
+   `Flip the release PR label`, because the previous version is already tagged
+   and has no release PR waiting. Its error says release-please will abort; once
+   step 1 is done that is not true, and nothing needs fixing.
 3. release-please reopens the release PR. Approve it, and once its CI is green,
    let the nightly gate merge it, or run it now with
    `gh workflow run ship.yml -R cameronsjo/forgectl -f dry_run=false`. The
