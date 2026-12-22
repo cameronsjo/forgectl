@@ -36,6 +36,8 @@ The refusal also runs from the command's flag-error hook, so an agent's malforme
 
 The cost is intended: an operator cannot use `desk run` from a terminal pane. A person at a terminal keeps using `y`; `desk run` is for an app that draws its own press-to-run control.
 
+*Amended 2026-12-22: `desk respond --via app`, which records an app's answer to an ask as the operator's, makes the same refusal with the same key set. It covers the same callers and misses the same ones. Its cost is lower: it records an answer and runs nothing. The conditions under "What the app must do" are for Run; an app that answers asks must send only what the operator typed or clicked, for the ask it has on screen.*
+
 ### The signed press was considered and not built
 
 A stronger design has the app sign each press with a key only it holds, and `desk run` refuse an unsigned call against a pinned public key. That binds a run to the app's press, so `desk run` from anything else fails, and makes the record of who ran it checkable. It is not a same-uid boundary: a same-uid process can still run the item's bytes directly or replace the pinned key. ADR-0012 declined a comparable ceremony (Touch ID) for the dashboard. The signed press was not built; if Run must be bound to the app, it belongs with CAM-2361's design of the Run control.

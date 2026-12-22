@@ -235,6 +235,10 @@ func TestNotifyTextFramesDataAndOrigin(t *testing.T) {
 	if !strings.Contains(cli, "not through an operator front end") || strings.Contains(cli, "answered in") {
 		t.Errorf("cli line claims operator authority: %s", cli)
 	}
+	app := NotifyText(a, Response{Kind: KindDone, Via: ViaApp, Origin: OriginOperator})
+	if !strings.Contains(app, "done -- answered in an app with desk respond --via app, an operator front end --") {
+		t.Errorf("app line does not name its front end: %s", app)
+	}
 	// A record with no origin (written before the field) falls back to via.
 	if got := NotifyText(a, Response{Kind: KindDone, Via: "cli"}); !strings.Contains(got, "not through an operator front end") {
 		t.Errorf("origin-less cli record: %s", got)

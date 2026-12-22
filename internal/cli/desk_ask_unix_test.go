@@ -8,10 +8,13 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/cameronsjo/forgectl/internal/desk/ask"
 )
 
 // recordingNotifier stands in for hc in every ask test, so none reaches a
@@ -113,6 +116,92 @@ func TestDeskAsk_RespondNotifiesAndWatchEnds(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("asks detail lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+// An app's answer is the operator's: origin operator, and the notify line
+// names the app. --via takes nothing else, so no caller can claim desk ui.
+func TestDeskRespond_ViaApp(t *testing.T) {
+	newDeskDir(t)
+	n := stubAskNotifier(t)
+	stubDeskEnv(t, map[string]string{"DESK_DIR": deskDirFromEnv(t), "HC_TERMINAL_ID": "t9z"})
+	stubDeskEnviron(t, "PATH=/bin", "DESK_DIR=/d")
+	out, _, err := deskRun(t, deskDeps(), "ask", "--title", "Pick a name", "--notify", "self")
+	wantExit(t, err, 0)
+	id := askID(t, out)
+
+	for _, via := range []string{"ui", "web", "cli", "APP", "app "} {
+		_, _, err = deskRun(t, deskDeps(), "respond", id, "done", "--via", via)
+		wantExit(t, err, deskExitUsage)
+	}
+
+	out, _, err = deskRun(t, deskDeps(), "respond", "--via", "app", "--json", "--", id, "reply", "--force is fine")
+	wantExit(t, err, 0)
+	var got struct {
+		Response ask.Response `json:"response"`
+		Item     ask.Item     `json:"item"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("respond --json %q: %v", out, err)
+	}
+	if got.Response.Via != ask.ViaApp || got.Response.Origin != ask.OriginOperator || got.Response.Text != "--force is fine" || got.Item.State != "answered" {
+		t.Fatalf("respond = %+v", got)
+	}
+	if len(n.sends) != 1 || !strings.Contains(n.sends[0], "answered in an app with desk respond --via app, an operator front end") {
+		t.Fatalf("sends = %q", n.sends)
+	}
+}
+
+// An agent session, a pane or a desk item can't answer as the operator: exit
+// 4 with every matched key named, no value, nothing recorded, nobody
+// notified, and no call to the asks host. A plain respond still works there.
+func TestDeskRespond_ViaAppRefusesAgentEnvironments(t *testing.T) {
+	newDeskDir(t)
+	n := stubAskNotifier(t)
+	dir := deskDirFromEnv(t)
+	stubDeskEnv(t, map[string]string{"DESK_DIR": dir})
+	out, _, err := deskRun(t, deskDeps(), "ask", "--title", "Approve the key")
+	wantExit(t, err, 0)
+	id := askID(t, out)
+	const sentinel = "SENTINEL-c0ffee-value"
+
+	for _, key := range []string{"CLAUDECODE", "HC_TERMINAL_ID", "TMUX_PANE", "HERDR_PANE_ID", "FORGECTL_WORKER", "FORGECTL_DESK_ITEM", "AI_AGENT", "CODEX_THREAD_ID"} {
+		for _, remote := range []bool{false, true} {
+			env := map[string]string{"DESK_DIR": dir}
+			if remote {
+				env = map[string]string{deskAsksHostEnv: "m5"}
+			}
+			stubDeskEnv(t, env)
+			stubDeskEnviron(t, "PATH=/bin", key+"="+sentinel)
+			calls := stubDeskRemote(t, 0, "")
+			stdout, stderr, err := deskRun(t, deskDeps(), "respond", id, "done", "--via", "app", "--json")
+			wantExit(t, err, exitRefused)
+			first, _, _ := strings.Cut(stderr, "\n")
+			var obj deskRunFailureJSON
+			if jerr := json.Unmarshal([]byte(first), &obj); jerr != nil {
+				t.Fatalf("%s: stderr %q: %v", key, stderr, jerr)
+			}
+			if obj.Code != jsonCodeRefused || !slices.Equal(obj.RefusedKeys, []string{key}) || !strings.Contains(obj.Error, "do not retry") {
+				t.Errorf("%s: object = %+v", key, obj)
+			}
+			if stdout != "" || strings.Contains(stderr, sentinel) {
+				t.Errorf("%s: stdout %q, stderr %q", key, stdout, stderr)
+			}
+			if len(*calls) != 0 {
+				t.Errorf("%s: a refused answer reached ssh", key)
+			}
+		}
+	}
+	stubDeskEnv(t, map[string]string{"DESK_DIR": dir})
+	out, _, err = deskRun(t, deskDeps(), "asks", id)
+	wantExit(t, err, 0)
+	if !strings.Contains(out, "state=open") || len(n.sends) != 0 {
+		t.Fatalf("a refused answer left a trace: %q, sends %q", out, n.sends)
+	}
+	out, _, err = deskRun(t, deskDeps(), "respond", id, "done")
+	wantExit(t, err, 0)
+	if !strings.Contains(out, "origin=agent") {
+		t.Fatalf("plain respond = %q", out)
 	}
 }
 

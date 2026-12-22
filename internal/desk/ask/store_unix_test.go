@@ -319,7 +319,7 @@ func TestStoreAppendHealsATornLastLine(t *testing.T) {
 
 func TestStoreRecordsOrigin(t *testing.T) {
 	s, _ := newTestStore(t, nil)
-	for via, want := range map[string]string{"web": OriginOperator, "ui": OriginOperator, "cli": OriginAgent, "": OriginAgent} {
+	for via, want := range map[string]string{"web": OriginOperator, "ui": OriginOperator, "app": OriginOperator, "cli": OriginAgent, "": OriginAgent, "APP": OriginAgent} {
 		a, err := s.Add(Ask{Title: "o " + via, Bucket: BucketNow, From: "origin-" + via})
 		if err != nil {
 			t.Fatal(err)

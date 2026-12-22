@@ -164,11 +164,12 @@ type Response struct {
 	URL string `json:"url,omitempty"`
 	// Until is when a snooze ends.
 	Until *time.Time `json:"until,omitempty"`
-	// Via is the front end that recorded it: "ui", "web" or "cli".
+	// Via is the front end that recorded it: "ui", "web", "app" or "cli".
 	Via string `json:"via,omitempty"`
 	// Origin is the kind of front end that recorded the answer: "operator"
-	// for the operator front ends (desk ui, desk serve), "agent" for anything
-	// else, `desk respond` included, which any local process can run. It says
+	// for the operator front ends (desk ui, desk serve, and an app that answers
+	// with `desk respond --via app`), "agent" for anything else, a plain
+	// `desk respond` included, which any local process can run. It says
 	// which path the answer came through, not who was at it: a same-user
 	// process that drives a front end records "operator" too. Set by the
 	// store, never by the caller.
@@ -186,9 +187,15 @@ const (
 	OriginAgent    = "agent"
 )
 
+// ViaApp marks a response an app outside the terminal recorded with
+// `desk respond --via app`. That command refuses an agent session's
+// environment before it gets here (the refusal `desk run` makes).
+const ViaApp = "app"
+
 // OriginOf is the origin the store records for a response made via via.
 func OriginOf(via string) string {
-	if via == "ui" || via == "web" {
+	switch via {
+	case "ui", "web", ViaApp:
 		return OriginOperator
 	}
 	return OriginAgent
@@ -731,8 +738,11 @@ func answeredBy(r Response) string {
 	if origin != OriginOperator {
 		return "recorded with desk respond, not through an operator front end"
 	}
-	if r.Via == "web" {
+	switch r.Via {
+	case "web":
 		return "answered in the desk web page, an operator front end"
+	case ViaApp:
+		return "answered in an app with desk respond --via app, an operator front end"
 	}
 	return "answered in desk ui, an operator front end"
 }

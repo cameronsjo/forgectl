@@ -87,8 +87,15 @@ ask, its responses (a withdrawal included) and every notify attempt.`,
 	return cmd
 }
 
+// deskRespondOpts are `desk respond`'s flags.
+type deskRespondOpts struct {
+	// via is "" or ask.ViaApp.
+	via    string
+	asJSON bool
+}
+
 func newDeskRespondCmd(dir *string, deps module.Deps) *cobra.Command {
-	var asJSON bool
+	var o deskRespondOpts
 	cmd := &cobra.Command{
 		Use:   "respond <ask-id> <done|reply|link|snooze> [<text|url|duration>]",
 		Short: "Answer an ask from the command line",
@@ -100,16 +107,27 @@ Any local process can run respond, so its answers are recorded with origin
 "agent", and the asking agent is told it did not come through an operator
 front end.
 The operator answers in desk ui or desk serve. Agents must not answer their
-own asks.`,
+own asks.
+
+--via app is for an app that shows the ask itself and answers on the
+operator's click. The answer is recorded with origin "operator", so it is
+refused with exit 4, before the ask is read, when the environment belongs to
+an agent session, a terminal pane or a desk item: the same check desk run
+makes.
+
+Exit codes: 0 recorded; 1 no such ask, or already answered or withdrawn;
+2 usage, or a response the ask does not allow; 4 --via app from an agent
+session, a terminal pane or a desk item.`,
 		Example: `  forgectl desk respond ask-1a2b3c4d done
   forgectl desk respond ask-1a2b3c4d reply "Use the staging account"
   forgectl desk respond ask-1a2b3c4d snooze 4h`,
 		Args: cobra.RangeArgs(2, 3),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runDeskRespond(cmd, deps, *dir, args, asJSON)
+			return runDeskRespond(cmd, deps, *dir, args, o)
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, `print {"response","item","notify_error"}`)
+	cmd.Flags().StringVar(&o.via, "via", "", "app: record an answer the operator gave in an app; refused from an agent session")
+	cmd.Flags().BoolVar(&o.asJSON, "json", false, `print {"response","item","notify_error"}`)
 	return cmd
 }
 

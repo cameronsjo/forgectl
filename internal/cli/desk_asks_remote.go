@@ -236,10 +236,14 @@ func withdrawRemoteWords(id string, o deskWithdrawOpts) []string {
 }
 
 // respondRemoteWords are the remote words for desk respond: the arguments as
-// given, after "--", so a reply that starts with "-" stays a reply.
-func respondRemoteWords(args []string, asJSON bool) []string {
+// given, after "--", so a reply that starts with "-" stays a reply. --via
+// travels too; the environment check for it ran here already.
+func respondRemoteWords(args []string, o deskRespondOpts) []string {
 	w := []string{"respond"}
-	if asJSON {
+	if o.via != "" {
+		w = append(w, "--via="+o.via)
+	}
+	if o.asJSON {
 		w = append(w, "--json")
 	}
 	return append(append(w, "--"), args...)

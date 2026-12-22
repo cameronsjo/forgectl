@@ -289,6 +289,7 @@ func TestDeskAsksVerbs_RemoteWords(t *testing.T) {
 		{[]string{"asks", "ask-1a2b3c4d"}, []string{"asks", "--", "ask-1a2b3c4d"}},
 		{[]string{"respond", "ask-1a2b3c4d", "reply", "--", "-x; $(y)"}, []string{"respond", "--", "ask-1a2b3c4d", "reply", "-x; $(y)"}},
 		{[]string{"respond", "--json", "ask-1a2b3c4d", "snooze", "4h"}, []string{"respond", "--json", "--", "ask-1a2b3c4d", "snooze", "4h"}},
+		{[]string{"respond", "--via", "app", "--json", "ask-1a2b3c4d", "done"}, []string{"respond", "--via=app", "--json", "--", "ask-1a2b3c4d", "done"}},
 		{[]string{"watch", "--responses", "ask-1a2b3c4d"}, []string{"watch", "--responses", "--deadline=540", "--", "ask-1a2b3c4d"}},
 		{[]string{"watch", "--responses", "--deadline", "0", "--since", "12"}, []string{"watch", "--responses", "--deadline=0", "--since=12"}},
 		// The host prints the watch= line, so --watch goes to it.
@@ -297,6 +298,7 @@ func TestDeskAsksVerbs_RemoteWords(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			stubDeskEnv(t, map[string]string{deskAsksHostEnv: "m5"})
+			stubDeskEnviron(t, "PATH=/bin")
 			calls := stubDeskRemote(t, 0, "")
 			_, _, err := deskRun(t, deskDeps(), tc.args...)
 			wantExit(t, err, 0)
@@ -317,6 +319,7 @@ func TestDeskAsksVerbs_RemoteRefusesBadInputLocally(t *testing.T) {
 		{"respond", "ask-1a2b3c4d", "approve"},
 		{"respond", "ask-1a2b3c4d", "snooze", "forever"},
 		{"respond", "$(id)", "done"},
+		{"respond", "--via", "ui", "ask-1a2b3c4d", "done"},
 		{"watch", "--responses", "x;y"},
 	} {
 		stubDeskEnv(t, map[string]string{deskAsksHostEnv: "m5"})

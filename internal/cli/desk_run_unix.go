@@ -103,6 +103,23 @@ func writeDeskRunFailure(cmd *cobra.Command, obj deskRunFailureJSON, code int) e
 // matched key (never a value). The text is aimed at an agent first and names
 // no way past it.
 func deskRunRefusal(cmd *cobra.Command, asJSON bool) error {
+	return deskEnvRefusal(cmd, asJSON, "desk run",
+		"An agent never runs a desk item: stop, do not retry, and do not send keys to the desk pane. "+
+			"Report the item name and full sha256 to the operator, who approves it on the dashboard")
+}
+
+// deskRespondAppRefusal is desk respond --via app's first check: the same
+// environments, since the answer it records reads as the operator's.
+func deskRespondAppRefusal(cmd *cobra.Command, asJSON bool) error {
+	return deskEnvRefusal(cmd, asJSON, "desk respond --via app",
+		"An agent never answers an ask as the operator: stop and do not retry. The operator answers it; wait with desk watch --responses, "+
+			"or take back your own ask with desk withdraw")
+}
+
+// deskEnvRefusal is nil when deskEnviron holds no refused key, else verb's
+// exit-4 refusal: every matched key (never a value), then what the caller
+// does instead.
+func deskEnvRefusal(cmd *cobra.Command, asJSON bool, verb, instead string) error {
 	keys := deskRunRefusedKeys(deskEnviron())
 	if len(keys) == 0 {
 		return nil
@@ -111,9 +128,8 @@ func deskRunRefusal(cmd *cobra.Command, asJSON bool) error {
 	for i, k := range keys {
 		shown[i] = termsafe.SafeLineMax(k, deskQuoteMax)
 	}
-	msg := "desk run: refused: this environment belongs to an agent session, a terminal pane or a desk item (found: " +
-		strings.Join(shown, ", ") + "). An agent never runs a desk item: stop, do not retry, and do not send keys to the desk pane. " +
-		"Report the item name and full sha256 to the operator, who approves it on the dashboard"
+	msg := verb + ": refused: this environment belongs to an agent session, a terminal pane or a desk item (found: " +
+		strings.Join(shown, ", ") + "). " + instead
 	if asJSON {
 		return writeDeskRunFailure(cmd, deskRunFailureJSON{Error: msg, Code: jsonCodeRefused, RefusedKeys: keys}, exitRefused)
 	}
