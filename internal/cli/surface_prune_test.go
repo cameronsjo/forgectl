@@ -15,14 +15,33 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/surface/backend"
 	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
 	"github.com/cameronsjo/forgectl/internal/surface/worker"
 )
 
+// pruneRepo is the repository the prune tests seed. A test that runs the real
+// worktree check points it at a real one (realPruneRepo).
+var pruneRepo = "/repo/p"
+
+// realPruneRepo makes a git repository and seeds it for the rest of the test.
+func realPruneRepo(t *testing.T) {
+	t.Helper()
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := (exec.OSRunner{}).Run(t.Context(), "git", "-C", repo, "init", "-q"); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	was := pruneRepo
+	pruneRepo = repo
+	t.Cleanup(func() { pruneRepo = was })
+}
+
 const (
-	pruneRepo = "/repo/p"
 	// pruneSession is the ledger session the prune tests seed.
 	pruneSession = "hc:default"
 	pruneAge     = 30 * 24 * time.Hour
@@ -38,8 +57,9 @@ func testPruneDeps(t *testing.T) pruneDeps {
 		ledgers: worker.ListLedgers,
 		ledger:  func(id worker.LedgerID) (pruneLedger, error) { return worker.Open(id.Repo, id.Session) },
 		cache:   mustStatusCache(t),
-		// The seeded worktree paths do not exist.
-		worktreeGone: func(string) (bool, error) { return true, nil },
+		// The seeded worktrees are gone.
+		worktreeHeld: func(context.Context, string, string) (string, error) { return "", nil },
+		session:      pruneSession,
 		hc:           func() (pruneHc, error) { return nil, errHcNotOnPath },
 	}
 }
@@ -178,7 +198,7 @@ func TestRunPruneAsksHc(t *testing.T) {
 		"finished":         {hc: fakePruneHc{err: stillThere, probe: backend.NewProbeFinished(0)}, removed: true, why: "terminal finished"},
 		"finished, fault":  {hc: fakePruneHc{err: stillThere, probe: backend.NewProbeGone()}, removed: true, why: "terminal finished"},
 		"live":             {hc: fakePruneHc{err: stillThere, probe: backend.NewProbePresent()}, why: "still running"},
-		"unproven":         {hc: fakePruneHc{err: stillThere, probe: backend.NewProbeIdentityMismatch(down)}, why: "hc did not answer"},
+		"another's":        {hc: fakePruneHc{err: stillThere, probe: backend.NewProbeIdentityMismatch(down)}, why: "is not this row's"},
 		"probe unreadable": {hc: fakePruneHc{err: stillThere, probe: backend.NewProbeUnreadable(down)}, why: "hc did not answer"},
 		"core unreadable":  {hc: fakePruneHc{err: fmt.Errorf("%w: hc server status: refused", hcadapter.ErrUnreadable)}, why: "hc server status: refused"},
 		"another core":     {hc: fakePruneHc{err: fmt.Errorf("%w: pass --legacy-row", hcadapter.ErrSelectionUnproven)}, why: "a different hc core"},
@@ -237,8 +257,8 @@ func TestRunPruneAsksHc(t *testing.T) {
 }
 
 // TestRunPruneRowsHcIsNotAskedAbout: a row in a host forgectl no longer
-// supports, or with no terminal recorded, goes without hc, and hc is not
-// even opened for it or for a row another rule keeps.
+// supports, or whose failed launch recorded no terminal, goes without hc, and
+// hc is not even opened for it or for a row another rule keeps.
 func TestRunPruneRowsHcIsNotAskedAbout(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	old := pruneNow.Add(-pruneAge - time.Hour)
@@ -253,6 +273,8 @@ func TestRunPruneRowsHcIsNotAskedAbout(t *testing.T) {
 		setRef(host, func(r *worker.Row) { r.Ref = ref })
 	}
 	seedClosedLedger(t, "never-started", old)
+	setRef("never-started", func(r *worker.Row) { r.Failure = "the launch failed" })
+	seedClosedLedger(t, "unfinished", old)
 	seedClosedLedger(t, "recovery", old)
 	setRef("recovery", func(r *worker.Row) { r.Recovery = "0123456789abcdef" })
 	seedClosedLedger(t, "bad-ref", old)
@@ -265,7 +287,12 @@ func TestRunPruneRowsHcIsNotAskedAbout(t *testing.T) {
 	setRef("worktree-there", func(r *worker.Row) { r.Ref = hcRef })
 
 	deps := testPruneDeps(t)
-	deps.worktreeGone = func(path string) (bool, error) { return path != "/wt/worktree-there", nil }
+	deps.worktreeHeld = func(_ context.Context, _, path string) (string, error) {
+		if path == "/wt/worktree-there" {
+			return "still exists", nil
+		}
+		return "", nil
+	}
 	deps.hc = func() (pruneHc, error) {
 		t.Error("hc was opened for rows that do not need it")
 		return nil, errHcNotOnPath
@@ -277,7 +304,7 @@ func TestRunPruneRowsHcIsNotAskedAbout(t *testing.T) {
 	if got, want := itemNames(res.Removed), "ledger:cmux,ledger:herdr,ledger:never-started,ledger:rex"; got != want {
 		t.Errorf("removed %s, want %s", got, want)
 	}
-	if got, want := ledgerNames(t), "bad-ref,recovery,running,worktree-there,young"; got != want {
+	if got, want := ledgerNames(t), "bad-ref,recovery,running,unfinished,worktree-there,young"; got != want {
 		t.Errorf("ledger left %s, want %s", got, want)
 	}
 	for _, it := range res.Removed {
@@ -293,6 +320,7 @@ func TestRunPruneRowsHcIsNotAskedAbout(t *testing.T) {
 func TestSurfacePruneAgainstAnHcProgram(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("HC_SESSION", "")
+	realPruneRepo(t)
 	bin := t.TempDir()
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	selection, err := hcadapter.Selection(os.Getenv)
@@ -326,7 +354,9 @@ func TestSurfacePruneAgainstAnHcProgram(t *testing.T) {
 			liveLabel = ref.OwnershipName()
 		}
 		seedClosedLedger(t, name, old)
-		if err := openPruneLedger(t).Update(name, func(r *worker.Row) { r.Ref, r.HcSelection = data, selection }); err != nil {
+		if err := openPruneLedger(t).Update(name, func(r *worker.Row) {
+			r.Ref, r.HcSelection, r.Worktree = data, selection, worker.WorktreePath(pruneRepo, name)
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -339,7 +369,7 @@ func TestSurfacePruneAgainstAnHcProgram(t *testing.T) {
 	run := func() string {
 		t.Helper()
 		var out, errOut bytes.Buffer
-		cmd := newSurfacePruneCmd(module.Deps{})
+		cmd := newSurfacePruneCmd(module.Deps{Runner: exec.OSRunner{}})
 		cmd.SetArgs([]string{"--json"})
 		cmd.SetOut(&out)
 		cmd.SetErr(&errOut)
@@ -371,13 +401,16 @@ esac
 // worktree is gone.
 func TestRunPruneClosedRowWithoutClosedAt(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	realPruneRepo(t)
 	old := pruneNow.Add(-pruneAge - time.Hour)
 	present, gone := t.TempDir(), filepath.Join(t.TempDir(), "removed")
 	for name, wt := range map[string]string{"untimed-present": present, "untimed-gone": gone} {
-		seedPruneLedger(t, name, func(r *worker.Row) { r.Stage, r.StartedAt, r.Worktree = worker.StageClosed, old, wt })
+		seedPruneLedger(t, name, func(r *worker.Row) {
+			r.Stage, r.StartedAt, r.Worktree, r.Failure = worker.StageClosed, old, wt, "the launch failed"
+		})
 	}
 	deps := testPruneDeps(t)
-	deps.worktreeGone = pathGone
+	deps.worktreeHeld = worktreeHeld(exec.OSRunner{})
 	res, err := runPrune(t.Context(), deps, pruneNow, pruneAge, false)
 	if err != nil {
 		t.Fatal(err)
@@ -498,5 +531,80 @@ func TestRunPruneNotesAnUnreadableLedgerFile(t *testing.T) {
 	}
 	if !slices.ContainsFunc(res.Notes, func(n string) bool { return strings.Contains(n, badName) }) {
 		t.Fatalf("notes %q do not name %s", res.Notes, badName)
+	}
+}
+
+// hookedLedger is a ledger whose Rows runs after once it has read, so a test
+// can change the row between prune's read and its remove, or fail the read.
+type hookedLedger struct {
+	*worker.Ledger
+	after func() error
+}
+
+func (l hookedLedger) Rows() ([]worker.Row, error) {
+	rows, err := l.Ledger.Rows()
+	if err != nil {
+		return nil, err
+	}
+	if err := l.after(); err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+// TestRunPruneKeepsARowThatChangedOrCouldNotBeRead: a worker relaunched under
+// the same name while prune decided is not dropped, and a ledger whose rows
+// cannot be read is noted and left alone.
+func TestRunPruneKeepsARowThatChangedOrCouldNotBeRead(t *testing.T) {
+	for name, tc := range map[string]struct {
+		after func(t *testing.T) error
+		want  string
+	}{
+		"changed": {after: func(t *testing.T) error {
+			return openPruneLedger(t).Update("old", func(r *worker.Row) { r.StartedAt = pruneNow })
+		}, want: "the row changed since prune read it"},
+		"unreadable": {after: func(*testing.T) error { return errors.New("disk fault") }, want: "disk fault"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("XDG_STATE_HOME", t.TempDir())
+			seedClosedLedger(t, "old", pruneNow.Add(-pruneAge-time.Hour))
+			if err := openPruneLedger(t).Update("old", func(r *worker.Row) { r.Failure = "the launch failed" }); err != nil {
+				t.Fatal(err)
+			}
+			deps := testPruneDeps(t)
+			deps.ledger = func(id worker.LedgerID) (pruneLedger, error) {
+				led, err := worker.Open(id.Repo, id.Session)
+				return hookedLedger{Ledger: led, after: func() error { return tc.after(t) }}, err
+			}
+			res, err := runPrune(t.Context(), deps, pruneNow, pruneAge, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			said := strings.Join(res.Notes, "\n")
+			for _, it := range res.Kept {
+				said += "\n" + it.Reason
+			}
+			if got := ledgerNames(t); got != "old" || len(res.Removed) != 0 || !strings.Contains(said, tc.want) {
+				t.Fatalf("ledger left %q, result %+v; want the row kept and %q said", got, res, tc.want)
+			}
+		})
+	}
+}
+
+// The suggested forget command names the row's repository, and its session
+// when this environment opens another.
+func TestForgetHint(t *testing.T) {
+	id := worker.LedgerID{Repo: "/repo/p", Session: "hc:other"}
+	for session, want := range map[string]string{
+		"hc:other":   `forgectl surface forget w --repo "/repo/p" drops it by hand`,
+		"hc:default": `HC_SESSION=other forgectl surface forget w --repo "/repo/p" drops it by hand (the row is in session hc:other)`,
+	} {
+		if got := forgetHint(id, "w", session); got != want {
+			t.Errorf("session %s: %q, want %q", session, got, want)
+		}
+	}
+	id.Session = "default"
+	if got := forgetHint(id, "w", "hc:default"); !strings.Contains(got, "cannot open") {
+		t.Errorf("a ledger forget cannot open: %q", got)
 	}
 }

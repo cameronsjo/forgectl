@@ -163,7 +163,7 @@ func decodeLedger(data []byte, repo, session string) (ledgerFile, error) {
 		return ledgerFile{}, fmt.Errorf("%w: version %d, this build reads %d", ErrLedgerUnreadable, f.Version, ledgerVersion)
 	}
 	if f.Repo != repo || f.Session != session {
-		return ledgerFile{}, fmt.Errorf("%w: it belongs to another repo or herdr session", ErrLedgerUnreadable)
+		return ledgerFile{}, fmt.Errorf("%w: it belongs to another repo or session", ErrLedgerUnreadable)
 	}
 	return f, nil
 }

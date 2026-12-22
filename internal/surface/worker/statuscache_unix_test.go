@@ -22,7 +22,7 @@ func TestStatusCache(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"status-cache-" + head + ".json", "status-cache-3AFE70E8BFF88488D3AEBD691FFB943829BF676C.json", "status-cache-x.json", "queue.json"} {
+	for _, name := range []string{"status-cache-" + head + ".json", "status-cache-A398E725BFF88488D3AEBD691FFB943829BF676C.json", "status-cache-x.json", "queue.json"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("{}"), 0o600); err != nil {
 			t.Fatal(err)
 		}

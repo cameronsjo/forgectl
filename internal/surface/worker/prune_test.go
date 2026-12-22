@@ -30,7 +30,7 @@ func closedRow(r Row, at time.Time) Row {
 }
 
 // terminalGone answers that every row's terminal is gone.
-func terminalGone(Row) (bool, string) { return true, "terminal gone" }
+func terminalGone(LedgerID, Row) (bool, string) { return true, "terminal gone" }
 
 func pruneNames(items []PruneItem) string {
 	out := make([]string, 0, len(items))
@@ -53,7 +53,8 @@ func pruneReason(t *testing.T, items []PruneItem, kind, name string) string {
 
 // TestPlanPruneClosedLedgerRows pins how closed ledger rows age: by
 // closed_at when they have one (a row started long ago but closed
-// yesterday stays), and with none only once their recorded worktree is gone.
+// yesterday stays). A row goes only once its worktree is proven gone, at the
+// recorded path or, with none, at the path forgectl uses for its name.
 func TestPlanPruneClosedLedgerRows(t *testing.T) {
 	now := pruneT0.Add(60 * 24 * time.Hour)
 	old := now.Add(-pruneAge - time.Hour)
@@ -69,30 +70,33 @@ func TestPlanPruneClosedLedgerRows(t *testing.T) {
 			withWT(ledgerRow("untimed-present", "", StageClosed, old, false), "/wt/present"),
 			withWT(ledgerRow("untimed-unknown", "", StageClosed, old, false), "/wt/unknown"),
 			ledgerRow("untimed-no-path", "", StageClosed, old, false),
+			ledgerRow("untimed-no-path-there", "", StageClosed, old, false),
+			closedRow(ledgerRow("no-path-there", "", StageClosed, old, false), old),
 			withWT(ledgerRow("untimed-young", "", StageClosed, young, false), "/wt/gone-young"),
 		}}},
-		WorktreeGone: func(path string) (bool, error) {
+		WorktreeHeld: func(repo, path string) (string, error) {
 			asked[path] = true
 			switch path {
-			case "/wt/present":
-				return false, nil
+			case "/wt/present", WorktreePath(repo, "no-path-there"), WorktreePath(repo, "untimed-no-path-there"):
+				return "still exists", nil
 			case "/wt/unknown":
-				return false, errors.New("permission denied")
+				return "", errors.New("permission denied")
 			}
-			return true, nil
+			return "", nil
 		},
 	}
 	p := PlanPrune(in)
-	if got, want := pruneNames(p.Remove), "ledger:closed-long-ago,ledger:untimed-gone"; got != want {
+	if got, want := pruneNames(p.Remove), "ledger:closed-long-ago,ledger:untimed-gone,ledger:untimed-no-path"; got != want {
 		t.Fatalf("remove %s, want %s", got, want)
 	}
 	for name, want := range map[string]string{
-		"closed-yesterday":     "not older than the cutoff",
-		"untimed-present":      "still exists",
-		"closed-long-ago-kept": "kept worktree /wt/present still exists",
-		"untimed-unknown":      "cannot be checked: permission denied",
-		"untimed-no-path":      "no recorded worktree path",
-		"untimed-young":        "has no closed_at, not older than the cutoff",
+		"closed-yesterday":      "not older than the cutoff",
+		"untimed-present":       "still exists",
+		"closed-long-ago-kept":  "kept worktree /wt/present still exists",
+		"untimed-unknown":       "cannot be checked: permission denied",
+		"untimed-young":         "has no closed_at, not older than the cutoff",
+		"no-path-there":         "(no path was recorded) still exists",
+		"untimed-no-path-there": "(no path was recorded) still exists",
 	} {
 		if got := pruneReason(t, p.Keep, PruneKindLedger, name); !strings.Contains(got, want) {
 			t.Errorf("%s kept for %q, want %q", name, got, want)
@@ -131,6 +135,7 @@ func TestPlanPruneLedgerAndCacheCutoffBoundary(t *testing.T) {
 	now := pruneT0.Add(60 * 24 * time.Hour)
 	at := now.Add(-pruneAge)
 	p := PlanPrune(PruneInput{Now: now, OlderThan: pruneAge, TerminalGone: terminalGone,
+		WorktreeHeld: func(string, string) (string, error) { return "", nil },
 		Ledgers: []PruneLedger{{ID: pruneID, Rows: []Row{
 			closedRow(ledgerRow("at", "", StageClosed, at, false), at),
 			closedRow(ledgerRow("past", "", StageClosed, at, false), at.Add(-time.Second)),
@@ -165,9 +170,14 @@ func TestPlanPruneAsksAboutTheTerminal(t *testing.T) {
 			ledgerRow("running", "", StageLaunched, old, true),
 			withWT(closedRow(ledgerRow("kept-worktree", "", StageClosed, old, true), old), "/wt/present"),
 		}}},
-		Cache:        []StatusCacheEntry{{Head: "h", ModTime: old}},
-		WorktreeGone: func(path string) (bool, error) { return path != "/wt/present", nil },
-		TerminalGone: func(r Row) (bool, string) {
+		Cache: []StatusCacheEntry{{Head: "h", ModTime: old}},
+		WorktreeHeld: func(_, path string) (string, error) {
+			if path == "/wt/present" {
+				return "still exists", nil
+			}
+			return "", nil
+		},
+		TerminalGone: func(_ LedgerID, r Row) (bool, string) {
 			asked = append(asked, r.Name)
 			if r.Name == "live" {
 				return false, "still live"

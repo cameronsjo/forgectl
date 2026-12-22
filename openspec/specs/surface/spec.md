@@ -541,7 +541,11 @@ Every worker launch SHALL set `FORGECTL_DRAIN_WORKER=1` in the worker's environm
 - **THEN** it exits 2 saying to give one
 
 ### Requirement: Ledger prune
-`surface prune` SHALL remove a ledger row at stage `closed` only when it is older than `--older-than`, its recorded worktree no longer exists, and either hc answers that its terminal is gone or finished, the row names a host forgectl no longer supports, or it recorded no terminal. When the terminal still runs, or hc does not answer, the row MUST stay and the output MUST say why. hc SHALL be asked only about a row that would go otherwise. `--dry-run` MUST remove nothing.
+`surface prune` SHALL remove a `closed` row only when it is older than `--older-than`, its worktree is proven gone, and hc says its terminal is gone or finished, it names a host forgectl no longer supports, or it recorded no terminal and its launch recorded a failure. Otherwise the row MUST stay and the output MUST say why. hc SHALL be asked only about a row that would go otherwise. `--dry-run` MUST remove nothing.
+
+#### Scenario: Launch never finished
+- **WHEN** a closed row past the cutoff recorded no terminal and no launch failure
+- **THEN** the row stays, with a reason naming `surface forget`
 
 #### Scenario: Terminal gone
 - **WHEN** a closed row past the cutoff names an hc terminal hc no longer has, and its worktree is gone
@@ -558,3 +562,10 @@ Every worker launch SHALL set `FORGECTL_DRAIN_WORKER=1` in the worker's environm
 #### Scenario: Unsupported host
 - **WHEN** a closed row past the cutoff names a tmux, herdr, cmux or Rex terminal and its worktree is gone
 - **THEN** the row is removed without asking hc
+
+### Requirement: Prune worktree proof
+A worktree is proven gone only when the ledger's repository directory exists, nothing is at the worktree's path and git no longer lists it. A row that recorded no path MUST be judged by the path forgectl uses for its name. `surface prune` MUST NOT remove a worktree.
+
+#### Scenario: Worktree not proven gone
+- **WHEN** a closed row past the cutoff has a worktree that git still lists or that exists on disk, or its repository directory is missing
+- **THEN** the row stays, with the reason
