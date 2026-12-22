@@ -417,10 +417,10 @@ func TestPlanWorkerLaunchAppliesTheBinaryPolicy(t *testing.T) {
 }
 
 // A plain launch's preview needs the backend on PATH and calls nothing in it:
-// a tmux that records its argv is never run.
+// an hc that records its argv is never run.
 func TestSurfaceLaunchDryRunNeverCallsTheBackend(t *testing.T) {
 	bin := t.TempDir()
-	marker := filepath.Join(t.TempDir(), "tmux-ran")
+	marker := filepath.Join(t.TempDir(), "hc-ran")
 	script := "#!/bin/sh\necho \"$@\" >> '" + marker + "'\nexit 0\n"
 	if err := os.WriteFile(filepath.Join(bin, "hc"), []byte(script), 0o700); err != nil { //nolint:gosec // G306: a backend stub must be executable
 		t.Fatal(err)
@@ -455,7 +455,7 @@ func TestSurfaceLaunchDryRunNeverCallsTheBackend(t *testing.T) {
 		t.Errorf("a plain launch preview names a worktree:\n%s", out)
 	}
 	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the dry run called tmux: %v", err)
+		t.Errorf("the dry run called hc: %v", err)
 	}
 
 	out, err = run(project, "--surface", "hc", "--dry-run", "--json")
@@ -471,7 +471,7 @@ func TestSurfaceLaunchDryRunNeverCallsTheBackend(t *testing.T) {
 	}
 
 	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the dry run --json called tmux: %v", err)
+		t.Errorf("the dry run --json called hc: %v", err)
 	}
 }
 

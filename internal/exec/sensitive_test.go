@@ -80,7 +80,7 @@ func TestSensitiveCommand_SentinelNeverRendersThroughAnyPath(t *testing.T) {
 	logs := captureSlog(t)
 
 	cmd := SensitiveCommand{
-		Kind: KindTmuxCreate,
+		Kind: KindHcCreate,
 		Path: Secret("/nonexistent/" + pathSentinel),
 		Args: []Arg{
 			Opaque(arg0Sentinel),
@@ -112,7 +112,7 @@ func TestSensitiveCommand_SentinelNeverRendersThroughAnyPath(t *testing.T) {
 	if logs.Len() == 0 {
 		t.Fatal("runner produced no log output; the leak assertion would be vacuous")
 	}
-	if !strings.Contains(logs.String(), "tmux.create") {
+	if !strings.Contains(logs.String(), "hc.create") {
 		t.Errorf("expected the closed command kind in the logs, got: %s", logs.String())
 	}
 }
@@ -233,7 +233,7 @@ func assertNoSentinel(t *testing.T, phase string, renderings map[string]string, 
 // last argument there.
 func TestSensitiveCommand_RevealReachesTheChild(t *testing.T) {
 	runner, self := helperRunner(t, "argv", defaultRetireBound)
-	cmd := helperCommand(KindTmuxCreate, self, 8192)
+	cmd := helperCommand(KindHcCreate, self, 8192)
 	cmd.Args = []Arg{Opaque(arg0Sentinel), MustFixed("-t"), Opaque(arg1Sentinel), EndOfOptions(), Opaque("-dashed operand")}
 	res, err := runner.RunSensitive(context.Background(), cmd)
 	if err != nil {
@@ -344,7 +344,7 @@ func TestFixedArg_RejectsUnsafeConstants(t *testing.T) {
 		t.Error("MustFixed produced a secret argument; the exempt class changed shape")
 	}
 	dashed := SensitiveCommand{
-		Kind: KindTmuxProbe, Path: Secret("/usr/bin/true"),
+		Kind: KindHcProbe, Path: Secret("/usr/bin/true"),
 		Args: []Arg{MustFixed("-rf")}, StdoutCap: 1, StderrCap: 1,
 	}
 	if err := dashed.validate(); err != nil {
@@ -362,7 +362,7 @@ func TestFixedArg_RejectsUnsafeConstants(t *testing.T) {
 func TestSensitiveCommand_ValidateRefusesBeforeStart(t *testing.T) {
 	base := func() SensitiveCommand {
 		return SensitiveCommand{
-			Kind:      KindTmuxProbe,
+			Kind:      KindHcProbe,
 			Path:      Secret("/usr/bin/true"),
 			Args:      []Arg{MustFixed("-V")},
 			StdoutCap: 1024,
@@ -469,7 +469,7 @@ func TestRunSensitive_RefusesAnAlreadyDoneContextWithoutForking(t *testing.T) {
 	defer cancel()
 	<-ctx.Done()
 
-	res, err := runner.RunSensitive(ctx, helperCommand(KindTmuxProbe, self, 1024))
+	res, err := runner.RunSensitive(ctx, helperCommand(KindHcProbe, self, 1024))
 	if !errors.Is(err, ErrTimeout) {
 		t.Fatalf("err = %v, want ErrTimeout", err)
 	}
@@ -479,7 +479,7 @@ func TestRunSensitive_RefusesAnAlreadyDoneContextWithoutForking(t *testing.T) {
 
 	canceledCtx, cancel2 := context.WithCancel(context.Background())
 	cancel2()
-	if _, err := runner.RunSensitive(canceledCtx, helperCommand(KindTmuxProbe, self, 1024)); !errors.Is(err, ErrCanceled) {
+	if _, err := runner.RunSensitive(canceledCtx, helperCommand(KindHcProbe, self, 1024)); !errors.Is(err, ErrCanceled) {
 		t.Errorf("err = %v, want ErrCanceled", err)
 	}
 
@@ -493,7 +493,7 @@ func TestRunSensitive_RefusesAnAlreadyDoneContextWithoutForking(t *testing.T) {
 	}
 
 	// The counter must be capable of moving, or zero above proves nothing.
-	if _, err := runner.RunSensitive(context.Background(), helperCommand(KindTmuxProbe, self, 1024)); err != nil {
+	if _, err := runner.RunSensitive(context.Background(), helperCommand(KindHcProbe, self, 1024)); err != nil {
 		t.Fatalf("control run failed: %v", err)
 	}
 	if n := runner.StartedCount(); n != 1 {
@@ -520,7 +520,7 @@ func TestOutcomes_RemainDistinguishable(t *testing.T) {
 		{OutcomeOutputLimit, ErrOutputLimit},
 	}
 	for _, p := range pairs {
-		err := newSensitiveError(KindTmuxProbe, p.outcome, SensitiveResult{}, "")
+		err := newSensitiveError(KindHcProbe, p.outcome, SensitiveResult{}, "")
 		if !errors.Is(err, p.sentinel) {
 			t.Errorf("%s did not match its own sentinel", p.outcome)
 		}
@@ -638,7 +638,7 @@ func TestFakeSensitiveRunner_ComparesOpaqueValues(t *testing.T) {
 // rejects before fork/exec must not read as a clean success here.
 func TestFakeSensitiveRunner_RefusesWhatProductionRefuses(t *testing.T) {
 	valid := SensitiveCommand{
-		Kind:      KindTmuxCreate,
+		Kind:      KindHcCreate,
 		Path:      Secret("/usr/bin/true"),
 		Args:      []Arg{MustFixed("-V")},
 		StdoutCap: 1024,

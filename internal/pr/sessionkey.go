@@ -10,14 +10,14 @@ import (
 )
 
 // prSessionKey is the LOGICAL identity of one clean-room review session — the
-// authority that every derived label, tmux window name, and digest is computed
+// authority that every derived label, review name, and digest is computed
 // from, and that none of them can reconstruct.
 //
 // It exists because a *name* was never a safe identity. Before forgectl#218 the
-// tmux window name was assembled from a Ref's display parts, so a synthetic
+// review name was assembled from a Ref's display parts, so a synthetic
 // local session (Owner "local", Repo a 7-char short oid, Number derived from
 // that oid's first six hex digits) and a genuine PR under a forge owner
-// literally named "local" could spell the identical name — and tmux's
+// literally named "local" could spell the identical name — and the host's
 // first-match targeting then pointed `pr attach` and `pr teardown` at whichever
 // window it found first. The two are different things; the type system now says
 // so. Locality is a KIND on the key, not a spelling in a string, so the two

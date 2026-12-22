@@ -23,7 +23,7 @@ import (
 )
 
 // A worker launch (`surface launch --worktree <branch>`) starts one agent for
-// a coordinator: its own git worktree, its own herdr workspace or hc terminal, and a ledger
+// a coordinator: its own git worktree, its own hc terminal, and a ledger
 // row that says what was created at each step.
 
 // maxLedgerFailureLen bounds the error text kept in a failed row.
@@ -478,8 +478,7 @@ func attemptWorker(ctx context.Context, led *worker.Ledger, name, branch string,
 // top as the ledger key, and the worker posture floor on the invocation.
 func runWorkerLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOptions) error {
 	if opts.Backend != workerSurfaceHc {
-		switch opts.Backend {
-		case workerSurfaceHerdr, "tmux":
+		if opts.Backend == workerSurfaceHerdr {
 			if opts.HerdrSpace != "" {
 				return WithExitCode(errHerdrSpaceNeedsHc, exitUsage)
 			}

@@ -83,9 +83,9 @@ func (s hubSections) rest() []tui.HubEntry {
 // Name/Short come straight off root's constructed children; tier and registry
 // order are read back off the hubTierAnnotation and hubOrderAnnotation root.go
 // stamped onto each command at construction — it deliberately never calls
-// allModules() itself, because a module.Manifest.New closure that did (tmux's
-// hub row needs the hub) would create a package initialization cycle back
-// through tmuxModule's own var initializer.
+// allModules() itself, because a module.Manifest.New closure that did
+// would create a package initialization cycle back through that module's own
+// var initializer.
 func collectHubSections(root *cobra.Command, configPresent bool, recent []*cobra.Command) hubSections {
 	sec := hubSections{firstRun: !configPresent}
 	modules := hubModules(root)

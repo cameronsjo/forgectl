@@ -1,0 +1,20 @@
+[38;2;176;149;224m#[m  [1;38;2;219;187;111mforgectl[m[38;2;90;122;138m  ·  forgectl @ main · 2 reviews running[m                             
+                                                                                
+[38;2;219;187;111m▌[m[38;2;219;187;111m1 [m[1;38;2;219;187;111mdocs     [m  [38;2;90;122;138mLocal markdown reader — render + serve an indexed doc set over…[m   
+ [38;2;90;122;138m2 [m[38;2;232;230;225mpr       [m  [38;2;90;122;138mClean-room review of a pull request[m                               
+ [38;2;90;122;138m3 [m[38;2;232;230;225mprojects [m  [38;2;90;122;138mFind and open projects across local, GitHub, and Gitea (clones on…[m
+ [38;2;90;122;138m4 [m[38;2;232;230;225maudit    [m  [38;2;90;122;138mCheck every clone for missing standard files[m                      
+ [38;2;90;122;138m5 [m[38;2;232;230;225msessions [m  [38;2;90;122;138mSync local session ledgers into the operational concordance and…[m  
+   [38;2;90;122;138m── recent ──[m                                                                 
+ [38;2;90;122;138m  [m[38;2;232;230;225mdesk     [m  [38;2;90;122;138mOperator queue: scripts Claude stages for you to approve and run[m  
+ [38;2;90;122;138m  [m[38;2;232;230;225mattention[m  [38;2;90;122;138mThe per-machine attention queue[m                                   
+ [38;2;90;122;138m  [m[38;2;232;230;225mresume   [m  [38;2;90;122;138mPick a recent Claude Code session in any repo and resume it there[m 
+   [38;2;90;122;138m── areas · 8 commands ──[m                                                     
+ [38;2;90;122;138m6 [m[38;2;232;230;225magents › [m  [38;2;90;122;138mlaunch · resume · desk · surface · workflow · recipe · preflight…[m 
+ [38;2;90;122;138m7 [m[38;2;232;230;225mrepos ›  [m  [38;2;90;122;138mstatus · review · branch · clean · audit · docker · k8s[m           
+ [38;2;90;122;138m8 [m[38;2;232;230;225mshell ›  [m  [38;2;90;122;138menv · y · pip · proxy · net[m                                       
+ [38;2;90;122;138m9 [m[38;2;232;230;225msetup ›  [m  [38;2;90;122;138mdoctor · config · init · update · upgrade · bench · theme…[m        
+[38;2;90;122;138m$ forgectl docs <subcommand>[m                                                    
+   [38;2;90;122;138mLocal markdown reader — render + serve an indexed doc set over loopback HTTP[m 
+                                                                                
+[38;2;90;122;138m↑↓ move · 1-9 open · enter open · / search · q/esc quit[m                         

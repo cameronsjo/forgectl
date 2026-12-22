@@ -3,9 +3,9 @@
 // Every non-interactive shell-out goes through one of this package's seams:
 // Runner, StreamingRunner, or SensitiveRunner. Production
 // uses OSRunner; tests inject a fake (see exec_test helpers / FakeRunner) so
-// command construction and branching can be asserted without a live tmux server.
+// command construction and branching can be asserted without a live child program.
 //
-// Trust model for child binaries: OSRunner passes bare names (gh, git, tmux, …)
+// Trust model for child binaries: OSRunner passes bare names (gh, git, hc, …)
 // to os/exec, so they resolve through the inherited PATH, and PATH is trusted
 // (a PATH pin would move the trust, not remove it). Two exceptions are
 // deliberate: sops is resolved once with LookPath and its absolute path is what
@@ -32,9 +32,9 @@ import (
 
 // Runner abstracts running an external command. Five modes:
 //
-//   - Run captures stdout for parsing (list-sessions, has-session, …).
+//   - Run captures stdout for parsing (git status, hc ls, …).
 //   - RunInteractive hands the controlling tty to the child process, required
-//     by attach-session and `sesh connect`, which take over the terminal.
+//     by programs such as hc attach, which take over the terminal.
 //   - RunWithInput pipes a string into the child's stdin and captures stdout,
 //     for commands that read from stdin rather than argv (pbcopy).
 //   - RunWithEnv captures stdout like Run, with extra environment variables
@@ -243,7 +243,7 @@ func filteredEnvironment(overrides map[string]string, unset []string) []string {
 // inherits stdout/stderr (a script's `sleep 30 &`) keeps the pipe open, so
 // CommandContext's SIGKILL of the direct child does not end the call: Wait
 // blocks until the grandchild lets go. That defeats every context deadline
-// callers rely on, including the lifecycle-lock-held tmux budget in
+// callers rely on, including the lifecycle-lock-held host budget in
 // internal/pr (#556). 500 ms is ample for a live child to flush what it already
 // wrote and short enough not to matter against the seconds-scale deadlines
 // above it.
@@ -345,7 +345,7 @@ type CommandError struct {
 
 	// Args is argv as WithMaskedAssignments and WithOpaqueArgs allow it to
 	// be rendered, with any URL credential still in it: callers compare it
-	// with the argv they passed (internal/tmux). Error() redacts it (#734).
+	// with the argv they passed. Error() redacts it (#734).
 	Args []string
 
 	// Stderr is the child's stderr, masked and trimmed. It is a tail, not

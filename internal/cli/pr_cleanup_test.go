@@ -12,7 +12,6 @@ import (
 
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/pr"
-	"github.com/cameronsjo/forgectl/internal/tmux"
 )
 
 // TestPrCleanup_NamesEverySessionItDidNotDiscard is forgectl#666. A sweep
@@ -31,14 +30,16 @@ func TestPrCleanup_NamesEverySessionItDidNotDiscard(t *testing.T) {
 		t.Cleanup(func() { _ = os.RemoveAll(ws) })
 		return ws
 	}
-	first := seedRepairRecord(t, dir, "o/r#1", "prepared", mkws())
-	second := seedRepairRecord(t, dir, "o/r#2", "prepared", mkws())
+	first := seedRepairRecord(t, dir, "o/r#1", "active", mkws())
+	second := seedRepairRecord(t, dir, "o/r#2", "active", mkws())
 	gone := mkws()
 	stale := seedRepairRecord(t, dir, "o/r#3", "prepared", gone)
 	if err := os.RemoveAll(gone); err != nil {
 		t.Fatal(err)
 	}
-	client := pr.New(blockingTmux{&exec.FakeRunner{}}, pr.WithSessionsDir(dir), pr.WithTmuxSession("forgectl"),
+	ledger := newReviewLedger()
+	ledger.hang = true
+	client := ledger.client(t, &exec.FakeRunner{}, pr.WithSessionsDir(dir),
 		pr.WithTTYCheck(func() bool { return false }))
 
 	cmd := newPrCleanupCmd(client)
@@ -96,11 +97,11 @@ func TestPrCleanup_NamesEverySessionItDidNotDiscard(t *testing.T) {
 	}
 }
 
-// TestCleanupFailureLine_AmbiguousWindowSaysWhetherTheRecordWasParked: a
-// teardown refused because two windows carry the review's name parks the
+// TestCleanupFailureLine_AmbiguousReviewSaysWhetherTheRecordWasParked: a
+// teardown refused because two terminals carry the review's name parks the
 // record like a timeout does, and its line must say so, or that it could not.
-func TestCleanupFailureLine_AmbiguousWindowSaysWhetherTheRecordWasParked(t *testing.T) {
-	refused := fmt.Errorf("refusing to tear down o/r#1, nothing was removed: %w: %w", pr.ErrReviewAmbiguous, tmux.ErrAmbiguousWindow)
+func TestCleanupFailureLine_AmbiguousReviewSaysWhetherTheRecordWasParked(t *testing.T) {
+	refused := fmt.Errorf("refusing to tear down o/r#1, nothing was removed: %w", pr.ErrReviewAmbiguous)
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -111,14 +112,14 @@ func TestCleanupFailureLine_AmbiguousWindowSaysWhetherTheRecordWasParked(t *test
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			line := cleanupFailureLine(pr.CleanupFailure{Path: "/s/o-r-1-1.json", Err: tc.err})
-			if !strings.Contains(line, "more than one tmux window") || !strings.Contains(line, tc.want) {
+			if !strings.Contains(line, "more than one herdr-core terminal") || !strings.Contains(line, tc.want) {
 				t.Errorf("line = %q, want the duplicate-name wording and %q", line, tc.want)
 			}
 			// More than one can mean more than two, so the line never says "neither" (#712).
 			if !strings.Contains(line, "so none was killed") || strings.Contains(line, "neither") {
 				t.Errorf("line = %q, want %q and no \"neither\"", line, "so none was killed")
 			}
-			// ...and asks for every extra window to be closed, as attach does (#746).
+			// ...and asks for every extra one to be closed, as attach does (#746).
 			if !strings.Contains(line, "Close the ones that are not the review") {
 				t.Errorf("line = %q, want the plural %q", line, "Close the ones that are not the review")
 			}
@@ -129,13 +130,13 @@ func TestCleanupFailureLine_AmbiguousWindowSaysWhetherTheRecordWasParked(t *test
 	}
 }
 
-// TestCleanupFailureLine_UnreadableWindowSaysNothingWasRemoved: a teardown
-// refused because tmux could not say whether the window exists (#702) gets its
+// TestCleanupFailureLine_UnreadableHostSaysNothingWasRemoved: a teardown
+// refused because the host could not say whether the review exists (#702) gets its
 // own line — naming that nothing was removed and whether the record was parked
 // — rather than the generic "failed" line.
-func TestCleanupFailureLine_UnreadableWindowSaysNothingWasRemoved(t *testing.T) {
+func TestCleanupFailureLine_UnreadableHostSaysNothingWasRemoved(t *testing.T) {
 	refused := fmt.Errorf("refusing to tear down o/r#1, nothing was removed: %w: %w",
-		pr.ErrWindowStateUnreadable, tmux.ErrServerUnreadable)
+		pr.ErrWindowStateUnreadable, errHostExploded)
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -148,10 +149,10 @@ func TestCleanupFailureLine_UnreadableWindowSaysNothingWasRemoved(t *testing.T) 
 			line := cleanupFailureLine(pr.CleanupFailure{Path: "/s/o-r-1-1.json", Err: tc.err})
 			if !strings.HasPrefix(line, "refused ") || !strings.Contains(line, "not treated as gone") ||
 				!strings.Contains(line, tc.want) {
-				t.Errorf("line = %q, want the unreadable-window wording and %q", line, tc.want)
+				t.Errorf("line = %q, want the unreadable-host wording and %q", line, tc.want)
 			}
 			// A cleanup's returned error is a tally, so its line carries the cause.
-			if !strings.Contains(line, tmux.ErrServerUnreadable.Error()) {
+			if !strings.Contains(line, errHostExploded.Error()) {
 				t.Errorf("line = %q, want the cause in a cleanup line", line)
 			}
 			if tc.name == "not parked" && strings.Contains(line, "is parked") {
@@ -172,8 +173,8 @@ func TestCleanupFailureLine_TimeoutNotParked(t *testing.T) {
 }
 
 // TestPrTeardown_NotesEveryFailClosedRefusalOnStderr: a single `pr teardown`
-// that fails closed because the window state is unreadable, or because more
-// than one window carries the review's name, says on stderr that nothing was
+// that fails closed because the review state is unreadable, or because more
+// than one terminal carries the review's name, says on stderr that nothing was
 // removed and that the record is now needs-repair — as `pr cleanup` does —
 // not only for a timeout.
 func TestPrTeardown_NotesEveryFailClosedRefusalOnStderr(t *testing.T) {
@@ -181,18 +182,15 @@ func TestPrTeardown_NotesEveryFailClosedRefusalOnStderr(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sessionRow := strings.Join([]string{"123", "456", "$1", "forgectl", "1", "0", "1700000000", "/w"}, "\x1f")
-	winRow := func(id string) string {
-		return strings.Join([]string{"123", "456", id, "$1", "forgectl", "0", name, "0", "1"}, "\x1f")
-	}
 	for _, tc := range []struct {
 		label    string
-		windows  string
-		listErr  error
+		set      func(*reviewLedger)
 		wantNote string
 	}{
-		{"unreadable", "", errors.New("tmux: permission denied"), "not treated as gone"},
-		{"ambiguous", winRow("@5") + "\n" + winRow("@6"), nil, "more than one tmux window"},
+		{"unreadable", func(l *reviewLedger) { l.listErr = errors.New("hc: permission denied") }, "not treated as gone"},
+		{"ambiguous", func(l *reviewLedger) {
+			l.live = []pr.HostedReview{{ID: ledgerID(1, false), Name: name}, {ID: ledgerID(1, false), Name: name}}
+		}, "more than one herdr-core terminal"},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
 			dir := t.TempDir()
@@ -201,20 +199,10 @@ func TestPrTeardown_NotesEveryFailClosedRefusalOnStderr(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = os.RemoveAll(ws) })
-			path := seedRepairRecord(t, dir, "o/r#1", "prepared", ws)
-			fake := &exec.FakeRunner{RunFunc: func(bin string, args []string) (string, error) {
-				if bin != "tmux" || len(args) == 0 {
-					return "", nil
-				}
-				switch args[0] {
-				case "list-sessions":
-					return sessionRow, nil
-				case "list-windows":
-					return tc.windows, tc.listErr
-				}
-				return "", nil
-			}}
-			client := pr.New(fake, pr.WithSessionsDir(dir), pr.WithTmuxSession("forgectl"),
+			path := seedRepairRecord(t, dir, "o/r#1", "active", ws)
+			ledger := newReviewLedger()
+			tc.set(ledger)
+			client := ledger.client(t, &exec.FakeRunner{}, pr.WithSessionsDir(dir),
 				pr.WithTTYCheck(func() bool { return false }))
 			cmd := newPrTeardownCmd(client)
 			var out, errOut bytes.Buffer

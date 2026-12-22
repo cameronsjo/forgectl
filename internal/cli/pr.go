@@ -116,8 +116,9 @@ path — this command, 'pr local', and 'pr pick' alike. At the cap this command
 refuses with nothing prepared.
 
 Reviews need herdr-core: with no hc on PATH, a launch refuses before anything
-is cloned or recorded. A review an older forgectl started in tmux still lists,
-and 'pr teardown' ends it.`,
+is cloned or recorded. A review an older forgectl started in tmux still
+lists, but this version cannot see or end it: finish it or tear it down with
+the release that started it.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -345,18 +346,10 @@ func unreadableRecordsNote(n int) string {
 type prListReviews struct {
 	// states is keyed by record path, so two records of one PR each show their own.
 	states map[string]pr.ReviewState
-	// noTmuxServer: tmux has exited and left its socket behind
-	// (tmux.ErrServerExited). No window is live, but the strict reads refuse to
-	// call any of them gone on that evidence (#746, #765), so the row says what
-	// was actually seen rather than "window gone", which sends an operator to
-	// teardown (forgectl#805).
-	noTmuxServer bool
 }
 
-// noTmuxServerStatus is an older review's status when noTmuxServer.
-const noTmuxServerStatus = "no tmux server"
-
-// olderReviewNote marks a review an earlier version started in tmux.
+// olderReviewNote marks a review an earlier version started in tmux. This build
+// cannot see it, so its status is always "?".
 const olderReviewNote = "started by an older forgectl"
 
 // reviewStatus renders one session's review state.
@@ -367,16 +360,10 @@ func reviewStatus(s pr.SessionSummary, live prListReviews) string {
 	case pr.StateFinished:
 		return "finished"
 	case pr.StateGone:
+		return "terminal gone"
 	default:
 		return "?"
 	}
-	switch {
-	case !s.StartedByOlderForgectl():
-		return "terminal gone"
-	case live.noTmuxServer:
-		return noTmuxServerStatus
-	}
-	return "window gone"
 }
 
 // reviewNote is `pr list`'s last field: empty for every review this version
@@ -433,8 +420,9 @@ repair, capped as 'forgectl pr dash' caps it, and empty on every other row.
 --json carries it as repair_reason ("" on every other row).
 
 NOTE is field 7: 'started by an older forgectl' on a review an earlier version
-started in tmux, and empty otherwise. Its status is what tmux reports (live,
-window gone, no tmux server, or ?), and teardown ends it like any other.
+started in tmux, and empty otherwise. This version cannot see tmux, so such a
+review reads ? and takes no slot. Finish it or tear it down with the release
+that started it; teardown says what to do when that release is gone.
 
 ADDRESS is field 8: the review's hc terminal, such as t7, and empty when the
 record holds none. 'hc read --lines ` + hcadapter.HistoryLines + ` <address>' prints the whole
@@ -511,8 +499,7 @@ func prListLiveness(ctx context.Context, client *pr.Client, summaries []pr.Sessi
 	if len(asked) == 0 {
 		return prListReviews{}
 	}
-	states, noServer := client.WindowsLiveForListing(ctx, asked)
-	return prListReviews{states: states, noTmuxServer: noServer}
+	return prListReviews{states: client.WindowsLive(ctx, asked)}
 }
 
 // writePrListJSON encodes the active review sessions as a JSON array through
@@ -544,8 +531,8 @@ func newPrAttachCmd(client *pr.Client) *cobra.Command {
 	return &cobra.Command{
 		Use:   "attach <breadcrumb>",
 		Short: "Show a review in this terminal",
-		Long: `attach runs hc attach on the review's terminal, in this terminal. A review an
-older forgectl started in tmux has its window selected instead.
+		Long: `attach runs hc attach on the review's terminal, in this terminal. It
+refuses a review an older forgectl started in tmux, which it cannot see.
 
 Once the review has finished there is nothing left to attach to, so attach
 prints everything it wrote, and needs no terminal to do it. This is what it runs,
@@ -573,19 +560,15 @@ slot, and stays in hc if this terminal goes away.`,
 	}
 }
 
-// windowKillTimeoutNote is what teardown and cleanup print on stderr when tmux
-// or herdr-core did not answer in time, so the review's state is unknown. It exists
+// windowKillTimeoutNote is what teardown and cleanup print on stderr when
+// herdr-core did not answer in time, so the review's state is unknown. It exists
 // for the same reason as unreadableRecordsNote: the slog warning that also
 // fires lands in a handler a default install discards, and the command's exit
 // would otherwise read as an ordinary failure with nothing removed and nothing
 // explained. parked says whether the record really was parked in needs-repair;
 // a failed park write leaves it as it was, and claiming otherwise would send
 // the operator looking for a state that was never written.
-func windowKillTimeoutNote(target string, parked, onHC bool) string {
-	host, noun := "tmux", "window"
-	if onHC {
-		host, noun = "herdr-core", "terminal"
-	}
+func windowKillTimeoutNote(target string, parked bool) string {
 	where := "a session"
 	if target != "" {
 		where = safePath(target)
@@ -594,9 +577,9 @@ func windowKillTimeoutNote(target string, parked, onHC bool) string {
 	if !parked {
 		state = "the record could not be parked as needs-repair and was left as it was"
 	}
-	return fmt.Sprintf("%[1]s did not answer in time, so the review %[2]s for %[3]s may still be running: "+
-		"nothing was removed and %[4]s. "+
-		"Once %[1]s responds, run 'forgectl pr teardown' again, or see 'forgectl pr repair'", host, noun, where, state)
+	return fmt.Sprintf("herdr-core did not answer in time, so the review terminal for %s may still be running: "+
+		"nothing was removed and %s. "+
+		"Once herdr-core responds, run 'forgectl pr teardown' again, or see 'forgectl pr repair'", where, state)
 }
 
 // noteTeardownRefusal prints, for a single `pr teardown`, the same
@@ -670,29 +653,26 @@ func cleanupFailureLine(f pr.CleanupFailure) string {
 }
 
 // refusalLine is cleanupFailureLine's body. withCause embeds f.Err's text
-// where a line would otherwise not say what tmux answered; a caller whose
+// where a line would otherwise not say what herdr-core answered; a caller whose
 // returned error prints that text anyway passes false.
 func refusalLine(f pr.CleanupFailure, withCause bool) string {
-	onHC := pr.UnsettledOnHerdrCore(f.Err)
-	host, noun := "tmux", "tmux window"
-	if onHC {
-		host, noun = "herdr-core", "herdr-core terminal"
-	}
 	switch {
-	case errors.Is(f.Err, pr.ErrTmuxBudgetSpent):
+	case errors.Is(f.Err, pr.ErrOlderReview):
+		return fmt.Sprintf("refused %s: %s", safePath(f.Path), safeText(f.Err.Error()))
+	case errors.Is(f.Err, pr.ErrHostBudgetSpent):
 		return fmt.Sprintf("skipped %s: the terminal host stopped answering earlier in this sweep, so it was not attempted and "+
 			"nothing of it was touched. Once it responds, run 'forgectl pr cleanup' again",
 			safePath(f.Path))
 	case errors.Is(f.Err, pr.ErrWindowKillTimedOut):
-		return windowKillTimeoutNote(f.Path, !errors.Is(f.Err, pr.ErrRecordNotParked), onHC)
+		return windowKillTimeoutNote(f.Path, !errors.Is(f.Err, pr.ErrRecordNotParked))
 	case errors.Is(f.Err, pr.ErrReviewAmbiguous):
 		state := "the record is parked as needs-repair"
 		if errors.Is(f.Err, pr.ErrRecordNotParked) {
 			state = "the record could not be parked as needs-repair and was left as it was"
 		}
-		return fmt.Sprintf("refused %s: more than one %s carries its review's name, so none was killed: "+
+		return fmt.Sprintf("refused %s: more than one herdr-core terminal carries its review's name, so none was killed: "+
 			"nothing was removed and %s. Close the ones that are not the review, then run 'forgectl pr teardown' "+
-			"again, or see 'forgectl pr repair'", safePath(f.Path), noun, state)
+			"again, or see 'forgectl pr repair'", safePath(f.Path), state)
 	case errors.Is(f.Err, pr.ErrWindowStateUnreadable):
 		state := "the record is parked as needs-repair"
 		if errors.Is(f.Err, pr.ErrRecordNotParked) {
@@ -702,9 +682,9 @@ func refusalLine(f pr.CleanupFailure, withCause bool) string {
 		if withCause {
 			cause = " (" + safeText(f.Err.Error()) + ")"
 		}
-		return fmt.Sprintf("refused %[1]s: %[4]s could not say whether its review still exists, so it was not "+
-			"treated as gone: nothing was removed and %[2]s%[3]s. Once %[4]s reads cleanly, run 'forgectl pr teardown' "+
-			"again, or see 'forgectl pr repair'", safePath(f.Path), state, cause, host)
+		return fmt.Sprintf("refused %[1]s: herdr-core could not say whether its review still exists, so it was not "+
+			"treated as gone: nothing was removed and %[2]s%[3]s. Once herdr-core reads cleanly, run 'forgectl pr teardown' "+
+			"again, or see 'forgectl pr repair'", safePath(f.Path), state, cause)
 	default:
 		return fmt.Sprintf("failed %s: %s", safePath(f.Path), safeText(f.Err.Error()))
 	}

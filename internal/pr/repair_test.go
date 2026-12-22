@@ -6,10 +6,10 @@ package pr
 //   [x] Lists preparing/prepared/launching/needs-repair and nothing else
 //   [x] Reports observed window liveness and workspace existence per row
 // Repair --adopt-window (Classification: promotes a record to actionable)
-//   [x] Refuses when no window carries the derived name — zero tmux mutation
-//   [x] Refuses when the only window with that name is in another session
+//   [x] Refuses when no review carries the derived name — zero host mutation
+//   [x] Refuses when the only review with that name is another one
 //   [x] Refuses when the workspace does not classify LIVE
-//   [x] Converts a legacy record to a v2 active record with the resolved id
+//   [x] Lands the record on active with the running review's identity
 // Repair --rollback (Classification: destructive; refuses on uncertainty)
 //   [x] Refuses on a live window
 //   [x] Refuses on an unreadable window list (unreadable is not absent)
@@ -38,59 +38,15 @@ import (
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
-// repairRunner fakes tmux list-windows plus the session identity probes an
-// adoption needs.
-func repairRunner(listErr error, rows ...string) *exec.FakeRunner {
-	out := strings.Join(rows, "\n")
-	return &exec.FakeRunner{RunFunc: func(name string, args []string) (string, error) {
-		if name != "tmux" || len(args) == 0 {
-			return "", nil
-		}
-		switch args[0] {
-		case "-V":
-			return "tmux 3.7b", nil
-		case "display-message":
-			return "123\x1f456\x1f@0", nil
-		case "list-sessions":
-			return "123\x1f456\x1f$1\x1fforgectl\x1f1\x1f0\x1f0\x1f/tmp", nil
-		case "list-windows":
-			if listErr != nil {
-				return "", listErr
-			}
-			return out, nil
-		}
-		return "", nil
-	}}
-}
-
-// winRow builds one list-windows fixture row under session/$id.
-func sessionWinRow(session, sessionID, name string) string {
-	return strings.Join([]string{"123", "456", "@1", sessionID, session, "1", name, "0", "1"}, "\x1f")
-}
-
 func repairClient(t *testing.T, fake *exec.FakeRunner) *Client {
 	t.Helper()
 	return New(fake, WithSessionsDir(t.TempDir()), WithFindingsDir(t.TempDir()),
-		WithTmuxSession("forgectl"), WithLockWait(2*time.Second),
+		withRunnerHost(), WithLockWait(2*time.Second),
 		WithTTYCheck(func() bool { return false }))
 }
 
-func mutatingTmuxCalls(calls []exec.Call) []exec.Call {
-	var out []exec.Call
-	for _, c := range calls {
-		if c.Name != "tmux" || len(c.Args) == 0 {
-			continue
-		}
-		switch tmuxVerb(c.Args) {
-		case "new-window", "kill-window", "select-window", "rename-window", "move-window", "new-session":
-			out = append(out, c)
-		}
-	}
-	return out
-}
-
 func TestRepair_InspectListsOnlyTheUnsettledPhases(t *testing.T) {
-	c := repairClient(t, repairRunner(nil))
+	c := repairClient(t, &exec.FakeRunner{})
 	seedPhaseRecord(t, c, Ref{Owner: "o", Repo: "r", Number: 1}, PhasePreparing, "")
 	seedPhaseRecord(t, c, Ref{Owner: "o", Repo: "r", Number: 2}, PhasePrepared, fakeWorkspace(t))
 	seedPhaseRecord(t, c, Ref{Owner: "o", Repo: "r", Number: 3}, PhaseLaunching, fakeWorkspace(t))
@@ -116,10 +72,9 @@ func TestRepair_InspectListsOnlyTheUnsettledPhases(t *testing.T) {
 
 func TestRepair_InspectReportsWorkspaceAndWindowObservations(t *testing.T) {
 	ref := Ref{Owner: "o", Repo: "r", Number: 1}
-	name := mustWindowName(t, ref)
-	c := repairClient(t, repairRunner(nil, sessionWinRow("forgectl", "$1", name)))
+	c := repairClient(t, &exec.FakeRunner{})
 	ws := fakeWorkspace(t)
-	seedPhaseRecord(t, c, ref, PhaseLaunching, ws)
+	runReview(t, c, seedPhaseRecord(t, c, ref, PhaseLaunching, ws))
 
 	report, err := c.Repair(context.Background(), RepairOpts{})
 	if err != nil {
@@ -136,54 +91,54 @@ func TestRepair_InspectReportsWorkspaceAndWindowObservations(t *testing.T) {
 	}
 }
 
-func TestRepairAdoptWindow_RefusesWhenNoWindowCarriesTheName(t *testing.T) {
-	ref := Ref{Owner: "o", Repo: "r", Number: 1}
-	fake := repairRunner(nil, sessionWinRow("forgectl", "$1", "unrelated"))
+// assertRefusedUntouched checks that a refusal changed neither the record nor
+// anything on the host.
+func assertRefusedUntouched(t *testing.T, c *Client, fake *exec.FakeRunner, path string) {
+	t.Helper()
+	if got := readRecord(t, path).Phase; got != PhaseLaunching {
+		t.Errorf("a refusal mutated the record: phase = %q", got)
+	}
+	if n := hostMutations(fake.Calls); n != 0 {
+		t.Errorf("a refusal made %d host mutation(s): %+v", n, fake.Calls)
+	}
+}
+
+func TestRepairAdoptWindow_RefusesWhenNoReviewCarriesTheName(t *testing.T) {
+	fake := &exec.FakeRunner{}
 	c := repairClient(t, fake)
-	path := seedPhaseRecord(t, c, ref, PhaseLaunching, fakeWorkspace(t))
+	hostOf(c).put("unrelated", StateLive)
+	path := seedPhaseRecord(t, c, Ref{Owner: "o", Repo: "r", Number: 1}, PhaseLaunching, fakeWorkspace(t))
 
 	_, err := c.Repair(context.Background(), RepairOpts{Record: path, Apply: true, AdoptWindow: true})
 	if err == nil {
-		t.Fatal("expected a refusal: no window carries the derived name")
+		t.Fatal("expected a refusal: no review carries the derived name")
 	}
-	// A clean absence must read as one, not as tmux failing to answer (#712).
-	if !strings.Contains(err.Error(), "no window named") || strings.Contains(err.Error(), "tmux did not answer") {
-		t.Errorf("refusal = %q, want the missing-window wording", err)
+	// A clean absence must read as one, not as the host failing to answer (#712).
+	if !strings.Contains(err.Error(), "holds no terminal") || strings.Contains(err.Error(), "did not answer") {
+		t.Errorf("refusal = %q, want the missing-review wording", err)
 	}
-	if got := readRecord(t, path).Phase; got != PhaseLaunching {
-		t.Errorf("a refusal mutated the record: phase = %q", got)
-	}
-	if muts := mutatingTmuxCalls(fake.Calls); len(muts) != 0 {
-		t.Errorf("a refusal issued tmux mutations: %+v", muts)
-	}
+	assertRefusedUntouched(t, c, fake, path)
 }
 
-func TestRepairAdoptWindow_RefusesAWindowInAnotherSession(t *testing.T) {
+func TestRepairAdoptWindow_RefusesAnotherReviewOfThatName(t *testing.T) {
 	ref := Ref{Owner: "o", Repo: "r", Number: 1}
-	name := mustWindowName(t, ref)
-	// Same name, different parent session id.
-	fake := repairRunner(nil, sessionWinRow("other", "$9", name))
+	fake := &exec.FakeRunner{}
 	c := repairClient(t, fake)
+	hostOf(c).put(mustWindowName(t, ref), StateLive) // same name, another identity
 	path := seedPhaseRecord(t, c, ref, PhaseLaunching, fakeWorkspace(t))
 
 	if _, err := c.Repair(context.Background(), RepairOpts{Record: path, Apply: true, AdoptWindow: true}); err == nil {
-		t.Fatal("expected a refusal: the window belongs to another session")
+		t.Fatal("expected a refusal: the running review is not the recorded one")
 	}
-	if got := readRecord(t, path).Phase; got != PhaseLaunching {
-		t.Errorf("a refusal mutated the record: phase = %q", got)
-	}
-	if muts := mutatingTmuxCalls(fake.Calls); len(muts) != 0 {
-		t.Errorf("a refusal issued tmux mutations: %+v", muts)
-	}
+	assertRefusedUntouched(t, c, fake, path)
 }
 
 func TestRepairAdoptWindow_RefusesWhenTheWorkspaceIsNotLive(t *testing.T) {
-	ref := Ref{Owner: "o", Repo: "r", Number: 1}
-	name := mustWindowName(t, ref)
-	fake := repairRunner(nil, sessionWinRow("forgectl", "$1", name))
+	fake := &exec.FakeRunner{}
 	c := repairClient(t, fake)
 	ws := fakeWorkspace(t)
-	path := seedPhaseRecord(t, c, ref, PhaseLaunching, ws)
+	path := seedPhaseRecord(t, c, Ref{Owner: "o", Repo: "r", Number: 1}, PhaseLaunching, ws)
+	runReview(t, c, path)
 	if err := os.RemoveAll(ws); err != nil {
 		t.Fatal(err)
 	}
@@ -195,27 +150,20 @@ func TestRepairAdoptWindow_RefusesWhenTheWorkspaceIsNotLive(t *testing.T) {
 	if !strings.Contains(err.Error(), "workspace") {
 		t.Errorf("refusal %q does not name the workspace", err)
 	}
-	if got := readRecord(t, path).Phase; got != PhaseLaunching {
-		t.Errorf("a refusal mutated the record: phase = %q", got)
-	}
+	assertRefusedUntouched(t, c, fake, path)
 }
 
-func TestRepairAdoptWindow_ConvertsALegacyRecordToActive(t *testing.T) {
-	ref := Ref{Owner: "o", Repo: "r", Number: 1}
-	name := mustWindowName(t, ref)
-	c := repairClient(t, repairRunner(nil, sessionWinRow("forgectl", "$1", name)))
-	path, _ := seedSession(t, c, ref, time.Now().UTC())
+func TestRepairAdoptWindow_AdoptsTheRunningReview(t *testing.T) {
+	c := repairClient(t, &exec.FakeRunner{})
+	path := seedPhaseRecord(t, c, Ref{Owner: "o", Repo: "r", Number: 1}, PhaseLaunching, fakeWorkspace(t))
+	row := runReview(t, c, path)
 
 	report, err := c.Repair(context.Background(), RepairOpts{Record: path, Apply: true, AdoptWindow: true})
 	if err != nil {
 		t.Fatalf("adopt: %v", err)
 	}
-	bc := readRecord(t, path)
-	if bc.Version != breadcrumbVersion || bc.Phase != PhaseActive {
-		t.Fatalf("record = version %d phase %q, want a v2 active record", bc.Version, bc.Phase)
-	}
-	if !validWindowID(bc.WindowID) {
-		t.Errorf("windowId %q is not generation-qualified", bc.WindowID)
+	if bc := readRecord(t, path); bc.Phase != PhaseActive || bc.WindowID != row.ID {
+		t.Fatalf("record = %s %q, want active with the running review's identity %q", bc.Phase, bc.WindowID, row.ID)
 	}
 	if len(report.Items) != 1 || report.Items[0].ToPhase != string(PhaseActive) {
 		t.Errorf("report = %+v, want one item landing on active", report.Items)
@@ -224,10 +172,10 @@ func TestRepairAdoptWindow_ConvertsALegacyRecordToActive(t *testing.T) {
 
 func TestRepairRollback_RefusesOnALiveWindow(t *testing.T) {
 	ref := Ref{Owner: "o", Repo: "r", Number: 1}
-	name := mustWindowName(t, ref)
-	c := repairClient(t, repairRunner(nil, sessionWinRow("forgectl", "$1", name)))
+	c := repairClient(t, &exec.FakeRunner{})
 	ws := fakeWorkspace(t)
 	path := seedPhaseRecord(t, c, ref, PhaseLaunching, ws)
+	runReview(t, c, path)
 
 	_, err := c.Repair(context.Background(), RepairOpts{Record: path, Apply: true, Rollback: true, Yes: true})
 	if err == nil {
@@ -243,7 +191,8 @@ func TestRepairRollback_RefusesOnALiveWindow(t *testing.T) {
 
 func TestRepairRollback_RefusesOnAnUnreadableWindowList(t *testing.T) {
 	ref := Ref{Owner: "o", Repo: "r", Number: 1}
-	c := repairClient(t, repairRunner(errors.New("tmux is gone")))
+	c := repairClient(t, &exec.FakeRunner{})
+	hostOf(c).findErr = errors.New("the host is gone")
 	ws := fakeWorkspace(t)
 	path := seedPhaseRecord(t, c, ref, PhaseLaunching, ws)
 
@@ -258,7 +207,7 @@ func TestRepairRollback_RefusesOnAnUnreadableWindowList(t *testing.T) {
 
 func TestRepairRollback_DryRunTouchesNothing(t *testing.T) {
 	ref := Ref{Owner: "o", Repo: "r", Number: 1}
-	c := repairClient(t, repairRunner(nil))
+	c := repairClient(t, &exec.FakeRunner{})
 	ws := fakeWorkspace(t)
 	path := seedPhaseRecord(t, c, ref, PhaseLaunching, ws)
 
@@ -282,7 +231,7 @@ func TestRepairRollback_DryRunTouchesNothing(t *testing.T) {
 
 func TestRepairRollback_WritesIntentBeforeTeardownAndCompletesAfter(t *testing.T) {
 	ref := Ref{Owner: "o", Repo: "r", Number: 1}
-	c := repairClient(t, repairRunner(nil))
+	c := repairClient(t, &exec.FakeRunner{})
 	ws := fakeWorkspace(t)
 	path := seedPhaseRecord(t, c, ref, PhaseLaunching, ws)
 
@@ -318,7 +267,7 @@ func TestRepairRollback_WritesIntentBeforeTeardownAndCompletesAfter(t *testing.T
 
 func TestRepairRollback_AFailureMidwayLeavesTheWorkspaceInTheLog(t *testing.T) {
 	ref := Ref{Owner: "o", Repo: "r", Number: 1}
-	c := repairClient(t, repairRunner(nil))
+	c := repairClient(t, &exec.FakeRunner{})
 	ws := fakeWorkspace(t)
 	path := seedPhaseRecord(t, c, ref, PhaseLaunching, ws)
 
@@ -346,7 +295,7 @@ func TestRepairRollback_AFailureMidwayLeavesTheWorkspaceInTheLog(t *testing.T) {
 
 func TestRepairForgetIfAbsent_RefusesWhileAWorkspaceExists(t *testing.T) {
 	ref := Ref{Owner: "o", Repo: "r", Number: 1}
-	c := repairClient(t, repairRunner(nil))
+	c := repairClient(t, &exec.FakeRunner{})
 	ws := fakeWorkspace(t)
 	path := seedPhaseRecord(t, c, ref, PhaseLaunching, ws)
 
@@ -361,7 +310,7 @@ func TestRepairForgetIfAbsent_RefusesWhileAWorkspaceExists(t *testing.T) {
 
 func TestRepairForgetIfAbsent_RemovesTheRecordWhenNothingRemains(t *testing.T) {
 	ref := Ref{Owner: "o", Repo: "r", Number: 1}
-	c := repairClient(t, repairRunner(nil))
+	c := repairClient(t, &exec.FakeRunner{})
 	path := seedPhaseRecord(t, c, ref, PhasePreparing, "")
 
 	if _, err := c.Repair(context.Background(), RepairOpts{Record: path, Apply: true, ForgetIfAbsent: true}); err != nil {
@@ -377,8 +326,8 @@ func TestRepairForgetIfAbsent_RemovesTheRecordWhenNothingRemains(t *testing.T) {
 // call the unlocked cores. A re-entered lock would surface as a timeout here.
 func TestRepairAndCleanup_CompleteWithoutALockTimeout(t *testing.T) {
 	ref := Ref{Owner: "o", Repo: "r", Number: 1}
-	c := New(repairRunner(nil), WithSessionsDir(t.TempDir()), WithFindingsDir(t.TempDir()),
-		WithTmuxSession("forgectl"), WithLockWait(300*time.Millisecond),
+	c := New(&exec.FakeRunner{}, WithSessionsDir(t.TempDir()), WithFindingsDir(t.TempDir()),
+		withRunnerHost(), WithLockWait(300*time.Millisecond),
 		WithTTYCheck(func() bool { return false }))
 	path := seedPhaseRecord(t, c, ref, PhaseLaunching, fakeWorkspace(t))
 
@@ -403,8 +352,8 @@ func TestRepairAndCleanup_CompleteWithoutALockTimeout(t *testing.T) {
 func TestRepairAdoptWindow_CannotWriteThroughASubdirectoryOperand(t *testing.T) {
 	victimRef := Ref{Owner: "o", Repo: "r", Number: 1}
 	decoyRef := Ref{Owner: "o", Repo: "r", Number: 99}
-	name := mustWindowName(t, decoyRef)
-	c := repairClient(t, repairRunner(nil, sessionWinRow("forgectl", "$1", name)))
+	c := repairClient(t, &exec.FakeRunner{})
+	hostOf(c).put(mustWindowName(t, decoyRef), StateLive)
 
 	// The victim: a real member whose basename the decoy will share.
 	victimPath := seedPhaseRecord(t, c, victimRef, PhasePrepared, fakeWorkspace(t))
@@ -496,9 +445,9 @@ func TestRepairRollback_InteractiveGateNamesTheRemovalAndHonorsBothAnswers(t *te
 			ref := Ref{Owner: "o", Repo: "r", Number: 1}
 			var prompted string
 			postApprovals := 0
-			c := New(repairRunner(nil),
+			c := New(&exec.FakeRunner{},
 				WithSessionsDir(t.TempDir()), WithFindingsDir(t.TempDir()),
-				WithTmuxSession("forgectl"), WithLockWait(2*time.Second),
+				withRunnerHost(), WithLockWait(2*time.Second),
 				WithTTYCheck(func() bool { return true }),
 				WithApprover(func(string) (bool, error) { postApprovals++; return true, nil }),
 				WithRemovalConfirmer(func(prompt string) (bool, error) { prompted = prompt; return tc.answer, nil }),
@@ -599,7 +548,7 @@ func TestMarkNeedsRepair_ParksAReservationWithNoWorkspace(t *testing.T) {
 // arm, so it blocks every launch. Reporting "no records need repair" while
 // `pr pick` is refused is a survey verb answering the opposite of the truth.
 func TestRepair_UnreadableRecordIsAReportRow(t *testing.T) {
-	c := repairClient(t, repairRunner(nil))
+	c := repairClient(t, &exec.FakeRunner{})
 	bad := filepath.Join(c.SessionsDir(), "o-r-9-1.json")
 	if err := os.WriteFile(bad, []byte("{not json"), 0o600); err != nil {
 		t.Fatal(err)
@@ -624,7 +573,7 @@ func TestRepair_UnreadableRecordIsAReportRow(t *testing.T) {
 }
 
 func TestRepairForgetIfAbsent_SetsAnUnreadableRecordAside(t *testing.T) {
-	c := repairClient(t, repairRunner(nil))
+	c := repairClient(t, &exec.FakeRunner{})
 	bad := filepath.Join(c.SessionsDir(), "o-r-9-1.json")
 	raw := []byte("{not json")
 	if err := os.WriteFile(bad, raw, 0o600); err != nil {
@@ -712,13 +661,15 @@ func assertSetAside(t *testing.T, c *Client, was string, want []byte) {
 // room and hide the session from the build that owns it.
 func TestRepairSetAside_RefusesWhileANewerBuildsWindowIsLive(t *testing.T) {
 	ref := Ref{Owner: "o", Repo: "r", Number: 1}
-	name := mustWindowName(t, ref)
 	ws := fakeWorkspace(t)
 	future := []byte(`{"workspace":"` + ws + `","ref":"o/r#1","agent":"claude",` +
-		`"createdAt":"2026-09-12T00:00:00Z","version":3,"phase":"active","revision":4}` + "\n")
+		`"createdAt":"2026-09-12T00:00:00Z","version":3,"phase":"active","revision":4,` +
+		`"terminalHost":"hc","windowId":"` + testHcID(1, false) + `"}` + "\n")
 
 	// Window live: the refusal.
-	c := repairClient(t, repairRunner(nil, sessionWinRow("forgectl", "$1", name)))
+	c := repairClient(t, &exec.FakeRunner{})
+	hostOf(c).put(mustWindowName(t, ref), StateLive)
+	hostOf(c).rows[0].ID = testHcID(1, false)
 	rec := filepath.Join(c.SessionsDir(), "o-r-1-1.json")
 	if err := os.WriteFile(rec, future, 0o600); err != nil {
 		t.Fatal(err)
@@ -745,7 +696,7 @@ func TestRepairSetAside_RefusesWhileANewerBuildsWindowIsLive(t *testing.T) {
 	}
 
 	// Window gone: it sets aside, and the launch block clears.
-	dead := repairClient(t, repairRunner(nil))
+	dead := repairClient(t, &exec.FakeRunner{})
 	deadRec := filepath.Join(dead.SessionsDir(), "o-r-1-1.json")
 	if err := os.WriteFile(deadRec, future, 0o600); err != nil {
 		t.Fatal(err)
@@ -794,9 +745,9 @@ func TestRepairSetAside_InteractiveGateHonorsBothAnswers(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var prompted string
 			postApprovals := 0
-			c := New(repairRunner(nil),
+			c := New(&exec.FakeRunner{},
 				WithSessionsDir(t.TempDir()), WithFindingsDir(t.TempDir()),
-				WithTmuxSession("forgectl"), WithLockWait(2*time.Second),
+				withRunnerHost(), WithLockWait(2*time.Second),
 				WithTTYCheck(func() bool { return true }),
 				WithApprover(func(string) (bool, error) { postApprovals++; return true, nil }),
 				WithRemovalConfirmer(func(prompt string) (bool, error) { prompted = prompt; return tc.answer, nil }),
@@ -837,9 +788,9 @@ func TestRepairSetAside_InteractiveGateHonorsBothAnswers(t *testing.T) {
 // forget refusal: a window still exists, so the record names something.
 func TestRepairForgetIfAbsent_RefusesOnALiveWindow(t *testing.T) {
 	ref := Ref{Owner: "o", Repo: "r", Number: 1}
-	name := mustWindowName(t, ref)
-	c := repairClient(t, repairRunner(nil, sessionWinRow("forgectl", "$1", name)))
-	path := seedPhaseRecord(t, c, ref, PhasePreparing, "")
+	c := repairClient(t, &exec.FakeRunner{})
+	path := seedPhaseRecord(t, c, ref, PhaseLaunching, fakeWorkspace(t))
+	runReview(t, c, path)
 
 	_, err := c.Repair(context.Background(), RepairOpts{Record: path, Apply: true, ForgetIfAbsent: true})
 	if err == nil {
@@ -861,7 +812,7 @@ func TestRepairForgetIfAbsent_RefusesOnALiveWindow(t *testing.T) {
 // invocation that was always safe.
 func TestRepairRollback_DryRunNeedsNoConfirmationOffATTY(t *testing.T) {
 	ref := Ref{Owner: "o", Repo: "r", Number: 1}
-	c := repairClient(t, repairRunner(nil)) // isTTY false, and no --yes below
+	c := repairClient(t, &exec.FakeRunner{}) // isTTY false, and no --yes below
 	ws := fakeWorkspace(t)
 	path := seedPhaseRecord(t, c, ref, PhaseLaunching, ws)
 
@@ -882,7 +833,7 @@ func TestRepairRollback_DryRunNeedsNoConfirmationOffATTY(t *testing.T) {
 // mid-delete, so a refusal that wrote one would forge it.
 func TestRepairRollback_RefusesAnUnactionableWorkspaceBeforeTheIntentRow(t *testing.T) {
 	ref := Ref{Owner: "o", Repo: "r", Number: 1}
-	c := repairClient(t, repairRunner(nil))
+	c := repairClient(t, &exec.FakeRunner{})
 	// An existing directory with no sandbox prefix: neither live nor cleanly
 	// absent, so teardown cannot act on it.
 	notASandbox := t.TempDir()
@@ -983,7 +934,7 @@ func TestMarshalRepairRow_ElidesRatherThanRefusing(t *testing.T) {
 // TestRepairSetAside_AnEscapeDenseRecordStillSettles is finding 6 end to end:
 // the record is set aside, and the audit trail survives.
 func TestRepairSetAside_AnEscapeDenseRecordStillSettles(t *testing.T) {
-	c := repairClient(t, repairRunner(nil))
+	c := repairClient(t, &exec.FakeRunner{})
 	bad := filepath.Join(c.SessionsDir(), "o-r-9-1.json")
 	raw := []byte("{" + strings.Repeat("<", 6000))
 	if err := os.WriteFile(bad, raw, 0o600); err != nil {
@@ -1070,7 +1021,7 @@ func TestMarshalRepairRow_NeverErrorsOnAnyFieldCombination(t *testing.T) {
 // the fix its intent row could not be written, so the one verb that clears an
 // unreadable record refused and every launch stayed blocked.
 func TestRepairSetAside_ARecordWithAnEnormousRefStillSettles(t *testing.T) {
-	c := repairClient(t, repairRunner(nil))
+	c := repairClient(t, &exec.FakeRunner{})
 	// 4000, not 3900. MEASURED: at 3900 the row still fits once the record
 	// payload alone is elided, so the pre-fix loop survived it and a test built
 	// on that length would pin nothing. At 4000 the row is 8258 bytes with no
@@ -1149,9 +1100,9 @@ func TestCappedRecordBytes_CutsOnARuneBoundary(t *testing.T) {
 // in the prompt a human approves.
 func TestRepairSetAside_ARefLessRecordProceedsAndSaysTheCheckDidNotRun(t *testing.T) {
 	var prompted string
-	c := New(repairRunner(nil),
+	c := New(&exec.FakeRunner{},
 		WithSessionsDir(t.TempDir()), WithFindingsDir(t.TempDir()),
-		WithTmuxSession("forgectl"), WithLockWait(2*time.Second),
+		withRunnerHost(), WithLockWait(2*time.Second),
 		WithTTYCheck(func() bool { return true }),
 		WithRemovalConfirmer(func(prompt string) (bool, error) { prompted = prompt; return true, nil }),
 	)
@@ -1184,56 +1135,38 @@ func TestRepairSetAside_ARefLessRecordProceedsAndSaysTheCheckDidNotRun(t *testin
 	assertSetAside(t, c, bad, raw)
 }
 
-// TestRepairAdoptWindow_TimeoutSaysTmuxDidNotAnswer is forgectl#712 item 1: a
-// bounded resolve that times out must refuse as "tmux did not answer", not
-// fall into the "no window named … exists" wording that describes a clean
-// absence. The deadline is read before the bound is released, since releasing
-// it cancels the context either way.
-func TestRepairAdoptWindow_TimeoutSaysTmuxDidNotAnswer(t *testing.T) {
-	old := lockedTmuxBudget
-	lockedTmuxBudget = 100 * time.Millisecond
-	t.Cleanup(func() { lockedTmuxBudget = old })
-	ref := Ref{Owner: "o", Repo: "r", Number: 1}
-	name := mustWindowName(t, ref)
-	fake := repairRunner(nil, sessionWinRow("forgectl", "$1", name))
-	h := &hangingTmux{FakeRunner: fake, blockVerb: "list-sessions"}
-	c := New(h, WithSessionsDir(t.TempDir()), WithFindingsDir(t.TempDir()),
-		WithTmuxSession("forgectl"), WithLockWait(2*time.Second),
-		WithTTYCheck(func() bool { return false }))
-	path := seedPhaseRecord(t, c, ref, PhaseLaunching, fakeWorkspace(t))
+// TestRepairAdoptWindow_TimeoutSaysTheHostDidNotAnswer is forgectl#712 item 1: a
+// bounded resolve that times out must refuse as "did not answer", not fall into
+// the wording that describes a clean absence. The deadline is read before the
+// bound is released, since releasing it cancels the context either way.
+func TestRepairAdoptWindow_TimeoutSaysTheHostDidNotAnswer(t *testing.T) {
+	shrinkLockedHostBudget(t, 100*time.Millisecond)
+	h := &hangingRunner{FakeRunner: &exec.FakeRunner{}, blockVerb: "find"}
+	c := hangingClient(t, h)
+	path := seedPhaseRecord(t, c, Ref{Owner: "o", Repo: "r", Number: 1}, PhaseLaunching, fakeWorkspace(t))
+	runReview(t, c, path)
 
 	report, err := c.Repair(context.Background(), RepairOpts{Record: path, Apply: true, AdoptWindow: true})
-	if err == nil {
-		t.Fatal("expected a refusal: tmux never answered the window lookup")
-	}
-	if !strings.Contains(err.Error(), "tmux did not answer") || strings.Contains(err.Error(), "no window named") {
-		t.Errorf("refusal = %q, want the tmux-did-not-answer wording, not the missing-window one", err)
+	if err == nil || !strings.Contains(err.Error(), "herdr-core did not answer") || strings.Contains(err.Error(), "holds no terminal") {
+		t.Fatalf("refusal = %v, want the did-not-answer wording, not the missing-review one", err)
 	}
 	if len(report.Items) != 1 || report.Items[0].Outcome != repairOutcomeRefused {
 		t.Errorf("items = %+v, want one item with outcome %q", report.Items, repairOutcomeRefused)
 	}
-	if got := readRecord(t, path).Phase; got != PhaseLaunching {
-		t.Errorf("a refusal mutated the record: phase = %q", got)
-	}
+	assertRefusedUntouched(t, c, h.FakeRunner, path)
 }
 
-// TestRepairAdoptWindow_UnreadableListIsNotAMissingWindow: an adopt whose
-// window lookup fails without a clean answer must not claim the window is
-// missing — an unreadable list is not an absent window.
-func TestRepairAdoptWindow_UnreadableListIsNotAMissingWindow(t *testing.T) {
-	ref := Ref{Owner: "o", Repo: "r", Number: 1}
-	fake := repairRunner(errors.New("tmux: permission denied"))
+// TestRepairAdoptWindow_UnreadableHostIsNotAMissingReview: an adopt whose lookup
+// fails without a clean answer must not claim the review is missing.
+func TestRepairAdoptWindow_UnreadableHostIsNotAMissingReview(t *testing.T) {
+	fake := &exec.FakeRunner{}
 	c := repairClient(t, fake)
-	path := seedPhaseRecord(t, c, ref, PhaseLaunching, fakeWorkspace(t))
+	hostOf(c).findErr = errors.New("permission denied")
+	path := seedPhaseRecord(t, c, Ref{Owner: "o", Repo: "r", Number: 1}, PhaseLaunching, fakeWorkspace(t))
 
 	_, err := c.Repair(context.Background(), RepairOpts{Record: path, Apply: true, AdoptWindow: true})
-	if err == nil {
-		t.Fatal("expected a refusal: the window list could not be read")
+	if err == nil || !strings.Contains(err.Error(), "could not say whether") || strings.Contains(err.Error(), "holds no terminal") {
+		t.Fatalf("refusal = %v, want the unreadable wording, not the missing-review one", err)
 	}
-	if !strings.Contains(err.Error(), "could not say whether") || strings.Contains(err.Error(), "no window named") {
-		t.Errorf("refusal = %q, want the unreadable wording, not the missing-window one", err)
-	}
-	if got := readRecord(t, path).Phase; got != PhaseLaunching {
-		t.Errorf("a refusal mutated the record: phase = %q", got)
-	}
+	assertRefusedUntouched(t, c, fake, path)
 }

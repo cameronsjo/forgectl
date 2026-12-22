@@ -92,13 +92,13 @@ func newProjectsConfigErrorCmd(err error) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:                "projects",
 		Aliases:            []string{"proj"},
-		Short:              "Find, clone and open projects: local, GitHub, Gitea",
+		Short:              "Find, clone and pick projects: local, GitHub, Gitea",
 		Args:               cobra.ArbitraryArgs,
 		DisableFlagParsing: true,
 		RunE:               fail,
 	}
 	cmd.AddCommand(
-		&cobra.Command{Use: "pick", Short: "Open a project in tmux (interactive or by name; clones if needed)", Args: cobra.ArbitraryArgs, DisableFlagParsing: true, RunE: fail},
+		&cobra.Command{Use: "pick", Short: projectsPickShort, Args: cobra.ArbitraryArgs, DisableFlagParsing: true, RunE: fail},
 		&cobra.Command{Use: "list [query]", Short: "List projects across local, GitHub, and Gitea (cloned + uncloned)", Args: cobra.ArbitraryArgs, DisableFlagParsing: true, RunE: fail},
 		&cobra.Command{Use: "clone <query>", Short: "Clone a project into its wing, or the {host}/{owner}/{repo} tree", Args: cobra.ArbitraryArgs, DisableFlagParsing: true, RunE: fail},
 		&cobra.Command{Use: "worktree <query>", Short: "Initialize a bare-repo worktree layout for a project", Args: cobra.ArbitraryArgs, DisableFlagParsing: true, RunE: fail},
@@ -109,13 +109,12 @@ func newProjectsConfigErrorCmd(err error) *cobra.Command {
 }
 
 // newProjectsCmd builds the `projects` parent command. The bare `forgectl projects`
-// (or `forgectl proj`) invocation runs the interactive picker — same zero-typing
-// affordance as `forgectl tmux`.
+// (or `forgectl proj`) invocation runs the interactive picker.
 func newProjectsCmd(client *projects.Client, th theme.Theme) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "projects",
 		Aliases: []string{"proj"},
-		Short:   "Find, clone and open projects: local, GitHub, Gitea",
+		Short:   "Find, clone and pick projects: local, GitHub, Gitea",
 		// A stray subverb must not fall through to RunE below (forgectl#479;
 		// TestGroupParentsRefuseStrayTokens).
 		Args: cobra.NoArgs,

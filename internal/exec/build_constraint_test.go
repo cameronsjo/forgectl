@@ -84,7 +84,7 @@ func guardConfigTags(c guardConfig) map[string]bool {
 // tag in guardConfigTags, or a filename rule it gets wrong, shows up there
 // as a disagreement rather than as a quiet pass.
 //
-// Mutations that turn it red: a production file internal/tmux/zz_probe.go
+// Mutations that turn it red: a production file internal/pr/zz_probe.go
 // tagged //go:build forgectl_zz; the same file tagged //go:build 386; the
 // same file untagged but named zz_probe_plan9.go; drop "unix" from
 // guardConfigTags (every _unix.go file disagrees with go list).

@@ -29,9 +29,6 @@ const breadcrumbVersion = 2
 const (
 	// expectNewRecord means the destination must NOT exist.
 	expectNewRecord = 0
-	// expectLegacyRecord means the destination must exist as a legacy (no
-	// version) record — the one shape that carries no revision to compare.
-	expectLegacyRecord = -1
 )
 
 // errRecordRevisionMismatch is the compare-and-write refusal. The message is
@@ -210,7 +207,7 @@ func workspaceRoom(bc Breadcrumb) (int, error) {
 	widest.Phase = PhaseNeedsRepair
 	widest.Revision = math.MaxInt64
 	widest.Attempts = math.MaxInt64
-	widest.WindowID = widestWindowID
+	widest.WindowID = widestHcReviewID
 	widest.RepairReason = strings.Repeat("r", breadcrumbTextMaxBytes)
 	widest.LastError = strings.Repeat("e", breadcrumbTextMaxBytes)
 	widest.LastAttempt = time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC)
@@ -238,7 +235,7 @@ func workspaceRoom(bc Breadcrumb) (int, error) {
 //
 // Compare-and-write: expectNewRecord requires an absent destination; a
 // positive expectRevision requires a version-2 record at exactly that
-// revision; expectLegacyRecord requires a legacy record. An ABSENT destination
+// revision. An ABSENT destination
 // against a positive expectRevision is a mismatch, not a create — a record a
 // peer tore down between our read and our write must not be resurrected.
 func writeRecordAtomic(rfs recordFS, dir, name string, data []byte, expectRevision int) error {
@@ -338,13 +335,6 @@ func checkRecordRevision(rfs recordFS, dest string, expect int) error {
 	bc, err := decodeBreadcrumb(data)
 	if err != nil {
 		return fmt.Errorf("re-read record %s before writing: %w", termsafe.QuotePath(dest), err)
-	}
-	if expect == expectLegacyRecord {
-		if bc.Version != 0 {
-			return fmt.Errorf("%w: expected a legacy record at %s, found version %d",
-				errRecordRevisionMismatch, termsafe.QuotePath(dest), bc.Version)
-		}
-		return nil
 	}
 	if bc.Version == 0 || bc.Revision != expect {
 		return fmt.Errorf("%w: %s", errRecordRevisionMismatch, termsafe.QuotePath(dest))

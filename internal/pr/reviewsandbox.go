@@ -59,7 +59,7 @@ const reviewSettingSources = ""
 //
 //   - FailIfUnavailable: without it Claude Code prints a warning and runs
 //     commands UNSANDBOXED when the sandbox cannot start. The review runs in
-//     a detached tmux window where nobody reads that warning.
+//     a detached terminal where nobody reads that warning.
 //   - AllowUnsandboxedCommands false: ignore the model's
 //     `dangerouslyDisableSandbox` retry, which is exactly what an injected
 //     reviewer would ask for.

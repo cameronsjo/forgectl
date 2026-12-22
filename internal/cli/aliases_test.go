@@ -7,10 +7,8 @@ import (
 )
 
 // TestApplyAliases_SkipsDashAndSelfName pins the two skip rules the shared
-// helper carries: "-" (tmux last's argv-only shorthand — not a valid
-// standalone Cobra command name) and a self-alias. TmuxAliases["last"] is
-// {"-"} exactly, so last must end up with NO Cobra aliases — the "-" spelling
-// stays argv-only (dispatch.go), never a cobra alias.
+// helper carries: "-" (an argv-only shorthand — not a valid standalone Cobra
+// command name) and a self-alias.
 func TestApplyAliases_SkipsDashAndSelfName(t *testing.T) {
 	parent := &cobra.Command{Use: "parent"}
 	last := &cobra.Command{Use: "last"}

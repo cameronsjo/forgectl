@@ -144,7 +144,7 @@ func TestRepairLog_AFIFOFailsFast(t *testing.T) {
 		wantNotRegular(t, "appendRepairRowLocked", mustFailFast(t, "appendRepairRowLocked", func() error { return appendErr(c) }))
 	})
 	t.Run("prune", func(t *testing.T) {
-		c := pruneClient(t, repairRunner(nil))
+		c := pruneClient(t, capRunner())
 		fifoLog(t, c)
 		var report PruneReport
 		err := mustFailFast(t, "Prune", func() error {
@@ -194,7 +194,7 @@ func TestRepairLog_ASymlinkToARegularFileIsRefused(t *testing.T) {
 		targetUnchanged(t, target)
 	})
 	t.Run("prune", func(t *testing.T) {
-		c := pruneClient(t, repairRunner(nil))
+		c := pruneClient(t, capRunner())
 		target := setup(t, c)
 		var report PruneReport
 		err := mustFailFast(t, "Prune", func() error {
@@ -233,7 +233,7 @@ func TestRepairLog_ASymlinkToDevZeroIsRefusedFast(t *testing.T) {
 		wantNotRegular(t, "appendRepairRowLocked", mustFailFast(t, "appendRepairRowLocked", func() error { return appendErr(c) }))
 	})
 	t.Run("prune", func(t *testing.T) {
-		c := pruneClient(t, repairRunner(nil))
+		c := pruneClient(t, capRunner())
 		symlinkLog(t, c, zero)
 		var report PruneReport
 		err := mustFailFast(t, "Prune", func() error {
@@ -259,7 +259,7 @@ func TestRepairLog_AMissingLogReadsAsEmpty(t *testing.T) {
 		t.Errorf("trail = %+v, want empty", trail)
 	}
 
-	pc := pruneClient(t, repairRunner(nil))
+	pc := pruneClient(t, capRunner())
 	report, err := pruneLogErr(pc)
 	if err != nil {
 		t.Fatalf("Prune on a missing log: %v", err)
@@ -392,7 +392,7 @@ func TestRepairLog_ASocketOrDirectoryIsTheTypedRefusal(t *testing.T) {
 			}
 		})
 		t.Run(tc.kind+"/prune", func(t *testing.T) {
-			c := pruneClient(t, repairRunner(nil), WithSessionsDir(sessionsDir(t)))
+			c := pruneClient(t, capRunner(), WithSessionsDir(sessionsDir(t)))
 			tc.place(t, c)
 			var report PruneReport
 			err := mustFailFast(t, "Prune", func() error {

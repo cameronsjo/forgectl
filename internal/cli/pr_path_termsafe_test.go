@@ -40,7 +40,7 @@ const hostileBreadcrumbName = "o-r-1-\x1b[2K\rspoofed\u202Edesrever.json"
 
 // seedHostileBreadcrumb writes one stale breadcrumb whose FILENAME is hostile
 // while its record contents are perfectly ordinary, and returns the sessions
-// dir. Stale, so `pr list` renders it without asking tmux anything.
+// dir. Stale, so `pr list` renders it without asking the review host anything.
 func seedHostileBreadcrumb(t *testing.T) string {
 	t.Helper()
 	sessionsDir := t.TempDir()
@@ -90,7 +90,7 @@ func assertRenderIsInert(t *testing.T, out string) {
 func TestPrList_EscapesAControlBearingBreadcrumbName(t *testing.T) {
 	sessionsDir := seedHostileBreadcrumb(t)
 	fake := &exec.FakeRunner{}
-	client := pr.New(fake, pr.WithSessionsDir(sessionsDir), pr.WithTmuxSession("forgectl"))
+	client := pr.New(fake, pr.WithSessionsDir(sessionsDir))
 
 	cmd := newPrListCmd(client)
 	var stdout bytes.Buffer
@@ -108,7 +108,7 @@ func TestPrList_EscapesAControlBearingBreadcrumbName(t *testing.T) {
 func TestPrList_LeavesAnOrdinaryPathVerbatim(t *testing.T) {
 	sessionsDir := t.TempDir()
 	seedSummaries(t, sessionsDir, nil, []pr.Ref{{Owner: "o", Repo: "r", Number: 1}})
-	client := pr.New(&exec.FakeRunner{}, pr.WithSessionsDir(sessionsDir), pr.WithTmuxSession("forgectl"))
+	client := pr.New(&exec.FakeRunner{}, pr.WithSessionsDir(sessionsDir))
 	summaries, _, err := client.List(context.Background())
 	if err != nil {
 		t.Fatalf("List: %v", err)

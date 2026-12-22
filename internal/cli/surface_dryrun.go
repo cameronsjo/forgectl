@@ -10,7 +10,7 @@ import (
 
 // `surface launch --dry-run` and `surface close --dry-run` run every check the
 // real verb runs before it writes, print what it would do, and change nothing:
-// no worktree, no ledger row, no branch, no herdr or tmux call that creates or
+// no worktree, no ledger row, no branch, no hc call that creates or
 // closes a workspace. The preview never prints the harness path, its
 // arguments, its environment or a brief: surface keeps those out of anything a
 // manager or a log could read, and a preview is read by both.

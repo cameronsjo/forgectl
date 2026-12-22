@@ -86,15 +86,15 @@ type Breadcrumb struct {
 	// Revision is the compare-and-write counter, starting at 1.
 	Revision int `json:"revision,omitempty"`
 	// WindowID is the review host's own identity for the review
-	// (HostedReview.ID): for tmux what tmuxWindowID spells, for herdr-core
-	// what HcReviewID spells. An active record always holds one. A tmux record
-	// holds none in any other phase. A herdr-core record also holds one while
-	// launching and keeps it when it is parked, because that is what finds the
-	// review again (validateHostIdentity). It is NEVER authority for an action
+	// (HostedReview.ID), what HcReviewID spells. An active record always holds
+	// one. So does a launching one, and it is kept when the record is parked,
+	// because that is what finds the review again (validateHostIdentity). A
+	// record from a build that ran reviews in tmux holds a tmux id, and only
+	// while active. It is NEVER authority for an action
 	// on its own; the host has to confirm it first.
 	WindowID string `json:"windowId,omitempty"`
 	// TerminalHost says which program runs the review: "hc" for herdr-core,
-	// absent for tmux, so a tmux record stays byte-identical. Every record this
+	// absent on a record from a build that used tmux. Every record this
 	// build creates carries it from its first write.
 	TerminalHost string `json:"terminalHost,omitempty"`
 	// RepairReason names the expectation that broke, written at the throw

@@ -48,7 +48,7 @@ func TestHcTeardown_ASecondOneAfterARefusalStillFindsTheReview(t *testing.T) {
 
 	host.unseen = []string{mustWindowName(t, hcRef)}
 	for i := range 2 {
-		if err := c.Teardown(ctx, path); !errors.Is(err, ErrWindowStateUnreadable) || !UnsettledOnHerdrCore(err) {
+		if err := c.Teardown(ctx, path); !errors.Is(err, ErrWindowStateUnreadable) {
 			t.Fatalf("Teardown %d = %v, want a herdr-core refusal", i+1, err)
 		}
 		if bc := readRecord(t, path); bc.Phase != PhaseNeedsRepair || bc.WindowID != id || !exists(ws) {
@@ -256,7 +256,7 @@ func TestHcRepair_AParkedRecordDoesNotShowItsNeighborsState(t *testing.T) {
 	if err != nil || len(records) != 2 {
 		t.Fatalf("List = %+v, %v", records, err)
 	}
-	states, _ := c.WindowsLiveForListing(ctx, records)
+	states := c.WindowsLive(ctx, records)
 	for _, r := range records {
 		want := StateLive
 		if r.Path() == parked {
@@ -308,7 +308,7 @@ func TestHcListing_OneUnreadableReviewDoesNotHideTheOthers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	states, _ := c.WindowsLiveForListing(ctx, records)
+	states := c.WindowsLive(ctx, records)
 	for _, r := range records {
 		if got, state := states[r.Path()], want[r.Ref()]; got != state {
 			t.Errorf("%s = %d, want %d", r.Ref(), got, state)
@@ -336,21 +336,20 @@ func TestHcRecordedIDs_AreKeyedByName(t *testing.T) {
 }
 
 // TestRawRecord_AnUnreadableIdentityIsNotAMissingOne: both gates that act on a
-// record this build cannot decode must refuse, on either host.
+// record this build cannot decode must refuse, whichever host it names.
 func TestRawRecord_AnUnreadableIdentityIsNotAMissingOne(t *testing.T) {
 	ctx := context.Background()
 	for name, fields := range map[string]string{
-		"hc, not a string":  `"terminalHost":"hc","windowId":{"core":"x"}`,
-		"hc, null":          `"terminalHost":"hc","windowId":null`,
-		"hc, other format":  `"terminalHost":"hc","windowId":"hc2:something"`,
-		"tmux, not an id":   `"windowId":7`,
-		"tmux, hc id":       `"windowId":"` + testHcID(1, false) + `"`,
-		"an unknown host":   `"terminalHost":"zellij"`,
-		"host not a string": `"terminalHost":3`,
+		"hc, not a string":   `"terminalHost":"hc","windowId":{"core":"x"}`,
+		"hc, null":           `"terminalHost":"hc","windowId":null`,
+		"hc, other format":   `"terminalHost":"hc","windowId":"hc2:something"`,
+		"no host, not an id": `"windowId":7`,
+		"no host, hc id":     `"windowId":"` + testHcID(1, false) + `"`,
+		"an unknown host":    `"terminalHost":"zellij"`,
+		"host not a string":  `"terminalHost":3`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			run := &exec.FakeRunner{} // tmux answers with no windows
-			c := New(run, WithReviewHost(&fakeHost{}), WithSessionsDir(t.TempDir()), WithTTYCheck(func() bool { return false }))
+			c := New(&exec.FakeRunner{}, WithReviewHost(&fakeHost{}), WithSessionsDir(t.TempDir()), WithTTYCheck(func() bool { return false }))
 			raw := []byte(`{"ref":"o/r#1","version":3,"phase":"active",` + fields + "}\n")
 			path := filepath.Join(c.SessionsDir(), "o-r-1-1.json")
 			if err := os.WriteFile(path, raw, 0o600); err != nil {
@@ -364,72 +363,6 @@ func TestRawRecord_AnUnreadableIdentityIsNotAMissingOne(t *testing.T) {
 				t.Errorf("Prune = %v, file kept = %v; want it kept", err, exists(aside))
 			}
 		})
-	}
-}
-
-// TestOlderReview_IsFoundOnTmuxAndOnlyThere drives a record an older forgectl
-// wrote on a client whose new reviews run on herdr-core.
-func TestOlderReview_IsFoundOnTmuxAndOnlyThere(t *testing.T) {
-	// An active record holds a tmux window id, which parking has to clear.
-	for phase, id := range map[Phase]string{PhaseLaunching: "", PhaseActive: tmuxWindowID("123", "456", "@5")} {
-		t.Run(string(phase), func(t *testing.T) { olderReviewIsFoundOnTmux(t, phase, id) })
-	}
-}
-
-func olderReviewIsFoundOnTmux(t *testing.T, phase Phase, id string) {
-	ctx := context.Background()
-	host := &fakeHost{}
-	name := mustWindowName(t, hcRef)
-	var tmuxDown bool
-	run := reviewServer(name)
-	answer := run.RunFunc
-	run.RunFunc = func(bin string, args []string) (string, error) {
-		if bin == "tmux" && tmuxDown {
-			return "", errors.New("boom")
-		}
-		return answer(bin, args)
-	}
-	c := New(run, WithReviewHost(host), WithTmuxSession("forgectl"), WithSessionsDir(t.TempDir()),
-		WithTTYCheck(func() bool { return false }))
-
-	if _, live, _, ok := c.Admit(ctx, 4); !ok || live != 0 || len(run.Calls) != 0 {
-		t.Fatalf("Admit with no older record = live %d, ok %v, %d tmux calls; want tmux left alone", live, ok, len(run.Calls))
-	}
-
-	ws := fakeWorkspace(t)
-	path, err := writeBreadcrumb(c.SessionsDir(), hcRef, Breadcrumb{
-		Workspace: ws, Ref: hcRef.String(), Agent: "claude", CreatedAt: time.Now().UTC(),
-		Version: breadcrumbVersion, Phase: phase, Revision: 1, WindowID: id,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	records, _, err := c.List(ctx)
-	if err != nil || len(records) != 1 || !records[0].StartedByOlderForgectl() {
-		t.Fatalf("List = %+v, %v; want one record from an older forgectl", records, err)
-	}
-	if states, _ := c.WindowsLiveForListing(ctx, records); states[path] != StateLive {
-		t.Errorf("state = %d, want live from tmux", states[path])
-	}
-	if _, live, _, ok := c.Admit(ctx, 4); !ok || live != 1 {
-		t.Errorf("Admit = live %d, ok %v; want the older review to hold a slot", live, ok)
-	}
-	tmuxDown = true
-	if _, live, _, ok := c.Admit(ctx, 4); !ok || live != 1 {
-		t.Errorf("Admit with tmux down = live %d, ok %v; want it counted, and new reviews still allowed", live, ok)
-	}
-	if err := c.Teardown(ctx, path); err == nil || UnsettledOnHerdrCore(err) || !exists(ws) {
-		t.Fatalf("Teardown with tmux down = %v, workspace kept = %v; want a tmux refusal", err, exists(ws))
-	}
-	if bc := readRecord(t, path); bc.Phase != PhaseNeedsRepair || bc.WindowID != "" || bc.TerminalHost != "" {
-		t.Errorf("parked record = %+v, want the shape an older build reads", bc)
-	}
-	tmuxDown = false
-	if err := c.Teardown(ctx, path); err != nil || exists(path) || exists(ws) {
-		t.Errorf("Teardown = %v, record left = %v, workspace left = %v", err, exists(path), exists(ws))
-	}
-	if _, killed := findCallVerb(run.Calls, "tmux", "kill-window"); !killed || len(host.asked) != 0 || len(host.ended) != 0 {
-		t.Errorf("tmux window killed = %v, herdr-core asked to act on %v %v; want tmux only", killed, host.asked, host.ended)
 	}
 }
 
@@ -456,7 +389,7 @@ func TestSummary_StartedByOlderForgectl(t *testing.T) {
 func TestHcRecord_WhichIdentityEachPhaseMayHold(t *testing.T) {
 	const none = ""
 	pending, started := testHcID(1, true), testHcID(1, false)
-	tmuxID := tmuxWindowID("1", "2", "@3")
+	const tmuxID = olderTmuxID
 	for _, tc := range []struct {
 		phase Phase
 		host  string
@@ -490,7 +423,7 @@ func TestHcReviewID_ParsesOnlyWhatItWrites(t *testing.T) {
 	}
 	good := testHcID(1, false)
 	for _, id := range []string{
-		"", "hc:", "@1", tmuxWindowID("1", "2", "@3"), good + ":x", good[1:], strings.ToUpper(good),
+		"", "hc:", "@1", olderTmuxID, good + ":x", good[1:], strings.ToUpper(good),
 		strings.Replace(good, "hc-default-session", "tmux-default", 1),
 		strings.Replace(good, ":t1:", ":7:", 1), strings.Replace(good, ":17", ":+17", 1), strings.Replace(good, ":17", ":-17", 1),
 	} {
@@ -498,7 +431,7 @@ func TestHcReviewID_ParsesOnlyWhatItWrites(t *testing.T) {
 			t.Errorf("ParseHcReviewID(%q) was accepted", id)
 		}
 	}
-	if len(widestHcReviewID) < len(good) || len(widestWindowID) < len(widestHcReviewID) || len(widestWindowID) < len(widestTmuxWindowID) {
+	if len(widestHcReviewID) < len(good) {
 		t.Error("the reserved width is narrower than an identity some host writes")
 	}
 	// The placeholder in a pending identity is never one hc could be asked about

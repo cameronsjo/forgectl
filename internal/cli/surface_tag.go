@@ -104,32 +104,17 @@ func newSurfaceTagCmd(deps module.Deps) *cobra.Command {
 	opts := tagOptions{}
 	cmd := &cobra.Command{
 		Use:   "tag <name>",
-		Short: "Set or clear display tokens on a worker's herdr pane",
-		Long: `tag sets or clears display tokens on a launched worker's root pane in herdr
-(herdr pane report-metadata, source forgectl-surface). A herdr sidebar row
-shows a token named k as $k, for example $task or $issue. Keys share herdr's
-token map with every other reporter, and herdr's own keys (session, cwd,
-worktree, branch) are taken, so pick one nothing else sets. Tokens are display
-only: they change no agent state, wait or notification.
+		Short: "Set or clear display tokens on a worker (hc has none, so it refuses)",
+		Long: `tag is refused for every worker this build can launch: display tokens were
+sidebar metadata of the legacy herdr adapter, which moved to a plugin, and hc
+has none. It checks its arguments, then exits 2 and changes nothing.
 
---token k=v sets a token and --clear-token k clears one; each repeats, up to
-16 in all. A key is 1-32 ASCII letters, digits, '_' or '-', not starting
-with '-'. A value is 1-80
-characters with no control, bidi or invisible character and no leading or
-trailing space, so herdr stores exactly what was sent. A key may appear once.
+--token k=v would set a token and --clear-token k clear one; each repeats, up
+to 16 in all. A key is 1-32 ASCII letters, digits, '_' or '-', not starting
+with '-'. A value is 1-80 characters with no control, bidi or invisible
+character and no leading or trailing space. A key may appear once.
 
-The pane is written only after the checks every write to a worker makes: its
-workspace carries forgectl's ownership marker and herdr places the pane in
-it.
-
---json prints {"name","pane_id","set","cleared"}.
-
-Exit 0: tagged. Exit 1: the worker's workspace is gone, herdr could not be
-read, or herdr refused the report. Exit 2: a usage error (no such worker, a
-worker not at stage launched, a bad token).
-
-  forgectl surface tag fix-login --token task=PAP-12 --token issue=forgectl#1239
-  forgectl surface tag fix-login --clear-token task --json`,
+Exit 2: always.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts.Name = args[0]
@@ -145,7 +130,7 @@ worker not at stage launched, a bad token).
 }
 
 // parseTagTokens turns --token k=v flags into a map, refusing a malformed or
-// repeated key before anything reaches herdr.
+// repeated key.
 func parseTagTokens(tokens []string) (map[string]string, error) {
 	set := make(map[string]string, len(tokens))
 	for _, t := range tokens {

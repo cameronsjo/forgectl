@@ -20,7 +20,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
-// `surface close <name>` closes a worker's herdr workspace, then removes its
+// `surface close <name>` closes a worker's hc terminal, then removes its
 // worktree only when that provably loses no work. It never deletes the branch.
 
 const (
@@ -90,7 +90,7 @@ func newSurfaceCloseCmd(deps module.Deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "close <name>",
 		Short: "Close a worker's workspace; remove its worktree only if no work is lost",
-		Long: `close closes the named worker's herdr workspace, then removes its worktree
+		Long: `close closes the named worker's hc terminal, then removes its worktree
 when all of these hold, and keeps it otherwise, naming each check that failed:
 
   - git status --porcelain --ignored is empty (ignored files count as work)
@@ -106,17 +106,12 @@ leaves it that way. A gh failure keeps the worktree.
 
 The branch is never deleted. The worktree path comes from git worktree list,
 never from the ledger. close works on a worker at any stage, so it cleans up
-after a launch that died partway. It refuses, touching nothing, when herdr
-cannot be read, when the workspace cannot be proven to be forgectl's, or
+after a launch that died partway. It refuses, touching nothing, when hc
+cannot be read, when the terminal cannot be proven to be forgectl's, or
 when the row is a launch at pending or worktree less than ten minutes old,
-which may still be running. A row at stage closed skips herdr.
+which may still be running. A row at stage closed skips hc.
 
-After a herdr restart the worker's harness is gone with the old server.
-close then looks for forgectl's ownership marker on the new server: none
-means the workspace is already gone, and one at the recorded id (a workspace
-herdr restored) is closed.
-
-With --surface hc, close runs hc kill (while the program still runs) and then
+close runs hc kill (while the program still runs) and then
 hc rm, only on a terminal whose forgectl.surface label, creation time and hc
 core all match the ledger's reference. Anything else is refused. The terminal
 check (address, creation time, label) runs again between kill and rm, which
@@ -130,7 +125,7 @@ once the work is saved.
 
 --dry-run runs the checks that need no write (the launch-in-flight refusal, the
 ledger stage, and the read-only worktree inspection, its gh read included) and
-prints what close would do, changing nothing: herdr is not asked, so it cannot say whether herdr
+prints what close would do, changing nothing: hc is not asked, so it cannot say whether hc
 would refuse, and a workspace that would be closed reads "would-close". It
 exits 1 where close would refuse, so close --dry-run && close stops where
 close would. git status runs without optional locks, so the preview takes no
@@ -154,7 +149,7 @@ refused. Exit 2: a usage or setup error.
 	addWorkerSurfaceFlag(cmd, &opts.Surface)
 	cmd.Flags().BoolVar(&opts.KeepWorktree, "keep-worktree", false, "close the workspace and keep the worktree")
 	cmd.Flags().BoolVar(&opts.JSON, "json", false, `print {"name","branch","closed","workspace","worktree","kept_because","forgotten","reason","note"} as JSON (with --dry-run, the preview's keys)`)
-	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", false, "print what close would do and change nothing (herdr is not asked)")
+	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", false, "print what close would do and change nothing (hc is not asked)")
 	return cmd
 }
 
@@ -309,8 +304,8 @@ func decideWorkspace(row worker.Row, now time.Time) workspaceDecision {
 	case len(row.Ref) == 0:
 		d := workspaceDecision{state: closeWorkspaceNone}
 		if row.Recovery != "" {
-			d.note = "a failed launch may have left a herdr workspace labeled " + row.Recovery +
-				"; forgectl cannot prove it is its own, so close it in herdr if it is still there"
+			d.note = "a failed launch may have left an hc terminal labeled " + row.Recovery +
+				"; forgectl cannot prove it is its own, so end it with hc if it is still there"
 		}
 		return d
 	}

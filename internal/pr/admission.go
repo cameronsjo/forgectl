@@ -27,33 +27,9 @@ func MaxConcurrentReviews(cfgMax int) int {
 	return cfgMax
 }
 
-// countableWindows is the host's listing for COUNTING reviews: a host that has
-// exited (ErrReviewHostExited — tmux 3.4 leaves its socket behind on every
-// exit, including when the last review window closes) holds no reviews, so it
-// counts as zero rather than as an unreadable host (forgectl#786). Every other
-// failure stays an error.
-//
-// It is for counts and for listings shown to an operator ONLY. It must never
-// feed a "gone" verdict or anything that destroys state: a refused connect
-// proves no server listens now, not that a crashed server's panes died with
-// it (#746, #765). reviewViews — which gates repair's rollback and forget,
-// and prune — and VerifyDispatched, which reports reviews
-// gone, keep the strict listing for exactly that reason.
-func (c *Client) countableWindows(ctx context.Context, known []ReviewKey) ([]HostedReview, error) {
-	reviews, err := c.host.List(ctx, known)
-	if errors.Is(err, ErrReviewHostExited) {
-		return nil, nil
-	}
-	return reviews, err
-}
-
-// countUnreadable says the review count could not be read, and what to check.
-func (c *Client) countUnreadable() string {
-	if c.terminalHost == "" {
-		return "the tmux review window count could not be read; check `tmux list-windows -a`, then retry"
-	}
-	return "the count of running reviews could not be read from herdr-core; check `hc ls --all`, then retry"
-}
+// errCountUnreadable says the review count could not be read, and what to check.
+var errCountUnreadable = errors.New(
+	"the count of running reviews could not be read from herdr-core; check `hc ls --all`, then retry")
 
 // mayBeRunning reports whether a listed row can hold a review slot. A finished
 // review does not: its command has exited. One whose state the host could not
@@ -65,21 +41,16 @@ func mayBeRunning(r HostedReview) bool {
 // LiveReviews counts the reviews the host holds whose name starts with
 // reviewWindowPrefix and that have not finished — the live count of in-flight
 // review launches. ok is false only when the count genuinely could not be read
-// (see countableWindows); a host with no matching review is a legitimate zero,
-// not a failure.
+// (a host with no matching review is a legitimate zero, not a failure).
 //
 // It reads no records, so it gives the host no identities; admission, which
 // does, counts through reviewWindowSnapshot.
-//
-// The host's listing is the sole input, deliberately: an earlier version asked
-// tmux "does the session exist" first, which swallowed a transport failure as
-// "absent, zero windows" and let the cap fail OPEN (see tmuxHost.List).
 //
 // One residual IS accepted here, deliberately conservative: a user-named
 // "pr-*" window unrelated to a review gets counted too, which only makes
 // admission MORE conservative (fewer slots granted), never less.
 func (c *Client) LiveReviews(ctx context.Context) (n int, ok bool) {
-	wins, err := c.countableWindows(ctx, nil)
+	wins, err := c.host.List(ctx, nil)
 	if err != nil {
 		return 0, false
 	}
@@ -97,20 +68,17 @@ func (c *Client) LiveReviews(ctx context.Context) (n int, ok bool) {
 // "unknown" rather than "gone", because a transport-level failure is
 // indistinguishable from a vanished review if the two are collapsed.
 //
-// Why this exists: tmux destroys a window with its command, so a review agent
-// that dies seconds after launch (a rejected model, a bad flag, a missing
-// binary) leaves a record that says active forever. This is the read that tells
-// the truth.
+// Why this exists: a review agent that dies seconds after launch (a rejected
+// model, a bad flag, a missing binary) leaves a record that says active
+// forever. This is the read that tells the truth.
 func (c *Client) WindowLive(ctx context.Context, ref Ref) (live bool, ok bool) {
-	state, err := c.reviewStateByName(ctx, ref, reviewAt{terminalHost: c.terminalHost, byName: true})
+	state, err := c.reviewStateByName(ctx, ref, reviewAt{terminalHost: terminalHostHc, byName: true})
 	return state == StateLive, err == nil
 }
 
 // reviewStateByName is the state of any review that carries ref's name on the
 // host at names, with one the host could not settle returned as an error. It
-// keeps the reason, for a refusal that must tell the operator what to do next:
-// an exited host (ErrReviewHostExited) has a remedy an unreadable one in
-// general does not (forgectl#805). With a nil error the state is live, finished
+// keeps the reason, for a refusal that must tell the operator what to do next. With a nil error the state is live, finished
 // or gone, and only gone means nothing is left on the host.
 func (c *Client) reviewStateByName(ctx context.Context, ref Ref, ats ...reviewAt) (ReviewState, error) {
 	name, err := ReviewWindowName(ref)
@@ -123,13 +91,10 @@ func (c *Client) reviewStateByName(ctx context.Context, ref Ref, ats ...reviewAt
 }
 
 // recordedReviewState is the state of the one review a record describes. A
-// herdr-core record names its review exactly, so a newer review of the same PR
-// does not answer for it; tmux knows only the name.
+// record names its review exactly, so a newer review of the same PR does not
+// answer for it.
 func (c *Client) recordedReviewState(ctx context.Context, ref Ref, at reviewAt) (ReviewState, error) {
-	if at.terminalHost == "" {
-		return c.reviewStateByName(ctx, ref, at)
-	}
-	tctx, done := c.boundedTmux(ctx)
+	tctx, done := c.boundedHost(ctx)
 	defer done()
 	review, err := c.resolveReviewWindow(tctx, ref, at)
 	if errors.Is(err, ErrReviewGone) {
@@ -148,12 +113,9 @@ func (c *Client) recordedReviewState(ctx context.Context, ref Ref, at reviewAt) 
 // and no other.
 //
 // Two records of one PR are told apart, because their reviews are: a parked
-// record beside a running review must not read as live. tmux knows only the
-// name, so there two records do share an answer.
-//
-// It reads the STRICT listing: an exited tmux server is unknown here, not "no
-// window is live" (#786; the same-server proof of #746). WindowsLiveForListing
-// is the display-only variant.
+// record beside a running review must not read as live. A review an older
+// forgectl started in tmux is always StateUnknown, because this build cannot
+// look.
 func (c *Client) WindowsLive(ctx context.Context, records []SessionSummary) map[string]ReviewState {
 	views := c.recordViews(ctx, records)
 	states := make(map[string]ReviewState, len(views))
@@ -161,27 +123,6 @@ func (c *Client) WindowsLive(ctx context.Context, records []SessionSummary) map[
 		states[path] = view.state
 	}
 	return states
-}
-
-// WindowsLiveForListing is WindowsLive for `pr list`'s display: an exited tmux
-// server's leftover socket reads as no live window, the way countableWindows
-// counts it, not as an unreadable tmux (forgectl#786). It must never gate an
-// action.
-//
-// hostExited reports that tmux read exactly that state, so the display can say
-// "no tmux server" rather than "window gone" (forgectl#805): the strict reads
-// refuse to reach "gone" on the same evidence, and the harsher label sends an
-// operator to teardown. Only a review an older forgectl started can be on tmux.
-func (c *Client) WindowsLiveForListing(ctx context.Context, records []SessionSummary) (states map[string]ReviewState, hostExited bool) {
-	views := c.recordViews(ctx, records)
-	states = make(map[string]ReviewState, len(views))
-	for path, view := range views {
-		states[path] = view.state
-		if view.state == StateUnknown && errors.Is(view.err, ErrReviewHostExited) {
-			states[path], hostExited = StateGone, true
-		}
-	}
-	return states, hostExited
 }
 
 // recordViews reads each host's strict listing once and gives every record the
@@ -193,15 +134,17 @@ func (c *Client) recordViews(ctx context.Context, records []SessionSummary) map[
 			names = append(names, name)
 		}
 	}
-	keys, _ := c.reviewKeys(names, c.recordedReviews(records))
+	keys, _ := reviewKeys(names, recordedReviews(records))
 	listed := c.listReviews(ctx, keys)
 	out := make(map[string]reviewView, len(records))
 	for _, r := range records {
 		view := reviewView{state: StateGone}
 		name, err := ReviewWindowName(r.ref)
-		at, asked := c.placeOf(r)
+		at := r.at()
 		switch {
-		case err != nil || !asked || at.neverStarted():
+		case err != nil || at.neverStarted():
+		case at.older():
+			view = reviewView{state: StateUnknown, err: ErrOlderReview}
 		case at.unreadable():
 			view = reviewView{state: StateUnknown, err: errReviewStateUnknown}
 		default:
@@ -216,19 +159,12 @@ func (c *Client) recordViews(ctx context.Context, records []SessionSummary) map[
 	return out
 }
 
-// placeOf is where a record says its review is. ok is false for a tmux record
-// that never reached a launch, once new reviews run elsewhere: nothing was
-// started, and a machine with no older review must never run tmux.
-func (c *Client) placeOf(r SessionSummary) (at reviewAt, ok bool) {
-	return reviewAt{terminalHost: r.terminalHost, id: r.windowID},
-		r.terminalHost != "" || c.terminalHost == "" || mayHaveStarted(r.phase)
-}
-
 // recordedReviews is where the caller's records say their reviews are, by
 // review NAME: two refs that differ only in GitHub host share one name, and so
 // one review slot, so a key that told them apart would lose an identity. A name
-// can have more than one record. One that placeOf rules out is left out.
-func (c *Client) recordedReviews(records []SessionSummary) map[string][]reviewAt {
+// can have more than one record. One an older forgectl started in tmux, or that
+// never started, is left out: there is no host to ask about it.
+func recordedReviews(records []SessionSummary) map[string][]reviewAt {
 	out := make(map[string][]reviewAt, len(records))
 	for _, r := range records {
 		name, err := ReviewWindowName(r.ref)
@@ -236,7 +172,7 @@ func (c *Client) recordedReviews(records []SessionSummary) map[string][]reviewAt
 			continue
 		}
 		ats := out[name]
-		if at, ok := c.placeOf(r); ok {
+		if at := r.at(); !at.older() && !at.neverStarted() {
 			ats = append(ats, at)
 		}
 		out[name] = ats // present even when empty: the name has a record
@@ -245,16 +181,16 @@ func (c *Client) recordedReviews(records []SessionSummary) map[string][]reviewAt
 }
 
 // reviewKeys is what to ask each host about: every name once per place a record
-// puts it. A name with no record at all is asked of the client's own host.
+// puts it. A name with no record at all is asked of herdr-core.
 // unknown holds the reviews no host can settle, because the identity recorded
 // for them cannot be read.
-func (c *Client) reviewKeys(names []string, recorded map[string][]reviewAt) (keys map[string][]ReviewKey, unknown []HostedReview) {
+func reviewKeys(names []string, recorded map[string][]reviewAt) (keys map[string][]ReviewKey, unknown []HostedReview) {
 	keys = make(map[string][]ReviewKey)
 	seen := make(map[string]map[ReviewKey]bool)
 	for _, name := range names {
 		ats, has := recorded[name]
 		if !has {
-			ats = []reviewAt{{terminalHost: c.terminalHost, byName: true}}
+			ats = []reviewAt{{terminalHost: terminalHostHc, byName: true}}
 		}
 		for _, at := range ats {
 			key := ReviewKey{Name: name, ID: at.id}
@@ -290,13 +226,13 @@ type listedReview struct {
 // listReviews reads each host's strict listing once. A host that could not be
 // read gives every key asked of it an unknown row, with the error.
 //
-// Each read is bounded by lockedTmuxBudget: repair and prune call this under
+// Each read is bounded by lockedHostBudget: repair and prune call this under
 // the lifecycle lock, and a timeout is an error — "unknown", which every
 // caller already treats as a review that may be running.
 func (c *Client) listReviews(ctx context.Context, keys map[string][]ReviewKey) map[string][]listedReview {
 	out := make(map[string][]listedReview, len(keys))
 	for terminalHost, known := range keys {
-		tctx, done := c.boundedTmux(ctx)
+		tctx, done := c.boundedHost(ctx)
 		rows, err := c.hostFor(terminalHost).List(tctx, known)
 		done()
 		if err != nil {
@@ -345,7 +281,7 @@ func (c *Client) reviewViews(ctx context.Context, refs []Ref, recorded map[strin
 			byName[name] = view
 		}
 	}
-	keys, unknown := c.reviewKeys(ordered, recorded)
+	keys, unknown := reviewKeys(ordered, recorded)
 	for _, row := range unknown {
 		claim(row.Name, reviewView{state: StateUnknown, err: errReviewStateUnknown})
 	}
@@ -384,10 +320,7 @@ func stateClaim(s ReviewState) int {
 // batch and returns the dispatches that are no longer running: no live row
 // carries both their identity and their name. A review that already finished
 // is one of them. Errors leave liveness unknown and never fabricate gone
-// reviews, and that includes an exited server's leftover socket
-// (ErrReviewHostExited):
-// reading it as "no windows" would report every dispatch gone on the strength
-// of a refused connect alone (#786, #765).
+// reviews (#786, #765).
 func (c *Client) VerifyDispatched(ctx context.Context, dispatches []Dispatch) ([]Dispatch, error) {
 	if len(dispatches) == 0 {
 		return nil, nil
@@ -447,9 +380,11 @@ func (c *Client) VerifyDispatched(ctx context.Context, dispatches []Dispatch) ([
 // capacity.
 // It counts RECORDS as well as windows: a session in preparing, prepared, or
 // launching has reserved a slot whose window does not exist yet (or died
-// before anyone observed it), and counting only tmux would hand that slot out
+// before anyone observed it), and counting only the host would hand that slot out
 // twice. `queued` and `needs-repair` do not occupy — the first has reserved
-// nothing, the second is the operator's call through `pr repair`.
+// nothing, the second is the operator's call through `pr repair`. A record an
+// older forgectl wrote for tmux does not either, in any phase: this build cannot
+// see its review, so counting it could block new reviews for good.
 func (c *Client) Admit(ctx context.Context, cfgMax int) (max, live, free int, ok bool) {
 	max = MaxConcurrentReviews(cfgMax)
 	err := c.withLifecycleLock(ctx, "admit", func() error {
@@ -473,7 +408,7 @@ func (c *Client) Admit(ctx context.Context, cfgMax int) (max, live, free int, ok
 // among them (counting both would double-count a healthy in-flight launch).
 //
 // It refuses — rather than returning a short count — when any record could not
-// be read or when tmux could not be read at all. A count that silently omits
+// be read or when the host could not be read at all. A count that silently omits
 // what it could not see is the shape that hands out an occupied slot.
 func (c *Client) occupiedLocked(ctx context.Context) (int, error) {
 	summaries, unreadable, err := c.listLocked()
@@ -513,7 +448,7 @@ func (e *errReviewCapReached) Error() string {
 // must never span.
 //
 // It refuses at the cap, on any unreadable record, and on a ref that already
-// has a record in any phase but needs-repair (naming that record). A refusal
+// has a record that blocks (recordForRef), naming that record. A refusal
 // writes nothing.
 func (c *Client) reserve(ctx context.Context, ref Ref, cfgMax int, opts PrepareOpts) (string, error) {
 	var path string
@@ -526,8 +461,8 @@ func (c *Client) reserve(ctx context.Context, ref Ref, cfgMax int, opts PrepareO
 }
 
 // reservation is one lock hold's view of the world: the records that existed
-// when the hold began, and how many slots they and tmux account for. A BATCH
-// of reservations shares one — reading the directory and forking tmux once per
+// when the hold began, and how many slots they and the host account for. A BATCH
+// of reservations shares one — reading the directory and asking the host once per
 // ref would be N times the cost and, worse, would let the two disagree with
 // each other partway through a batch.
 type reservation struct {
@@ -592,7 +527,7 @@ func (c *Client) reserveFrom(res *reservation, ref Ref, cfgMax int, opts Prepare
 		Phase:      PhasePreparing,
 		Revision:   1,
 
-		TerminalHost: c.terminalHost,
+		TerminalHost: terminalHostHc,
 	}
 	path, err := writeBreadcrumbFS(c.fs, c.sessionsDir, ref, bc)
 	if err != nil {
@@ -603,7 +538,7 @@ func (c *Client) reserveFrom(res *reservation, ref Ref, cfgMax int, opts Prepare
 	res.occupied++
 	res.summaries = append(res.summaries, SessionSummary{
 		ref: ref, path: path, createdAt: bc.CreatedAt,
-		availability: workspaceAvailabilityNone, phase: PhasePreparing, terminalHost: c.terminalHost,
+		availability: workspaceAvailabilityNone, phase: PhasePreparing, terminalHost: terminalHostHc,
 	})
 	slog.Info("Successfully reserved a review slot.", "ref", ref.String(), "path", path, "max", maxN, "occupied", res.occupied)
 	return path, nil
@@ -615,7 +550,7 @@ func (c *Client) reserveFrom(res *reservation, ref Ref, cfgMax int, opts Prepare
 func (c *Client) occupancyFrom(ctx context.Context, summaries []SessionSummary) (int, error) {
 	liveWindows, names, ok := c.reviewWindowSnapshot(ctx, summaries)
 	if !ok {
-		return 0, errors.New(c.countUnreadable())
+		return 0, errCountUnreadable
 	}
 	return occupancyFromSnapshot(summaries, liveWindows, names), nil
 }
@@ -626,40 +561,23 @@ func (c *Client) occupancyFrom(ctx context.Context, summaries []SessionSummary) 
 // could disagree with each other, since the host moves between them.
 //
 // Every caller holds the lifecycle lock (admit, reserve, PrepareMany's batch
-// reserve), so each read is bounded by lockedTmuxBudget; a timeout is ok=false,
+// reserve), so each read is bounded by lockedHostBudget; a timeout is ok=false,
 // which refuses the admission rather than granting a slot.
-//
-// tmux is read only while an older forgectl's review is recorded, and it cannot
-// block new ones: when it does not answer, each of those records counts as
-// running, which is the most there can be.
 func (c *Client) reviewWindowSnapshot(ctx context.Context, records []SessionSummary) (live int, names map[string]bool, ok bool) {
-	recorded := c.recordedReviews(records)
+	recorded := recordedReviews(records)
 	all := make([]string, 0, len(recorded))
 	for name := range recorded {
 		all = append(all, name)
 	}
-	keys, unknown := c.reviewKeys(all, recorded)
+	keys, unknown := reviewKeys(all, recorded)
 
-	tctx, done := c.boundedTmux(ctx)
-	wins, err := c.countableWindows(tctx, keys[c.terminalHost])
+	tctx, done := c.boundedHost(ctx)
+	wins, err := c.host.List(tctx, keys[terminalHostHc])
 	done()
 	if err != nil {
 		return 0, nil, false
 	}
 	wins = append(wins, unknown...)
-	if older := keys[""]; c.terminalHost != "" && len(older) > 0 {
-		tctx, done := c.boundedTmux(ctx)
-		rows, err := c.older.List(tctx, older)
-		done()
-		switch {
-		case errors.Is(err, ErrReviewHostExited):
-		case err != nil:
-			wins = append(wins, unknownRows(older)...)
-		default:
-			wins = append(wins, rows...)
-		}
-	}
-
 	// A parked record holds no slot. One whose host cannot tell stays that way:
 	// the operator already knows about it, and it may never be settled.
 	parked := make(map[string]bool, len(records))
@@ -689,12 +607,13 @@ func (c *Client) reviewWindowSnapshot(ctx context.Context, records []SessionSumm
 // exist yet, and one whose window DOES exist is already counted by the live
 // tally — so only the windowless ones are added.
 //
-// A ref with no derivable window name counts as occupied. That is the
+// A record from a build that used tmux holds none (see Admit). A ref with no
+// derivable window name counts as occupied. That is the
 // conservative direction on purpose: it can only grant fewer slots, never more.
 func occupancyFromSnapshot(summaries []SessionSummary, liveWindows int, names map[string]bool) int {
 	reserved := 0
 	for _, s := range summaries {
-		if !occupiesASlot(s.Phase()) {
+		if s.terminalHost == "" || !occupiesASlot(s.Phase()) {
 			continue
 		}
 		name, err := ReviewWindowName(s.Ref())
@@ -721,7 +640,7 @@ func (c *Client) reserveQueuedRecord(res *reservation, i int, ref Ref, maxN int,
 		bc.Local = ref.IsLocal()
 		bc.Provenance = EffectiveProvenance(ref, opts.Provenance).persisted()
 		bc.Attempts, bc.LastError, bc.LastAttempt = 0, "", time.Time{}
-		bc.TerminalHost = c.terminalHost
+		bc.TerminalHost = terminalHostHc
 		return nil
 	}); err != nil {
 		return "", err
@@ -729,7 +648,7 @@ func (c *Client) reserveQueuedRecord(res *reservation, i int, ref Ref, maxN int,
 	res.occupied++
 	res.summaries[i] = SessionSummary{
 		ref: ref, path: path, createdAt: createdAt,
-		availability: workspaceAvailabilityNone, phase: PhasePreparing, terminalHost: c.terminalHost,
+		availability: workspaceAvailabilityNone, phase: PhasePreparing, terminalHost: terminalHostHc,
 	}
 	slog.Info("Successfully reserved a review slot over a queued record.",
 		"ref", ref.String(), "path", path, "max", maxN, "occupied", res.occupied)
@@ -750,7 +669,9 @@ func queuedRecordForRef(summaries []SessionSummary, ref Ref) (int, bool) {
 // A needs-repair record does not block: it is the state an operator is
 // expected to settle, and refusing a fresh launch on it would make a crashed
 // session permanently un-relaunchable. A queued record does not block either:
-// nothing will ever start it, and the launch replaces it.
+// nothing will ever start it, and the launch replaces it. Nor does a record from
+// a build that ran reviews in tmux: this one cannot settle it, so it would block
+// the PR for good.
 func recordForRef(summaries []SessionSummary, ref Ref) (SessionSummary, bool) {
 	for _, s := range summaries {
 		// Host is not part of the session identity: the record and the new
@@ -759,7 +680,7 @@ func recordForRef(summaries []SessionSummary, ref Ref) (SessionSummary, bool) {
 		if !s.Ref().sameIdentity(ref) {
 			continue
 		}
-		if s.Phase() == PhaseNeedsRepair || s.Phase() == PhaseQueued {
+		if s.terminalHost == "" || s.Phase() == PhaseNeedsRepair || s.Phase() == PhaseQueued {
 			continue
 		}
 		return s, true

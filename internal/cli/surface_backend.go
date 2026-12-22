@@ -38,20 +38,20 @@ var (
 	// errBackendUnavailable reports a backend this build CAN drive but whose
 	// program is not installed or not resolvable. It is separate from
 	// "not implemented" for the same reason that one is separate from
-	// "unknown": the operator's next move differs — install tmux, rather than
+	// "unknown": the operator's next move differs — install hc, rather than
 	// wait for a release or fix a typo.
 	errBackendUnavailable = errors.New("forgectl: that surface backend is not available on this machine")
 
 	// errLegacyBackend reports a legacy surface backend whose adapter moved out
 	// of core into a plugin (#1518).
-	errLegacyBackend = errors.New("hc is the only native surface; legacy herdr and tmux adapters moved to plugins")
+	errLegacyBackend = errors.New("hc is the only surface; the legacy herdr adapter moved to a plugin")
 )
 
 // surfaceAdapterFor maps a backend name onto its adapter.
 //
-// hc is the only native surface (#1518). Legacy names (tmux, herdr)
-// return an actionable error wrapping errBackendNotImplemented and
-// errLegacyBackend.
+// hc is the only surface (#1518). The legacy name herdr returns an actionable
+// error wrapping errBackendNotImplemented and errLegacyBackend; tmux, cmux and
+// rex are unknown names.
 //
 // Every arm resolves its server from the environment at construction, so an
 // adapter is built per invocation rather than cached: the endpoint a launch
@@ -62,12 +62,12 @@ func surfaceAdapterFor(name string) (backend.Adapter, error) {
 		return nil, err
 	}
 	switch kind {
-	case backend.KindTmux, backend.KindHerdr:
+	case backend.KindHerdr:
 		return nil, fmt.Errorf("%w: %s: %w", errBackendNotImplemented, kind, errLegacyBackend)
 	case backend.KindHc:
 		return newHcAdapter()
-	case backend.KindCmux, backend.KindRex, backend.KindUnspecified:
-		// parseBackendKind never returns any of these: cmux and Rex were
+	case backend.KindTmux, backend.KindCmux, backend.KindRex, backend.KindUnspecified:
+		// parseBackendKind never returns any of these: tmux, cmux and Rex were
 		// removed, and their kinds stay only so a saved reference still
 		// decodes.
 	}
@@ -77,8 +77,6 @@ func surfaceAdapterFor(name string) (backend.Adapter, error) {
 // parseBackendKind resolves the closed set of names.
 func parseBackendKind(name string) (backend.Kind, error) {
 	switch name {
-	case "tmux":
-		return backend.KindTmux, nil
 	case "herdr":
 		return backend.KindHerdr, nil
 	case "hc":
@@ -87,6 +85,6 @@ func parseBackendKind(name string) (backend.Kind, error) {
 		// The supplied name is not echoed. It is not secret, but it is
 		// command-line input to a message that gets printed to a terminal, and
 		// every other refusal in this package is category-only for that reason.
-		return backend.Kind(0), fmt.Errorf("%w: expected one of hc", errUnknownBackend)
+		return backend.Kind(0), fmt.Errorf("%w: hc is the only surface", errUnknownBackend)
 	}
 }

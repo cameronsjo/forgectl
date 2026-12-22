@@ -2,7 +2,6 @@
   "header": {
     "project": "forgectl",
     "branch": "main",
-    "tmux_sessions": 3,
     "reviews": {
       "running": 1
     }

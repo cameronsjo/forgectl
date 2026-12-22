@@ -10,9 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/theme"
-	"github.com/cameronsjo/forgectl/internal/tmux"
 )
 
 // searchHub is a hub whose subcommand names reproduce forgectl#1102: an exact
@@ -50,7 +48,7 @@ func searchHub() []HubEntry {
 }
 
 func searchModel(w, h int) model {
-	return sized(newModel(context.Background(), tmux.New(&exec.FakeRunner{}), RunOptions{
+	return sized(newModel(context.Background(), RunOptions{
 		Hub:     searchHub(),
 		NoIcons: true,
 		Theme:   theme.Default(),

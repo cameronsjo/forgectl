@@ -23,7 +23,7 @@ func TestLaunchIntercept(t *testing.T) {
 		{"valued inert flag before cl", []string{"--no-icons=true", "cl"}, []string{}, true},
 		{"root --version disables shortcut", []string{"--version", "launch"}, nil, false},
 		{"root --help disables shortcut", []string{"--help"}, nil, false},
-		{"unrelated verb", []string{"tmux", "ls"}, nil, false},
+		{"unrelated verb", []string{"projects", "ls"}, nil, false},
 		{"empty", nil, nil, false},
 	}
 	for _, tc := range cases {

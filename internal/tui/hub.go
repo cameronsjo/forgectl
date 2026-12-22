@@ -25,9 +25,6 @@ type HubHeader struct {
 	Project string
 	Branch  string
 
-	HasTmux      bool
-	TmuxSessions int
-
 	HasReviews     bool
 	ReviewsRunning int
 
@@ -50,9 +47,6 @@ func (h HubHeader) Line() string {
 			project += " @ " + branch
 		}
 		parts = append(parts, project)
-	}
-	if h.HasTmux && h.TmuxSessions >= 0 {
-		parts = append(parts, fmt.Sprintf("%d tmux", h.TmuxSessions))
 	}
 	if h.HasReviews && h.ReviewsRunning >= 0 {
 		if phrase := reviewsPhrase(h.ReviewsRunning); phrase != "" {

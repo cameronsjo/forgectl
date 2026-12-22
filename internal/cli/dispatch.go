@@ -16,10 +16,9 @@ type argvForgiveness struct {
 }
 
 // argvModules derives the forgiveness table from the module registry: only
-// manifests declaring ArgvTokens participate. That is tmux alone today —
+// manifests declaring ArgvTokens participate. None does today;
 // extending argv forgiveness to every module is a flagged opt-in follow-on
-// (ADR-0005), so the table stays behavior-identical to the old hardcoded
-// tmux path. NOTE for the second ArgvTokens module: the multi-module loop
+// (ADR-0005), so the table is empty. NOTE for the first ArgvTokens module: the loop
 // below and a resolver over a nil SubAliases map are currently unexercised —
 // add dedicated argvModules() tests alongside that module.
 func argvModules() []argvForgiveness {

@@ -1,5 +1,5 @@
 // Package cli holds the thin Cobra verbs layered over the domain packages
-// (internal/tmux, internal/projects, …). Commands parse flags and call ops;
+// (internal/pr, internal/projects, …). Commands parse flags and call ops;
 // they hold no domain logic of their own. Command groups register through the
 // module registry in modules.go (ADR-0005).
 package cli
@@ -51,9 +51,8 @@ func rootHelpGroups() []*cobra.Group {
 // hubOrderAnnotation and hubTierAnnotation are cobra Annotations keys
 // buildHub (hub.go) reads back off root's constructed children to classify
 // and order hub rows without calling allModules() itself — a
-// module.Manifest.New closure that did (tmux's hub row needs the hub) would
-// create a package initialization cycle back through tmuxModule's own var
-// initializer. Annotations, not root help's GroupID: root help's groups are
+// module.Manifest.New closure that did would create a package
+// initialization cycle back through that module's own var initializer. Annotations, not root help's GroupID: root help's groups are
 // derived from the hub's own lists (rootHelpGroupID), while the tier is
 // ADR-0005's growth policy and no longer decides help placement, so the
 // hub reads tier and registry order from here.

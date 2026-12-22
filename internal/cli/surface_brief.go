@@ -80,16 +80,8 @@ A worker's first brief belongs on its launch (surface launch --brief), which
 passes it as the harness's prompt argument so nothing is typed. brief is for
 the briefs after that.
 
-It sends in two steps and never answers a dialog: it types the text without
-Enter, reads the screen back until the text sits in the input box with no
-dialog showing, records the brief in the ledger, and only then sends Enter as
-its own call. It then waits for herdr to report the turn working. A dialog
-can still appear between the read-back and Enter; the readiness checks read
-signals the worker itself can set, so they guard against accidents, not a
-worker trying to look ready. A brief must never carry an approval.
-
-With --surface hc there is no read-back: hc send pastes and submits in one
-call, and hc cannot type without submitting. brief refuses unless hc reports
+A brief must never carry an approval. hc send pastes and submits in one call,
+and hc cannot type without submitting, so there is no read-back. brief refuses unless hc reports
 the worker idle or done and the screen shows the harness's input prompt,
 empty, with no dialog. Both checks read the worker's own terminal output,
 so they catch an honest dialog but not a forged screen. So, right before it
@@ -116,7 +108,7 @@ forgectl adds the report instruction and its envelope to fit the ` + strconv.Ito
 characters Claude Code types literally (longer becomes a paste placeholder),
 and a newline would be Enter. Put a long brief in a file in the worktree and
 brief the worker to read it. @file reads the brief from a file. A typed brief
-may not start with - / ! # ? @ or &, which herdr reads as an option or the
+may not start with - / ! # ? @ or &, which hc reads as an option or the
 harness reads as a mode or menu.
 
 brief refuses inside a drain worker (FORGECTL_DRAIN_WORKER set), so one

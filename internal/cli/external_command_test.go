@@ -153,7 +153,7 @@ func TestExternalCommand_KnownParentUnknownSubverbNeverProbes(t *testing.T) {
 	}
 }
 
-func TestExternalCommand_TmuxAndHerdrDispatchViaRungB(t *testing.T) {
+func TestExternalCommand_PluginsDispatchViaRungB(t *testing.T) {
 	root := newRoot(module.Deps{Runner: &runnerexec.FakeRunner{}})
 	cases := []struct {
 		name     string
@@ -162,10 +162,10 @@ func TestExternalCommand_TmuxAndHerdrDispatchViaRungB(t *testing.T) {
 		wantArgv []string
 	}{
 		{
-			name:     "tmux plugin dispatch",
-			args:     []string{"tmux", "ls", "--json"},
-			wantBin:  "forgectl-tmux",
-			wantArgv: []string{"/usr/local/bin/forgectl-tmux", "ls", "--json"},
+			name:     "third-party plugin dispatch",
+			args:     []string{"weather", "ls", "--json"},
+			wantBin:  "forgectl-weather",
+			wantArgv: []string{"/usr/local/bin/forgectl-weather", "ls", "--json"},
 		},
 		{
 			name:     "herdr plugin dispatch",

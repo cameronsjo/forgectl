@@ -69,7 +69,7 @@ func newLaunchDoctorCmd(boundary *config.LegacyMigrationBoundary, cfg config.Con
 			// [pr] effort is validated separately because it never enters the
 			// resolved [launch] profile above — it is applied inside the review
 			// dispatch. Without this, the one setting whose failure is INVISIBLE
-			// at runtime (a review runs in a detached tmux window, so a value
+			// at runtime (a review runs in a background terminal, so a value
 			// claude rejects is an empty pane and no error) is also the one
 			// doctor cannot pre-flight. Harness is pinned to claude because the
 			// review dispatch forces it there regardless of the ambient profile.

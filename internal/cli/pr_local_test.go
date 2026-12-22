@@ -6,7 +6,7 @@ package cli
 // of newPrCmd's <ref> RunE)
 //   [x] Happy: --dry-run defaults path to "." and prints the plan (head ref,
 //       head oid, default-agent label, no-workspace footer) without invoking
-//       Launch (no tmux call reaches the Runner)
+//       Launch (nothing reaches the review host)
 //   [x] Happy: a positional path argument is threaded through to PrepareLocal
 //       (observed via the `git -C <path> rev-parse` calls the fake Runner
 //       records)
@@ -37,37 +37,11 @@ import (
 )
 
 // prLocalFakeRunner fakes the two `git -C <path> rev-parse …` calls
-// PrepareLocal issues, plus a no-op success for a later `git worktree add` /
-// `tmux new-window`.
+// PrepareLocal issues, plus a no-op success for a later `git worktree add`.
 func prLocalFakeRunner() *exec.FakeRunner {
-	created := false
 	return &exec.FakeRunner{
 		RunFunc: func(name string, args []string) (string, error) {
 			args = gitenvtest.Strip(args)
-			if name == "tmux" && len(args) > 0 {
-				switch args[0] {
-				case "list-sessions":
-					if created {
-						return "123\x1f456\x1f$1\x1fforgectl\x1f1\x1f0\x1f0\x1f/tmp", nil
-					}
-				case "new-session":
-					created = true
-					return "123\x1f456\x1f$1", nil
-				}
-			}
-			if out, handled, err := tmuxDouble(name, args); handled {
-				return out, err
-			}
-			if name == "tmux" && len(args) > 0 {
-				switch args[0] {
-				case "-V":
-					return "tmux 3.7b", nil
-				case "display-message":
-					return "123\x1f456\x1f@0", nil
-				case "new-window":
-					return "123\x1f456\x1f@1", nil
-				}
-			}
 			if name == "git" && len(args) >= 3 && args[2] == "rev-parse" {
 				for _, a := range args {
 					if a == "--abbrev-ref" {
@@ -76,25 +50,25 @@ func prLocalFakeRunner() *exec.FakeRunner {
 				}
 				return "deadbeefcafe1234567890abcdef1234567890", nil
 			}
-			return "", nil // worktree add / tmux succeed as no-ops
+			return "", nil // worktree add succeeds as a no-op
 		},
 	}
 }
 
 // newPrLocalTestClient builds a pr.Client over fake with a throwaway
-// breadcrumb dir and a throwaway findings dir, mirroring internal/pr's
-// testClient helper. WithFindingsDir is required, not cosmetic: without it a
+// breadcrumb dir and a throwaway findings dir (reviewLedger.client).
+// WithFindingsDir is required, not cosmetic: without it a
 // real (non-dry-run) PrepareLocal falls back to config.PrFindingsDir() and
 // would create a findings dir under the developer's REAL config dir every
 // time this test runs.
 func newPrLocalTestClient(t *testing.T, fake *exec.FakeRunner) *pr.Client {
 	t.Helper()
-	return pr.New(fake, pr.WithSessionsDir(t.TempDir()), pr.WithFindingsDir(t.TempDir()), pr.WithDispatchWait(func(context.Context) error { return nil }))
+	return newReviewLedger().client(t, fake)
 }
 
 func TestPrLocalCmd_DryRun_DefaultsPathAndPrintsPlan(t *testing.T) {
-	fake := prLocalFakeRunner()
-	client := newPrLocalTestClient(t, fake)
+	ledger := newReviewLedger()
+	client := ledger.client(t, prLocalFakeRunner())
 
 	cmd := newPrLocalCmd(client, config.Config{})
 	var out bytes.Buffer
@@ -115,8 +89,8 @@ func TestPrLocalCmd_DryRun_DefaultsPathAndPrintsPlan(t *testing.T) {
 			t.Errorf("dry-run output missing %q; got:\n%s", want, body)
 		}
 	}
-	if _, ok := findCLICall(fake.Calls, "tmux"); ok {
-		t.Error("dry-run must not reach Launch/tmux")
+	if len(ledger.verbs) != 0 {
+		t.Errorf("dry-run must not reach the review host; it asked %v", ledger.verbs)
 	}
 }
 
@@ -176,8 +150,8 @@ func TestPrLocalCmd_RealRun_PrintsWorkspaceFindingsBreadcrumb(t *testing.T) {
 	writeFakeClaude(t, claudeBin, "")
 	t.Setenv("FORGECTL_CLAUDE_BIN", claudeBin)
 
-	fake := prLocalFakeRunner()
-	client := newPrLocalTestClient(t, fake)
+	ledger := newReviewLedger()
+	client := ledger.client(t, prLocalFakeRunner())
 
 	cmd := newPrLocalCmd(client, config.Config{})
 	var out bytes.Buffer
@@ -194,8 +168,8 @@ func TestPrLocalCmd_RealRun_PrintsWorkspaceFindingsBreadcrumb(t *testing.T) {
 			t.Errorf("real-run output missing %q line; got:\n%s", want, body)
 		}
 	}
-	if _, ok := findCLICall(fake.Calls, "tmux"); !ok {
-		t.Error("real run should dispatch through tmux (Launch)")
+	if len(ledger.startedNames()) != 1 {
+		t.Errorf("real run should start one review on the host, started %v", ledger.startedNames())
 	}
 	// The workspace lands under the OS temp root (sandbox.Sandbox,
 	// os.MkdirTemp); the findings dir lands under this test's injected
@@ -265,20 +239,14 @@ func TestPrLocalCmd_PrepareLocalFailurePropagatesAndPrintsNothing(t *testing.T) 
 // localReviewCmdCapped is localReviewCmd's (pr_outcome_test.go) sibling with
 // an explicit cfg, so a cap test can set MaxConcurrent — plus the client, so
 // a test can List() what the command left behind. It shares the same
-// ledger-backed tmux double: reserve now runs before PrepareLocal (#472), so
-// `pr local` needs the same live-window seeding a cap test on `pr <ref>` does.
-func localReviewCmdCapped(t *testing.T, l *tmuxLedger, cfg config.Config) (*cobra.Command, *bytes.Buffer, *pr.Client) {
+// ledger host: reserve now runs before PrepareLocal (#472), so
+// `pr local` needs the same live-review seeding a cap test on `pr <ref>` does.
+func localReviewCmdCapped(t *testing.T, l *reviewLedger, cfg config.Config) (*cobra.Command, *bytes.Buffer, *pr.Client) {
 	t.Helper()
 	fakeClaudeBin(t)
 	reviewTempRoot(t)
-	git := prLocalFakeRunner().RunFunc
-	fake := l.runnerWith(git)
-	client := pr.New(fake,
-		pr.WithSessionsDir(t.TempDir()),
-		pr.WithFindingsDir(t.TempDir()),
-		pr.WithTmuxSession(l.session),
-		pr.WithDispatchWait(func(context.Context) error { return nil }),
-	)
+	fake := prLocalFakeRunner()
+	client := l.client(t, fake)
 	cmd := newPrLocalCmd(client, cfg)
 	out := new(bytes.Buffer)
 	cmd.SetOut(out)
@@ -288,7 +256,7 @@ func localReviewCmdCapped(t *testing.T, l *tmuxLedger, cfg config.Config) (*cobr
 }
 
 func TestPrLocalCmd_BelowCap_ReservesThenLaunchesActive(t *testing.T) {
-	ledger := newTmuxLedger("forgectl")
+	ledger := newReviewLedger()
 	cmd, out, client := localReviewCmdCapped(t, ledger, config.Config{Pr: config.PrConfig{MaxConcurrent: 4}})
 	cmd.SetArgs([]string{t.TempDir(), "--no-verify"})
 
@@ -312,8 +280,8 @@ func TestPrLocalCmd_BelowCap_ReservesThenLaunchesActive(t *testing.T) {
 }
 
 func TestPrLocalCmd_AtCap_RefusesWithTwoLineMessageNoQueueOption(t *testing.T) {
-	ledger := newTmuxLedger("forgectl")
-	ledger.live = append(ledger.live, ledgerWindow{id: "@0", name: "pr-already-running"})
+	ledger := newReviewLedger()
+	ledger.addLive("pr-already-running")
 	cmd, out, client := localReviewCmdCapped(t, ledger, config.Config{Pr: config.PrConfig{MaxConcurrent: 1}})
 	cmd.SetArgs([]string{t.TempDir()})
 
@@ -382,7 +350,7 @@ func findCLICall(calls []exec.Call, name string) (exec.Call, bool) {
 // ordering PrepareLocal's own comment promises — "a refusal creates no state
 // at all" — now that the reservation happens before PrepareLocal runs.
 func TestPrLocalCmd_CodexWithoutOperatorAuthored_RefusesBeforeReserving(t *testing.T) {
-	ledger := newTmuxLedger("forgectl")
+	ledger := newReviewLedger()
 	cmd, out, client := localReviewCmdCapped(t, ledger, config.Config{Pr: config.PrConfig{MaxConcurrent: 4}})
 	cmd.SetArgs([]string{t.TempDir(), "--agent", "codex"})
 
@@ -407,9 +375,9 @@ func TestPrLocalCmd_CodexWithoutOperatorAuthored_RefusesBeforeReserving(t *testi
 
 // movingHeadRunner is prLocalFakeRunner's git half with a HEAD that advances on
 // every `rev-parse HEAD`. Two reads of HEAD would key the reservation (and so
-// the record) to the first commit while the workspace and tmux window were
+// the record) to the first commit while the workspace and the review were
 // pinned to the second, which is exactly the disagreement teardown and repair
-// cannot survive: both resolve the window from the record's ref.
+// cannot survive: both find the review from the record's ref.
 func movingHeadRunner(oids []string) func(string, []string) (string, error) {
 	call := 0
 	return func(name string, args []string) (string, error) {
@@ -434,18 +402,13 @@ func movingHeadRunner(oids []string) func(string, []string) (string, error) {
 func TestPrLocalCmd_MovingHead_RecordRefAndWindowNameAgree(t *testing.T) {
 	fakeClaudeBin(t)
 	reviewTempRoot(t)
-	ledger := newTmuxLedger("forgectl")
-	fake := ledger.runnerWith(movingHeadRunner([]string{
+	ledger := newReviewLedger()
+	fake := &exec.FakeRunner{RunFunc: movingHeadRunner([]string{
 		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
 		"cccccccccccccccccccccccccccccccccccccccc",
-	}))
-	client := pr.New(fake,
-		pr.WithSessionsDir(t.TempDir()),
-		pr.WithFindingsDir(t.TempDir()),
-		pr.WithTmuxSession(ledger.session),
-		pr.WithDispatchWait(func(context.Context) error { return nil }),
-	)
+	})}
+	client := ledger.client(t, fake)
 	cmd := newPrLocalCmd(client, config.Config{Pr: config.PrConfig{MaxConcurrent: 4}})
 	cmd.SetOut(new(bytes.Buffer))
 	cmd.SetErr(new(bytes.Buffer))
@@ -469,10 +432,10 @@ func TestPrLocalCmd_MovingHead_RecordRefAndWindowNameAgree(t *testing.T) {
 	}
 	var dispatched []string
 	for _, w := range ledger.live {
-		dispatched = append(dispatched, w.name)
+		dispatched = append(dispatched, w.Name)
 	}
 	if len(dispatched) != 1 || dispatched[0] != wantName {
-		t.Errorf("dispatched windows = %v, want exactly [%s] — the record's ref and the window "+
+		t.Errorf("dispatched reviews = %v, want exactly [%s] — the record's ref and the review "+
 			"must name one commit even though HEAD moved between reads", dispatched, wantName)
 	}
 }
@@ -482,8 +445,8 @@ func TestPrLocalCmd_MovingHead_RecordRefAndWindowNameAgree(t *testing.T) {
 func TestPrLocalCmd_PrepareFailureParksTheReservation(t *testing.T) {
 	fakeClaudeBin(t)
 	reviewTempRoot(t)
-	ledger := newTmuxLedger("forgectl")
-	fake := ledger.runnerWith(func(name string, args []string) (string, error) {
+	ledger := newReviewLedger()
+	fake := &exec.FakeRunner{RunFunc: func(name string, args []string) (string, error) {
 		args = gitenvtest.Strip(args)
 		if name == "git" && len(args) >= 3 && args[2] == "rev-parse" {
 			for _, a := range args {
@@ -497,13 +460,8 @@ func TestPrLocalCmd_PrepareFailureParksTheReservation(t *testing.T) {
 			return "deadbeefcafe1234567890abcdef1234567890", nil
 		}
 		return "", nil
-	})
-	client := pr.New(fake,
-		pr.WithSessionsDir(t.TempDir()),
-		pr.WithFindingsDir(t.TempDir()),
-		pr.WithTmuxSession(ledger.session),
-		pr.WithDispatchWait(func(context.Context) error { return nil }),
-	)
+	}}
+	client := ledger.client(t, fake)
 	cmd := newPrLocalCmd(client, config.Config{Pr: config.PrConfig{MaxConcurrent: 1}})
 	cmd.SetOut(new(bytes.Buffer))
 	cmd.SetErr(new(bytes.Buffer))

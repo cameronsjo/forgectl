@@ -203,7 +203,7 @@ func TestCheckParkHeadroomMatchesThePark(t *testing.T) {
 			parked.Phase = PhaseNeedsRepair
 			parked.Revision = 1 << 62
 			parked.Attempts = 1 << 62
-			parked.WindowID = widestWindowID
+			parked.WindowID = widestHcReviewID
 			parked.LastError = breadcrumbText(text)
 			parked.RepairReason = breadcrumbText("drain: " + strconv.Itoa(1<<30) + " attempts, last: " + parked.LastError)
 			parked.LastAttempt = time.Now().UTC()

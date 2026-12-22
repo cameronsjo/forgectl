@@ -36,7 +36,7 @@ func onlyRecord(t *testing.T, c *Client) SessionSummary {
 }
 
 func TestQueuedRecord_IsListedAndHoldsNoSlot(t *testing.T) {
-	c := New(capRunner(), WithSessionsDir(t.TempDir()), WithTmuxSession("forgectl"))
+	c := New(capRunner(), WithSessionsDir(t.TempDir()), withRunnerHost())
 	seedOlderQueuedRecord(t, c, testRef(1))
 
 	if s := onlyRecord(t, c); s.Phase() != PhaseQueued || !s.IsWorkspaceNone() {
@@ -51,7 +51,7 @@ func TestQueuedRecord_IsListedAndHoldsNoSlot(t *testing.T) {
 // looking for the queued one (two records), or let a queued record block in
 // recordForRef (refusal).
 func TestReserve_ReplacesAQueuedRecordForTheSameRef(t *testing.T) {
-	c := New(capRunner(), WithSessionsDir(t.TempDir()), WithTmuxSession("forgectl"))
+	c := New(capRunner(), WithSessionsDir(t.TempDir()), withRunnerHost())
 	ref := testRef(1)
 	queued := seedOlderQueuedRecord(t, c, ref)
 
@@ -71,7 +71,7 @@ func TestReserve_ReplacesAQueuedRecordForTheSameRef(t *testing.T) {
 }
 
 func TestReserve_AtCapLeavesAQueuedRecordAlone(t *testing.T) {
-	c := New(capRunner(), WithSessionsDir(t.TempDir()), WithTmuxSession("forgectl"))
+	c := New(capRunner(), WithSessionsDir(t.TempDir()), withRunnerHost())
 	ref := testRef(1)
 	seedPhaseRecord(t, c, testRef(2), PhasePreparing, "")
 	queued := seedOlderQueuedRecord(t, c, ref)

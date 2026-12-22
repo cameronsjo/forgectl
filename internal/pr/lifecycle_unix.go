@@ -81,16 +81,16 @@ func readLockHolder(f *os.File) string {
 //     verb (repair, cleanup) takes the lock ONCE and calls the cores.
 //   - SHORT HOLDS ONLY. The lock covers record reads and writes and the
 //     admission decision. It is never held across network work (a clone, a gh
-//     call) or a tmux new-window; the phase record is what bridges those.
+//     call) or a review start; the phase record is what bridges those.
 //     ONE CARVE-OUT: an audited destructive verb may remove a local directory
 //     under the hold — teardown's sandbox removal and `pr findings cleanup`
 //     both do — because its intent row, the removal, and its completion row
 //     must be atomic with respect to `pr repair --prune`, which compacts the
 //     audit log by rename under this lock. The carve-out covers local removal
 //     only; it never licenses the network or dispatch work above.
-//     SECOND CARVE-OUT: tmux, bounded rather than excluded. Every tmux call
-//     made under the hold is bounded by a lockedTmuxBudget (tmuxbudget.go), so
-//     a hung tmux server holds the lock for the budget plus exec's
+//     SECOND CARVE-OUT: the review host, bounded rather than excluded. Every call
+//     made under the hold is bounded by a lockedHostBudget (hostbudget.go), so
+//     a hung host holds the lock for the budget plus exec's
 //     pipeWaitDelay (500 ms) per site, not indefinitely. The sites are
 //     teardown's window kill (killReviewWindow, through resolveReviewWindow),
 //     reached from `pr teardown`, from `pr cleanup` (where each teardown gets
@@ -110,7 +110,7 @@ func readLockHolder(f *os.File) string {
 //     same-named window and the kill would hit it. The local removal that
 //     follows a kill (restore renames, os.RemoveAll) is os work with no
 //     subprocess and no context, so it is bounded by neither; that is why it
-//     is a carve-out rather than a budget. A tmux new-window is still never
+//     is a carve-out rather than a budget. A review start is still never
 //     issued under the hold.
 //   - BOUNDED WAIT. flock has no timeout, so acquisition polls LOCK_NB every
 //     lockPollInterval up to c.lockWait and then returns *lockBusyError.

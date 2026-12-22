@@ -181,7 +181,7 @@ func newEventsPollCmd(deps module.Deps) *cobra.Command {
 records an event for each change: a push, checks finishing, a new
 cadence-review marker at the head, draft to ready, the CITL label, a merge or
 a close. Without --once it polls every --interval (at least 30s) until
-interrupted; run it under launchd or a tmux pane. Each poll prints one line
+interrupted; run it under launchd or in its own terminal. Each poll prints one line
 per event, or with --json one object per poll: {"read", "skipped", "events"}.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,

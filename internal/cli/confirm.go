@@ -9,8 +9,8 @@ import (
 
 // confirm shows a yes/no prompt for destructive actions. It returns the
 // user's choice; an error means the prompt couldn't run (e.g. no tty) or was
-// aborted. NOT every caller offers a way to skip it: tmux_kill and update
-// each gate this behind their own --yes flag, but clean has no such flag —
+// aborted. NOT every caller offers a way to skip it: update
+// gates this behind its own --yes flag, but clean has no such flag —
 // every one of its destructive passes always confirms first.
 func confirm(th theme.Theme, prompt string) (bool, error) {
 	ok := false

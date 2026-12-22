@@ -11,13 +11,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/launch"
 	"github.com/cameronsjo/forgectl/internal/sandbox"
 	"github.com/cameronsjo/forgectl/internal/theme"
-	"github.com/cameronsjo/forgectl/internal/tmux"
 )
-
-// defaultTmuxSession is the tmux session the review windows live under. A
-// window is targeted as "<session>:pr-<owner>-<N>". Overridable for tests via
-// WithTmuxSession.
-const defaultTmuxSession = "forgectl"
 
 // Client is the ops-layer entry point for `forgectl pr`. It drives gh and git
 // through the exec.Runner seam, runs reviews on a ReviewHost, and gates every
@@ -25,18 +19,10 @@ const defaultTmuxSession = "forgectl"
 type Client struct {
 	run exec.Runner
 
-	// host is where new reviews start (host.go), WithReviewHost's. older is
-	// tmux, which holds the reviews an older forgectl started; it is asked only
-	// about records that say so (hostFor). terminalHost is what a new record
-	// says (Breadcrumb.TerminalHost).
-	//
-	// Without WithReviewHost the two are the same tmux host. No shipped command
-	// builds a client that way (internal/cli's newPrClient is the only builder,
-	// and a test holds it to that); this package's tests do.
-	host         ReviewHost
-	older        ReviewHost
-	terminalHost string
-	tmuxClient   *tmux.Client
+	// host is where reviews run (host.go), WithReviewHost's. A client built
+	// without one can read records but answers "could not tell" about every
+	// review and starts none. Only this package's tests build one that way.
+	host ReviewHost
 
 	// githubHost is the configured [github] host: what an empty Ref.Host
 	// means, and the host the @me searches (which name no repository) run
@@ -67,13 +53,10 @@ type Client struct {
 	// writer — see the residual note on discardStale.
 	lockWait time.Duration
 
-	// tmuxBudget, when positive, replaces lockedTmuxBudget as the bound on
-	// each unit of tmux work done under the lifecycle lock (tmuxbudget.go).
-	// Zero means the default. It exists for integration tests that run the
-	// REAL tmux on a loaded machine, where one fork and exec can take longer
-	// than the production bound and the test would then assert on the budget
-	// instead of on the behavior it is about (forgectl#1120).
-	tmuxBudget time.Duration
+	// hostBudget, when positive, replaces lockedHostBudget as the bound on
+	// each unit of host work done under the lifecycle lock (hostbudget.go).
+	// Zero means the default.
+	hostBudget time.Duration
 
 	// onLock, when non-nil, is called with ("acquire"|"release") around every
 	// successful lifecycle-lock hold. It exists so an in-package test can prove
@@ -94,9 +77,6 @@ type Client struct {
 	// clean-room review, which must outlive the disposable workspace.
 	// Injectable for tests.
 	findingsDir string
-
-	// tmuxSession is the session under which review windows are created.
-	tmuxSession string
 
 	// approve is the human approval gate. It receives the drafted review and
 	// returns whether a post is authorized. No review-post argv reaches the
@@ -228,31 +208,9 @@ func (c *Client) prHost(ref Ref) (string, exec.Runner, error) {
 	return host, c.pin(host), nil
 }
 
-// WithTmuxSession overrides the tmux session review windows are created under.
-//
-// The name is stored as tmux stores it (tmux.StoredSessionName): tmux lists a
-// session created as "x.y" as "x_y", and every comparison below is against a
-// listed name, so a raw "x.y" would never match its own session's windows
-// (forgectl#815).
-func WithTmuxSession(name string) Option {
-	return func(c *Client) { c.tmuxSession = tmux.StoredSessionName(name) }
-}
-
-// WithReviewHost supplies the herdr-core host new reviews start on. The tmux
-// options then only configure how reviews an older forgectl started are found.
+// WithReviewHost supplies the herdr-core host reviews run on.
 func WithReviewHost(host ReviewHost) Option {
 	return func(c *Client) { c.host = host }
-}
-
-// WithTmuxClient supplies the tmux boundary the default host uses. It is
-// primarily the injection point for a socket-pinned client; nil leaves the
-// runner-backed environmental client in place.
-func WithTmuxClient(client *tmux.Client) Option {
-	return func(c *Client) {
-		if client != nil {
-			c.tmuxClient = client
-		}
-	}
 }
 
 // WithApprover overrides the human approval gate — used in tests to supply a
@@ -310,15 +268,13 @@ func WithLockWait(d time.Duration) Option {
 	return func(c *Client) { c.lockWait = d }
 }
 
-// WithLockedTmuxBudget overrides how long each unit of tmux work under the
-// lifecycle lock may take before it counts as unanswered — used by tests that
-// drive a real tmux, so a slow fork on a loaded machine is not read as a hung
-// server. Zero or less keeps the default. The default stays under the lock
-// wait so a verb queued behind a holder whose tmux hung still gets the lock;
-// a client that raises this past its lock wait gives that up, so raise
-// WithLockWait with it if a test runs verbs concurrently.
-func WithLockedTmuxBudget(d time.Duration) Option {
-	return func(c *Client) { c.tmuxBudget = d }
+// WithLockedHostBudget overrides how long each unit of host work under the
+// lifecycle lock may take before it counts as unanswered. Zero or less keeps
+// the default. The default stays under the lock wait so a verb queued behind a
+// holder whose host hung still gets the lock; a client that raises this past
+// its lock wait gives that up.
+func WithLockedHostBudget(d time.Duration) Option {
+	return func(c *Client) { c.hostBudget = d }
 }
 
 // New builds a Client over the given Runner.
@@ -327,8 +283,7 @@ func New(run exec.Runner, opts ...Option) *Client {
 		run:              run,
 		githubHost:       defaultGitHubHost,
 		pin:              func(string) exec.Runner { return run },
-		tmuxClient:       tmux.New(run),
-		tmuxSession:      defaultTmuxSession,
+		host:             unseenHost{err: errNoReviewHost},
 		fs:               osRecordFS{},
 		isTTY:            launch.IsInteractiveTTY,
 		sandboxSupported: claudeSandboxSupported,
@@ -352,13 +307,6 @@ func New(run exec.Runner, opts ...Option) *Client {
 	for _, opt := range opts {
 		opt(c)
 	}
-	// Built after options, which may have replaced either half of it.
-	c.older = &tmuxHost{client: c.tmuxClient, session: c.tmuxSession}
-	if c.host == nil {
-		c.host = c.older
-	} else {
-		c.terminalHost = terminalHostHc
-	}
 	// The default gate is installed after options so it can read the theme one
 	// of them may have supplied. WithApprover still wins: an approver it set is
 	// non-nil here and is left alone.
@@ -374,26 +322,44 @@ func New(run exec.Runner, opts ...Option) *Client {
 // hostFor is the host that holds the review a record describes.
 func (c *Client) hostFor(terminalHost string) ReviewHost {
 	switch terminalHost {
-	case "":
-		return c.older
-	case c.terminalHost:
+	case terminalHostHc:
 		return c.host
+	case "":
+		return unseenHost{err: ErrOlderReview}
 	default:
-		return blindHost{}
+		return unseenHost{err: errReviewStateUnknown}
 	}
 }
 
-// blindHost answers for a record whose host this client was not given: it can
-// tell nothing, so nothing is removed.
-type blindHost struct{ ReviewHost }
+// ErrOlderReview is the answer for a review an older forgectl started in tmux.
+// This build cannot look at tmux, so it says neither running nor gone, and
+// removes nothing on its own.
+var ErrOlderReview = errors.New("an older forgectl started this review in tmux, which this build cannot see")
 
-func (blindHost) List(_ context.Context, known []ReviewKey) ([]HostedReview, error) {
-	return unknownRows(known), nil
+// errNoReviewHost is the answer of a client built without WithReviewHost.
+var errNoReviewHost = errors.New("this client was given no review host")
+
+// unseenHost answers for reviews this client cannot look at. Every method
+// fails with err, which is never ErrReviewGone, so nothing is removed.
+type unseenHost struct{ err error }
+
+func (h unseenHost) Check(context.Context) error            { return h.err }
+func (h unseenHost) Target(context.Context) (string, error) { return "", h.err }
+
+func (h unseenHost) Start(context.Context, ReviewSpec) (HostedReview, error) {
+	return HostedReview{}, &hostError{ErrReviewNotStarted, h.err}
 }
 
-func (blindHost) Find(context.Context, ReviewKey) (HostedReview, error) {
-	return HostedReview{}, errReviewStateUnknown
+func (h unseenHost) OpenShell(context.Context, string, string) error { return h.err }
+
+func (h unseenHost) List(context.Context, []ReviewKey) ([]HostedReview, error) { return nil, h.err }
+
+func (h unseenHost) Find(context.Context, ReviewKey) (HostedReview, error) {
+	return HostedReview{}, h.err
 }
+
+func (h unseenHost) Focus(context.Context, HostedReview) error { return h.err }
+func (h unseenHost) End(context.Context, HostedReview) error   { return h.err }
 
 // unknownRows says "could not tell" about every key.
 func unknownRows(known []ReviewKey) []HostedReview {

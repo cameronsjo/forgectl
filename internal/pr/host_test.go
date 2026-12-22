@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,160 +13,20 @@ import (
 
 	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/exec"
-	"github.com/cameronsjo/forgectl/internal/tmux"
 )
 
-// fakeHost is an in-memory ReviewHost. Unlike tmux it can hold a finished
-// review and can say it cannot tell. It counts what each method was asked.
-type fakeHost struct {
-	rows     []HostedReview
-	started  []ReviewSpec
-	shells   []string
-	focused  []string
-	ended    []string
-	asked    []ReviewKey // every key Find or List was given
-	startErr error
-	listErr  error
-	findErr  error
-	endErr   error
-	hang     bool // Find waits for ctx to end
-	// targets counts Target calls, whose error targetErr is.
-	targets   int
-	onStart   func()
-	puts      int
-	targetErr error
-	// onCheck answers Check.
-	onCheck func() error
-	// unseen names reviews recorded from a host process this one cannot see.
-	// List says it cannot tell about one only when it is given the name with
-	// the identity its record holds (ReviewHost.List).
-	unseen []string
-}
-
-func (h *fakeHost) Check(context.Context) error {
-	if h.onCheck != nil {
-		return h.onCheck()
-	}
-	return nil
-}
-
-func (h *fakeHost) Target(context.Context) (string, error) {
-	if h.targetErr != nil {
-		return "", h.targetErr
-	}
-	h.targets++
-	return testHcID(h.targets, true), nil
-}
-
-func (h *fakeHost) Start(_ context.Context, spec ReviewSpec) (HostedReview, error) {
-	h.started = append(h.started, spec)
-	if h.onStart != nil {
-		h.onStart()
-	}
-	if h.startErr != nil {
-		return HostedReview{}, h.startErr
-	}
-	row := h.put(spec.Name, StateLive)
-	if target, err := ParseHcReviewID(spec.Target); err == nil {
-		row.ID = startedHcID(target, row.Label)
-		h.rows[len(h.rows)-1] = row
-	}
-	return row, nil
-}
-
-func (h *fakeHost) OpenShell(_ context.Context, name, dir string) error {
-	h.shells = append(h.shells, name+" in "+dir)
-	return nil
-}
-
-func (h *fakeHost) List(_ context.Context, known []ReviewKey) ([]HostedReview, error) {
-	h.asked = append(h.asked, known...)
-	rows := slices.Clone(h.rows)
-	for _, key := range known {
-		if key.ID != "" && slices.Contains(h.unseen, key.Name) {
-			rows = append(rows, HostedReview{ID: key.ID, Name: key.Name, State: StateUnknown})
-		}
-	}
-	return rows, h.listErr
-}
-
-func (h *fakeHost) Find(ctx context.Context, key ReviewKey) (HostedReview, error) {
-	h.asked = append(h.asked, key)
-	if h.hang {
-		<-ctx.Done()
-		return HostedReview{}, ctx.Err()
-	}
-	if h.findErr != nil {
-		return HostedReview{}, h.findErr
-	}
-	if key.ID != "" && slices.Contains(h.unseen, key.Name) {
-		return HostedReview{}, errReviewStateUnknown
-	}
-	for _, r := range h.rows {
-		if r.Name == key.Name && (key.ID == "" || sameHcReview(r.ID, key.ID)) {
-			return r, nil
-		}
-	}
-	return HostedReview{}, ErrReviewGone
-}
-
-func (h *fakeHost) Focus(_ context.Context, r HostedReview) error {
-	h.focused = append(h.focused, r.Name)
-	return nil
-}
-
-func (h *fakeHost) End(_ context.Context, r HostedReview) error {
-	if h.endErr != nil {
-		return h.endErr
-	}
-	h.ended = append(h.ended, r.Name)
-	h.rows = slices.DeleteFunc(h.rows, func(o HostedReview) bool { return o.ID == r.ID })
-	return nil
-}
-
-func (h *fakeHost) put(name string, state ReviewState) HostedReview {
-	h.puts++
-	label := fmt.Sprintf("t%d", h.puts)
-	r := HostedReview{ID: testHcID(1000+h.puts, false), Name: name, State: state, Label: label}
-	h.rows = append(h.rows, r)
-	return r
-}
-
-// testHcID is a herdr-core identity numbered n, pending or started.
-func testHcID(n int, pending bool) string {
-	id := "hc:hc-default-session:" + strings.Repeat("c", 64) + ":" + fmt.Sprintf("%032x", n)
-	if pending {
-		return id
-	}
-	return id + fmt.Sprintf(":t%d:%d", n, 1700000000000+n)
-}
-
-// startedHcID is the started form of a pending identity, at address.
-func startedHcID(pending HcReviewID, address string) string {
-	return pending.String() + ":" + address + ":1700000000000"
-}
-
-// sameHcReview reports whether a recorded identity, pending or not, names the
-// started review id does.
-func sameHcReview(id, recorded string) bool {
-	a, aerr := ParseHcReviewID(id)
-	b, berr := ParseHcReviewID(recorded)
-	return aerr == nil && berr == nil && a.Ref.Tag() == b.Ref.Tag()
-}
-
 // hostClient builds a client on host whose runner fails the test on any tmux
-// call: with another host supplied, nothing may reach tmux.
+// call: nothing in this package may reach tmux.
 func hostClient(t *testing.T, host ReviewHost, opts ...Option) *Client {
 	t.Helper()
 	run := &exec.FakeRunner{RunFunc: func(name string, args []string) (string, error) {
 		if name == "tmux" {
-			t.Errorf("tmux was called with another host in place: %v", args)
+			t.Errorf("tmux was called: %v", args)
 		}
 		return "", nil
 	}}
-	// The tmux options come after the host on purpose: they must not undo it.
 	return New(run, append([]Option{
-		WithReviewHost(host), WithTmuxSession("ignored"), WithTmuxClient(tmux.New(run)),
+		WithReviewHost(host),
 		WithSessionsDir(t.TempDir()), WithFindingsDir(t.TempDir()),
 		WithLockWait(time.Second), WithTTYCheck(func() bool { return false }),
 		WithDispatchWait(func(context.Context) error { return nil }),
@@ -343,13 +202,12 @@ func TestHostUnsettled_TeardownRemovesNothingAndParks(t *testing.T) {
 	}{
 		{"find failed", func(h *fakeHost) { h.findErr = errors.New("no answer") }, ErrWindowStateUnreadable, terminalUnreadableReason},
 		{"state unknown", func(h *fakeHost) { h.rows[0].State = StateUnknown }, ErrWindowStateUnreadable, terminalUnreadableReason},
-		{"host exited", func(h *fakeHost) { h.findErr = ErrReviewHostExited }, ErrWindowStateUnreadable, terminalUnreadableReason},
 		{"ambiguous", func(h *fakeHost) { h.findErr = ErrReviewAmbiguous }, ErrReviewAmbiguous, terminalAmbiguousReason},
 		{"end failed", func(h *fakeHost) { h.endErr = errors.New("refused") }, ErrWindowStateUnreadable, "(t1) may still be running"},
 		{"hung", func(h *fakeHost) { h.hang = true }, ErrWindowKillTimedOut, terminalKillTimeoutReason},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			shrinkLockedTmuxBudget(t, 50*time.Millisecond)
+			shrinkLockedHostBudget(t, 50*time.Millisecond)
 			host := &fakeHost{}
 			c := hostClient(t, host)
 			path, ws, id := seedActive(t, c, host, Ref{Owner: "o", Repo: "r", Number: 1}, StateLive)
@@ -454,7 +312,6 @@ func TestHostRemovalGates_RequireGone(t *testing.T) {
 			put(h, StateFinished)
 		}, "could not say"},
 		{"list failed", func(h *fakeHost) { h.listErr = errors.New("no answer"); h.findErr = h.listErr }, "could not say"},
-		{"host exited", func(h *fakeHost) { h.listErr = ErrReviewHostExited; h.findErr = h.listErr }, "could not say"},
 	}
 	for _, arm := range arms {
 		for _, hs := range hosts {
@@ -513,8 +370,8 @@ func TestHostUnknown_CountsAndIsNeverListedAsGone(t *testing.T) {
 		if err != nil {
 			t.Fatalf("List: %v", err)
 		}
-		if states, _ := c.WindowsLiveForListing(ctx, records); states[records[0].Path()] != StateUnknown {
-			t.Errorf("WindowsLiveForListing = %v, want could not tell", states)
+		if states := c.WindowsLive(ctx, records); states[records[0].Path()] != StateUnknown {
+			t.Errorf("WindowsLive = %v, want could not tell", states)
 		}
 	})
 
@@ -580,44 +437,6 @@ func TestHostUnknown_CountsAndIsNeverListedAsGone(t *testing.T) {
 			t.Errorf("err = %v, record kept = %v; want a refusal", err, exists(path))
 		}
 	})
-}
-
-// TestTmuxVerdict pins which tmux errors carry which verdict, that each keeps
-// its own text and cause, and that the rest stay unclassified, which callers
-// read as "could not tell".
-func TestTmuxVerdict(t *testing.T) {
-	verdicts := []error{ErrReviewGone, ErrReviewAmbiguous, ErrReviewHostExited, ErrReviewNotStarted}
-	for _, tc := range []struct {
-		cause     error
-		find, end error
-	}{
-		{tmux.ErrObjectGone, ErrReviewGone, ErrReviewGone},
-		{tmux.ErrSessionNotFound, ErrReviewGone, ErrReviewGone},
-		{tmux.ErrGenerationChanged, nil, ErrReviewGone},
-		{tmux.ErrAmbiguousWindow, ErrReviewAmbiguous, ErrReviewAmbiguous},
-		{tmux.ErrServerExited, ErrReviewHostExited, ErrReviewHostExited},
-		{tmux.ErrServerUnreadable, nil, nil},
-		{tmux.ErrSelectorChanged, nil, nil},
-		{tmux.ErrWrongParent, nil, nil},
-		{tmux.ErrNoServer, nil, nil},
-		{context.DeadlineExceeded, nil, nil},
-	} {
-		for want, gone := range map[*error]func(error) bool{&tc.find: windowConfirmedAbsent, &tc.end: windowGoneAtKill} {
-			wrapped := fmt.Errorf("tmux: %w", tc.cause)
-			got := tmuxVerdict(wrapped, gone)
-			if got.Error() != wrapped.Error() || !errors.Is(got, tc.cause) {
-				t.Errorf("%v: got %v, want its text and cause kept", tc.cause, got)
-			}
-			for _, v := range verdicts {
-				if errors.Is(got, v) != (v == *want) {
-					t.Errorf("%v: errors.Is(%v) = %v", tc.cause, v, errors.Is(got, v))
-				}
-			}
-		}
-	}
-	if tmuxVerdict(nil, windowGoneAtKill) != nil {
-		t.Error("a nil error got a verdict")
-	}
 }
 
 // TestTmuxRecord_DecodesAndEncodesUnchanged pins the bytes of an active record

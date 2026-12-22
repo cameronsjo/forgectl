@@ -117,7 +117,7 @@ var relocations = []relocation{
 
 // credentialEnv is how the relocation variables are read: forgectl's own
 // environment. reviewRelocationEnv pins the same values into the review
-// window, which would otherwise inherit the tmux server's, so the two cannot
+// window, which could otherwise get another process's, so the two cannot
 // disagree. A seam for tests.
 var credentialEnv = os.LookupEnv
 
@@ -197,9 +197,9 @@ func reviewCredentialPaths(ghHost string) []credentialPath {
 
 // reviewRelocationEnv is how the review window carries every relocation
 // variable: set holds `KEY=VALUE` for each one forgectl has a usable value
-// for, and unset names the rest. A tmux window otherwise inherits the tmux
-// server's environment, which can name a store forgectl never saw: with
-// CODEX_HOME=/data/codex in the server and unset in forgectl, only
+// for, and unset names the rest. A review could otherwise inherit an
+// environment that names a store forgectl never saw: with
+// CODEX_HOME=/data/codex there and unset in forgectl, only
 // ~/.codex/auth.json would be denied and /data/codex/auth.json read freely.
 //
 // unset is a real unset (launchInline runs claude under `env -u`), not an

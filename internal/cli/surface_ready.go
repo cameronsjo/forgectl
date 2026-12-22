@@ -72,13 +72,7 @@ func newSurfaceReadyCmd(deps module.Deps) *cobra.Command {
 		Short: "Wait until a worker's harness is at its input prompt",
 		Long: `ready waits until the named worker's harness is at its input prompt.
 
-A worker counts as ready only when three signals agree: no known blocking
-screen is showing, herdr detects the expected agent as idle or done, and the
-harness's own input prompt is visible. herdr's status alone is a hint, never
-proof. All three can be set from inside the worker's pane, so ready guards
-against accidents, not against a worker trying to look ready.
-
-With --surface hc the verdict needs two signals: hc's reported status (idle
+The verdict needs two signals: hc's reported status (idle
 or done; blocked is blocked; working, error, or no status yet is not ready),
 and a screen showing the harness's input prompt with no dialog, so an honest
 dialog on screen reads as blocked whatever the status says. Both come from

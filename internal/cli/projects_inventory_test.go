@@ -129,14 +129,14 @@ func TestHeldNotes_TakeAndFlush(t *testing.T) {
 // notes used to print on the terminal around the form. On the picker path they
 // go into the picker, and nothing is written to stderr.
 func TestChooseRepo_InteractiveHandsHeldNotesToThePicker(t *testing.T) {
-	prevTTY, prevPicker := isInteractiveTTY, pickRepoFn
-	isInteractiveTTY = func() bool { return true }
+	prevTTY, prevPicker := isPickerTTY, pickRepoFn
+	isPickerTTY = func() bool { return true }
 	var got []string
 	pickRepoFn = func(_ []projects.Repo, _ theme.Theme, notes []string) (projects.Repo, error) {
 		got = notes
 		return projects.Repo{Name: "x"}, nil
 	}
-	t.Cleanup(func() { isInteractiveTTY, pickRepoFn = prevTTY, prevPicker })
+	t.Cleanup(func() { isPickerTTY, pickRepoFn = prevTTY, prevPicker })
 
 	var errb bytes.Buffer
 	cmd := &cobra.Command{}
@@ -226,12 +226,12 @@ func TestHeldNotes_BeforeFlushesThenActs(t *testing.T) {
 // terminal (2>log, | tee) there is no status line and no held notes; they go to
 // the redirect as they always did.
 func TestLoadInventory_RedirectedStderrPrintsNotesAtOnce(t *testing.T) {
-	prevTTY, prevInv := isInteractiveTTY, inventoryFn
-	isInteractiveTTY = func() bool { return true }
+	prevTTY, prevInv := isPickerTTY, inventoryFn
+	isPickerTTY = func() bool { return true }
 	inventoryFn = func(context.Context, *projects.Client) ([]projects.Repo, []string, error) {
 		return []projects.Repo{{Name: "a"}}, []string{"github: host query failed"}, nil
 	}
-	t.Cleanup(func() { isInteractiveTTY, inventoryFn = prevTTY, prevInv })
+	t.Cleanup(func() { isPickerTTY, inventoryFn = prevTTY, prevInv })
 
 	var errb bytes.Buffer
 	cmd := &cobra.Command{}
@@ -252,12 +252,12 @@ func TestLoadInventory_RedirectedStderrPrintsNotesAtOnce(t *testing.T) {
 // TestChooseRepo_PickerFailureGivesNotesBack: a picker that fails for a reason
 // other than a cancel never showed the notes, so the caller's flush must.
 func TestChooseRepo_PickerFailureGivesNotesBack(t *testing.T) {
-	prevTTY, prevPicker := isInteractiveTTY, pickRepoFn
-	isInteractiveTTY = func() bool { return true }
+	prevTTY, prevPicker := isPickerTTY, pickRepoFn
+	isPickerTTY = func() bool { return true }
 	pickRepoFn = func([]projects.Repo, theme.Theme, []string) (projects.Repo, error) {
 		return projects.Repo{}, errors.New("could not open a new TTY")
 	}
-	t.Cleanup(func() { isInteractiveTTY, pickRepoFn = prevTTY, prevPicker })
+	t.Cleanup(func() { isPickerTTY, pickRepoFn = prevTTY, prevPicker })
 
 	cmd := &cobra.Command{}
 	held := &heldNotes{cmd: cmd, notes: []string{"n"}}

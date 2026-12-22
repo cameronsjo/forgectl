@@ -20,8 +20,8 @@ var ErrUnquotable = errors.New("surface: word cannot be safely quoted for a shel
 // wrong.
 //
 // What makes this more than three lines is the refusal set, because forgectl
-// does not know which shell will run the result. tmux executes through
-// /bin/sh, but cmux and herdr *type the command into whatever shell the
+// does not know which shell will run the result. A terminal manager may
+// execute through /bin/sh, or *type the command into whatever shell the
 // operator is already using*. Four byte classes cannot mean one thing across
 // the shells that reach:
 //

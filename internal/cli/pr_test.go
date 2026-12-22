@@ -9,7 +9,7 @@ package cli
 //       message naming max and live; no workspace, no record
 //       beyond the pre-existing occupant
 //
-// These share the ledger-backed tmux double from pr_outcome_test.go
+// These share the ledger host from pr_outcome_test.go
 // (remoteReviewCmd's sibling here builds the command directly so a cap seed
 // can run before ExecuteContext).
 
@@ -24,6 +24,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/exec"
 	netpkg "github.com/cameronsjo/forgectl/internal/net"
 	"github.com/cameronsjo/forgectl/internal/pr"
 	"github.com/cameronsjo/forgectl/internal/theme"
@@ -34,17 +35,12 @@ import (
 // parameter through the shared helper every other row in this package uses.
 // It also returns the client, so a test can List() the records the command
 // left behind.
-func remoteReviewCmdCapped(t *testing.T, l *tmuxLedger, cfg config.Config) (*cobra.Command, *bytes.Buffer, *pr.Client) {
+func remoteReviewCmdCapped(t *testing.T, l *reviewLedger, cfg config.Config) (*cobra.Command, *bytes.Buffer, *pr.Client) {
 	t.Helper()
 	fakeClaudeBin(t)
 	reviewTempRoot(t)
-	fake := l.runner()
-	client := pr.New(fake,
-		pr.WithSessionsDir(t.TempDir()),
-		pr.WithFindingsDir(t.TempDir()),
-		pr.WithTmuxSession(l.session),
-		pr.WithDispatchWait(func(context.Context) error { return nil }),
-	)
+	fake := prepareRunner()
+	client := l.client(t, fake)
 	cmd := newPrCmdForClient(cfg, client, netpkg.New(fake), filepath.Join(t.TempDir(), "reviewed.json"), theme.Theme{})
 	out := new(bytes.Buffer)
 	cmd.SetOut(out)
@@ -54,7 +50,7 @@ func remoteReviewCmdCapped(t *testing.T, l *tmuxLedger, cfg config.Config) (*cob
 }
 
 func TestPrRefCmd_BelowCap_ReservesThenLaunchesActive(t *testing.T) {
-	ledger := newTmuxLedger("forgectl")
+	ledger := newReviewLedger()
 	cmd, out, client := remoteReviewCmdCapped(t, ledger, config.Config{Pr: config.PrConfig{MaxConcurrent: 4}})
 	cmd.SetArgs([]string{"cameronsjo/forgectl#42"})
 
@@ -78,8 +74,8 @@ func TestPrRefCmd_BelowCap_ReservesThenLaunchesActive(t *testing.T) {
 }
 
 func TestPrRefCmd_AtCap_RefusesWithNothingPrepared(t *testing.T) {
-	ledger := newTmuxLedger("forgectl")
-	ledger.live = append(ledger.live, ledgerWindow{id: "@0", name: "pr-already-running"})
+	ledger := newReviewLedger()
+	ledger.addLive("pr-already-running")
 	cmd, out, client := remoteReviewCmdCapped(t, ledger, config.Config{Pr: config.PrConfig{MaxConcurrent: 1}})
 	cmd.SetArgs([]string{"cameronsjo/forgectl#42"})
 
@@ -107,7 +103,7 @@ func TestPrRefCmd_AtCap_RefusesWithNothingPrepared(t *testing.T) {
 		t.Fatalf("List: %+v, %d, %v", summaries, unreadable, listErr)
 	}
 	if len(summaries) != 0 {
-		t.Errorf("summaries = %+v, want none — refusal must write no record (the pre-existing live window is not a breadcrumb)", summaries)
+		t.Errorf("summaries = %+v, want none — refusal must write no record (the pre-existing live review is not a breadcrumb)", summaries)
 	}
 }
 
@@ -122,7 +118,7 @@ func TestPrRefCmd_AtCap_RefusesWithNothingPrepared(t *testing.T) {
 // docs promise: a refusal that needs no I/O to decide happens before the slot
 // is claimed, so nothing is left on disk to repair.
 func TestPrRefCmd_CodexOnRemoteRef_RefusesBeforeReserving(t *testing.T) {
-	ledger := newTmuxLedger("forgectl")
+	ledger := newReviewLedger()
 	cmd, out, client := remoteReviewCmdCapped(t, ledger, config.Config{Pr: config.PrConfig{MaxConcurrent: 4}})
 	cmd.SetArgs([]string{"cameronsjo/forgectl#42", "--agent", "codex"})
 
@@ -152,9 +148,9 @@ func TestPrRefCmd_CodexOnRemoteRef_RefusesBeforeReserving(t *testing.T) {
 func TestPrRefCmd_PrepareFailureParksTheReservation(t *testing.T) {
 	fakeClaudeBin(t)
 	reviewTempRoot(t)
-	ledger := newTmuxLedger("forgectl")
+	ledger := newReviewLedger()
 	ghCalls := 0
-	fake := ledger.runnerWith(func(name string, args []string) (string, error) {
+	fake := &exec.FakeRunner{RunFunc: func(name string, args []string) (string, error) {
 		if name == "gh" && len(args) >= 2 && args[0] == "pr" && args[1] == "view" {
 			ghCalls++
 			if ghCalls == 1 {
@@ -164,13 +160,8 @@ func TestPrRefCmd_PrepareFailureParksTheReservation(t *testing.T) {
 				`"headRepositoryOwner":{"login":"cameronsjo"},"headRepository":{"name":"forgectl"}}`, nil
 		}
 		return "", nil
-	})
-	client := pr.New(fake,
-		pr.WithSessionsDir(t.TempDir()),
-		pr.WithFindingsDir(t.TempDir()),
-		pr.WithTmuxSession(ledger.session),
-		pr.WithDispatchWait(func(context.Context) error { return nil }),
-	)
+	}}
+	client := ledger.client(t, fake)
 	cfg := config.Config{Pr: config.PrConfig{MaxConcurrent: 1}}
 	newCmd := func() *cobra.Command {
 		c := newPrCmdForClient(cfg, client, netpkg.New(fake), filepath.Join(t.TempDir(), "reviewed.json"), theme.Theme{})

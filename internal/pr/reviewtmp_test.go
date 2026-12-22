@@ -23,7 +23,7 @@ package pr
 // teardownWorkspace after a failure
 //   [x] A failed teardown of a gone workspace still removes the private dir
 //   [x] A failed teardown of a standing workspace keeps it
-// launchInline after a failed new-window
+// launchInline after a failed start
 //   [x] The dir stays for teardown, and teardown removes it
 // launchInline wiring
 //   [x] The window env points both variables at a fresh 0700 dir
@@ -502,7 +502,7 @@ func TestTeardownWorkspace_FailedTeardownKeepsTheTmpDirWhileTheWorkspaceStands(t
 func TestLaunchInline_GivesTheWindowAPrivateTmpDir(t *testing.T) {
 	t.Setenv("FORGECTL_CLAUDE_BIN", fakeHarnessBin(t, "claude"))
 	fake := successfulLaunchRunner()
-	c := New(fake, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"),
+	c := New(fake, WithSessionsDir(os.TempDir()), withRunnerHost(),
 		WithWindowEnv(func() ([]string, error) { return []string{"TMPDIR=/tmp"}, nil }))
 	sess := Session{Ref: Ref{Owner: "o", Repo: "r", Number: 42}, Workspace: fakeWorkspace(t), Agent: "claude"}
 
@@ -513,11 +513,11 @@ func TestLaunchInline_GivesTheWindowAPrivateTmpDir(t *testing.T) {
 	args := fake.Last().Args
 	for _, key := range reviewTmpEnvKeys {
 		if !argPair(args, "-e", key+"="+dir) {
-			t.Errorf("tmux argv does not pin %s to the private dir %s: %v", key, dir, args)
+			t.Errorf("host argv does not pin %s to the private dir %s: %v", key, dir, args)
 		}
 	}
 	if !argPair(args, "-e", reviewEnvScrub) {
-		t.Errorf("tmux argv does not turn on the subprocess environment scrub: %v", args)
+		t.Errorf("host argv does not turn on the subprocess environment scrub: %v", args)
 	}
 	if argPair(args, "-e", "TMPDIR=/tmp") {
 		t.Errorf("the ambient TMPDIR survived beside the pin: %v", args)
@@ -533,15 +533,15 @@ func TestLaunchInline_GivesTheWindowAPrivateTmpDir(t *testing.T) {
 
 func TestLaunchInline_RefusedDispatchRemovesThePrivateTmpDir(t *testing.T) {
 	t.Setenv("FORGECTL_CLAUDE_BIN", fakeHarnessBin(t, "claude"))
-	// tmux -V fails, so CheckDispatchCapability refuses after the private
-	// dir was made and before any window opens.
+	// The host's check fails, so CheckDispatchCapability refuses after the
+	// private dir was made and before any review starts.
 	fake := &exec.FakeRunner{RunFunc: func(name string, args []string) (string, error) {
-		if name == "tmux" {
-			return "", errors.New("no tmux here")
+		if name == hostProgram {
+			return "", errors.New("no host here")
 		}
 		return "", nil
 	}}
-	c := New(fake, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"))
+	c := New(fake, WithSessionsDir(os.TempDir()), withRunnerHost())
 	sess := Session{Ref: Ref{Owner: "o", Repo: "r", Number: 42}, Workspace: fakeWorkspace(t), Agent: "claude"}
 	// An entry a stranger made under a sibling name is not the dispatch's to
 	// remove when it backs out.
@@ -551,35 +551,34 @@ func TestLaunchInline_RefusedDispatchRemovesThePrivateTmpDir(t *testing.T) {
 	}
 
 	if _, err := c.Launch(context.Background(), sess, config.Config{}); err == nil {
-		t.Fatal("Launch succeeded without tmux")
+		t.Fatal("Launch succeeded without a host")
 	}
 	if got := reviewSiblings(t, sess.Workspace, reviewTmpPrefix); !slices.Equal(got, []string{planted}) {
 		t.Errorf("after a refused dispatch the private dirs are %v, want only the planted %s", got, planted)
 	}
 }
 
-// TestLaunchInline_FailedNewWindowLeavesTheTmpDirForTeardown: once tmux was
-// asked to open the window, a claude may be running in it, so a failed
-// new-window keeps the private dir; the session is parked, and the teardown
+// TestLaunchInline_FailedStartLeavesTheTmpDirForTeardown: once the host was
+// asked to start the review, a claude may be running in it, so a failed
+// start keeps the private dir; the session is parked, and the teardown
 // that settles it (pr repair --rollback, pr teardown) removes it.
-func TestLaunchInline_FailedNewWindowLeavesTheTmpDirForTeardown(t *testing.T) {
+func TestLaunchInline_FailedStartLeavesTheTmpDirForTeardown(t *testing.T) {
 	t.Setenv("FORGECTL_CLAUDE_BIN", fakeHarnessBin(t, "claude"))
-	base := successfulLaunchRunner()
 	fake := &exec.FakeRunner{RunFunc: func(name string, args []string) (string, error) {
-		if name == "tmux" && len(args) > 0 && args[0] == "new-window" {
-			return "", errors.New("tmux: create window failed")
+		if name == hostProgram && args[0] == "start" {
+			return "", errors.New("the host lost the answer")
 		}
-		return base.RunFunc(name, args)
+		return "", nil
 	}}
-	c := New(fake, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"))
+	c := New(fake, WithSessionsDir(os.TempDir()), withRunnerHost())
 	sess := Session{Ref: Ref{Owner: "o", Repo: "r", Number: 42}, Workspace: fakeWorkspace(t), Agent: "claude"}
 
 	if _, err := c.Launch(context.Background(), sess, config.Config{}); err == nil {
-		t.Fatal("Launch succeeded although new-window failed")
+		t.Fatal("Launch succeeded although the start failed")
 	}
 	dir := onlyReviewSibling(t, sess.Workspace, reviewTmpPrefix)
 	if _, err := os.Lstat(dir); err != nil {
-		t.Fatalf("a failed new-window removed the private dir a running claude may use: %v", err)
+		t.Fatalf("a failed start removed the private dir a running claude may use: %v", err)
 	}
 	if err := sandboxTeardown(context.Background(), fake, sess.Workspace); err != nil {
 		t.Fatalf("sandboxTeardown: %v", err)
@@ -634,32 +633,15 @@ func TestReviewRelocationEnv_SetsUsableValuesAndUnsetsTheRest(t *testing.T) {
 	}
 }
 
-func TestUnsetEnvCommand(t *testing.T) {
-	got, err := unsetEnvCommand([]string{"A", "B"}, []string{"/bin/claude", "-p", "x"})
-	if err != nil {
-		t.Skipf("no %s here: %v", envBinary, err)
-	}
-	want := []string{envBinary, "-u", "A", "-u", "B", "--", "/bin/claude", "-p", "x"}
-	if !slices.Equal(got, want) {
-		t.Errorf("unsetEnvCommand = %v, want %v", got, want)
-	}
-	if got, _ := unsetEnvCommand(nil, []string{"/bin/claude"}); !slices.Equal(got, []string{"/bin/claude"}) {
-		t.Errorf("with nothing to unset = %v, want the command alone", got)
-	}
-}
-
 // TestLaunchInline_PinsTheRelocationsTheDeniesFollowed is forgectl#715's
-// window/deny agreement: a tmux server holding CODEX_HOME=/data/codex must not
+// window/deny agreement: an environment holding CODEX_HOME=/data/codex must not
 // reach a reviewer whose denies were built with CODEX_HOME unset, and a value
 // forgectl does hold reaches both.
 func TestLaunchInline_PinsTheRelocationsTheDeniesFollowed(t *testing.T) {
-	if _, err := os.Stat(envBinary); err != nil {
-		t.Skipf("no %s here", envBinary)
-	}
 	t.Setenv("FORGECTL_CLAUDE_BIN", fakeHarnessBin(t, "claude"))
 	stubCredentialEnv(t, map[string]string{"AWS_CONFIG_FILE": "/data/aws/config"})
 	fake := successfulLaunchRunner()
-	c := New(fake, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"))
+	c := New(fake, WithSessionsDir(os.TempDir()), withRunnerHost())
 	sess := Session{Ref: Ref{Owner: "o", Repo: "r", Number: 42}, Workspace: fakeWorkspace(t), Agent: "claude"}
 	if _, err := c.Launch(context.Background(), sess, config.Config{}); err != nil {
 		t.Fatalf("Launch: %v", err)
@@ -668,16 +650,11 @@ func TestLaunchInline_PinsTheRelocationsTheDeniesFollowed(t *testing.T) {
 	if !argPair(args, "-e", "AWS_CONFIG_FILE=/data/aws/config") {
 		t.Errorf("the followed AWS_CONFIG_FILE is not pinned into the window: %v", args)
 	}
-	term := slices.Index(args, "--")
-	if term < 0 || term+1 >= len(args) || args[term+1] != envBinary {
-		t.Fatalf("the window command does not start with %s: %v", envBinary, args)
+	if !argPair(args, "-u", "CODEX_HOME") || !argPair(args, "-u", "CLAUDE_CONFIG_DIR") {
+		t.Errorf("the launch does not unset the relocations forgectl lacks: %v", args)
 	}
-	cmd := args[term+1:]
-	if !argPair(cmd, "-u", "CODEX_HOME") || !argPair(cmd, "-u", "CLAUDE_CONFIG_DIR") {
-		t.Errorf("the window command does not unset the relocations forgectl lacks: %v", cmd)
-	}
-	if argPair(cmd, "-u", "AWS_CONFIG_FILE") {
-		t.Errorf("the window command unsets a relocation it also pins: %v", cmd)
+	if argPair(args, "-u", "AWS_CONFIG_FILE") {
+		t.Errorf("the launch unsets a relocation it also pins: %v", args)
 	}
 	s, _ := settingsFlagFrom(t, args)
 	if !slices.Contains(s.Permissions.Deny, "Read(//data/aws/config)") || !slices.Contains(s.Sandbox.Filesystem.DenyRead, "/data/aws/config") {

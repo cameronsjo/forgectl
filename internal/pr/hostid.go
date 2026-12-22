@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/cameronsjo/forgectl/internal/surface/backend"
+	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
 // terminalHostHc marks a record whose review runs in a herdr-core terminal
@@ -116,57 +117,72 @@ var widestHcReviewID = hcIDPrefix + strings.Join([]string{
 	strings.Repeat("t", maxHcTerminalLen), strconv.Itoa(math.MaxInt64),
 }, ":")
 
-// widestWindowID is the longest identity any host stores. checkParkHeadroom
-// reserves room for it, so a record can still be parked holding one.
-var widestWindowID = longer(widestTmuxWindowID, widestHcReviewID)
+// The identity older builds recorded for a review in tmux: server pid, server
+// start time and window id "@N", joined by tmuxIDSep. This build writes none
+// and acts on none. It reads them so that such a record still decodes.
+const tmuxIDSep = "\x1f"
 
-func longer(a, b string) string {
-	if len(a) > len(b) {
-		return a
+// validTmuxWindowID accepts exactly that spelling: three non-empty fields, the
+// first two numeric. A bare "@N" is refused, as the builds that wrote these
+// refused it.
+func validTmuxWindowID(id string) bool {
+	parts := strings.Split(id, tmuxIDSep)
+	if len(parts) != 3 {
+		return false
 	}
-	return b
+	for _, p := range parts[:2] {
+		if p == "" || strings.Trim(p, "0123456789") != "" {
+			return false
+		}
+	}
+	w := parts[2]
+	return len(w) > 1 && w[0] == '@' && strings.Trim(w[1:], "0123456789") == ""
 }
-
-// validWindowID reports whether id is one that some host writes for a review it
-// started. Which host's it must be depends on the record
-// (validateHostIdentity).
-func validWindowID(id string) bool { return validTmuxWindowID(id) || validHcReviewID(id, true) }
 
 // reviewAt is where a record says its review is: the host, and that host's
 // identity for it.
 type reviewAt struct {
-	terminalHost string // "" is tmux
+	terminalHost string // "" is tmux, which only an older forgectl wrote
 	id           string
 	// byName asks the host for any review of that name. It is for a caller with
 	// no record it can trust to say whether one started.
 	byName bool
+	// unstarted says the record's phase proves nothing was handed to tmux.
+	unstarted bool
 }
+
+// placeOf is where a record holding these fields says its review is.
+func placeOf(terminalHost, id string, phase Phase) reviewAt {
+	return reviewAt{terminalHost: terminalHost, id: id, unstarted: terminalHost == "" && !mayHaveStarted(phase)}
+}
+
+func (bc Breadcrumb) at() reviewAt { return placeOf(bc.TerminalHost, bc.WindowID, bc.Phase) }
 
 // neverStarted reports a record that proves its review was never handed to a
 // host. A herdr-core launch records an identity before it starts anything, so
-// a record with none started nothing. A tmux record proves no such thing.
+// a record with none started nothing. A record from a build that used tmux
+// proves it only by a phase before the launch.
 func (at reviewAt) neverStarted() bool {
-	return at.terminalHost == terminalHostHc && at.id == "" && !at.byName
+	if at.byName {
+		return false
+	}
+	return at.unstarted || (at.terminalHost == terminalHostHc && at.id == "")
 }
+
+// older reports a review an older forgectl started, or may have, in tmux.
+func (at reviewAt) older() bool { return at.terminalHost == "" && !at.neverStarted() }
 
 // unreadable reports an identity that is there but is not one the named host
 // writes. Nothing can be concluded about such a review, so no host is asked.
 func (at reviewAt) unreadable() bool {
-	switch {
-	case at.id == "":
-		return false
-	case at.terminalHost == "":
-		return !validTmuxWindowID(at.id)
-	default:
-		return !validHcReviewID(at.id, false)
-	}
+	return at.terminalHost != "" && at.id != "" && !validHcReviewID(at.id, false)
 }
 
 // names reports whether a row the host listed under this review's name is the
-// recorded review. tmux knows only the name. A herdr-core row must carry the
-// recorded identity, or the tag that one recorded before the start holds.
+// recorded review: it must carry the recorded identity, or the tag that one
+// recorded before the start holds.
 func (at reviewAt) names(id string) bool {
-	if at.terminalHost == "" || id == at.id {
+	if id == at.id {
 		return true
 	}
 	recorded, err := ParseHcReviewID(at.id)
@@ -177,14 +193,13 @@ func (at reviewAt) names(id string) bool {
 	return err == nil && listed.Ref.Tag() == recorded.Ref.Tag()
 }
 
-func (at reviewAt) words() hostWords { return wordsFor(at.terminalHost) }
-
-// hostWords is what messages call a host and the thing it holds.
-type hostWords struct{ program, noun string }
-
-func wordsFor(terminalHost string) hostWords {
-	if terminalHost == terminalHostHc {
-		return hostWords{program: "herdr-core", noun: "terminal"}
+// olderReviewRefusal is why a verb did nothing to a review an older forgectl
+// started in tmux, and the two ways to finish it.
+func olderReviewRefusal(path, workspace string) error {
+	leftover := "its record " + termsafe.QuoteText(path)
+	if workspace != "" {
+		leftover += " and its workspace " + termsafe.QuoteText(workspace)
 	}
-	return hostWords{program: "tmux", noun: "window"}
+	return fmt.Errorf("%w, so nothing was changed — finish it or tear it down with the previous forgectl release, "+
+		"or close its tmux window by hand and then delete %s", ErrOlderReview, leftover)
 }

@@ -11,7 +11,7 @@ package cli
 //   [x] Remote live: dispatched window survives → success block printed, nil
 //   [x] Remote gone: window vanishes between dispatch and sweep → non-zero
 //       error naming the ref, and no success block
-//   [x] Remote unknown: the sweep's list-windows fails → cause-neutral unknown
+//   [x] Remote unknown: the sweep's List fails → cause-neutral unknown
 //       error wrapping the cause, and no ref labeled gone
 //   [x] Remote --no-verify: the gone window is not observed, command succeeds
 //   [x] Local live / gone / unknown: the same three outcomes through
@@ -23,7 +23,6 @@ package cli
 import (
 	"bytes"
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,19 +37,14 @@ import (
 	"github.com/cameronsjo/forgectl/internal/theme"
 )
 
-// remoteReviewCmd wires `forgectl pr <ref>` over a ledger-backed runner, with a
+// remoteReviewCmd wires `forgectl pr <ref>` over a ledger host, with a
 // throwaway breadcrumb dir and a zero-cost waiter.
-func remoteReviewCmd(t *testing.T, l *tmuxLedger) (*cobra.Command, *bytes.Buffer) {
+func remoteReviewCmd(t *testing.T, l *reviewLedger) (*cobra.Command, *bytes.Buffer) {
 	t.Helper()
 	fakeClaudeBin(t)
 	reviewTempRoot(t)
-	fake := l.runner()
-	client := pr.New(fake,
-		pr.WithSessionsDir(t.TempDir()),
-		pr.WithFindingsDir(t.TempDir()),
-		pr.WithTmuxSession(l.session),
-		pr.WithDispatchWait(func(context.Context) error { return nil }),
-	)
+	fake := prepareRunner()
+	client := l.client(t, fake)
 	cmd := newPrCmdForClient(config.Config{}, client, netpkg.New(fake), filepath.Join(t.TempDir(), "reviewed.json"), theme.Theme{})
 	out := new(bytes.Buffer)
 	cmd.SetOut(out)
@@ -60,19 +54,13 @@ func remoteReviewCmd(t *testing.T, l *tmuxLedger) (*cobra.Command, *bytes.Buffer
 }
 
 // localReviewCmd is the same for `forgectl pr local`. PrepareLocal wants real
-// `git rev-parse` answers, so the ledger's non-tmux fallback is the local one.
-func localReviewCmd(t *testing.T, l *tmuxLedger) (*cobra.Command, *bytes.Buffer) {
+// `git rev-parse` answers, so its runner is the local one.
+func localReviewCmd(t *testing.T, l *reviewLedger) (*cobra.Command, *bytes.Buffer) {
 	t.Helper()
 	fakeClaudeBin(t)
 	reviewTempRoot(t)
-	git := prLocalFakeRunner().RunFunc
-	fake := l.runnerWith(git)
-	client := pr.New(fake,
-		pr.WithSessionsDir(t.TempDir()),
-		pr.WithFindingsDir(t.TempDir()),
-		pr.WithTmuxSession(l.session),
-		pr.WithDispatchWait(func(context.Context) error { return nil }),
-	)
+	fake := prLocalFakeRunner()
+	client := l.client(t, fake)
 	cmd := newPrLocalCmd(client, config.Config{})
 	out := new(bytes.Buffer)
 	cmd.SetOut(out)
@@ -160,7 +148,7 @@ func TestPrRemoteDispatchVerificationOutcomes(t *testing.T) {
 			// first read must succeed so the row still exercises what it is
 			// named for, the verification SWEEP's list failing.
 			name:         "unknown",
-			listErr:      errors.New("boom: tmux exploded"),
+			listErr:      errHostExploded,
 			listErrAfter: 1,
 			args:         []string{"cameronsjo/forgectl#42"},
 			wantErr:      "dispatch state is unknown",
@@ -177,7 +165,7 @@ func TestPrRemoteDispatchVerificationOutcomes(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ledger := newTmuxLedger("forgectl")
+			ledger := newReviewLedger()
 			ledger.dieAll = tt.dieAll
 			ledger.listErr = tt.listErr
 			ledger.listErrAfter = tt.listErrAfter
@@ -217,7 +205,7 @@ func TestPrLocalDispatchVerificationOutcomes(t *testing.T) {
 			// admission; that first read must succeed so this row still tests
 			// the verification sweep's list failing, not admission's.
 			name:         "unknown",
-			listErr:      errors.New("boom: tmux exploded"),
+			listErr:      errHostExploded,
 			listErrAfter: 1,
 			wantErr:      "dispatch state is unknown",
 			forbidOut:    "prepared local clean-room review",
@@ -226,7 +214,7 @@ func TestPrLocalDispatchVerificationOutcomes(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ledger := newTmuxLedger("forgectl")
+			ledger := newReviewLedger()
 			ledger.dieAll = tt.dieAll
 			ledger.listErr = tt.listErr
 			ledger.listErrAfter = tt.listErrAfter
@@ -253,7 +241,7 @@ func assertOutcome(t *testing.T, err error, body, wantErr, wantOut, forbidOut st
 		if err == nil || !strings.Contains(err.Error(), wantErr) {
 			t.Fatalf("error = %v, want containing %q", err, wantErr)
 		}
-		// An unreadable tmux says nothing about any individual window; only the
+		// An unreadable host says nothing about any individual review; only the
 		// gone outcome may name a ref as disappeared.
 		if !strings.Contains(wantErr, "disappeared") && strings.Contains(err.Error(), "disappeared") {
 			t.Errorf("error = %q, must not label a ref gone", err.Error())

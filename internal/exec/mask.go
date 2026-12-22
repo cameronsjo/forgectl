@@ -9,7 +9,7 @@ import (
 
 // minScrubLen is the length from which a bare value is scrubbed wherever it
 // appears. A shorter one is scrubbed only where it stands as a whole word:
-// replacing every "1" or "grpc" inside a tmux error would mangle it, but a
+// replacing every "1" or "grpc" inside an error would mangle it, but a
 // short value echoed on its own must still not survive.
 const minScrubLen = 8
 
@@ -94,8 +94,8 @@ type maskPat struct {
 // The child still receives the real value. What this does NOT cover is the
 // process table: argv is readable through ps for the life of the process, so
 // this is "will not be written down", not "safe for a secret" — the same
-// limit the sensitive seam states. It exists for callers such as tmux
-// new-window -e, whose values belong on argv but not in a log file (#529).
+// limit the sensitive seam states. It exists for callers whose
+// values belong on argv but not in a log file (#529).
 func WithMaskedAssignments(ctx context.Context, entries []string) context.Context {
 	if len(entries) == 0 {
 		return ctx

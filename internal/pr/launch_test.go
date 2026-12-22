@@ -9,13 +9,13 @@ package pr
 //   [x] Non-interactive (no TTY) → staged only, no post
 //   [x] Approval granted (+TTY, not headless) → posts with exact argv
 //   [x] Local session → refused outright, NO Runner call at all
-// Launch (Classification: ops layer, tmux dispatch)
-//   [x] Agent A (InlineSeeded) → tmux new-window argv with claude + -p prompt
+// Launch (Classification: ops layer, host dispatch)
+//   [x] Agent A (InlineSeeded) → a host start with claude + -p prompt
 //   [x] Agent A hardened: no --allow-dangerously-skip-permissions, --permission-mode plan
 //       (even though the launch default posture is AllowDanger=true)
-//   [x] Agent B (BareTUIEscalation) → "not yet wired" error, NO tmux call
+//   [x] Agent B (BareTUIEscalation) → "not yet wired" error, NO host call
 //   [x] Dry-run session (no workspace) → refused
-// ReviewWindowName (Classification: tmux window identity)
+// ReviewWindowName (Classification: review identity)
 //   [x] Structural coupling: its output always starts with admission.go's
 //       reviewWindowPrefix — guards against the two drifting apart silently
 //       (mutation-verified: renaming the literal alone left every admission
@@ -36,7 +36,6 @@ import (
 	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/theme"
-	"github.com/cameronsjo/forgectl/internal/tmux"
 )
 
 func postClient(fake *exec.FakeRunner, approve bool, tty bool) *Client {
@@ -49,34 +48,8 @@ func postClient(fake *exec.FakeRunner, approve bool, tty bool) *Client {
 
 var testSess = Session{Ref: Ref{Owner: "o", Repo: "r", Number: 9}, Workspace: "/tmp/forgectl-x"}
 
-func successfulLaunchRunner() *exec.FakeRunner {
-	created := false
-	return &exec.FakeRunner{RunFunc: func(name string, args []string) (string, error) {
-		if name == "tmux" && len(args) > 0 {
-			switch args[0] {
-			case "-V":
-				return "tmux 3.7b", nil
-			case "display-message":
-				return "123\x1f456\x1f@0", nil
-			case "list-sessions":
-				// Empty first, then live: EnsureSession creates the review session
-				// and NewWindow revalidates it immediately before mutation.
-				if created {
-					return "123\x1f456\x1f$1\x1fforgectl\x1f1\x1f0\x1f0\x1f/tmp", nil
-				}
-				return "", nil
-			case "new-session":
-				// `new-session -P -F` returns the generation plus the new
-				// session's native id, which is what the dispatch targets.
-				created = true
-				return "123\x1f456\x1f$1", nil
-			case "new-window":
-				return "123\x1f456\x1f@1", nil
-			}
-		}
-		return "", nil
-	}}
-}
+// successfulLaunchRunner lets every command succeed; runnerHost starts the review.
+func successfulLaunchRunner() *exec.FakeRunner { return &exec.FakeRunner{} }
 
 func TestPostReview_LocalSessionRefused(t *testing.T) {
 	fake := successfulLaunchRunner()
@@ -298,7 +271,7 @@ func TestLaunch_InlineDispatch(t *testing.T) {
 	}
 
 	fake := successfulLaunchRunner()
-	c := New(fake, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"))
+	c := New(fake, WithSessionsDir(os.TempDir()), withRunnerHost())
 	ws := fakeWorkspace(t)
 	sess := Session{Ref: Ref{Owner: "o", Repo: "r", Number: 42}, Workspace: ws, Agent: "claude"}
 
@@ -306,24 +279,21 @@ func TestLaunch_InlineDispatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
-	if dispatch.Ref != sess.Ref || dispatch.WindowID != "123\x1f456\x1f@1" {
-		t.Errorf("dispatch = %+v, want exact generation-qualified identity", dispatch)
+	if dispatch.Ref != sess.Ref || dispatch.WindowID != hostOf(c).rows[0].ID {
+		t.Errorf("dispatch = %+v, want the identity the host gave", dispatch)
 	}
 	call := fake.Last()
-	if call.Name != "tmux" || call.Args[0] != "new-window" {
-		t.Fatalf("expected tmux new-window; got %+v", call)
+	if call.Name != hostProgram || call.Args[0] != "start" {
+		t.Fatalf("expected the host to start a review; got %+v", call)
 	}
 	if !contains(call.Args, mustWindowName(t, sess.Ref)) || !contains(call.Args, ws) || !contains(call.Args, wantClaude) {
-		t.Errorf("tmux argv missing window/workspace/claude: %v", call.Args)
+		t.Errorf("host argv missing window/workspace/claude: %v", call.Args)
 	}
 	if !contains(call.Args, "-p") || !contains(call.Args, remoteReviewPrompt("github.com", sess.Ref)) {
-		t.Errorf("tmux argv missing seeded -p prompt: %v", call.Args)
+		t.Errorf("host argv missing seeded -p prompt: %v", call.Args)
 	}
 	if !contains(call.Args, "--") {
-		t.Errorf("tmux argv missing -- terminator before claude: %v", call.Args)
-	}
-	if len(call.Args) < 4 || !equalArgs(call.Args[:4], []string{"new-window", "-P", "-F", tmux.IdentityFormat}) {
-		t.Errorf("tmux argv missing exact -P/-F identity capture: %v", call.Args)
+		t.Errorf("host argv missing -- terminator before claude: %v", call.Args)
 	}
 	// SECURITY: the review agent must launch HARDENED even though the launch
 	// default posture is AllowDanger=true (builtinAllowDanger). A leaked
@@ -361,23 +331,16 @@ func fakeHarnessBin(t *testing.T, name string) string {
 	return path
 }
 
-// TestLaunch_CarriesTheWindowEnvIntoTmuxArgv pins the fix for the fourth
-// harness-starting path. `pr` dispatches into a tmux window, and a window with
-// no -e flags inherits the tmux SERVER's environment — fixed when the server
-// started, unrelated to what forgectl resolved. On a proxy-only network that
-// is what made a review die at its first request, with the symptom this file
-// documents elsewhere: an empty pane and no error anywhere.
-//
-// Without this test, reverting the wiring back to the env-less NewWindow still
-// compiles and every other test still passes.
-func TestLaunch_CarriesTheWindowEnvIntoTmuxArgv(t *testing.T) {
+// TestLaunch_CarriesTheWindowEnvToTheHost: without the environment forgectl
+// resolved, a review on a proxy-only network dies at its first request.
+func TestLaunch_CarriesTheWindowEnvToTheHost(t *testing.T) {
 	claudeBin := fakeHarnessBin(t, "claude")
 	t.Setenv("FORGECTL_CLAUDE_BIN", claudeBin)
 
 	fake := successfulLaunchRunner()
 	c := New(fake,
 		WithSessionsDir(os.TempDir()),
-		WithTmuxSession("forgectl"),
+		withRunnerHost(),
 		WithWindowEnv(func() ([]string, error) {
 			return []string{"HTTPS_PROXY=http://sentinel.example:8080", "NO_PROXY="}, nil
 		}),
@@ -389,23 +352,11 @@ func TestLaunch_CarriesTheWindowEnvIntoTmuxArgv(t *testing.T) {
 	}
 	args := fake.Last().Args
 	if !argPair(args, "-e", "HTTPS_PROXY=http://sentinel.example:8080") {
-		t.Errorf("tmux argv carries no -e for the resolved environment: %v", args)
+		t.Errorf("host argv carries no -e for the resolved environment: %v", args)
 	}
-	// tmux new-window cannot unset a variable, so a removal is emitted empty.
-	// That still beats omitting it: it overrides a stale server value.
+	// The resolver spells a removal as an empty value.
 	if !argPair(args, "-e", "NO_PROXY=") {
-		t.Errorf("tmux argv drops the removal, so a stale server value survives: %v", args)
-	}
-	// Every -e must precede the `--`, or tmux reads it as part of the command
-	// rather than as an option.
-	term := slices.Index(args, "--")
-	if term < 0 {
-		t.Fatalf("tmux argv has no -- terminator: %v", args)
-	}
-	for i, a := range args {
-		if a == "-e" && i > term {
-			t.Errorf("an -e flag landed after --, where tmux reads it as argv: %v", args)
-		}
+		t.Errorf("host argv drops the removal, so an inherited value survives: %v", args)
 	}
 }
 
@@ -419,7 +370,7 @@ func TestLaunch_WithoutWindowEnvPassesOnlyTheTokenPin(t *testing.T) {
 	t.Setenv("FORGECTL_CLAUDE_BIN", claudeBin)
 
 	fake := successfulLaunchRunner()
-	c := New(fake, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"))
+	c := New(fake, WithSessionsDir(os.TempDir()), withRunnerHost())
 	sess := Session{Ref: Ref{Owner: "o", Repo: "r", Number: 42}, Workspace: fakeWorkspace(t), Agent: "claude"}
 
 	if _, err := c.Launch(context.Background(), sess, config.Config{}); err != nil {
@@ -449,7 +400,7 @@ func TestLaunch_WithoutWindowEnvPassesOnlyTheTokenPin(t *testing.T) {
 
 // TestLaunch_RefusesWhenTheWindowEnvCannotResolve pins the refusal timing that
 // made windowEnv a function: a bad [proxy] launch_profile must stop the
-// dispatch, and it must stop it before tmux creates anything.
+// dispatch, and it must stop it before the host starts anything.
 func TestLaunch_RefusesWhenTheWindowEnvCannotResolve(t *testing.T) {
 	claudeBin := fakeHarnessBin(t, "claude")
 	t.Setenv("FORGECTL_CLAUDE_BIN", claudeBin)
@@ -458,7 +409,7 @@ func TestLaunch_RefusesWhenTheWindowEnvCannotResolve(t *testing.T) {
 	fake := successfulLaunchRunner()
 	c := New(fake,
 		WithSessionsDir(os.TempDir()),
-		WithTmuxSession("forgectl"),
+		withRunnerHost(),
 		WithWindowEnv(func() ([]string, error) { return nil, refusal }),
 	)
 	sess := Session{Ref: Ref{Owner: "o", Repo: "r", Number: 42}, Workspace: fakeWorkspace(t), Agent: "claude"}
@@ -468,8 +419,8 @@ func TestLaunch_RefusesWhenTheWindowEnvCannotResolve(t *testing.T) {
 		t.Fatalf("Launch error = %v, want the resolver's refusal", err)
 	}
 	for _, call := range fake.Calls {
-		if call.Name == "tmux" && len(call.Args) > 0 && call.Args[0] == "new-window" {
-			t.Errorf("tmux created a window despite the refusal: %v", call.Args)
+		if call.Name == hostProgram && call.Args[0] == "start" {
+			t.Errorf("the host started a review despite the refusal: %v", call.Args)
 		}
 	}
 }
@@ -486,7 +437,7 @@ func argPair(args []string, flag, value string) bool {
 
 func TestLaunch_AgentBNotWired(t *testing.T) {
 	fake := successfulLaunchRunner()
-	c := New(fake, WithSessionsDir(os.TempDir()))
+	c := New(fake, withRunnerHost(), WithSessionsDir(os.TempDir()))
 	ws := fakeWorkspace(t)
 	sess := Session{Ref: Ref{Owner: "o", Repo: "r", Number: 42}, Workspace: ws, Agent: "escalation"}
 
@@ -515,7 +466,7 @@ func TestLaunch_CodexRefusedForRemotePRHead(t *testing.T) {
 	t.Setenv("FORGECTL_CODEX_BIN", codexBin)
 
 	fake := successfulLaunchRunner()
-	c := New(fake, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"))
+	c := New(fake, WithSessionsDir(os.TempDir()), withRunnerHost())
 	sess := Session{
 		Ref:       Ref{Owner: "o", Repo: "r", Number: 42},
 		Workspace: fakeWorkspace(t),
@@ -608,7 +559,7 @@ func TestLaunch_CodexStillDispatchesForLocalReview(t *testing.T) {
 	t.Setenv("FORGECTL_CODEX_BIN", codexBin)
 
 	fake := successfulLaunchRunner()
-	c := New(fake, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"))
+	c := New(fake, WithSessionsDir(os.TempDir()), withRunnerHost())
 	sess := Session{
 		Ref:         mustLocalRef("abc1234", 1),
 		Workspace:   fakeWorkspace(t),
@@ -634,7 +585,7 @@ func TestLaunch_CodexLocalWritesOnlyWorkspaceAndFindings(t *testing.T) {
 	t.Setenv("FORGECTL_CODEX_BIN", codexBin)
 	findings := t.TempDir()
 	fake := successfulLaunchRunner()
-	c := New(fake, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"))
+	c := New(fake, WithSessionsDir(os.TempDir()), withRunnerHost())
 	sess := Session{
 		Ref:         mustLocalRef("abc1234", 1),
 		Workspace:   fakeWorkspace(t),
@@ -695,7 +646,7 @@ func TestLaunchInline_LocalSessionAddsFindingsDirAndPrompt(t *testing.T) {
 	// Local session: --add-dir must carry findingsDir, and the prompt must be
 	// the local (offline) variant, not the PR reviewPrompt.
 	fake := successfulLaunchRunner()
-	c := New(fake, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"))
+	c := New(fake, WithSessionsDir(os.TempDir()), withRunnerHost())
 	ws := fakeWorkspace(t)
 	localSess := Session{Ref: mustLocalRef("abc1234", 1), Workspace: ws, Agent: "claude", FindingsDir: findingsDir}
 
@@ -715,7 +666,7 @@ func TestLaunchInline_LocalSessionAddsFindingsDirAndPrompt(t *testing.T) {
 
 	// Non-local session: no --add-dir for any findings-shaped path, PR prompt used.
 	fake2 := successfulLaunchRunner()
-	c2 := New(fake2, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"))
+	c2 := New(fake2, WithSessionsDir(os.TempDir()), withRunnerHost())
 	ws2 := fakeWorkspace(t)
 	prSess := Session{Ref: Ref{Owner: "o", Repo: "r", Number: 42}, Workspace: ws2, Agent: "claude"}
 	if _, err := c2.Launch(context.Background(), prSess, config.Config{}); err != nil {
@@ -732,7 +683,7 @@ func TestLaunchInline_LocalSessionAddsFindingsDirAndPrompt(t *testing.T) {
 
 func TestLaunch_DryRunSessionRefused(t *testing.T) {
 	fake := successfulLaunchRunner()
-	c := New(fake, WithSessionsDir(os.TempDir()))
+	c := New(fake, withRunnerHost(), WithSessionsDir(os.TempDir()))
 	sess := Session{Ref: Ref{Owner: "o", Repo: "r", Number: 42}, Agent: "claude"} // no workspace
 	if _, err := c.Launch(context.Background(), sess, config.Config{}); err == nil {
 		t.Error("a session with no workspace (dry-run) should be refused")
@@ -764,7 +715,7 @@ func TestLaunchInline_DoesNotInheritCodexEffort(t *testing.T) {
 		Effort:  "max",
 	}}}
 	fake := successfulLaunchRunner()
-	c := New(fake, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"))
+	c := New(fake, WithSessionsDir(os.TempDir()), withRunnerHost())
 	sess := Session{Ref: Ref{Owner: "o", Repo: "r", Number: 42}, Workspace: fakeWorkspace(t), Agent: "claude"}
 	if _, err := c.Launch(context.Background(), sess, cfg); err != nil {
 		t.Fatalf("Launch: %v", err)
@@ -787,7 +738,7 @@ func TestLaunchInline_DoesNotInheritCodexModel(t *testing.T) {
 	t.Setenv("FORGECTL_CLAUDE_BIN", claudeBin)
 
 	fake := successfulLaunchRunner()
-	c := New(fake, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"))
+	c := New(fake, WithSessionsDir(os.TempDir()), withRunnerHost())
 	sess := Session{Ref: Ref{Owner: "o", Repo: "r", Number: 42}, Workspace: fakeWorkspace(t), Agent: "claude"}
 
 	cfg := config.Config{Launch: config.LaunchConfig{
@@ -820,7 +771,7 @@ func TestLaunch_LocalSessionWithoutFindingsDirRefused(t *testing.T) {
 	for _, agent := range []string{"claude", "codex"} {
 		t.Run("agent="+agent, func(t *testing.T) {
 			fake := successfulLaunchRunner()
-			c := New(fake, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"))
+			c := New(fake, WithSessionsDir(os.TempDir()), withRunnerHost())
 			// As loadSession produces it for a canonical local breadcrumb: Ref
 			// restored, provenance restored, FindingsDir zero because it is
 			// deliberately not persisted.
@@ -878,7 +829,7 @@ func TestLaunchInline_ForcesStrictMCP(t *testing.T) {
 
 	// Remote PR head — the exploitable case.
 	fake := successfulLaunchRunner()
-	c := New(fake, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"))
+	c := New(fake, WithSessionsDir(os.TempDir()), withRunnerHost())
 	prSess := Session{Ref: Ref{Owner: "o", Repo: "r", Number: 42}, Workspace: fakeWorkspace(t), Agent: "claude"}
 	if _, err := c.Launch(context.Background(), prSess, cfg); err != nil {
 		t.Fatalf("Launch: %v", err)
@@ -893,7 +844,7 @@ func TestLaunchInline_ForcesStrictMCP(t *testing.T) {
 	// field-by-field Ref{Owner: localOwnerSentinel, …} is a REMOTE ref and this
 	// case would silently re-test the remote path above.
 	fake2 := successfulLaunchRunner()
-	c2 := New(fake2, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"))
+	c2 := New(fake2, WithSessionsDir(os.TempDir()), withRunnerHost())
 	findingsDir := t.TempDir()
 	localSess := Session{
 		Ref:         mustLocalRef("abc1234", 1),
@@ -940,7 +891,7 @@ func TestLaunchInline_DropsAmbientAddDir(t *testing.T) {
 
 	// Remote PR review: no --add-dir at all.
 	fake := successfulLaunchRunner()
-	c := New(fake, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"))
+	c := New(fake, WithSessionsDir(os.TempDir()), withRunnerHost())
 	prSess := Session{Ref: Ref{Owner: "o", Repo: "r", Number: 42}, Workspace: fakeWorkspace(t), Agent: "claude"}
 	if _, err := c.Launch(context.Background(), prSess, cfg); err != nil {
 		t.Fatalf("Launch: %v", err)
@@ -958,7 +909,7 @@ func TestLaunchInline_DropsAmbientAddDir(t *testing.T) {
 	// Local review: exactly one --add-dir, the findings dir.
 	findings := t.TempDir()
 	fake2 := successfulLaunchRunner()
-	c2 := New(fake2, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"))
+	c2 := New(fake2, WithSessionsDir(os.TempDir()), withRunnerHost())
 	localSess := Session{
 		Ref:         mustLocalRef("abc1234", 1),
 		Workspace:   fakeWorkspace(t),
@@ -1021,7 +972,7 @@ func TestLaunchInline_PrConfigSetsModelAndEffort(t *testing.T) {
 	}
 
 	fake := successfulLaunchRunner()
-	c := New(fake, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"))
+	c := New(fake, WithSessionsDir(os.TempDir()), withRunnerHost())
 	sess := Session{Ref: Ref{Owner: "o", Repo: "r", Number: 42}, Workspace: fakeWorkspace(t), Agent: "claude"}
 	if _, err := c.Launch(context.Background(), sess, cfg); err != nil {
 		t.Fatalf("Launch: %v", err)
@@ -1064,7 +1015,7 @@ func TestLaunchInline_PrModelRederivesEffort(t *testing.T) {
 		Pr:     config.PrConfig{Model: "opus"}, // effort deliberately unset
 	}
 	fake := successfulLaunchRunner()
-	c := New(fake, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"))
+	c := New(fake, WithSessionsDir(os.TempDir()), withRunnerHost())
 	sess := Session{Ref: Ref{Owner: "o", Repo: "r", Number: 42}, Workspace: fakeWorkspace(t), Agent: "claude"}
 	if _, err := c.Launch(context.Background(), sess, cfg); err != nil {
 		t.Fatalf("Launch: %v", err)
@@ -1093,7 +1044,7 @@ func TestLaunchInline_PrConfigRejectsOptionLikeValues(t *testing.T) {
 		"effort": {Effort: "--dangerously-skip-permissions"},
 	} {
 		fake := successfulLaunchRunner()
-		c := New(fake, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"))
+		c := New(fake, WithSessionsDir(os.TempDir()), withRunnerHost())
 		sess := Session{Ref: Ref{Owner: "o", Repo: "r", Number: 42}, Workspace: fakeWorkspace(t), Agent: "claude"}
 		if _, err := c.Launch(context.Background(), sess, config.Config{Pr: pc}); err == nil {
 			t.Errorf("[pr] %s: an option-like value must be refused", name)
@@ -1123,7 +1074,7 @@ func TestLaunchInline_RejectsOptionLikeAmbientValues(t *testing.T) {
 	} {
 		cfg := config.Config{Launch: config.LaunchConfig{Defaults: defaults}}
 		fake := successfulLaunchRunner()
-		c := New(fake, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"))
+		c := New(fake, WithSessionsDir(os.TempDir()), withRunnerHost())
 		sess := Session{Ref: Ref{Owner: "o", Repo: "r", Number: 42}, Workspace: fakeWorkspace(t), Agent: "claude"}
 		if _, err := c.Launch(context.Background(), sess, cfg); err == nil {
 			t.Errorf("ambient [launch] %s: an option-like value must be refused", name)
@@ -1135,7 +1086,7 @@ func TestLaunchInline_RejectsOptionLikeAmbientValues(t *testing.T) {
 }
 
 // TestLaunchInline_RejectsInvalidEffort is the finding this closes: a review is
-// dispatched into a DETACHED tmux window, so a value claude rejects produces an
+// dispatched into a DETACHED terminal, so a value claude rejects produces an
 // empty pane and no error anywhere — indistinguishable from a review still
 // running. Refuse before dispatch, and prove zero Runner calls.
 func TestLaunchInline_RejectsInvalidEffort(t *testing.T) {
@@ -1150,7 +1101,7 @@ func TestLaunchInline_RejectsInvalidEffort(t *testing.T) {
 		"ambient [launch]": {Launch: config.LaunchConfig{Defaults: config.LaunchDefaults{Effort: "maximum"}}},
 	} {
 		fake := successfulLaunchRunner()
-		c := New(fake, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"))
+		c := New(fake, WithSessionsDir(os.TempDir()), withRunnerHost())
 		sess := Session{Ref: Ref{Owner: "o", Repo: "r", Number: 42}, Workspace: fakeWorkspace(t), Agent: "claude"}
 		_, err := c.Launch(context.Background(), sess, cfg)
 		if err == nil {
@@ -1182,7 +1133,7 @@ func TestLaunchCodex_RejectsOptionLikeModel(t *testing.T) {
 		Model:   "--dangerously-bypass-approvals-and-sandbox",
 	}}}
 	fake := successfulLaunchRunner()
-	c := New(fake, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"))
+	c := New(fake, WithSessionsDir(os.TempDir()), withRunnerHost())
 	sess := Session{
 		Ref:         mustLocalRef("abc1234", 1),
 		Workspace:   fakeWorkspace(t),
@@ -1201,7 +1152,7 @@ func TestLaunchCodex_RejectsOptionLikeModel(t *testing.T) {
 // follow-up to #529: a window env the dispatch would refuse (a bad launch
 // profile, a URL with credentials or a query string) must fail the early
 // preflight, before any workspace or needs-repair record exists, and before
-// tmux is asked anything.
+// the host is asked anything.
 func TestCheckDispatchCapability_RefusesABadWindowEnv(t *testing.T) {
 	refusal := errors.New("launch environment puts a query string in a URL")
 	fake := successfulLaunchRunner()
