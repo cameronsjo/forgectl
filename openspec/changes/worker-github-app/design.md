@@ -13,7 +13,6 @@ A worker is a full harness session running as the operator (ADR-0010, 2026-10-06
 **Non-Goals:**
 
 - Containment. Same uid means a deliberate worker can read the operator's keychain and the App key. The sandbox in #1134 §4 is the path to that, and stays deferred.
-- Signing the queue. A worker can still write `queue.json` directly (ADR-0010, 2026-10-09). Terminal confirmation stays.
 - Codex-specific isolation (#1092).
 
 ## Setup (Cameron, once)

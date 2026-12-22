@@ -164,7 +164,7 @@ type Config struct {
 }
 
 // DecodeDegraded reports whether the loaded config file failed to decode and
-// this Config is a partial fallback. A tolerant Load() is right for launch
+// this Config is a partial fallback. A tolerant LoadPath is right for launch
 // profiles, but a GitHub-Enterprise deployment whose [github] host line was
 // lost to a parse error would silently query public github.com and stamp rows
 // as that host's data — so the projects and review seams check this flag and
@@ -1241,30 +1241,15 @@ func (d LaunchDefaults) isZero() bool {
 		d.CodexBinaryPath == "" && d.PiBinaryPath == ""
 }
 
-// Load reads the config file. A missing file is not an error — it yields
-// defaults. Load itself stays tolerant of a malformed file (and records the
-// parse failure in DecodeError); cli.Execute is what refuses to run most
-// commands on it. On a malformed file, Load logs a loud warning instead of silently
-// returning a zero Config (which would also wipe the [launch] profiles); it
-// returns whatever the decoder populated before erroring. Load runs before
-// SetupLogger, so the warning reaches the default stderr handler regardless of
-// the configured log_level.
-func Load() Config {
-	path, err := ConfigPath()
-	if err != nil {
-		// The config file could not even be LOCATED — any [github] host the
-		// operator wrote is unreadable, so the host-sensitive seams must
-		// refuse rather than silently query github.com with tokens
-		// unscrubbed. This is the sibling of the malformed-file case below,
-		// reached one step earlier.
-		return Config{decodeDegraded: true}
-	}
-	return LoadPath(path)
-}
-
-// LoadPath reads the already-resolved config path for a process attempt. It
-// keeps Load's tolerant startup behavior while preventing migration callers
-// from recomputing HOME/XDG after their authoritative boundary was captured.
+// LoadPath reads the config file at the already-resolved path of a process
+// attempt. A missing file is not an error: it yields defaults. It stays
+// tolerant of a malformed file, logging a loud warning, recording the parse
+// failure in DecodeError and returning whatever the decoder populated, so the
+// [launch] profiles are not wiped; cli.Execute is what refuses to run most
+// commands on it. It runs before SetupLogger, so the warning reaches the
+// default stderr handler regardless of the configured log_level. Taking the
+// path keeps migration callers from recomputing HOME/XDG after their
+// authoritative boundary was captured.
 func LoadPath(path string) Config {
 	data, trust, err := readPathTrust(path)
 	if os.IsNotExist(err) {
@@ -1402,7 +1387,7 @@ func DecodeStrict(data []byte) (Config, error) {
 
 // Validate decodes the config file and checks the sections that carry semantic
 // rules — see ValidatePath. A missing file is valid (built-in defaults). Used
-// by `forgectl launch doctor` to surface a config that Load() tolerated with a
+// by `forgectl launch doctor` to surface a config that LoadPath tolerated with a
 // warning, whether it was malformed or merely unlaunchable.
 func Validate() error {
 	path, err := ConfigPath()
