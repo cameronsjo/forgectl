@@ -324,3 +324,32 @@ func TestRealCloseStepsRefuseARelaunchedRow(t *testing.T) {
 		t.Fatalf("remove after a relaunch: %v, want a refusal", err)
 	}
 }
+
+type fakeLedgerRows []worker.Row
+
+func (f fakeLedgerRows) Rows() ([]worker.Row, error) { return f, nil }
+
+// A close checks the ledger row again right before closing: a relaunch (a new
+// start time) or a close by hand (a new stage) in the window refuses.
+func TestLedgerRowChanged(t *testing.T) {
+	started := time.Date(2026, 10, 8, 12, 0, 0, 0, time.UTC)
+	led := worker.Row{Name: "w", Stage: worker.StageLaunched, StartedAt: started}
+	relaunched := led
+	relaunched.StartedAt = started.Add(time.Minute)
+	closedByHand := led
+	closedByHand.Stage = worker.StageClosed
+	for name, c := range map[string]struct {
+		rows fakeLedgerRows
+		want string
+	}{
+		"unchanged":      {fakeLedgerRows{led}, ""},
+		"relaunched":     {fakeLedgerRows{relaunched}, "changed"},
+		"closed by hand": {fakeLedgerRows{closedByHand}, "changed"},
+		"gone":           {fakeLedgerRows{}, "gone"},
+	} {
+		got := ledgerRowChanged(c.rows, led)
+		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}

@@ -17,6 +17,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/procstart"
 	"github.com/cameronsjo/forgectl/internal/surface/drain"
+	"github.com/cameronsjo/forgectl/internal/surface/drain/drainwork"
 	"github.com/cameronsjo/forgectl/internal/surface/worker"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 	"github.com/cameronsjo/forgectl/internal/workstate"
@@ -93,12 +94,12 @@ func drainWork(v *drainStatusView, attention []drain.Attention) {
 	for _, s := range []worker.QueueState{worker.QueueQueued, worker.QueueClaimed, worker.QueueLaunched, worker.QueueNeedsYou} {
 		waiting += v.Counts[string(s)]
 	}
-	if w, ok := workstate.ForDrain(v.Status, v.PauseReason, waiting); ok {
+	if w, ok := drainwork.ForDrain(v.Status, v.PauseReason, waiting); ok {
 		v.Work = &w
 	}
 	v.Attention = make([]drainAttentionView, 0, len(attention))
 	for _, a := range attention {
-		v.Attention = append(v.Attention, drainAttentionView{Attention: a, Work: workstate.ForQueueRow(worker.QueueRow{State: worker.QueueState(a.State)})})
+		v.Attention = append(v.Attention, drainAttentionView{Attention: a, Work: drainwork.ForQueueRow(worker.QueueRow{State: worker.QueueState(a.State)})})
 	}
 }
 

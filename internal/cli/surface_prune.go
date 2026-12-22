@@ -73,7 +73,7 @@ type pruneDeps struct {
 	// cache is the status cache; nil prunes none.
 	cache pruneCache
 	// worktreeGone reports whether a closed ledger row's recorded worktree
-	// path no longer exists (drain.PruneInput.WorktreeGone).
+	// path no longer exists (worker.PruneInput.WorktreeGone).
 	worktreeGone func(path string) (bool, error)
 }
 
@@ -224,7 +224,7 @@ func runPrune(ctx context.Context, d pruneDeps, now time.Time, olderThan time.Du
 	in := drain.PruneInput{Now: now, OlderThan: olderThan, Queue: rows, BadLedgers: bad, WorktreeGone: d.worktreeGone}
 	stores := map[worker.LedgerID]pruneLedger{}
 	for _, id := range ids {
-		pl := drain.PruneLedger{ID: id}
+		pl := worker.PruneLedger{ID: id}
 		led, err := d.ledger(id)
 		if err == nil {
 			pl.Rows, err = led.Rows()
@@ -255,7 +255,7 @@ func runPrune(ctx context.Context, d pruneDeps, now time.Time, olderThan time.Du
 		switch it.Kind {
 		case drain.PruneKindQueue:
 			queueItems = append(queueItems, it)
-		case drain.PruneKindLedger:
+		case worker.PruneKindLedger:
 			ledgerItems = append(ledgerItems, it)
 		default:
 			cacheItems = append(cacheItems, it)
@@ -372,7 +372,7 @@ func reportPrune(out io.Writer, r pruneResult, asJSON bool) error {
 		count[it.Kind]++
 	}
 	fmt.Fprintf(&b, "%s %d queue rows, %d ledger rows and %d status cache entries older than %s\n", verb,
-		count[drain.PruneKindQueue], count[drain.PruneKindLedger], count[drain.PruneKindCache], r.Cutoff.Format(time.RFC3339))
+		count[drain.PruneKindQueue], count[worker.PruneKindLedger], count[worker.PruneKindCache], r.Cutoff.Format(time.RFC3339))
 	for _, it := range r.Removed {
 		fmt.Fprintf(&b, "  %s %s %s (%s)\n", it.Kind, termsafe.SafeLineMax(it.Name, 64), termsafe.SafeLineMax(it.State, 16), safeColumnPath(it.Repo))
 	}
