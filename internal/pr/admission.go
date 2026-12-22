@@ -39,8 +39,8 @@ func MaxConcurrentReviews(cfgMax int) int {
 // it (#746, #765). reviewStates — which gates repair's rollback and forget,
 // and prune — and VerifyDispatched, which reports reviews
 // gone, keep the strict listing for exactly that reason.
-func (c *Client) countableWindows(ctx context.Context) ([]HostedReview, error) {
-	reviews, err := c.host.List(ctx, nil)
+func (c *Client) countableWindows(ctx context.Context, known []ReviewKey) ([]HostedReview, error) {
+	reviews, err := c.host.List(ctx, known)
 	if errors.Is(err, ErrReviewHostExited) {
 		return nil, nil
 	}
@@ -60,6 +60,9 @@ func mayBeRunning(r HostedReview) bool {
 // (see countableWindows); a host with no matching review is a legitimate zero,
 // not a failure.
 //
+// It reads no records, so it gives the host no identities; admission, which
+// does, counts through reviewWindowSnapshot.
+//
 // The host's listing is the sole input, deliberately: an earlier version asked
 // tmux "does the session exist" first, which swallowed a transport failure as
 // "absent, zero windows" and let the cap fail OPEN (see tmuxHost.List).
@@ -68,7 +71,7 @@ func mayBeRunning(r HostedReview) bool {
 // "pr-*" window unrelated to a review gets counted too, which only makes
 // admission MORE conservative (fewer slots granted), never less.
 func (c *Client) LiveReviews(ctx context.Context) (n int, ok bool) {
-	wins, err := c.countableWindows(ctx)
+	wins, err := c.countableWindows(ctx, nil)
 	if err != nil {
 		return 0, false
 	}
@@ -108,7 +111,7 @@ func (c *Client) WindowLive(ctx context.Context, ref Ref) (live bool, ok bool) {
 // only gone means nothing is left on the host. recordedID is the identity the
 // caller's record holds, or "".
 func (c *Client) reviewStateErr(ctx context.Context, ref Ref, recordedID string) (ReviewState, error) {
-	states, err := c.reviewStates(ctx, []Ref{ref}, map[Ref]string{ref: recordedID})
+	states, err := c.reviewStates(ctx, []Ref{ref}, map[Ref][]string{ref: {recordedID}})
 	if err != nil {
 		return StateUnknown, err
 	}
@@ -122,13 +125,14 @@ func (c *Client) reviewStateErr(ctx context.Context, ref Ref, recordedID string)
 // the shape `pr repair` needs, where a per-ref probe would fork a tmux
 // process per session. ok is false when the listing could not be read or the
 // host could not settle one of the refs; the returned map is nil in that case,
-// never a map of falses. A finished review is not live.
+// never a map of falses. A finished review is not live. records are the
+// caller's session records, whose identities the host is asked about.
 //
 // It reads the STRICT listing: an exited host is ok=false here, not "no window
 // is live" (#786; the same-server proof of #746). WindowsLiveForListing is the
 // display-only variant.
-func (c *Client) WindowsLive(ctx context.Context, refs []Ref) (map[Ref]bool, bool) {
-	states, err := c.reviewStates(ctx, refs, nil)
+func (c *Client) WindowsLive(ctx context.Context, refs []Ref, records ...SessionSummary) (map[Ref]bool, bool) {
+	states, err := c.reviewStates(ctx, refs, recordedIDs(records))
 	if err != nil {
 		return nil, false
 	}
@@ -157,8 +161,8 @@ func liveFrom(states map[Ref]ReviewState) (map[Ref]bool, bool) {
 // display can say "no tmux server" rather than "window gone" (forgectl#805):
 // the strict reads refuse to reach "gone" on the same evidence, and the
 // harsher label sends an operator to teardown.
-func (c *Client) WindowsLiveForListing(ctx context.Context, refs []Ref) (live map[Ref]bool, ok bool, serverExited bool) {
-	states, err := c.reviewStates(ctx, refs, nil)
+func (c *Client) WindowsLiveForListing(ctx context.Context, refs []Ref, records ...SessionSummary) (live map[Ref]bool, ok bool, serverExited bool) {
+	states, err := c.reviewStates(ctx, refs, recordedIDs(records))
 	if errors.Is(err, ErrReviewHostExited) {
 		none := make(map[Ref]bool, len(refs))
 		for _, ref := range refs {
@@ -173,21 +177,27 @@ func (c *Client) WindowsLiveForListing(ctx context.Context, refs []Ref) (live ma
 	return live, ok, false
 }
 
-// reviewStates reads the strict listing once and gives every ref a state. A
-// ref with no row is gone, because List reports any doubt itself; two rows
-// with one name give the state that claims the most (stateClaim).
-//
-// The name comparison is exact, against ReviewWindowName(ref). recorded holds
-// the identities the caller's records carry, which the host needs to say it
-// cannot settle one; a ref missing from it has none.
-//
-// The read is bounded by lockedTmuxBudget: repair and prune call this under
-// the lifecycle lock, and a timeout is an error — "unknown", which every
-// caller already treats as a window that may exist.
-func (c *Client) reviewStates(ctx context.Context, refs []Ref, recorded map[Ref]string) (map[Ref]ReviewState, error) {
+// recordedIDs is the host identities the caller's records carry, by ref. A ref
+// can have more than one record, and only an active one holds an identity.
+func recordedIDs(records []SessionSummary) map[Ref][]string {
+	ids := make(map[Ref][]string, len(records))
+	for _, r := range records {
+		if r.windowID != "" {
+			ids[r.ref] = append(ids[r.ref], r.windowID)
+		}
+	}
+	return ids
+}
+
+// knownReviews names refs' reviews for List: each once per recorded identity,
+// or once with none. It also returns the name it derived for each ref.
+func knownReviews(refs []Ref, recorded map[Ref][]string) (map[Ref]string, []ReviewKey) {
 	names := make(map[Ref]string, len(refs))
 	known := make([]ReviewKey, 0, len(refs))
 	for _, ref := range refs {
+		if _, done := names[ref]; done {
+			continue
+		}
 		name, err := ReviewWindowName(ref)
 		if err != nil {
 			// A ref with no derivable identity has no window to be live in.
@@ -199,8 +209,30 @@ func (c *Client) reviewStates(ctx context.Context, refs []Ref, recorded map[Ref]
 			continue
 		}
 		names[ref] = name
-		known = append(known, ReviewKey{Name: name, ID: recorded[ref]})
+		ids := recorded[ref]
+		if len(ids) == 0 {
+			ids = []string{""}
+		}
+		for _, id := range ids {
+			known = append(known, ReviewKey{Name: name, ID: id})
+		}
 	}
+	return names, known
+}
+
+// reviewStates reads the strict listing once and gives every ref a state. A
+// ref with no row is gone, because List reports any doubt itself; two rows
+// with one name give the state that claims the most (stateClaim).
+//
+// The name comparison is exact, against ReviewWindowName(ref). recorded holds
+// the identities the caller's records carry, which the host needs to say it
+// cannot settle one; a ref missing from it has none.
+//
+// The read is bounded by lockedTmuxBudget: repair and prune call this under
+// the lifecycle lock, and a timeout is an error — "unknown", which every
+// caller already treats as a window that may exist.
+func (c *Client) reviewStates(ctx context.Context, refs []Ref, recorded map[Ref][]string) (map[Ref]ReviewState, error) {
+	names, known := knownReviews(refs, recorded)
 	tctx, done := c.boundedTmux(ctx)
 	rows, err := c.host.List(tctx, known)
 	done()
@@ -470,7 +502,7 @@ func (c *Client) reserveFrom(res *reservation, ref Ref, cfgMax int, opts Prepare
 // has one does not pay for a second directory walk (and cannot disagree with
 // itself about what was on disk).
 func (c *Client) occupancyFrom(ctx context.Context, summaries []SessionSummary) (int, error) {
-	liveWindows, names, ok := c.reviewWindowSnapshot(ctx)
+	liveWindows, names, ok := c.reviewWindowSnapshot(ctx, summaries)
 	if !ok {
 		return 0, fmt.Errorf("the tmux review window count could not be read; " +
 			"check `tmux list-windows -a`, then retry")
@@ -487,9 +519,14 @@ func (c *Client) occupancyFrom(ctx context.Context, summaries []SessionSummary) 
 // Every caller holds the lifecycle lock (admit, reserve, PrepareMany's batch
 // reserve), so the read is bounded by lockedTmuxBudget; a
 // timeout is ok=false, which refuses the admission rather than granting a slot.
-func (c *Client) reviewWindowSnapshot(ctx context.Context) (live int, names map[string]bool, ok bool) {
+func (c *Client) reviewWindowSnapshot(ctx context.Context, records []SessionSummary) (live int, names map[string]bool, ok bool) {
+	refs := make([]Ref, 0, len(records))
+	for _, r := range records {
+		refs = append(refs, r.Ref())
+	}
+	_, known := knownReviews(refs, recordedIDs(records))
 	tctx, done := c.boundedTmux(ctx)
-	wins, err := c.countableWindows(tctx)
+	wins, err := c.countableWindows(tctx, known)
 	done()
 	if err != nil {
 		return 0, nil, false

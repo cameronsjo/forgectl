@@ -224,7 +224,9 @@ func tmuxWindowID(pid, start, window string) string {
 }
 
 // widestWindowID is the longest id tmuxWindowID writes: a tmux server pid and
-// start time and a window id, each at most a decimal int64.
+// start time and a window id, each at most a decimal int64. A second host must
+// extend this and validWindowID together, or a record holding its longer id may
+// be too big to park.
 var widestWindowID = tmuxWindowID(
 	strconv.Itoa(math.MaxInt64), strconv.Itoa(math.MaxInt64), "@"+strconv.Itoa(math.MaxInt64))
 
@@ -234,7 +236,8 @@ var widestWindowID = tmuxWindowID(
 // window after a server restart.
 //
 // It is what a record's windowId is checked against. A host with another
-// spelling has to be added here, or its records are refused as unreadable.
+// spelling has to be added here, or its records are refused as unreadable, and
+// to widestWindowID, which reserves room for it.
 func validWindowID(id string) bool {
 	parts := strings.Split(id, tmux.FieldSep)
 	if len(parts) != 3 {

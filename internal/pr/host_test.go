@@ -2,6 +2,7 @@ package pr
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -30,6 +31,10 @@ type fakeHost struct {
 	findErr  error
 	endErr   error
 	hang     bool // Find waits for ctx to end
+	// unseen names reviews recorded from a host process this one cannot see.
+	// List says it cannot tell about one only when it is given the name with
+	// the identity its record holds (ReviewHost.List).
+	unseen []string
 }
 
 func (h *fakeHost) Check(context.Context) error { return nil }
@@ -49,7 +54,13 @@ func (h *fakeHost) OpenShell(_ context.Context, name, dir string) error {
 
 func (h *fakeHost) List(_ context.Context, known []ReviewKey) ([]HostedReview, error) {
 	h.asked = append(h.asked, known...)
-	return h.rows, h.listErr
+	rows := slices.Clone(h.rows)
+	for _, key := range known {
+		if key.ID != "" && slices.Contains(h.unseen, key.Name) {
+			rows = append(rows, HostedReview{ID: key.ID, Name: key.Name, State: StateUnknown})
+		}
+	}
+	return rows, h.listErr
 }
 
 func (h *fakeHost) Find(ctx context.Context, key ReviewKey) (HostedReview, error) {
@@ -401,25 +412,102 @@ func TestHostRemovalGates_RequireGone(t *testing.T) {
 	}
 }
 
+// unseenActive records an active review of ref that host cannot see: it has
+// no row for it, and answers StateUnknown only when handed its identity.
+func unseenActive(t *testing.T, c *Client, host *fakeHost, ref Ref) (path, id string) {
+	t.Helper()
+	path, _, id = seedActive(t, c, host, ref, StateLive)
+	host.rows = nil
+	host.unseen = []string{mustWindowName(t, ref)}
+	return path, id
+}
+
 func TestHostUnknown_CountsAndIsNeverListedAsGone(t *testing.T) {
-	host := &fakeHost{}
-	c := hostClient(t, host)
-	ctx := context.Background()
 	ref := Ref{Owner: "o", Repo: "r", Number: 1}
-	seedActive(t, c, host, ref, StateUnknown)
-	if _, live, _, ok := c.Admit(ctx, 4); !ok || live != 1 {
-		t.Errorf("Admit = live %d, ok %v; want a review that may be running counted", live, ok)
+	ctx := context.Background()
+
+	t.Run("slot count", func(t *testing.T) {
+		host := &fakeHost{}
+		c := hostClient(t, host)
+		unseenActive(t, c, host, ref)
+		if _, live, _, ok := c.Admit(ctx, 4); !ok || live != 1 {
+			t.Errorf("Admit = live %d, ok %v; want a review that may be running counted", live, ok)
+		}
+		host.listErr = errors.New("no answer")
+		if _, _, _, ok := c.Admit(ctx, 4); ok {
+			t.Error("Admit granted slots on a host it could not read")
+		}
+	})
+
+	t.Run("pr list", func(t *testing.T) {
+		host := &fakeHost{}
+		c := hostClient(t, host)
+		unseenActive(t, c, host, ref)
+		records, _, err := c.List(ctx)
+		if err != nil {
+			t.Fatalf("List: %v", err)
+		}
+		if live, ok, _ := c.WindowsLiveForListing(ctx, []Ref{ref}, records...); ok {
+			t.Errorf("WindowsLiveForListing = (%v, true), want ok=false", live)
+		}
+	})
+
+	// An active record is not inspected itself. A parked record of the same
+	// PR is, and it must not read as gone while the active one cannot be seen.
+	t.Run("repair inspect", func(t *testing.T) {
+		host := &fakeHost{}
+		c := hostClient(t, host)
+		unseenActive(t, c, host, ref)
+		if _, err := writeBreadcrumb(c.SessionsDir(), ref, Breadcrumb{
+			Ref: ref.String(), Agent: "claude", CreatedAt: time.Now().UTC(),
+			Version: breadcrumbVersion, Phase: PhaseNeedsRepair, Revision: 1, RepairReason: "parked",
+		}); err != nil {
+			t.Fatalf("seed parked record: %v", err)
+		}
+		report, err := c.Repair(ctx, RepairOpts{})
+		if err != nil || len(report.Items) != 1 {
+			t.Fatalf("Repair = (%+v, %v), want the parked record alone", report.Items, err)
+		}
+		if live := report.Items[0].WindowLive; live != nil {
+			t.Errorf("WindowLive = %v, want unknown", *live)
+		}
+	})
+
+	// A record a newer build wrote: unreadable here, with an identity that
+	// still can be read.
+	aside := func(id string) []byte {
+		raw, err := json.Marshal(map[string]any{"ref": ref.String(), "version": 3, "phase": "active", "revision": 4, "windowId": id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
 	}
-	if live, ok := c.WindowsLive(ctx, []Ref{ref}); ok {
-		t.Errorf("WindowsLive = (%v, true), want ok=false", live)
-	}
-	if live, ok, _ := c.WindowsLiveForListing(ctx, []Ref{ref}); ok {
-		t.Errorf("WindowsLiveForListing = (%v, true), want ok=false", live)
-	}
-	host.listErr = errors.New("no answer")
-	if _, _, _, ok := c.Admit(ctx, 4); ok {
-		t.Error("Admit granted slots on a host it could not read")
-	}
+	t.Run("prune", func(t *testing.T) {
+		host := &fakeHost{unseen: []string{mustWindowName(t, ref)}}
+		c := hostClient(t, host)
+		id := tmuxWindowID("10", "20", "@1")
+		first := seedAside(t, c, "o-r-1-1.json", 60*24*time.Hour, aside(id))
+		// A second record of the same PR with no identity must not hide the first's.
+		second := seedAside(t, c, "o-r-1-2.json", 60*24*time.Hour, []byte(`{"ref":"o/r#1","version":3}`))
+		if _, err := c.Prune(ctx, defaultPruneOpts()); err != nil {
+			t.Fatalf("Prune: %v", err)
+		}
+		if !exists(first) || !exists(second) {
+			t.Errorf("records left = %v, %v; want nothing removed", exists(first), exists(second))
+		}
+	})
+	t.Run("set aside", func(t *testing.T) {
+		host := &fakeHost{unseen: []string{mustWindowName(t, ref)}}
+		c := hostClient(t, host)
+		path := filepath.Join(c.SessionsDir(), "o-r-1-1.json")
+		if err := os.WriteFile(path, aside(tmuxWindowID("10", "20", "@1")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := c.Repair(ctx, RepairOpts{Record: path, Apply: true, Yes: true, ForgetIfAbsent: true})
+		if err == nil || !exists(path) {
+			t.Errorf("err = %v, record kept = %v; want a refusal", err, exists(path))
+		}
+	})
 }
 
 // TestTmuxVerdict pins which tmux errors carry which verdict, that each keeps

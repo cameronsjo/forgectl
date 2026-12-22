@@ -230,6 +230,8 @@ func (c *Client) markNeedsRepair(ctx context.Context, path, reason string) error
 func (c *Client) markNeedsRepairLocked(path, reason string) error {
 	return c.transitionLocked(path, anyPhase, PhaseNeedsRepair, func(bc *Breadcrumb) error {
 		bc.RepairReason = breadcrumbText(reason)
+		// A host that relies on the ID to find a review (ReviewKey.ID) must keep
+		// it on needs-repair records; tmux finds by name.
 		bc.WindowID = ""
 		return nil
 	})

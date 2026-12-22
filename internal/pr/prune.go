@@ -733,6 +733,7 @@ func pinAsideCandidate(root *os.Root, cand *asideCandidate) error {
 func (c *Client) screenLiveWindows(ctx context.Context, candidates []*asideCandidate) []*asideCandidate {
 	var eligible []*asideCandidate
 	var refs []Ref
+	recorded := make(map[Ref][]string)
 	for _, cand := range candidates {
 		if cand.item.Outcome != "" {
 			continue
@@ -740,6 +741,9 @@ func (c *Client) screenLiveWindows(ctx context.Context, candidates []*asideCandi
 		eligible = append(eligible, cand)
 		if cand.hasRef {
 			refs = append(refs, cand.ref)
+			if id := idFromRawRecord(cand.bytes); id != "" {
+				recorded[cand.ref] = append(recorded[cand.ref], id)
+			}
 		}
 	}
 	if len(refs) == 0 {
@@ -747,7 +751,7 @@ func (c *Client) screenLiveWindows(ctx context.Context, candidates []*asideCandi
 	}
 	// The strict listing, with the error kept so the refusal can name its
 	// remedy (forgectl#805).
-	states, listErr := c.reviewStates(ctx, refs, nil)
+	states, listErr := c.reviewStates(ctx, refs, recorded)
 	var out []*asideCandidate
 	for _, cand := range eligible {
 		switch {

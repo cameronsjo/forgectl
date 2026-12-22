@@ -221,7 +221,7 @@ func (c *Client) repairInspectLocked(ctx context.Context) (RepairReport, error) 
 	if len(candidates) == 0 {
 		return report, nil
 	}
-	windowLive, tmuxOK := c.WindowsLive(ctx, refs)
+	windowLive, tmuxOK := c.WindowsLive(ctx, refs, summaries...)
 	for _, s := range candidates {
 		bc, _, lerr := loadBreadcrumbRecord(s.Path(), c.sessionsDir)
 		item := RepairItem{
@@ -337,7 +337,7 @@ func (c *Client) repairUndecodableLocked(ctx context.Context, opts RepairOpts, m
 	}
 	if refKnown {
 		item.Ref = ref.String()
-		state, err := c.reviewStateErr(ctx, ref, "")
+		state, err := c.reviewStateErr(ctx, ref, idFromRawRecord(member.bytes))
 		if err != nil {
 			return item, fmt.Errorf("refusing to set %s aside: %s", member.displayPath, windowListUnreadable(err))
 		}
@@ -473,6 +473,20 @@ func refFromRawRecord(data []byte) (Ref, bool) {
 		ref = ref.asLocal()
 	}
 	return ref, true
+}
+
+// idFromRawRecord reads the host identity out of an unparseable record, or ""
+// when it cannot. Like refFromRawRecord it is tolerant and safe only because
+// the value is used to refuse: it lets a host answer that it cannot see the
+// review.
+func idFromRawRecord(data []byte) string {
+	var shallow struct {
+		WindowID string `json:"windowId"`
+	}
+	if err := json.Unmarshal(data, &shallow); err != nil {
+		return ""
+	}
+	return shallow.WindowID
 }
 
 // setAsidePrompt is what the confirmation gate shows for a record nothing can
