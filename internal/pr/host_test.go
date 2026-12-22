@@ -36,13 +36,20 @@ type fakeHost struct {
 	onStart   func()
 	puts      int
 	targetErr error
+	// onCheck answers Check.
+	onCheck func() error
 	// unseen names reviews recorded from a host process this one cannot see.
 	// List says it cannot tell about one only when it is given the name with
 	// the identity its record holds (ReviewHost.List).
 	unseen []string
 }
 
-func (h *fakeHost) Check(context.Context) error { return nil }
+func (h *fakeHost) Check(context.Context) error {
+	if h.onCheck != nil {
+		return h.onCheck()
+	}
+	return nil
+}
 
 func (h *fakeHost) Target(context.Context) (string, error) {
 	if h.targetErr != nil {

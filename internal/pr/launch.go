@@ -222,20 +222,24 @@ func (c *Client) Launch(ctx context.Context, sess Session, cfg config.Config) (D
 	//
 	// A crash anywhere in that span leaves `launching`, which says exactly where
 	// it died, and holds the identity the host was about to be asked for, which
-	// is how the next command finds the review. Writing `active` first — or
-	// writing nothing until after the review exists — leaves a record that cannot
-	// distinguish "nothing was ever started" from "a review is running and nobody
-	// recorded it".
+	// is how the next command finds the review. The checks that can take seconds
+	// run while it still says `prepared`: until the host has the review, a
+	// teardown of a `launching` record finds none and reads it as gone. Writing
+	// `active` first — or writing nothing until after the review exists — leaves
+	// a record that cannot distinguish "nothing was ever started" from "a review
+	// is running and nobody recorded it".
 	target, err := c.host.Target(ctx)
 	if err != nil {
 		c.parkNeedsRepair(ctx, sess, "launch failed: "+err.Error())
 		return Dispatch{}, err
 	}
 	sess.windowID, sess.terminalHost = target, c.terminalHost
-	if err := c.beginLaunch(ctx, sess); err != nil {
+	dispatch, err := c.dispatch(ctx, sess, cfg)
+	if errors.Is(err, errLaunchNotRecorded) {
+		// Nothing was started. Either another forgectl moved the record, and what
+		// it says now is theirs, or the record cannot be written.
 		return Dispatch{}, err
 	}
-	dispatch, err := c.dispatch(ctx, sess, cfg)
 	if err != nil {
 		// Only a failed Start leaves a review that may be running. Every other
 		// failure proves nothing was started, and the record says so by holding no
@@ -252,9 +256,9 @@ func (c *Client) Launch(ctx context.Context, sess Session, cfg config.Config) (D
 	return dispatch, nil
 }
 
-// dispatch routes to the agent's launch path. It is separated from Launch so
-// the phase bracket above wraps EVERY agent path identically — a per-path
-// bracket is how one of them ends up missing it.
+// dispatch routes to the agent's launch path. Each path runs its own checks and
+// then starts its review through startReview, the only caller of the host's
+// Start, so no path can start one without recording `launching` first.
 func (c *Client) dispatch(ctx context.Context, sess Session, cfg config.Config) (Dispatch, error) {
 	switch path := LaunchPathFor(sess.Agent); path {
 	case InlineSeeded:
@@ -285,6 +289,24 @@ func (c *Client) beginLaunch(ctx context.Context, sess Session) error {
 		return fmt.Errorf("record the launch of %s before opening its %s: %w", sess.Ref.String(), sess.at().words().noun, err)
 	}
 	return nil
+}
+
+// errLaunchNotRecorded marks a launch that stopped because its record could not
+// be moved to launching. The host was not asked for anything.
+var errLaunchNotRecorded = errors.New("the launch was not recorded")
+
+// startReview records `launching` and then asks the host to start spec, with
+// nothing between the two.
+func (c *Client) startReview(ctx context.Context, sess Session, spec ReviewSpec) (HostedReview, error) {
+	if err := c.beginLaunch(ctx, sess); err != nil {
+		return HostedReview{}, &hostError{errLaunchNotRecorded, err}
+	}
+	return c.host.Start(ctx, spec)
+}
+
+// startedNothing reports an error from startReview that proves no review runs.
+func startedNothing(err error) bool {
+	return errors.Is(err, ErrReviewNotStarted) || errors.Is(err, errLaunchNotRecorded)
 }
 
 // completeLaunch records the review that now exists. Both failures here are
@@ -445,11 +467,11 @@ func (c *Client) launchCodex(ctx context.Context, sess Session, cfg config.Confi
 	if err != nil {
 		return Dispatch{}, err
 	}
-	review, err := c.host.Start(ctx, ReviewSpec{
+	review, err := c.startReview(ctx, sess, ReviewSpec{
 		Name: name, Target: sess.windowID, Dir: sess.Workspace, Env: windowEnv,
 		Command: append([]string{codexPath}, codexArgs...),
 	})
-	if errors.Is(err, ErrReviewNotStarted) {
+	if startedNothing(err) {
 		return Dispatch{}, err
 	}
 	if err != nil {
@@ -761,13 +783,13 @@ func (c *Client) launchInline(ctx context.Context, sess Session, cfg config.Conf
 	}
 	// From here a window may exist even when the call below fails, and its
 	// claude would be using tmpDir, so it stays for teardown to remove. Only
-	// ErrReviewNotStarted proves otherwise.
+	// startedNothing proves otherwise.
 	windowOpening = true
-	review, err := c.host.Start(ctx, ReviewSpec{
+	review, err := c.startReview(ctx, sess, ReviewSpec{
 		Name: name, Target: sess.windowID, Dir: sess.Workspace, Env: windowEnv, Unset: relocUnset, Keep: reviewProviderEnv,
 		Command: append([]string{claudePath}, claudeArgs...),
 	})
-	if errors.Is(err, ErrReviewNotStarted) {
+	if startedNothing(err) {
 		windowOpening = false
 		return Dispatch{}, err
 	}

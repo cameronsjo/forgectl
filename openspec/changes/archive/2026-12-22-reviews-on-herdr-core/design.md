@@ -6,7 +6,7 @@
 
 **The reviewer's environment drops whole families of variables.** tmux gave a review its server's environment; hc gives it the caller's, every time. A surface launch keeps the variables that name a shared server, because a worker uses them. A review uses none, so it drops the families by prefix and a new name in one needs no change here. The Claude reviewer's provider and login variables are kept by name, because it loads no settings file that would bring them back.
 
-**The space is looked up before the record says `launching`.** Until `hc run` returns, a teardown reads such a record's review as gone, so the slow lookup is not left inside that gap.
+**The slow steps run before the record says `launching`.** Until `hc run` returns, a teardown reads such a record's review as gone, so the space lookup and the reviewer checks are not left inside that gap.
 
 **Only the recorded core proves a review gone.** It must hold no terminal at the recorded address, or one created at another time. `surface forget` may also call a changed core wiped, because an operator asked it to about one row. Teardown deletes a workspace, so it does not: a changed core is always "could not tell".
 

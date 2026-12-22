@@ -101,6 +101,78 @@ func TestHcLaunch_ACrashBeforeTheFinalWriteLeavesTheReviewFindable(t *testing.T)
 	}
 }
 
+// TestHcLaunch_ChecksTheReviewerBeforeTheRecordSaysLaunching: a teardown while
+// the record says launching finds no terminal and reads the review as gone, so
+// the checks that take seconds run first. One that fails leaves nothing behind.
+func TestHcLaunch_ChecksTheReviewerBeforeTheRecordSaysLaunching(t *testing.T) {
+	const version = "2.1.346 (Claude Code)"
+	for name, tc := range map[string]struct {
+		rejects  bool  // claude refuses the settings document
+		checkErr error // the host refuses to start a review
+		moved    bool  // another forgectl parks the record during the checks
+		want     Phase
+	}{
+		"all pass":                    {want: PhaseActive},
+		"claude rejects the settings": {rejects: true, want: PhaseNeedsRepair},
+		"the host refuses":            {checkErr: errors.New("no core"), want: PhaseNeedsRepair},
+		"the record moved meanwhile":  {moved: true, want: PhaseNeedsRepair},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fakeClaude(t)
+			ctx := context.Background()
+			host := &fakeHost{}
+			c := hostClient(t, host)
+			ws := fakeWorkspace(t)
+			path := seedHc(t, c, hcRef, PhasePrepared, ws, "")
+			sess := Session{Ref: hcRef, Workspace: ws, Agent: "claude", Path: path, CreatedAt: time.Now().UTC()}
+
+			during := map[Phase]int{}
+			answer := claudeAnswering(version, tc.rejects)
+			swapClaudeProbe(t, func(ctx context.Context, bin, dir string, env []string, args ...string) (string, error) {
+				during[readRecord(t, path).Phase]++
+				return answer(ctx, bin, dir, env, args...)
+			})
+			host.onCheck = func() error {
+				during[readRecord(t, path).Phase]++
+				if tc.moved {
+					if err := c.markNeedsRepair(ctx, path, "parked by another", reviewAt{}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return tc.checkErr
+			}
+			var atStart Phase
+			host.onStart = func() { atStart = readRecord(t, path).Phase }
+
+			_, err := c.Launch(ctx, sess, config.Config{})
+			if len(during) != 1 || during[PhasePrepared] == 0 {
+				t.Errorf("phases during the checks = %v, want prepared throughout", during)
+			}
+			bc := readRecord(t, path)
+			if bc.Phase != tc.want {
+				t.Errorf("phase after the launch = %q, want %q", bc.Phase, tc.want)
+			}
+			if tc.want == PhaseActive {
+				if err != nil || atStart != PhaseLaunching {
+					t.Errorf("Launch = %v, phase at Start = %q; want launching", err, atStart)
+				}
+				return
+			}
+			if err == nil || len(host.started) != 0 || bc.WindowID != "" {
+				t.Errorf("Launch = %v, started %d, identity %q; want a refusal that started nothing", err, len(host.started), bc.WindowID)
+			}
+			if got := bc.RepairReason; tc.moved != (got == "parked by another") {
+				t.Errorf("repair reason = %q", got)
+			}
+			for _, prefix := range []string{reviewTmpPrefix, reviewSettingsPrefix} {
+				if left := reviewSiblings(t, ws, prefix); len(left) != 0 {
+					t.Errorf("a refused launch left %v", left)
+				}
+			}
+		})
+	}
+}
+
 // failingRecordFS refuses every new record write.
 type failingRecordFS struct{ recordFS }
 
