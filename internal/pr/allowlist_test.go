@@ -432,6 +432,10 @@ func TestReviewCredentialPaths_FollowTheWiderRelocations(t *testing.T) {
 
 		"GOOGLE_APPLICATION_CREDENTIALS": "/gac/key.json",
 		"CLAUDE_CODE_CLIENT_KEY":         "/mtls/client.key",
+		"AWS_WEB_IDENTITY_TOKEN_FILE":    "/awt/token",
+		"ANTHROPIC_CONFIG_DIR":           "/ant",
+		"ANTHROPIC_IDENTITY_TOKEN_FILE":  "/ait/token",
+		"XDG_CONFIG_HOME":                "/xc",
 	}
 	credentialEnv = func(k string) (string, bool) { v, ok := env[k]; return v, ok }
 	remote, err := remoteProfile("github.com", Ref{Owner: "o", Repo: "r", Number: 42})
@@ -442,6 +446,7 @@ func TestReviewCredentialPaths_FollowTheWiderRelocations(t *testing.T) {
 		"Read(//k/one)", "Read(//k/two)", "Read(//a/config)", "Read(//g/**)", "Read(//d/**)", "Read(//az/**)",
 		"Read(//ps/**)", "Read(//pg/pass)", "Read(//n/npmrc)", "Read(//n/lower-npmrc)", "Read(//c/credentials)", "Read(//c/credentials.toml)",
 		"Read(//tf/rc)", "Read(//s/keys.txt)", "Read(//xd/keyrings/**)", "Read(//gac/key.json)", "Read(//mtls/client.key)",
+		"Read(//awt/token)", "Read(//ant/**)", "Read(//ait/token)", "Read(//xc/anthropic/**)", "Read(~/.config/anthropic/**)",
 		"Read(~/Library/Application Support/sops/age/keys.txt)",
 	} {
 		if !contains(remote.Deny, want) {

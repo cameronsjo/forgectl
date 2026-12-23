@@ -480,9 +480,9 @@ var reviewGitEnv = []string{
 //
 // A variable belongs here when a review can fail without it: it picks the
 // provider, signs in, or makes requests pass a company's gateway or proxy.
-// Names are from https://code.claude.com/docs/en/env-vars. The file
-// CLAUDE_CODE_CLIENT_KEY names is a credential, so relocations denies reading
-// it.
+// Names are from https://code.claude.com/docs/en/env-vars. One that names a
+// file holding a credential, as CLAUDE_CODE_CLIENT_KEY does, is also in
+// relocations, which denies reading the file.
 var reviewProviderEnv = []string{
 	"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_SKIP_BEDROCK_AUTH",
 	"CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_SKIP_MANTLE_AUTH",
@@ -497,6 +497,8 @@ var reviewProviderEnv = []string{
 	"CLAUDE_CODE_PROXY_RESOLVES_HOSTS",
 	"CLAUDE_CODE_GZIP_REQUEST_BODIES", "CLAUDE_CODE_DISABLE_RESPONSE_COMPRESSION",
 	"CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", "CLAUDE_CODE_DISABLE_STRUCTURED_OUTPUTS",
+	"CLAUDE_CODE_DISABLE_THINKING", "CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK",
+	"CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS",
 	"CLAUDE_CODE_DISABLE_BEDROCK_CONTENT_TYPE_GUARD", "CLAUDE_CODE_DISABLE_BEDROCK_CONTENT_TYPE_DEFAULT",
 	"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
 }

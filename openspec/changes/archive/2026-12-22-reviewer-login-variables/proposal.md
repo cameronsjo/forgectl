@@ -5,7 +5,7 @@ The Claude reviewer loads no settings file, so it knows only the login variables
 ## What Changes
 
 - The Claude reviewer keeps every documented Claude Code variable that picks a provider, signs in, or gets requests through a gateway or proxy.
-- The files `CLAUDE_CODE_CLIENT_KEY` and `GOOGLE_APPLICATION_CREDENTIALS` name are denied to the reviewer's tools and commands. A value that cannot be denied, such as a relative path, is unset.
+- The credential files that `CLAUDE_CODE_CLIENT_KEY`, `GOOGLE_APPLICATION_CREDENTIALS`, `AWS_WEB_IDENTITY_TOKEN_FILE`, `ANTHROPIC_IDENTITY_TOKEN_FILE` and `ANTHROPIC_CONFIG_DIR` name, and `~/.config/anthropic`, are denied to the reviewer's tools and commands. A value that cannot be denied, such as a relative path, is unset.
 - Follows the move of reviews to herdr-core in cameronsjo/forgectl#1754.
 
 ## Impact

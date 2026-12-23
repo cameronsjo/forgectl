@@ -168,7 +168,7 @@ Every review SHALL start in a herdr-core (`hc`) terminal that outlives the launc
 - **THEN** the review keeps running
 
 ### Requirement: Reviewer environment
-The reviewer's environment SHALL be the calling shell's, with the review's settings applied and then its removals. It MUST NOT name the Claude Code, Codex, pi, herdr-core, herdr, cmux, tmux, Rex or forgectl session it was launched from, or point git at another repository or change what git reads there; `GIT_CONFIG_GLOBAL` is kept on purpose. The Claude reviewer SHALL keep the caller's variables that pick a model provider, sign in to it, or get requests through a company gateway or proxy. A key file one of them names MUST be denied to the reviewer's tools and commands. A review setting MUST win over any kept variable.
+The reviewer's environment SHALL be the calling shell's, with the review's settings applied and then its removals. It MUST NOT name the Claude Code, Codex, pi, herdr-core, herdr, cmux, tmux, Rex or forgectl session it was launched from, or point git at another repository or change what git reads there; `GIT_CONFIG_GLOBAL` is kept on purpose.
 
 #### Scenario: Token in the calling shell
 - **WHEN** `GH_TOKEN` is set in the shell that runs `forgectl pr owner/repo#42` for a github.com PR
@@ -185,6 +185,9 @@ The reviewer's environment SHALL be the calling shell's, with the review's setti
 #### Scenario: Launch from an hc terminal
 - **WHEN** the calling shell holds `OSC7577_TOKEN`, `HC_SESSION` and `FORGECTL_SESSIONS_DSN`
 - **THEN** the review starts on the core `HC_SESSION` selects, and the reviewer has none of the three
+
+### Requirement: Reviewer model access
+The Claude reviewer SHALL keep the caller's variables that pick a model provider, sign in to it, or get requests through a company gateway or proxy. A credential file one of the caller's login variables names MUST be denied to the reviewer's tools and commands, and the variable MUST be unset when its path cannot be denied. A review setting MUST win over any kept variable.
 
 #### Scenario: Foundry configured through variables
 - **WHEN** `CLAUDE_CODE_USE_FOUNDRY` is set in the calling shell
