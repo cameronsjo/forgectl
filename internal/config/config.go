@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -202,6 +203,12 @@ func (c Config) LaunchUnknownKeysWarning() string {
 	}
 	return "[launch]: unknown key(s) " + tomlerr.KeyStrings(c.launchUnknown) +
 		" are ignored, so the built-in value applies in their place; fix the spelling in config.toml"
+}
+
+// LaunchUnknownKeys returns the keys under [launch] that forgectl does not
+// read, as dotted names. See LaunchUnknownKeysWarning.
+func (c Config) LaunchUnknownKeys() []string {
+	return slices.Clone(c.launchUnknown)
 }
 
 // HasHerdrOrganizeSection reports whether the file defines [herdr.organize],

@@ -907,7 +907,7 @@ func TestIntegration_LaunchDarwinXDGAndControlRefusalMatrixHasZeroMutationAndSaf
 				t.Fatalf("status/refusal=%v/%v", boundary.Status, boundary.Refusal)
 			}
 
-			fallback, notice, _ := autoMigrateOrWarnLegacyLaunch(boundary, config.Config{})
+			fallback, notice, _, _ := autoMigrateOrWarnLegacyLaunch(boundary, config.Config{})
 			if fallback.Defaults.Model != "sonnet" || notice == "" || termsafe.SafeLine(notice) != notice {
 				t.Fatalf("fallback=%+v notice=%q", fallback, notice)
 			}
@@ -915,7 +915,7 @@ func TestIntegration_LaunchDarwinXDGAndControlRefusalMatrixHasZeroMutationAndSaf
 			if decodeErr != nil {
 				t.Fatal(decodeErr)
 			}
-			shadow, shadowNotice, _ := autoMigrateOrWarnLegacyLaunch(boundary, shadowCfg)
+			shadow, shadowNotice, _, _ := autoMigrateOrWarnLegacyLaunch(boundary, shadowCfg)
 			if shadow.Defaults.Model != "opus" || shadowNotice == "" || termsafe.SafeLine(shadowNotice) != shadowNotice {
 				t.Fatalf("shadow=%+v notice=%q", shadow, shadowNotice)
 			}
@@ -925,7 +925,7 @@ func TestIntegration_LaunchDarwinXDGAndControlRefusalMatrixHasZeroMutationAndSaf
 				t.Fatalf("explicit error=%v", safeExplicit)
 			}
 			t.Setenv(skipLegacyMigrateEnv, "1")
-			skipped, skipNotice, _ := autoMigrateOrWarnLegacyLaunch(boundary, config.Config{})
+			skipped, skipNotice, _, _ := autoMigrateOrWarnLegacyLaunch(boundary, config.Config{})
 			if skipped.Defaults.Model != "sonnet" || skipNotice != "" {
 				t.Fatalf("skip fallback=%+v notice=%q", skipped, skipNotice)
 			}
