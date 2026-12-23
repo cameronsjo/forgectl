@@ -100,14 +100,23 @@ func (c *Client) CopyValue(ctx context.Context, target Target, key string) error
 	return c.clip.Copy(ctx, value)
 }
 
+// SetResult is what `env set` reports about a write. It never holds the value.
+type SetResult struct {
+	// Tightened: the file's mode was looser than 0600 and is now 0600.
+	Tightened bool
+	// SplitsIntoKey: the value spans several lines and one after the first is
+	// shaped like KEY=, which a line-based reader takes as another variable.
+	SplitsIntoKey bool
+}
+
 // SetValue runs the set pipeline (validate → locate → parse → strip → set →
 // write) against value directly — the piped-stdin and interactive-prompt
 // sources, both already resolved to a plain string by the CLI layer before
 // this is called. SetFromClipboard is the clipboard-sourced sibling that
 // shares this exact pipeline after its own clip.Paste.
-func (c *Client) SetValue(target Target, key, value string) (tightened bool, err error) {
+func (c *Client) SetValue(target Target, key, value string) (res SetResult, err error) {
 	if !ValidKey(key) {
-		return false, errInvalidKey()
+		return SetResult{}, errInvalidKey()
 	}
 	return c.commitSet(target, key, value)
 }
@@ -117,13 +126,13 @@ func (c *Client) SetValue(target Target, key, value string) (tightened bool, err
 // paste — "ValidKey first, refuse before touching the file or reading
 // input" applies to the clipboard source exactly as it does to stdin: a
 // hostile key argument must never even trigger a clipboard read.
-func (c *Client) SetFromClipboard(ctx context.Context, target Target, key string) (tightened bool, err error) {
+func (c *Client) SetFromClipboard(ctx context.Context, target Target, key string) (res SetResult, err error) {
 	if !ValidKey(key) {
-		return false, errInvalidKey()
+		return SetResult{}, errInvalidKey()
 	}
 	value, err := c.clip.Paste(ctx)
 	if err != nil {
-		return false, err
+		return SetResult{}, err
 	}
 	return c.commitSet(target, key, StripPastedCR(value))
 }
@@ -155,11 +164,11 @@ func StripPastedCR(s string) string {
 // Document and silently discard the first caller's already-written key.
 // See lock_unix.go's doc comment for the existing-file half of this same
 // race.
-func (c *Client) commitSet(target Target, key, rawValue string) (tightened bool, err error) {
+func (c *Client) commitSet(target Target, key, rawValue string) (res SetResult, err error) {
 	// The one check both SetValue and SetFromClipboard share, placed here so
 	// neither can be given an unresolved Target by a future caller.
 	if err := target.validateWritable(); err != nil {
-		return false, err
+		return SetResult{}, err
 	}
 
 	err = withFileLock(target, func() error {
@@ -199,13 +208,14 @@ func (c *Client) commitSet(target Target, key, rawValue string) (tightened bool,
 		}
 
 		var writeErr error
-		tightened, writeErr = writeAtomic(target, doc.Bytes())
+		res.SplitsIntoKey = doc.splitsIntoKey(key)
+		res.Tightened, writeErr = writeAtomic(target, doc.Bytes())
 		return writeErr
 	})
 	if err != nil {
-		return false, err
+		return SetResult{}, err
 	}
-	return tightened, nil
+	return res, nil
 }
 
 // stripTrailingNewline removes exactly one trailing "\n" or "\r\n" from

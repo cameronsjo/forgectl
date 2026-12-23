@@ -205,6 +205,19 @@ forgectl surface launch . --surface hc --name release-notes --brief @handoff.md 
 - **Failure.** A handoff that fails exits non-zero (2 for a usage refusal, otherwise as the launch fails) and prints one line on stderr naming the brief file's absolute path, so the operator can start the session by hand. The line says `the handoff did not launch` when hc refused or forgectl closed what it created, `the handoff may have launched (check hc ls before starting it again)` when hc's create may have landed, and `the handoff launched, but its result could not be printed` when only the output failed. Every refusal of `--brief @<file>` without `--worktree` prints it, the shared ones (`--surface` missing, an empty `--parent`, `--profile`, `--model`, `--inherit-mode`) included. Only inline text given to `--brief` gets no such line, because it has no path.
 - **Dry run and JSON.** `--dry-run` runs the same checks and prints `handoff_brief=<path>`; with `--json`, the preview and the real launch's result carry `handoff: {brief}`, and no `worker` key. The brief's text is never printed.
 
+## What is here: `surface detect`
+
+`forgectl surface detect [--json]` reports, for each surface forgectl launches on (hc today), what a caller would otherwise probe by hand (forgectl#1437). It is read-only and never starts, stops or updates a server.
+
+- **`cli_found`**: `hc` is on `PATH`.
+- **`server`**: `running` when a core listens on the socket of the session this environment selects, `not-running` when nothing listens at any path hc is known to use for this environment, `unknown` when a path could not be checked or `HC_SESSION` is not usable. Every hc command starts a core when none runs, `hc server status` included, so detect connects to the socket itself and runs hc only once a core listens.
+- **`version`** and **`worker`**: the running core's version, and `supported` from 0.1.15 on, the oldest hc the worker verbs were checked against. An older or unreadable version, or no running core, is `unknown`.
+- **`caller_inside`**, with **`terminal`** or **`caller_reason`**: true only when hc confirms `$HC_TERMINAL_ID` is live and its program's pid is an ancestor of the caller. The variable alone proves nothing: every child inherits it, a tmux server started from an hc terminal included.
+- **`herdr_space`**: the herdr-app space hc has the caller's terminal labeled for (`herdr.space`), when there is one. It comes from hc's own record, so `herdr-app` is not run.
+- **`launch_accepts`**, with **`launch_reason`** when false, and the top-level **`launch_surface`**: whether `surface launch` finds `hc`, a usable `HC_SESSION` and no drain worker around it, and the `--surface` value it takes. It does not promise the launch works, and `surface launch` still needs `--surface`.
+
+It exits 0 whatever it finds. The shape is stable and additive.
+
 ## Watching chief-of-staff workers
 
 `surface watch` is a live, read-only view of chief-of-staff workers running in hc (herdr-core), the multiplexer core a chief-of-staff session launches workers in. It reads hc (`hc get`, `hc ls`, `hc read`, `hc events`) through the same hc adapter the worker verbs use, so it runs the `hc` found on `PATH` by absolute path (looked up at start, or on each refresh until one is found) and drops the launching session's handles from every call, the event stream included. It never sends keys, kills, or briefs a terminal. A screen longer than 64 KiB shows its last 64 KiB, the live bottom where the prompt and any dialog are drawn, followed by a note that it was cut.

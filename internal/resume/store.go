@@ -32,6 +32,14 @@ type Record struct {
 	TaskDir    string    `json:"task_dir,omitempty"`
 	LastSeen   time.Time `json:"last_seen"`
 	Tasks      []Task    `json:"tasks,omitempty"`
+
+	// Proc, SeenTasks and EmptySince tell a task the session deleted from one
+	// Claude Code cleaned up at exit; see deletions.go. Proc is the claude
+	// process the last snapshot saw, SeenTasks the task ids it had in TaskDir,
+	// and EmptySince when that list was first found empty.
+	Proc       string    `json:"proc,omitempty"`
+	SeenTasks  []string  `json:"seen_tasks,omitempty"`
+	EmptySince time.Time `json:"empty_since,omitzero"`
 }
 
 // Task is one task body, carried both parsed (for display) and raw (for
@@ -204,7 +212,8 @@ var (
 // session ends, so a later snapshot legitimately sees fewer tasks than an
 // earlier one. Dropping to the live set would quietly discard exactly the
 // tasks the feature exists to rescue — so prior tasks are retained, and a
-// live body only overwrites the stored one for the same id.
+// live body only overwrites the stored one for the same id. Dropping a task the
+// session itself deleted is reconcileTasks' job, which has the evidence.
 func mergeTasks(prior, live []Task) []Task {
 	if len(prior) == 0 {
 		return live

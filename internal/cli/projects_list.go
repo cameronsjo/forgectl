@@ -61,7 +61,7 @@ func newProjectsListCmd(client *projects.Client) *cobra.Command {
 				return usageFailure(cmd, err, asJSON)
 			}
 			if fields != nil && !asJSON {
-				return errors.New("--fields shapes the JSON rows; add --json")
+				return usageFailure(cmd, errors.New("--fields shapes the JSON rows; add --json"), asJSON)
 			}
 
 			// One stderr line names a non-default GitHub host, so a surprising

@@ -9,7 +9,7 @@ package env
 //   [x] Happy: a missing trailing newline is preserved
 //   [x] Happy: multiline quoted (PEM) value parses to ONE KindPair; Redacted
 //       shows no body line; Get returns the full decoded value; Set
-//       re-encodes it to escaped single-line form (documented normalization)
+//       re-encodes it with real line breaks, which bash reads too
 //
 // Keys / Get (Classification: pure query)
 //   [x] Keys dedupes (first-seen order) and excludes malformed lines
@@ -210,7 +210,7 @@ func TestDocument_MultilinePEM_RedactedShowsNoBodyLine(t *testing.T) {
 	assertNoSecretInOutput(t, "BEGIN CERTIFICATE", "", redacted)
 }
 
-func TestDocument_MultilinePEM_SetReencodesEscapedSingleLine(t *testing.T) {
+func TestDocument_MultilinePEM_SetKeepsItReadableByBash(t *testing.T) {
 	src := "PEM_CERT=\"" + pemFixture + "\"\n"
 
 	doc, err := Parse(strings.NewReader(src))
@@ -222,8 +222,10 @@ func TestDocument_MultilinePEM_SetReencodesEscapedSingleLine(t *testing.T) {
 	}
 
 	out := doc.Bytes()
-	if bytes.Count(out, []byte("\n")) != 1 {
-		t.Errorf("re-encoded output has %d newlines, want 1 (single physical line + trailing newline)", bytes.Count(out, []byte("\n")))
+	// Real line breaks, not the "\n" escape bash reads as two characters
+	// (forgectl#1694).
+	if want := "PEM_CERT='" + pemFixture + "'\n"; string(out) != want {
+		t.Errorf("Bytes() = %q, want %q", out, want)
 	}
 
 	reparsed, err := Parse(bytes.NewReader(out))
@@ -573,7 +575,7 @@ func TestEncodeValue_BareSingleDouble(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := encode(false, "K", c.value); got != c.want {
+			if got := encode(false, "K", c.value, "", false); got != c.want {
 				t.Errorf("encode() = %q, want %q", got, c.want)
 			}
 		})
@@ -582,10 +584,11 @@ func TestEncodeValue_BareSingleDouble(t *testing.T) {
 
 func TestEncodeValue_BackslashQuoteDollarNewlineOrder(t *testing.T) {
 	// Forces the double-quote path (apostrophe present) while also
-	// exercising every escaped character the pinned order covers.
+	// exercising every escaped character the pinned order covers. A CRLF
+	// file, where a newline is still written as an escape.
 	value := "it's \"ok\" C:\\path\nnext $VAR"
 
-	got := encode(false, "K", value)
+	got := encode(false, "K", value, "", true)
 
 	// Independently mirror the pinned order — backslash, then '"', then
 	// '$', then newline — rather than hand-transcribing an escaped string
@@ -1253,6 +1256,79 @@ func TestSet_RefusesAfterAnUnterminatedQuote(t *testing.T) {
 			assertNoSecretInOutput(t, "abc", "", err.Error())
 			if got := string(doc.Bytes()); got != tc.src {
 				t.Errorf("Bytes() = %q after a refused Set, want the source unchanged %q", got, tc.src)
+			}
+		})
+	}
+}
+
+func parseString(t *testing.T, src string) *Document {
+	t.Helper()
+	doc, err := Parse(strings.NewReader(src))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	return doc
+}
+
+// TestDocument_Set_KeepsTheTrailingComment pins forgectl#1695: rotating a
+// quoted pair used to delete the comment after it. The new value is always
+// quoted when a comment follows, since an unquoted value has no comment
+// boundary and would absorb it.
+func TestDocument_Set_KeepsTheTrailingComment(t *testing.T) {
+	cases := map[string]struct{ src, value, want string }{
+		"double":             {`K="old" # rotate quarterly` + "\n", "new", "K='new' # rotate quarterly\n"},
+		"single, tabs":       {"K='old'\t\t# note\n", "new", "K='new'\t\t# note\n"},
+		"export":             {`export K="old"  # note` + "\n", "new", "export K='new'  # note\n"},
+		"value needs double": {`K="old" # note` + "\n", "can't", `K="can't" # note` + "\n"},
+		"multi-line old":     {"K=\"l1\nl2\" # note\nB=1\n", "new", "K='new' # note\nB=1\n"},
+		"CRLF":               {"K=\"old\" # note\r\n", "new", "K='new' # note\r\n"},
+		"no final newline":   {`K="old" # note`, "new", "K='new' # note"},
+		"trailing spaces":    {`K="old"  ` + "\n", "new", "K=new\n"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			doc := parseString(t, c.src)
+			if err := doc.Set("K", c.value); err != nil {
+				t.Fatal(err)
+			}
+			if got := string(doc.Bytes()); got != c.want {
+				t.Errorf("Bytes() = %q, want %q", got, c.want)
+			}
+			if got, ok := parseString(t, string(doc.Bytes())).Get("K"); !ok || got != c.value {
+				t.Errorf("reads back %q, %v; want %q", got, ok, c.value)
+			}
+			// A kept comment may hold a secret, so redact masks it whether or
+			// not the document has been written and parsed again.
+			if got, again := string(doc.Redacted()), string(parseString(t, string(doc.Bytes())).Redacted()); got != again || strings.Contains(got, "note") || strings.Contains(got, "rotate") {
+				t.Errorf("Redacted() = %q, after a reparse %q; want the comment masked in both", got, again)
+			}
+		})
+	}
+}
+
+// TestEncodeValue_NewlineFollowsTheLineEnding: a line ending in CRLF keeps the
+// "\n" escape, because bash misreads it anyway and an editor that normalizes
+// line endings would turn a raw line break into CRLF, changing the secret. A
+// CRLF elsewhere in the file does not matter, and a backquote never goes into
+// double quotes for this, because bash would run it.
+func TestEncodeValue_NewlineFollowsTheLineEnding(t *testing.T) {
+	cases := map[string]struct{ src, value, want string }{
+		"CRLF line":            {"A=1\r\nK=old\r\n", "l1\nl2", "A=1\r\nK=\"l1\\nl2\"\r\n"},
+		"appended to CRLF":     {"A=1\r\n", "l1\nl2", "A=1\r\nK=\"l1\\nl2\"\r\n"},
+		"LF line, CRLF nearby": {"A=1\nK=old\nC=2\r\n", "l1\nl2", "A=1\nK='l1\nl2'\nC=2\r\n"},
+		"CRLF line, backquote": {"K=old\r\n", "l1\n`id`", "K='l1\n`id`'\r\n"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			doc := parseString(t, c.src)
+			if err := doc.Set("K", c.value); err != nil {
+				t.Fatal(err)
+			}
+			if got := string(doc.Bytes()); got != c.want {
+				t.Errorf("Bytes() = %q, want %q", got, c.want)
+			}
+			if got, ok := parseString(t, string(doc.Bytes())).Get("K"); !ok || got != c.value {
+				t.Errorf("reads back %q, %v; want %q", got, ok, c.value)
 			}
 		})
 	}

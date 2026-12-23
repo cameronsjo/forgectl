@@ -30,6 +30,10 @@ scripts/openspec.sh validate --all --strict --no-interactive   # needs Node >= 2
   Each `FORGECTL_REQUIRE_*` variable makes a missing tool a failure instead,
   which is how CI runs. Drop a variable only if you do not have that tool and
   accept that its tests did not run.
+- **python-dotenv.** `TestEncodeValue_PythonDotenvReadsTheValue` in
+  `internal/env` loads what `env set` writes with a real python-dotenv. CI has
+  none, so it SKIPs there. After changing how a value is quoted, run it with
+  `FORGECTL_REQUIRE_PYTHON_DOTENV=1 FORGECTL_PYTHON=<venv>/bin/python`.
 - **Speed.** The full `go test ./...` takes a few minutes. While iterating,
   test only the package you are changing (`go test ./internal/<pkg>`), and run
   the whole suite before you push.

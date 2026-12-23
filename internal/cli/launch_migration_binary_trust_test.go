@@ -23,7 +23,7 @@ func TestMigration_DoesNotCopyALegacyBinaryPathIntoConfig(t *testing.T) {
 	legacy := []byte("[defaults]\nmodel = \"sonnet\"\nbinary_path = \"/legacy/claude\"\n")
 	b := transactionBoundary(t, base, legacy)
 
-	eff, notice, _ := autoMigrateOrWarnLegacyLaunch(b, config.Config{})
+	eff, notice, _, _ := autoMigrateOrWarnLegacyLaunch(b, config.Config{})
 	if eff.Defaults.Model != "sonnet" {
 		t.Fatalf("effective model = %q, want sonnet", eff.Defaults.Model)
 	}
@@ -69,7 +69,7 @@ func TestMigration_KeepsTheConfigFileVerdictForItsOwnKeys(t *testing.T) {
 		t.Fatal("the fixture is not loose; the test proves nothing")
 	}
 
-	eff, _, _ := autoMigrateOrWarnLegacyLaunch(b, cfg)
+	eff, _, _, _ := autoMigrateOrWarnLegacyLaunch(b, cfg)
 	// The shadow branch writes config.toml too: what it writes must not carry
 	// the legacy path, or the next load would trust it.
 	if got, err := os.ReadFile(b.ConfigPath); err != nil || strings.Contains(string(got), "/legacy/codex") {
@@ -164,7 +164,7 @@ func TestMigrationConcurrent_WaiterRecognizesAPeerThatDroppedBinaryKeys(t *testi
 	base := t.TempDir()
 	b := transactionBoundary(t, base, []byte("[defaults]\nmodel = \"sonnet\"\nbinary_path = \"/legacy/claude\"\n"))
 	writeConfigTOML(t, b, "[launch.defaults]\nmodel = \"winner\"\n")
-	eff, notice, from := autoMigrateOrWarnLegacyLaunchWithOps(b, config.LoadPath(b.ConfigPath), peerRetiresSourceWhileWaiting(t))
+	eff, notice, from, _ := autoMigrateOrWarnLegacyLaunchWithOps(b, config.LoadPath(b.ConfigPath), peerRetiresSourceWhileWaiting(t))
 	if eff.Defaults.Model != "winner" || from != "" {
 		t.Fatalf("waiter effective model = %q from %q, want config.toml's winner", eff.Defaults.Model, from)
 	}
@@ -187,7 +187,7 @@ func TestMigrationConcurrent_WaiterNamesSeveralDroppedKeysInThePlural(t *testing
 	base := t.TempDir()
 	b := transactionBoundary(t, base, []byte("[defaults]\nmodel = \"sonnet\"\nbinary_path = \"/legacy/claude\"\npi_binary_path = \"/legacy/pi\"\n"))
 	writeConfigTOML(t, b, "[launch.defaults]\nmodel = \"winner\"\n")
-	eff, notice, _ := autoMigrateOrWarnLegacyLaunchWithOps(b, config.LoadPath(b.ConfigPath), peerRetiresSourceWhileWaiting(t))
+	eff, notice, _, _ := autoMigrateOrWarnLegacyLaunchWithOps(b, config.LoadPath(b.ConfigPath), peerRetiresSourceWhileWaiting(t))
 	if want := "claunch.conf is gone and config.toml already sets every key it held; binary_path, pi_binary_path from claunch.conf were not migrated because nothing judged who could write that file: set them in [launch.defaults] in config.toml"; notice != want {
 		t.Errorf("waiter notice = %q, want %q", notice, want)
 	}
@@ -204,7 +204,7 @@ func TestMigrationConcurrent_WaiterSaysNothingWhenConfigSetsTheKey(t *testing.T)
 	base := t.TempDir()
 	b := transactionBoundary(t, base, []byte("[defaults]\nmodel = \"sonnet\"\nbinary_path = \"/legacy/claude\"\n"))
 	writeConfigTOML(t, b, "[launch.defaults]\nmodel = \"winner\"\nbinary_path = \"/own/claude\"\n")
-	eff, notice, _ := autoMigrateOrWarnLegacyLaunchWithOps(b, config.LoadPath(b.ConfigPath), peerRetiresSourceWhileWaiting(t))
+	eff, notice, _, _ := autoMigrateOrWarnLegacyLaunchWithOps(b, config.LoadPath(b.ConfigPath), peerRetiresSourceWhileWaiting(t))
 	if eff.Defaults.BinaryPath != "/own/claude" || notice != "" {
 		t.Errorf("waiter binary_path=%q notice=%q, want config.toml's path and no notice", eff.Defaults.BinaryPath, notice)
 	}
@@ -224,7 +224,7 @@ func TestMigrationConcurrent_WaiterReadsADottedKeyConfig(t *testing.T) {
 	if hasLaunchSection([]byte("launch.defaults.model = \"winner\"\n")) {
 		t.Fatal("the line scan sees the dotted key; the test proves nothing about the parsed check")
 	}
-	eff, notice, from := autoMigrateOrWarnLegacyLaunchWithOps(b, config.LoadPath(b.ConfigPath), peerRetiresSourceWhileWaiting(t))
+	eff, notice, from, _ := autoMigrateOrWarnLegacyLaunchWithOps(b, config.LoadPath(b.ConfigPath), peerRetiresSourceWhileWaiting(t))
 	if eff.Defaults.Model != "winner" || from != "" || notice != "" {
 		t.Errorf("waiter model=%q from=%q notice=%q, want config.toml's winner and no notice", eff.Defaults.Model, from, notice)
 	}

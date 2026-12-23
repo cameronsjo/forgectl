@@ -37,7 +37,7 @@ func newLaunchDoctorCmd(boundary *config.LegacyMigrationBoundary, cfg config.Con
 			// declared at process start, never what a migration produced.
 			usageEnabled := cfg.Launch.UsageStats
 
-			effLaunch, notice, effFrom := autoMigrateOrWarnLegacyLaunch(boundary, cfg)
+			effLaunch, notice, effFrom, unknownWarn := autoMigrateOrWarnLegacyLaunch(boundary, cfg)
 			cfg.Launch = effLaunch
 
 			lc, src := resolveLaunchConfig(boundary, cfg, effFrom)
@@ -134,9 +134,9 @@ func newLaunchDoctorCmd(boundary *config.LegacyMigrationBoundary, cfg config.Con
 
 			// An ignored key under [launch] applies the built-in value in its
 			// place, so doctor must not call that config healthy (#1699).
-			if warn := cfg.LaunchUnknownKeysWarning(); warn != "" {
+			if unknownWarn != "" {
 				healthy = false
-				rec.add("config", doctor.StateFail, warn)
+				rec.add("config", doctor.StateFail, unknownWarn)
 			}
 
 			if !rec.usageStats(usageEnabled) {

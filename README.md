@@ -196,6 +196,7 @@ forgectl surface list --orphans    # this repo's workers: present, gone, or unre
 forgectl surface usage x --json    # price x's transcript, no GitHub call
 forgectl surface close x           # close x's workspace; remove its worktree only if no work is lost; never deletes the branch
 forgectl surface forget x --surface hc   # drop x's ledger row once hc proves its terminal gone (a wiped core), or once a closed x's kept worktree is gone; touches nothing else
+forgectl surface detect --json     # which surface can host a worker here, whether its server runs, and whether you are inside it; starts nothing
 forgectl surface watch --workers workers.txt --cos   # live, read-only view of chief-of-staff workers in hc: status, reports, PRs, NEEDS YOU
 
 # recipe — run small built-in workbench recipes (alias: r)

@@ -121,12 +121,16 @@ forgectl SHALL choose the harness binary from the environment override (`FORGECT
 - **AND** no proxy value appears in the output
 
 ### Requirement: Unknown launch keys are named
-A key under `[launch]` that forgectl does not read MUST NOT pass silently. `forgectl launch` and `forgectl launch which` (with or without `--json`) SHALL name each such key on stderr and still run, and `forgectl launch doctor` MUST report a failing `config` check naming the keys and exit non-zero.
+A key under `[launch]` that forgectl does not read MUST NOT pass silently. `forgectl launch` and `forgectl launch which` (with or without `--json`) SHALL name each such key on stderr and still run, and `forgectl launch doctor` MUST report a failing `config` check naming the keys and exit non-zero. When a legacy merge on the same run removed the keys from `config.toml`, the message MUST name the backup file that still holds them instead of pointing at `config.toml`.
 
 #### Scenario: Misspelled allow_danger
 - **WHEN** `[launch.defaults]` sets `allow_dangr = false` and the operator runs `forgectl launch doctor`
 - **THEN** a failing check names `launch.defaults.allow_dangr`
 - **AND** doctor exits non-zero
+
+#### Scenario: Merge removes a misspelled key
+- **WHEN** `[launch.defaults]` sets `allow_dangr = false`, `claunch.conf` adds a key `config.toml` lacks, and the operator runs `forgectl launch which`
+- **THEN** stderr names `launch.defaults.allow_dangr` and the `config.toml.bak` file that still holds the line
 
 ### Requirement: Claude workers classify every shell command
 Every claude worker's `--settings` MUST carry `autoMode.classifyAllShell: true`, so an `auto` worker sends every shell command to Claude Code's classifier, including one an allow rule matches.
@@ -311,3 +315,14 @@ A claude worker launch MUST set `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false` in 
 #### Scenario: Person-facing launch
 - **WHEN** `forgectl launch` starts claude for a person
 - **THEN** forgectl adds no `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION`
+
+### Requirement: launch which shows refused matches
+`forgectl launch which` SHALL show each `[[launch.project]]` block that would have applied in the current directory but was refused for a symlink inside a git worktree, and each refused block whose followed path cannot be resolved. `--json` SHALL list them as `refused_matches`, each with the configured `match`, the `symlink`, and the `worktree`, or an `error` when the worktree check failed. The key MUST be absent when no block was refused.
+
+#### Scenario: Refused block
+- **WHEN** the repository `~/src/foo` commits `scratch -> ..`, a block matches `~/src/foo/scratch`, and the operator runs `forgectl launch which --json` in `~/src/foo`
+- **THEN** `refused_matches` holds one entry naming the match, the symlink and the worktree
+
+#### Scenario: Block that could not apply here
+- **WHEN** the same block is configured and the command runs outside `~/src`
+- **THEN** the document has no `refused_matches` key

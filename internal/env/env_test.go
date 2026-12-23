@@ -144,12 +144,12 @@ func TestSetFromClipboard_PastesAndWrites(t *testing.T) {
 	}
 	client := NewClient(clip.New(fake, clip.WithGOOS("darwin")))
 
-	tightened, err := client.SetFromClipboard(context.Background(), mustTarget(t, ".env", repo), "KEY")
+	res, err := client.SetFromClipboard(context.Background(), mustTarget(t, ".env", repo), "KEY")
 	if err != nil {
 		t.Fatalf("SetFromClipboard: %v", err)
 	}
-	if tightened {
-		t.Error("tightened = true, want false for a brand-new file")
+	if res.Tightened {
+		t.Error("Tightened = true, want false for a brand-new file")
 	}
 
 	got, err := os.ReadFile(filepath.Join(repo, ".env"))

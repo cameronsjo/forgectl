@@ -118,6 +118,7 @@ func IsClaudeHelpOrVersion(args []string) bool {
 // `claude --help`, so a listed flag that starts taking a value fails a test
 // rather than silently routing interactive runs to print mode.
 var claudeNoValueFlags = map[string]bool{
+	"--allow-account-switch":               true,
 	"--allow-dangerously-skip-permissions": true,
 	"--ax-screen-reader":                   true,
 	"--bare":                               true,

@@ -51,8 +51,8 @@ On a terminal, `pick`, `clone`, and `worktree` show `Querying local, GitHub, and
 
 Both verbs list everything by default, and `review --json` was measured at 473 KB (1,070 items). Two flags bound it:
 
-- **`--limit N`** keeps the first N rows (`review` sorts by host, repo, number; `projects list` keeps inventory order). **The human table now stops at 100 rows by default** (a changed default for existing callers; stdout only) and says `showing N of M; narrow with <flags>, or use --limit 0 for every row` on stderr. `--limit 0` shows every row.
-- **`--fields a,b,c`** (with `--json`) keeps only those keys of each row, in the order you give. An unknown name is an error (exit 1) that lists the valid ones. Valid names are the row keys in `--help`.
+- **`--limit N`** keeps the first N rows (`review` sorts by host, repo, number; `projects list` keeps inventory order). **The human table now stops at 100 rows by default** (a changed default for existing callers; stdout only) and says `showing N of M; narrow with <flags>, or use --limit 0 for every row` on stderr. `--limit 0` shows every row. A negative N is a usage error (exit 2).
+- **`--fields a,b,c`** (with `--json`) keeps only those keys of each row, in the order you give. An unknown name is a usage error (exit 2) that lists the valid ones, and so is `--fields` without `--json`. Valid names are the row keys in `--help`.
 
 **`--json` default is unchanged.** With no `--limit`, `--json` is still the bare array of every row, because ADR-0008 lets JSON shapes change only additively and a default cap would silently drop rows from scripts that read the array today. Once `--limit` is given, the output is one object instead:
 

@@ -42,7 +42,9 @@ func TestConfigWriterLock_FIFOConfigRefusesWithoutBlockingOrRendering(t *testing
 		if err == nil {
 			t.Fatal("updateConfigLocked accepted a FIFO config")
 		}
-	case <-time.After(time.Second):
+	// A hang detector, not a speed bar: a blocked open(2) never returns, and
+	// a correct run on a loaded host can take over a second (forgectl#1120).
+	case <-time.After(10 * time.Second):
 		t.Fatal("updateConfigLocked blocked on a FIFO config")
 	}
 	if got := renders.Load(); got != 0 {
