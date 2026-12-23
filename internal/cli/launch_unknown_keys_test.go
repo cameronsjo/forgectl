@@ -148,3 +148,20 @@ func TestLaunchUnknownKeys_UnwrittenMergeKeepsTheConfigWarning(t *testing.T) {
 		t.Errorf("warning = %q, want the config.toml warning %q", warn, want)
 	}
 }
+
+// TestLaunchUnknownKeys_PeerMergedBeforeTheLock: the peer finished before this
+// process reached the lock, so the first source check already fails.
+func TestLaunchUnknownKeys_PeerMergedBeforeTheLock(t *testing.T) {
+	b := transactionBoundary(t, t.TempDir(), []byte("[defaults]\npermission_mode = \"plan\"\n"))
+	writeConfigTOML(t, b, "[launch.defaults]\nallow_dangr = false\n")
+	startup := config.LoadPath(b.ConfigPath)
+	writeConfigTOML(t, b, "[launch.defaults]\npermission_mode = \"plan\"\n")
+	if err := os.Remove(b.LegacyPath); err != nil {
+		t.Fatal(err)
+	}
+
+	_, _, _, warn := autoMigrateOrWarnLegacyLaunch(b, startup)
+	if !strings.Contains(warn, "launch.defaults.allow_dangr") || !strings.Contains(warn, "config.toml.bak") || strings.Contains(warn, "fix the spelling in config.toml") {
+		t.Errorf("warning = %q, want it to name the key and the backup, not config.toml", warn)
+	}
+}

@@ -578,6 +578,9 @@ func autoMigrateOrWarnLegacyLaunchWithOps(boundary *config.LegacyMigrationBounda
 		return cfg.Launch, legacyShadowWarning(boundary, cfg), "", cfg.LaunchUnknownKeysWarning()
 	}
 	result := migrateLegacyAutomatically(boundary, cfg, ops)
+	if boundary != nil {
+		result.notePeerRewrite(boundary.ConfigPath, ops.readFile)
+	}
 	switch {
 	case errors.Is(result.Err, config.ErrLegacyUnsupportedFields):
 		// #417: a deliberate refusal, not a partial transaction. Nothing was

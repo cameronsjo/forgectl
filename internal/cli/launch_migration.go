@@ -78,11 +78,24 @@ type MigrationResult struct {
 	// the merge rewrite removed from config.toml. They survive only in
 	// ConfigBackupPath, so the unknown-key warning must point there (#1743).
 	DroppedUnknownKeys []string
-	// PeerMerged records that another process retired the legacy source while
-	// this one waited for the lock. PeerUnknownKeys is then what config.toml
+	// PeerMerged records that the legacy source went away under this process, as
+	// when a peer merges it first. PeerUnknownKeys is then what config.toml
 	// still holds of the [launch] keys forgectl does not read.
 	PeerMerged      bool
 	PeerUnknownKeys []string
+}
+
+// notePeerRewrite handles a legacy source that vanished before this process
+// could prove who took it. If a peer merged it, config.toml may have lost the
+// unknown keys this process read at startup, so look again before a warning
+// sends the operator there. An unreadable config.toml changes nothing.
+func (r *MigrationResult) notePeerRewrite(configPath string, readFile func(string) ([]byte, error)) {
+	if r.PeerMerged || !errors.Is(r.Err, config.ErrLegacySourceMissing) {
+		return
+	}
+	if _, current, err := readLockedConfig(configPath, readFile); err == nil {
+		r.PeerMerged, r.PeerUnknownKeys = true, current.LaunchUnknownKeys()
+	}
 }
 
 // keysNotIn returns the keys of had that has lacks.
