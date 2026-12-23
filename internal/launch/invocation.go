@@ -125,7 +125,7 @@ type InvocationRequest struct {
 	// the resolved posture; see applyWorkerFloor.
 	Worker bool
 	// ReadOnly makes a claude worker one that can only read local files
-	// (readonly.go): readOnlyTools, no MCP server, and a permission mode no
+	// (readonly.go): readOnlyTools, no MCP tool, and a permission mode no
 	// looser than default. It is how a worker may run in the repository's own
 	// checkout. Refused for a non-worker and for any other harness.
 	ReadOnly bool
