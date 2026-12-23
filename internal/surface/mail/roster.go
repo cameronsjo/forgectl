@@ -42,10 +42,15 @@ type Worker struct {
 	// own CLAUDE_CODE_MESSAGING_SOCKET), or the pi extension's socket.
 	Socket string `json:"socket,omitempty"`
 	// ThreadID is the codex thread, learned from its first turn-complete notify.
-	ThreadID string      `json:"thread_id,omitempty"`
-	PaneID   string      `json:"pane_id,omitempty"`
-	State    WorkerState `json:"state,omitempty"`
-	StateAt  time.Time   `json:"state_at"`
+	ThreadID string `json:"thread_id,omitempty"`
+	// DetachedTo is another codex thread that finished a turn in this worker
+	// since ThreadID last did. The operator may have run /new there, which
+	// leaves ThreadID abandoned, so nothing is delivered until a turn on
+	// ThreadID clears it (forgectl#1254).
+	DetachedTo string      `json:"detached_to,omitempty"`
+	PaneID     string      `json:"pane_id,omitempty"`
+	State      WorkerState `json:"state,omitempty"`
+	StateAt    time.Time   `json:"state_at"`
 	// Watchers get one notice from forgectl when this worker next goes idle.
 	Watchers []string `json:"watchers,omitempty"`
 }

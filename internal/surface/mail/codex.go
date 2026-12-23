@@ -34,13 +34,17 @@ var threadPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`)
 
 // Deliver queues text on the worker's thread. The thread id is learned from
 // the worker's first turn-complete notify, so a message sent before that stays
-// queued rather than failing.
+// queued rather than failing. So does one for a worker whose TUI may have left
+// that thread (DetachedTo).
 func (a CodexAdapter) Deliver(ctx context.Context, w Worker, m Message, text string) (string, error) {
 	if w.ThreadID == "" {
 		return "", NotReady("codex thread for %s is not known yet; forgectl records it from the first turn-complete notify", w.Name)
 	}
 	if !threadPattern.MatchString(w.ThreadID) {
 		return "", fmt.Errorf("codex thread id %s has unexpected characters", quoteTrunc(w.ThreadID))
+	}
+	if w.DetachedTo != "" {
+		return "", NotReady("%s may have left its codex thread %s (/new?): thread %s finished a turn since. Waiting for a turn on the first; if it moved, relaunch the worker and resend", w.Name, w.ThreadID, w.DetachedTo)
 	}
 	if a.Runner == nil {
 		return "", fmt.Errorf("codex adapter has no runner")

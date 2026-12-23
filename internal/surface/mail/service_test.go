@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	fexec "github.com/cameronsjo/forgectl/internal/exec"
 )
 
 func TestSendDelivers(t *testing.T) {
@@ -358,9 +360,10 @@ func TestIdleNoticeFailureRestoresOnlyTheFailedWatcher(t *testing.T) {
 	}
 }
 
-// Once a Codex worker's thread is known, a notify from another thread leaves
-// the worker alone: no idle, no new thread id, no watcher notice.
-func TestCodexNotifyFromAnotherThreadIsIgnored(t *testing.T) {
+// Once a Codex worker's thread is known, a notify from another thread marks
+// the worker detached and changes nothing else: no idle, no new thread id, no
+// watcher notice (forgectl#1254).
+func TestCodexNotifyFromAnotherThreadDetaches(t *testing.T) {
 	s, _ := newTestService(t, &fakeAdapter{})
 	ctx := context.Background()
 	if _, err := s.ApplyEvent(ctx, Event{Worker: "codex-1", State: StateIdle, ThreadID: "th_worker"}); err != nil {
@@ -372,15 +375,66 @@ func TestCodexNotifyFromAnotherThreadIsIgnored(t *testing.T) {
 	if err := s.Watch("codex-1", "coord"); err != nil {
 		t.Fatal(err)
 	}
-	_, err := s.ApplyEvent(ctx, Event{Worker: "codex-1", State: StateIdle, ThreadID: "th_other"})
-	if !errors.Is(err, ErrNotTurnEvent) {
-		t.Fatalf("err %v, want ErrNotTurnEvent", err)
+	notified, err := s.ApplyEvent(ctx, Event{Worker: "codex-1", State: StateIdle, ThreadID: "th_other"})
+	if !errors.Is(err, ErrNotTurnEvent) || len(notified) != 0 {
+		t.Fatalf("notified %v, err %v, want none and ErrNotTurnEvent", notified, err)
 	}
 	w, err := s.Roster.Get("codex-1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if w.ThreadID != "th_worker" || w.State != StateBusy || len(w.Watchers) != 1 {
-		t.Fatalf("worker %+v, want it untouched", w)
+		t.Fatalf("worker %+v, want its thread, state and watchers untouched", w)
+	}
+	if w.DetachedTo != "th_other" {
+		t.Fatalf("detached to %q, want th_other", w.DetachedTo)
+	}
+}
+
+// After /new in a Codex worker's TUI the recorded thread is abandoned, so a
+// send must wait rather than go there. A turn on the recorded thread shows
+// the worker is still on it, and delivers what waited (forgectl#1254).
+func TestSendToDetachedCodexWorkerWaits(t *testing.T) {
+	s, clock := newTestService(t, &fakeAdapter{})
+	r := &fexec.FakeRunner{RunFunc: func(string, []string) (string, error) { return "", nil }}
+	s.Adapters[HarnessCodex] = CodexAdapter{Runner: r}
+	ctx := context.Background()
+	if _, err := s.ApplyEvent(ctx, Event{Worker: "codex-1", State: StateIdle, ThreadID: "th_worker"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ApplyEvent(ctx, Event{Worker: "codex-1", State: StateIdle, ThreadID: "th_new"}); !errors.Is(err, ErrNotTurnEvent) {
+		t.Fatalf("err %v, want ErrNotTurnEvent", err)
+	}
+	res, err := s.Send(ctx, "coord", "codex-1", "hello", PriorityNext)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != StatusQueued || !strings.Contains(res.Detail, "th_new") || len(r.Calls) != 0 {
+		t.Fatalf("result %+v after %d codex calls, want it queued with none", res, len(r.Calls))
+	}
+
+	clock.add(time.Minute)
+	// A notify that names no thread is not proof the worker came back.
+	if _, err := s.ApplyEvent(ctx, Event{Worker: "codex-1", State: StateIdle}); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Calls) != 0 {
+		t.Fatalf("a notify with no thread id delivered to a detached worker: %v", r.Calls)
+	}
+
+	// One second is inside the retry backoff: clearing the mark skips it.
+	clock.add(time.Second)
+	if _, err := s.ApplyEvent(ctx, Event{Worker: "codex-1", State: StateIdle, ThreadID: "th_worker"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Calls) != 1 || r.Last().Args[1] != "--thread=th_worker" {
+		t.Fatalf("codex calls %+v, want one to th_worker", r.Calls)
+	}
+	w, err := s.Roster.Get("codex-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.DetachedTo != "" {
+		t.Fatalf("still detached to %q", w.DetachedTo)
 	}
 }

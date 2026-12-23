@@ -121,6 +121,12 @@ func (s *Service) attempt(ctx context.Context, tx *Tx, w Worker, e Entry) (SendR
 // Flush retries every queued message that is due, expires the ones past the
 // TTL, and tells their senders. It is safe to call from any verb.
 func (s *Service) Flush(ctx context.Context) (FlushReport, error) {
+	return s.flush(ctx, "")
+}
+
+// flush is Flush, except that messages to the worker named eager skip their
+// backoff. An empty eager skips none.
+func (s *Service) flush(ctx context.Context, eager string) (FlushReport, error) {
 	var rep FlushReport
 	err := s.Box.Locked(func(tx *Tx) error {
 		entries, err := tx.Load()
@@ -146,7 +152,7 @@ func (s *Service) Flush(ctx context.Context) (FlushReport, error) {
 				}
 				continue
 			}
-			if now.Before(s.Policy.nextAttempt(e)) {
+			if (eager == "" || e.Msg.To != eager) && now.Before(s.Policy.nextAttempt(e)) {
 				continue
 			}
 			w, err := s.Roster.Get(e.Msg.To)
@@ -253,6 +259,9 @@ type Event struct {
 // pane deliveries and the flush is what delivers the notices. It returns the
 // watchers it queued a notice for.
 //
+// A codex notify from a thread other than the worker's marks the worker
+// detached and returns ErrNotTurnEvent.
+//
 // A notice is forgectl's own message, so it skips the sender policy: a
 // burst of workers going idle, or one worker finishing two watched turns
 // inside the dedupe window, must not drop a notice someone asked for.
@@ -265,18 +274,30 @@ func (s *Service) ApplyEvent(ctx context.Context, ev Event) ([]string, error) {
 	}
 	now := s.now()
 	var watchers []string
+	var otherThread error
+	eager := ""
 	err := s.Roster.Update(ev.Worker, func(w *Worker) error {
 		// A Codex worker's thread is fixed by its first turn. A notify from
-		// another thread (an internal one Codex starts beside it) says
-		// nothing about the worker, and taking it would point sends at the
-		// wrong thread and call a busy worker idle.
+		// another thread is either the operator's /new, which abandons the
+		// recorded one, or a thread Codex runs beside it; the payload does
+		// not say which. Taking the new thread could point sends at the wrong
+		// one and call a busy worker idle, so the worker is only marked
+		// detached, which holds its mail until its own thread takes a turn.
 		if w.Harness == HarnessCodex && w.ThreadID != "" && ev.ThreadID != "" && ev.ThreadID != w.ThreadID {
-			return fmt.Errorf("codex notify for thread %s, not this worker's: %w", quoteTrunc(ev.ThreadID), ErrNotTurnEvent)
+			w.DetachedTo = ev.ThreadID
+			otherThread = fmt.Errorf("codex notify for thread %s, not this worker's (now marked detached): %w", quoteTrunc(ev.ThreadID), ErrNotTurnEvent)
+			return nil
 		}
 		w.State = ev.State
 		w.StateAt = now
 		if ev.ThreadID != "" && w.Harness == HarnessCodex {
 			w.ThreadID = ev.ThreadID
+			if w.DetachedTo != "" {
+				// Mail held by the mark backed off while nothing could take
+				// it, and no later event may come to retry it.
+				eager = ev.Worker
+				w.DetachedTo = ""
+			}
 		}
 		if ev.State == StateIdle {
 			watchers = w.Watchers
@@ -286,6 +307,9 @@ func (s *Service) ApplyEvent(ctx context.Context, ev Event) ([]string, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+	if otherThread != nil {
+		return nil, otherThread
 	}
 	if len(watchers) > 0 {
 		body := fmt.Sprintf("%s finished its turn and is idle.", ev.Worker)
@@ -322,7 +346,7 @@ func (s *Service) ApplyEvent(ctx context.Context, ev Event) ([]string, error) {
 		}
 	}
 	if ev.State == StateIdle {
-		if _, err := s.Flush(ctx); err != nil {
+		if _, err := s.flush(ctx, eager); err != nil {
 			return watchers, err
 		}
 	}
