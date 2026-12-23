@@ -273,6 +273,40 @@ func wouldCover(path, cwd string) bool {
 // loop ends in an error rather than a hang. It mirrors Linux's MAXSYMLINKS.
 const maxMatchSymlinks = 40
 
+// RefusedMatch is a [[launch.project]] block that would have applied in the
+// working directory but does not, because its match goes through a symlink
+// inside a git worktree (physicalMatch).
+type RefusedMatch struct {
+	Match   string // as configured
+	Symlink string // the symlink that was not followed
+	// Worktree is the git worktree holding the symlink. It is empty when Err
+	// is set: the check failed, so a worktree could not be ruled out.
+	Worktree string
+	Err      error
+}
+
+// RefusedMatches lists the blocks refused for cwd, in config order: the same
+// ones Resolve warns about, for `launch which` to report. It logs nothing.
+func RefusedMatches(lc config.LaunchConfig, cwd string) ([]RefusedMatch, error) {
+	home, err := homeIfNeeded(os.UserHomeDir, projectsUseHome(lc.Projects))
+	if err != nil {
+		return nil, err
+	}
+	norm := normalizeCWD(cwd)
+	var out []RefusedMatch
+	for _, p := range lc.Projects {
+		path := filepath.Clean(expandTilde(p.Match, home))
+		if p.Match == "" || !filepath.IsAbs(path) {
+			continue
+		}
+		var inRepo *repoSymlinkError
+		if _, err := resolveMatchPath(path); errors.As(err, &inRepo) && wouldCover(path, norm) {
+			out = append(out, RefusedMatch{Match: p.Match, Symlink: inRepo.link, Worktree: inRepo.worktree, Err: inRepo.cause})
+		}
+	}
+	return out, nil
+}
+
 // repoSymlinkError reports a symlink inside a git worktree on a match path.
 // A non-nil cause means the check itself failed, and the link is refused
 // because a worktree around it could not be ruled out.
@@ -295,6 +329,15 @@ func (e *repoSymlinkError) Error() string {
 // the walk with a *repoSymlinkError. A relative path is returned unchanged: it
 // can never prefix the absolute cwd, and resolving it against forgectl's own
 // working directory would only make it match somewhere unintended.
+//
+// The walk is written for Unix. On Windows, which is not a release target, it
+// differs from EvalSymlinks for a drive-less rooted link target, a junction
+// (reported as ModeIrregular, so it is not followed), and a short or
+// differently cased name. Each makes a block miss rather than cover more.
+//
+// Only git marks a repository here (enclosingWorktree looks for .git). A
+// symlink in a Mercurial, Jujutsu or Sapling repository with no .git, or in a
+// home directory tracked by a bare git repository, is followed.
 func resolveMatchPath(path string) (string, error) {
 	if !filepath.IsAbs(path) {
 		return path, nil
