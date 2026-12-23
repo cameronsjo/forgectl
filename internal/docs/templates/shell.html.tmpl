@@ -197,6 +197,12 @@ main.surface-document { max-width: 820px; }
 .doc-body details[open] > summary::after { transform: rotate(-135deg); }
 .doc-body details > summary:focus-visible { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset-inset); }
 .doc-body details > :not(summary) { margin-left: var(--s-md); margin-right: var(--s-md); }
+/* A foldable callout ("> [!tip]-" in a vault) is a <details> that looks like
+   its unfoldable twin: the callout's tint and left rule, not the card above. */
+.doc-body details.callout { border-width: 0 0 0 2px; border-radius: 0 var(--radius-md) var(--radius-md) 0; }
+.doc-body details.callout > summary { justify-content: flex-start; padding: 0; font-weight: 700; }
+.doc-body details.callout > summary::after { margin-left: auto; margin-right: var(--s-xs); }
+.doc-body details.callout > :not(summary) { margin-left: 0; margin-right: 0; }
 /* Task lists: goldmark emits no wrapper class, so :has() selects the shape. */
 .doc-body ul:has(> li > input[type="checkbox"]) { list-style: none; padding-left: 4px; }
 .doc-body li:has(> input[type="checkbox"]) { display: flex; align-items: baseline; gap: 8px; }

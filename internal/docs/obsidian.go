@@ -65,6 +65,9 @@ func (obsidianFlavor) Extend(m goldmark.Markdown) {
 			// After commentTransformer, so a heading's id is settled
 			// before any wikilink in it is replaced.
 			util.Prioritized(wikilinkTransformer{}, 600),
+			// Last: it reads the block id and the wikilink nodes the two
+			// above leave.
+			util.Prioritized(calloutFoldTransformer{}, 650),
 		),
 	)
 	m.Renderer().AddOptions(renderer.WithNodeRenderers(
@@ -261,7 +264,8 @@ func (commentTransformer) Transform(doc *ast.Document, reader text.Reader, pc pa
 }
 
 // removedCommentsKey holds, in the parser context, the source range of each
-// comment in a paragraph commentTransformer removed. Those comments are no
+// comment in a paragraph commentTransformer removed, and of each one in a
+// foldable callout's title (takeCalloutTitle). Those comments are no
 // longer in the tree, so linkscan reads them from here to keep a block-id
 // marker inside one out of the index.
 var removedCommentsKey = parser.NewContextKey()
@@ -928,6 +932,7 @@ func (obsidianRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
 	reg.Register(kindTag, renderTag)
 	reg.Register(wikilink.Kind, renderWikilinkSource)
 	reg.Register(kindWikilink, renderResolvedWikilink)
+	reg.Register(kindCalloutFold, renderCalloutFold)
 }
 
 // renderWikilinkSource renders a wikilink wikilinkTransformer left in the
