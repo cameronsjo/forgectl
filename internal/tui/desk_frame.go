@@ -26,11 +26,9 @@ import (
 
 // DeskFrameOptions is what a frame needs beyond the snapshot.
 type DeskFrameOptions struct {
-	// Host and Version go in the header line. Dir is the desk directory as
-	// shown, with the home prefix already turned into "~" (see TildePath).
-	Host    string
-	Version string
-	Dir     string
+	// Dir is the desk directory as the header shows it, with the home prefix
+	// already turned into "~" (see TildePath).
+	Dir string
 	// Started is when the desk came up, for "up 4h37m"; zero leaves it out.
 	Started time.Time
 	// Theme is the palette; nil means theme.Default().
@@ -248,6 +246,11 @@ type deskFrame struct {
 	// splits, panels stack with a blank line between and the timeline spaces
 	// its entries. It is never an input.
 	roomy bool
+	// tight is set by layout when the window has no row to spare for the
+	// sha256's own row: the hash shares the name's row instead, so a short
+	// window still shows all it did and y works wherever it did (#1490). It is
+	// never an input.
+	tight bool
 }
 
 func (f deskFrame) styles() (theme.Styles, theme.Theme) {
@@ -329,6 +332,10 @@ func (f deskFrame) layout() ([]string, bool) {
 	}
 
 	avail := f.height - 1 - len(notice) - len(footer)
+	if avail < deskQueueMin+len(focusMin) {
+		f.tight = true
+		focusMin = f.focusPanel(st, width, rows, cursor, 0)
+	}
 	need := deskQueueMin + len(focusMin)
 	var top []string
 	haveTiles := false
@@ -344,8 +351,18 @@ func (f deskFrame) layout() ([]string, bool) {
 	}
 	avail -= len(top)
 
-	queueLines := min(max(len(rows), 1), max(deskQueueMin, avail/3), avail-2-len(focusMin))
+	queueMax := avail / 3
+	if !f.history && !f.timelineAdds() {
+		// The timeline is one line, so the queue may have the room it leaves.
+		queueMax = max(queueMax, avail-2-len(f.focusPanel(st, width, rows, cursor, deskFocusBody))-1)
+	}
+	queueLines := min(max(len(rows), 1), max(deskQueueMin, queueMax), avail-2-len(focusMin))
 	queue := f.queuePanel(st, width, rows, cursor, queueLines)
+	if !f.tight && len(queue)+len(f.focusPanel(st, width, rows, cursor, deskFocusBodyMin)) >= avail {
+		// Nothing to spare: the hash's own row would cost the timeline its line.
+		f.tight = true
+		focusMin = f.focusPanel(st, width, rows, cursor, 0)
+	}
 
 	// A tall pane breathes: the header splits in two, a blank line sits
 	// between stacked panels and the timeline spaces its entries. The extra
@@ -449,7 +466,8 @@ func fitHeight(lines []string, n int) []string {
 // essentialShown checks the drawn lines, not the plan: the smallest focus
 // panel's top border, head, what and why (all of focusMin but its bottom
 // border) must sit at start in lines exactly as drawn, inside the window,
-// and the head must carry the row's short sha256.
+// and the row under the name (the name's own row in a tight frame) must carry
+// the item's short sha256.
 func (f deskFrame) essentialShown(lines []string, start int, focusMin []string, rows []queueRow, cursor int) bool {
 	if len(rows) == 0 || f.narrow() {
 		return false
@@ -467,7 +485,11 @@ func (f deskFrame) essentialShown(lines []string, start int, focusMin []string, 
 			return false
 		}
 	}
-	return strings.Contains(ansi.Strip(lines[start+1]), "sha256 "+it.Meta.SHA256[:deskShortHash])
+	hashRow := start + 2 // under the border and the name
+	if f.tight {
+		hashRow = start + 1
+	}
+	return strings.Contains(ansi.Strip(lines[hashRow]), "sha256 "+it.Meta.SHA256[:deskShortHash])
 }
 
 // tooSmall is the frame for a window that cannot show the focus panel: the
@@ -563,65 +585,52 @@ func (f deskFrame) waiting() (n, tty int, oldest time.Time) {
 	return n, tty, oldest
 }
 
-func (f deskFrame) header(st theme.Styles, width int) string {
+// headline is "desk ◌ 3 waiting": what the desk is doing, in words so it
+// reads without colour (#1107), with the mark the queue rows give that state.
+// It is the one place the dashboard counts what waits (#1490).
+func (f deskFrame) headline(st theme.Styles) string {
 	n, _, _ := f.waiting()
-	// The dot says what it means in words, so it reads without colour (#1107).
-	dot := st.Dim.Render("○ idle")
+	state := st.Dim.Render("○ idle")
 	switch running := f.runningCount(); {
 	case n > 0:
-		dot = st.Accent.Render("● " + strconv.Itoa(n) + " waiting")
+		state = st.Accent.Render("◌ " + strconv.Itoa(n) + " waiting")
 	case running > 0:
 		// Nothing waits for the operator, but the desk is not idle.
-		dot = st.Active.Render("● " + strconv.Itoa(running) + " running")
+		state = st.Active.Render("● " + strconv.Itoa(running) + " running")
 	}
-	parts := []string{"forgectl " + deskText(f.opts.Version)}
-	if f.opts.Host != "" {
-		parts = append(parts, deskText(f.opts.Host))
-	}
+	return st.Header.Render("desk") + " " + state
+}
+
+func (f deskFrame) header(st theme.Styles, width int) string {
+	left := f.headline(st)
 	if f.opts.Dir != "" {
-		parts = append(parts, deskText(f.opts.Dir))
+		left += st.Muted.Render(" · " + deskText(f.opts.Dir))
 	}
-	left := st.Header.Render("desk") + " " + dot + st.Muted.Render(" · "+strings.Join(parts, " · "))
 	var right []string
 	if !f.opts.Started.IsZero() {
 		right = append(right, "up "+uptime(f.now.Sub(f.opts.Started)))
 	}
 	right = append(right, f.now.Format("15:04"))
 	r := st.Muted.Render(strings.Join(right, " · "))
-	room := width - ansi.StringWidth(r) - 2
-	left = cut(left, room)
+	left = cut(left, width-ansi.StringWidth(r)-2)
 	return left + strings.Repeat(" ", max(width-ansi.StringWidth(left)-ansi.StringWidth(r), 1)) + r
 }
 
 // headerRoomy is the header for a frame with room: a title line (the desk,
-// what it is doing, the clock) over a quieter stats line (version, host,
-// uptime, directory). Uptime is dimmed, not dropped: the stats line is
-// where the operator checks which desk this is.
+// what it is doing, the clock) over a quieter line with the uptime and the
+// directory, where the operator checks which desk this is.
 func (f deskFrame) headerRoomy(st theme.Styles, width int) []string {
-	n, _, _ := f.waiting()
-	dot := st.Dim.Render("○ idle")
-	switch running := f.runningCount(); {
-	case n > 0:
-		dot = st.Accent.Render("● " + strconv.Itoa(n) + " waiting")
-	case running > 0:
-		dot = st.Active.Render("● " + strconv.Itoa(running) + " running")
-	}
-	left := st.Header.Render("desk") + " " + dot
+	left := f.headline(st)
 	clockText := st.Muted.Render(f.now.Format("15:04"))
 	title := left + strings.Repeat(" ", max(width-ansi.StringWidth(left)-ansi.StringWidth(clockText), 1)) + clockText
-
-	parts := []string{st.Muted.Render("forgectl " + deskText(f.opts.Version))}
-	if f.opts.Host != "" {
-		parts = append(parts, st.Muted.Render(deskText(f.opts.Host)))
-	}
+	var parts []string
 	if !f.opts.Started.IsZero() {
 		parts = append(parts, st.Dim.Render("up "+uptime(f.now.Sub(f.opts.Started))))
 	}
 	if f.opts.Dir != "" {
 		parts = append(parts, st.Muted.Render(deskText(f.opts.Dir)))
 	}
-	stats := strings.Join(parts, st.Dim.Render(" · "))
-	return []string{cut(title, width), cut(stats, width)}
+	return []string{cut(title, width), cut(strings.Join(parts, st.Dim.Render(" · ")), width)}
 }
 
 // notice is the line under the header that says a newer forgectl is
@@ -787,10 +796,13 @@ func (f deskFrame) tiles(st theme.Styles, width int) []string {
 	s := f.stats()
 	tw := width / 3
 	widths := [3]int{tw, tw, width - 2*tw}
-	oldest := "nothing waiting"
-	if !s.oldest.IsZero() {
-		oldest = "oldest " + agoLabel(f.now, s.oldest)
-		oldest = strings.TrimSuffix(oldest, " ago")
+	// The header counts what waits; this tile says how long it has waited.
+	oldest, oldestLabel := "-", "nothing waiting"
+	if s.waiting > 0 {
+		oldestLabel = "oldest"
+		if !s.oldest.IsZero() {
+			oldest = strings.TrimSuffix(agoLabel(f.now, s.oldest), " ago")
+		}
 	}
 	med := "median -"
 	if s.hasMedian {
@@ -806,8 +818,8 @@ func (f deskFrame) tiles(st theme.Styles, width int) []string {
 	}
 	panels := [3]string{
 		deskPanel(st, width, widths[0], "waiting", "", []string{
-			st.Header.Render(strconv.Itoa(s.waiting)),
-			st.Muted.Render(oldest),
+			st.Header.Render(oldest),
+			st.Muted.Render(oldestLabel),
 			st.Accent.Render(Sparkline(s.arrivals, min(widths[0]-2-2*deskPad(width), deskSparkHours))),
 		}),
 		deskPanel(st, width, widths[1], "started today", "", []string{
@@ -832,10 +844,11 @@ func (f deskFrame) tiles(st theme.Styles, width int) []string {
 	return out
 }
 
-// summary is the narrow window's stand-in for the three tiles.
+// summary is the narrow window's stand-in for the three tiles. The header
+// above it already counts what waits.
 func (f deskFrame) summary(st theme.Styles) string {
 	s := f.stats()
-	parts := []string{"◌ " + strconv.Itoa(s.waiting) + " waiting"}
+	var parts []string
 	if !s.oldest.IsZero() {
 		parts = append(parts, "oldest "+strings.TrimSuffix(agoLabel(f.now, s.oldest), " ago"))
 	}
@@ -885,15 +898,25 @@ func itemLabel(name string) string {
 	return deskText(num + " " + stem)
 }
 
-// queueWidths returns the name and bar widths for a content width cw.
-func queueWidths(width int) (nameW, barW, detailW int) {
-	cw := deskTextW(width)
+// queueLeadW is a queue row's fixed columns: the selection mark, the glyph
+// and its space, the label and its space, and the terminal mark.
+const queueLeadW = 2 + 2 + 9 + 3
+
+// queueWidths returns the name, bar and detail widths of the queue's rows.
+// The name column is as wide as the longest name, up to a bit under half of
+// what the fixed columns leave, so a row that has not run keeps room for its
+// WHAT (#1490).
+func queueWidths(width int, rows []queueRow) (nameW, barW, detailW int) {
 	barW, detailW = 16, 12
 	if width < deskWideMin {
 		barW, detailW = 8, 9
 	}
-	fixed := 2 + 2 + 9 + 3 + barW + 2 + detailW
-	return min(max(cw-fixed, 8), deskNameMax), barW, detailW
+	longest := 0
+	for _, r := range rows {
+		longest = max(longest, ansi.StringWidth(itemLabel(r.item.Name)))
+	}
+	limit := min(max((deskTextW(width)-queueLeadW)*9/20, 8), deskNameMax)
+	return min(max(longest, 8), limit), barW, detailW
 }
 
 func (f deskFrame) queuePanel(st theme.Styles, width int, rows []queueRow, cursor, lines int) []string {
@@ -909,13 +932,18 @@ func (f deskFrame) queuePanel(st theme.Styles, width int, rows []queueRow, curso
 			}
 		}
 	}
-	strip := st.Active.Render("●") + " " + strconv.Itoa(running) + " running  " + st.Accent.Render("◌") + " " + strconv.Itoa(n) + " waiting"
+	// The strip counts only what the header does not (#1490).
+	var counts []string
+	if running > 0 && n > 0 {
+		counts = append(counts, st.Active.Render("●")+" "+strconv.Itoa(running)+" running")
+	}
 	if lost > 0 {
-		strip += "  " + st.Warn.Render("?") + " " + strconv.Itoa(lost) + " lost"
+		counts = append(counts, st.Warn.Render("?")+" "+strconv.Itoa(lost)+" lost")
 	}
 	if tty > 0 {
-		strip += "  " + st.Steel.Render("⌨") + " " + strconv.Itoa(tty) + " tty"
+		counts = append(counts, st.Steel.Render("⌨")+" "+strconv.Itoa(tty)+" tty")
 	}
+	strip := strings.Join(counts, "  ")
 	var content []string
 	if len(rows) == 0 {
 		// An empty queue says how it fills, not only that it is empty (#1107).
@@ -937,7 +965,7 @@ func (f deskFrame) queuePanel(st theme.Styles, width int, rows []queueRow, curso
 		}
 		end := min(len(rows), start+slots)
 		for i := start; i < end; i++ {
-			content = append(content, f.queueLine(st, width, rows[i], i == cursor))
+			content = append(content, f.queueLine(st, width, rows, i, i == cursor))
 		}
 		if hidden := len(rows) - (end - start); hidden > 0 && slots < lines {
 			content = append(content, st.Muted.Render(fmt.Sprintf("  … %d more · j/k to move", hidden)))
@@ -946,8 +974,12 @@ func (f deskFrame) queuePanel(st theme.Styles, width int, rows []queueRow, curso
 	return strings.Split(deskPanel(st, width, width, "queue", strip, content), "\n")
 }
 
-func (f deskFrame) queueLine(st theme.Styles, width int, r queueRow, selected bool) string {
-	nameW, barW, detailW := queueWidths(width)
+// queueLine draws rows[i]. A row that has run, or is running, ends in its bar
+// and how it went. Any other has nothing to measure, so it ends in what it is
+// for instead (#1490).
+func (f deskFrame) queueLine(st theme.Styles, width int, rows []queueRow, i int, selected bool) string {
+	r := rows[i]
+	nameW, barW, detailW := queueWidths(width, rows)
 	glyph, label, look := rowLook(st, r.kind)
 	pick := "  "
 	name := padTo(cut(itemLabel(r.item.Name), nameW), nameW)
@@ -961,8 +993,21 @@ func (f deskFrame) queueLine(st theme.Styles, width int, r queueRow, selected bo
 	if r.item.TTY {
 		ttyMark = " " + st.Steel.Render("⌨") + " "
 	}
+	lead := pick + look(glyph) + " " + look(padTo(label, 8)) + " " + name + ttyMark
+	switch r.kind {
+	case rowRunning, rowDone, rowFailed:
+	default:
+		if r.item.What == "" {
+			break
+		}
+		what := st.Muted.Render(deskText(r.item.What))
+		if r.item.Stale {
+			what = st.Warn.Render("stale") + st.Muted.Render(" · ") + what
+		}
+		return lead + cut(what, max(deskTextW(width)-queueLeadW-nameW, 1))
+	}
 	bar, detail := f.rowBar(st, r, barW)
-	return pick + look(glyph) + " " + look(padTo(label, 8)) + " " + name + ttyMark + bar + "  " + cut(detail, detailW)
+	return lead + bar + "  " + cut(detail, detailW)
 }
 
 // rowBar draws a row's bar and its detail text.
@@ -1090,20 +1135,28 @@ func (f deskFrame) focusPanel(st theme.Styles, width int, rows []queueRow, curso
 	r := rows[cursor]
 	it := r.item
 	label := itemLabel(it.Name)
-	var hash string
+	state := st.Muted.Render(" · " + f.focusState(r))
+	var lines []string
 	// A changed item names both of its hashes in its note instead: the head
 	// would show only the one it was queued at (#1106).
-	if desk.ValidSHA256(it.Meta.SHA256) && r.kind != rowChanged {
-		// The short hash the agent reports and `desk status` prints; the a
-		// prompt shows it in full. A long name is cut first so the hash is
-		// never the part the panel cuts off. The panel's own cut ends in a
-		// "…" cell, so the hash must end one cell short of the edge.
-		hash = st.Muted.Render(" · sha256 ") + st.Fg.Render(it.Meta.SHA256[:deskShortHash])
+	switch {
+	case !desk.ValidSHA256(it.Meta.SHA256) || r.kind == rowChanged:
+		lines = []string{st.Selected.Render(label) + state}
+	case f.tight:
+		// One row for both: a long name is cut first so the hash is never the
+		// part the panel cuts off. The panel's own cut ends in a "…" cell, so
+		// the hash must end one cell short of the edge.
+		hash := st.Muted.Render(" · sha256 ") + st.Fg.Render(it.Meta.SHA256[:deskShortHash])
 		label = cut(label, max(deskTextW(width)-1-ansi.StringWidth(hash), 8))
+		lines = []string{st.Selected.Render(label) + hash + state}
+	default:
+		// The short hash the agent reports and `desk status` prints, on its
+		// own row so neither it nor the state after it is cut for a long name.
+		lines = []string{
+			st.Selected.Render(label),
+			st.Muted.Render("sha256 ") + st.Fg.Render(it.Meta.SHA256[:deskShortHash]) + state,
+		}
 	}
-	head := st.Selected.Render(label) + hash
-	head += st.Muted.Render(" · " + f.focusState(r))
-	lines := []string{head}
 	// A lost or changed item says what happened and what to do next, wrapped
 	// under the head so the next step is never the part cut off. The smallest
 	// panel (body 0) leaves it out: it is not what y needs, and y, s and u
@@ -1187,7 +1240,11 @@ func (f deskFrame) fieldRoom(width int) int {
 	if f.height <= 0 {
 		return 0
 	}
-	return max(f.height-1-len(f.footerLines(theme.Styles{}, width))-deskQueueMin-2-1, 2)
+	head := 2
+	if f.tight {
+		head = 1
+	}
+	return max(f.height-1-len(f.footerLines(theme.Styles{}, width))-deskQueueMin-2-head, 2)
 }
 
 // capFields keeps what and why whole unless together they exceed room lines
@@ -1291,7 +1348,14 @@ func stateNote(r queueRow) string {
 		if desk.ValidSHA256(m.SHA256) {
 			hashes = "queued " + m.SHA256[:deskShortHash] + ", since changed"
 			if desk.ValidSHA256(m.ChangedSHA256) && m.ChangedSHA256 != m.SHA256 {
-				hashes = "queued " + m.SHA256[:deskShortHash] + ", now " + m.ChangedSHA256[:deskShortHash]
+				var was, now string
+				// The queued bytes are gone, so their line count is all that
+				// says how much changed (#1486).
+				if m.Lines != nil && m.ChangedLines != nil {
+					was = " (" + plural(*m.Lines, "line", "lines") + ")"
+					now = " (" + plural(*m.ChangedLines, "line", "lines") + ")"
+				}
+				hashes = "queued " + m.SHA256[:deskShortHash] + was + ", now " + m.ChangedSHA256[:deskShortHash] + now
 			}
 		}
 		return hashes + " · not run, moved to skipped · " + changedNext
@@ -1447,13 +1511,19 @@ func (f deskFrame) lowerPanel(st theme.Styles, width, space int) []string {
 	}
 	entries := deskTimeline(f.snap)
 	tl := f.tlView(width)
+	if !f.timelineAdds() {
+		if space == 0 {
+			return nil
+		}
+		return []string{f.timelineSummary(st, width, entries)}
+	}
 	switch {
 	case space < 0:
 		return f.timelinePanel(st, width, tl, entries, min(len(tl.body(st, entries)), deskHistoryDefault))
 	case space >= deskTimelineMin+2:
 		return f.timelinePanel(st, width, tl, entries, space-2)
 	case space >= 1:
-		return []string{f.timelineSummary(st, width, tl, entries)}
+		return []string{f.timelineSummary(st, width, entries)}
 	}
 	return nil
 }
@@ -1468,8 +1538,18 @@ func (f deskFrame) lowerWant(st theme.Styles, width int) int {
 		}
 		return min(max(done, 1), deskHistoryDefault) + 2
 	}
+	if !f.timelineAdds() {
+		return 1
+	}
 	entries := deskTimeline(f.snap)
 	return min(max(len(f.tlView(width).body(st, entries)), deskTimelineMin), deskHistoryDefault) + 2
+}
+
+// timelineAdds reports whether the timeline has anything the queue panel does
+// not: an item that finished or was skipped. Until then a panel would only
+// repeat the queue in the opposite order, so it is one line (#1490).
+func (f deskFrame) timelineAdds() bool {
+	return f.snap != nil && len(f.snap.Done)+len(f.snap.Skipped) > 0
 }
 
 // deskTimelineMin is the fewest rows the timeline panel is drawn with; under
@@ -1501,21 +1581,13 @@ func (f deskFrame) timelinePanel(st theme.Styles, width int, tl tlFrame, entries
 }
 
 // timelineSummary is the timeline as one line, for a window with no room for
-// the panel.
-func (f deskFrame) timelineSummary(st theme.Styles, width int, tl tlFrame, entries []tlEntry) string {
+// the panel, or a desk where the queue already shows everything. The header
+// and the queue count what waits and runs.
+func (f deskFrame) timelineSummary(st theme.Styles, width int, entries []tlEntry) string {
 	if len(entries) == 0 {
 		return cut(" "+st.Muted.Render("timeline · nothing on the desk yet"), width)
 	}
-	waiting, running, _ := tl.counts(entries)
-	parts := []string{st.Header.Render("timeline")}
-	if waiting > 0 {
-		parts = append(parts, st.Accent.Render(strconv.Itoa(waiting)+" need you"))
-	}
-	if running > 0 {
-		parts = append(parts, st.Active.Render(strconv.Itoa(running)+" running"))
-	}
-	parts = append(parts, st.Muted.Render(strconv.Itoa(len(entries))+" in all"), st.Muted.Render("t to open"))
-	return cut(" "+strings.Join(parts, st.Muted.Render(" · ")), width)
+	return cut(" "+st.Header.Render("timeline")+st.Muted.Render(" · "+plural(len(entries), "item", "items")+" · t to open"), width)
 }
 
 // historyPanel lists finished runs, most recent first. rows < 0 means up to

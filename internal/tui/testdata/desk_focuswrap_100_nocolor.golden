@@ -1,14 +1,19 @@
-desk ● 1 waiting · forgectl 0.0.0-test · host-a · ~/.local/state/forgectl/desk      up 4h37m · 19:07
+desk ◌ 1 waiting                                                                               19:07
+up 4h37m · ~/.local/state/forgectl/desk
+
 ╭ waiting ──────────────────────╮╭ started today ────────────────╮╭ outcomes ──────────────────────╮
-│  1                            ││  0                            ││  ✓ 0  ✗ 0                      │
-│  oldest 4m                    ││  median -                     ││  0 changed                     │
+│  4m                           ││  0                            ││  ✓ 0  ✗ 0                      │
+│  oldest                       ││  median -                     ││  0 changed                     │
 │  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁█     ││  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁     ││  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁      │
 ╰───────────────────────────────╯╰───────────────────────────────╯╰────────────────────────────────╯
-╭ queue ─┤ ● 0 running  ◌ 1 waiting ├──────────────────────────────────────────────────────────────╮
-│  ▸ ◌ waiting  21 rebuild-mirror                      ────────────────  needs you                 │
+
+╭ queue ───────────────────────────────────────────────────────────────────────────────────────────╮
+│  ▸ ◌ waiting  21 rebuild-mirror   Rebuild the package mirror index from the upstream release f…  │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+
 ╭ focus ───────────────────────────────────────────────────────────────────────────────────────────╮
-│  21 rebuild-mirror · sha256 00154761637c · unchanged since queued 4m ago                         │
+│  21 rebuild-mirror                                                                               │
+│  sha256 00154761637c · unchanged since queued 4m ago                                             │
 │  what  Rebuild the package mirror index from the upstream release feed and prune every release   │
 │        older than the retention window                                                           │
 │  why   Upstream published a release this morning and the nightly mirror job is paused until the  │
@@ -18,13 +23,8 @@ desk ● 1 waiting · forgectl 0.0.0-test · host-a · ~/.local/state/forgectl/d
 │  ┆ print("rebuild")                                                                              │
 │  ┆ PY                                                                                            │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭ timeline ─┤ newest first ├───────────────────────────────────────────────────────────────────────╮
-│   Needs you ──────────────────────────────────────────────────────────────────────────────── 1   │
-│       4m  ◌ Rebuild the package mirror index from the upstream release feed … 21 rebuild-mirror  │
-│             waiting for you · queued 4m ago                                                      │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
 
-
+ timeline · 1 item · t to open
 
 
  y run · s skip · v view · t timeline · j/k move · ? help · q quit

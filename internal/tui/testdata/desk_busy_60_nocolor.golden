@@ -1,17 +1,18 @@
-desk ● 3 waiting · forgectl 0.0.0-test · …  up 4h37m · 19:07
-◌ 3 waiting · oldest 30h · 5 started today · median 41s · ✓…
-╭ queue ─┤ ● 2 running  ◌ 3 waiting  ⌨ 1 tty ├─────────────╮
-│ ▸ ◌ waiting  17 merge-feature-bra…   ────────  needs you │
-│   ◌ waiting  18 refresh-credentia… ⌨ ────────  tty       │
-│   ◌ waiting  19 old-cleanup          ────────  stale     │
-│   ● running  14 sync-mirror          ━━━─────  0:50      │
-│   ● running  16 nightly-batch        ████▓█░░  4/7 steps │
-│   ✗ failed   12 canary-probe         ━━━━━━━━  exit 1    │
-│   ✓ done     15 merge-1169           ━━━━━━━━  0:41      │
-│   ! changed  13 rotate-keys          ────────  changed   │
+desk ◌ 3 waiting · ~/.local/state/forgect…  up 4h37m · 19:07
+oldest 30h · 5 started today · median 41s · ✓ 2 ✗ 1 · 1 cha…
+╭ queue ─┤ ● 2 running  ⌨ 1 tty ├──────────────────────────╮
+│ ▸ ◌ waiting  17 merge-feature-…   Merge the feature bra… │
+│   ◌ waiting  18 refresh-creden… ⌨ Refresh the sudo tick… │
+│   ◌ waiting  19 old-cleanup       stale · Clear old cac… │
+│   ● running  14 sync-mirror       ━━━─────  0:50         │
+│   ● running  16 nightly-batch     ████▓█░░  4/7 steps    │
+│   ✗ failed   12 canary-probe      ━━━━━━━━  exit 1       │
+│   ✓ done     15 merge-1169        ━━━━━━━━  0:41         │
+│   ! changed  13 rotate-keys       Rotate the deploy keys │
 ╰──────────────────────────────────────────────────────────╯
 ╭ focus ───────────────────────────────────────────────────╮
-│ 17 merge-feature-branch · sha256 283128acef14 · unchang… │
+│ 17 merge-feature-branch                                  │
+│ sha256 283128acef14 · unchanged since queued 12m ago     │
 │ what  Merge the feature branch once checks pass          │
 │ why   The review is done; merges are yours               │
 │ ┆ script · the first lines it runs                       │
@@ -33,8 +34,7 @@ desk ● 3 waiting · forgectl 0.0.0-test · …  up 4h37m · 19:07
 │  Today · Mon 5 Oct ────────────────────────────────── 6  │
 │   19:06  ● Sync the package mirror                       │
 │          │ running · 0:50 so far                         │
-│   19:04  ● Rebuild the nightly artifacts                 │
-│          │ running · 4 of 7 steps · 3:00 so far          │
-│ … 4 more · t to open                                     │
+│ … 5 more · t to open                                     │
 ╰──────────────────────────────────────────────────────────╯
+
  y run · s skip · v view · r run view · ? help · q quit

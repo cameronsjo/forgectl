@@ -347,7 +347,7 @@ func TestDeskAskFrame(t *testing.T) {
 	for _, want := range []string{
 		"desk", "1 now", "1 soon", "1 optional", "1 coming", "1 script",
 		"Now", "When you have 10 minutes", "Optional", "Coming", "Scripts",
-		"▸ Rotate the deploy key", "03-merge-1201", "abababababab",
+		"▸ Rotate the deploy key", "03 merge-1201", "abababababab",
 		"from worker-a", "notifies t1k", "1. Open the vault", "respond: d done · r reply · l link · s snooze",
 		"d done · r reply",
 	} {

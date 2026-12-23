@@ -255,14 +255,14 @@ func (d *Desk) sight(name string, kind Kind, now time.Time) (it Item, gone bool,
 	}
 	if (!ok || meta.SHA256 == "") && d.readOnly {
 		// Read-only: the hash a writing verb would fix now, held in memory.
-		meta = Meta{AddedAt: &mtime, SHA256: sum, Kind: kind}
+		meta = Meta{AddedAt: &mtime, SHA256: sum, Lines: lineCount(data), Kind: kind}
 	} else if !ok || meta.SHA256 == "" {
 		// First sighting of a hand-dropped item: its hash is fixed now. The
 		// file's mtime stands in for its arrival. Nothing here ever signalled
 		// it, and nothing will: stamping signalled_at keeps `desk add`'s retry
 		// from pinging the operator for a file a person put there.
 		signalled := now
-		meta = Meta{AddedAt: &mtime, SHA256: sum, Kind: kind, SignalledAt: &signalled}
+		meta = Meta{AddedAt: &mtime, SHA256: sum, Lines: lineCount(data), Kind: kind, SignalledAt: &signalled}
 		created, err := d.createMeta(DirPending, name, meta)
 		if err != nil {
 			return it, false, err
@@ -284,7 +284,7 @@ func (d *Desk) sight(name string, kind Kind, now time.Time) (it Item, gone bool,
 		return it, false, nil
 	}
 	if meta.SHA256 != sum {
-		if err := d.skipChanged(DirPending, name, kind, meta, sum); err != nil {
+		if err := d.skipChanged(DirPending, name, kind, meta, data); err != nil {
 			return it, false, err
 		}
 		it.Meta = meta
@@ -296,10 +296,10 @@ func (d *Desk) sight(name string, kind Kind, now time.Time) (it Item, gone bool,
 }
 
 // skipChanged moves an item whose bytes no longer match its hash to
-// skipped/, recording found, the hash of the bytes it has now. It cannot be
-// re-armed; a new item is queued instead.
-func (d *Desk) skipChanged(from, name string, kind Kind, meta Meta, found string) error {
-	meta.SkipReason, meta.ChangedSHA256 = SkipChanged, found
+// skipped/, recording the hash and line count of found, the bytes it has now.
+// It cannot be re-armed; a new item is queued instead.
+func (d *Desk) skipChanged(from, name string, kind Kind, meta Meta, found []byte) error {
+	meta.SkipReason, meta.ChangedSHA256, meta.ChangedLines = SkipChanged, SHA256Hex(found), lineCount(found)
 	if err := d.writeMeta(from, name, meta); err != nil {
 		return err
 	}
@@ -458,6 +458,8 @@ func cloneItem(it Item) Item {
 	out.Meta.ClaimedAt = cloneTimePtr(it.Meta.ClaimedAt)
 	out.Meta.SignalledAt = cloneTimePtr(it.Meta.SignalledAt)
 	out.Meta.ExitCode = cloneIntPtr(it.Meta.ExitCode)
+	out.Meta.Lines = cloneIntPtr(it.Meta.Lines)
+	out.Meta.ChangedLines = cloneIntPtr(it.Meta.ChangedLines)
 	return out
 }
 
