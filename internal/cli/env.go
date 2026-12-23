@@ -396,24 +396,27 @@ Like every env verb, set runs inside a git repository.`,
 			}
 			defer target.Close()
 
-			var tightened bool
+			var res envpkg.SetResult
 			if clipboard {
-				tightened, err = client.SetFromClipboard(cmd.Context(), target, key)
+				res, err = client.SetFromClipboard(cmd.Context(), target, key)
 			} else {
 				var value string
 				value, err = resolveSetValue(cmd)
 				if err != nil {
 					return err
 				}
-				tightened, err = client.SetValue(target, key, value)
+				res, err = client.SetValue(target, key, value)
 			}
 			if err != nil {
 				return err
 			}
 
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "set %s in %s\n", key, termsafe.QuotePath(target.Rel()))
-			if tightened {
+			if res.Tightened {
 				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "tightened %s to 0600\n", termsafe.QuotePath(target.Rel()))
+			}
+			if res.SplitsIntoKey {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s spans several lines and one of them looks like KEY=; a reader that takes one line at a time, such as docker --env-file, would set another variable from it\n", key)
 			}
 			return nil
 		},
