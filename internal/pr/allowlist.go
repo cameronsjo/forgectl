@@ -264,7 +264,7 @@ func localProfile(findingsDir string) (permissions, error) {
 	if err != nil {
 		return permissions{}, err
 	}
-	reads, err := reviewDeniedReads("")
+	reads, err := reviewDeniedReads("", findingsDir)
 	if err != nil {
 		return permissions{}, err
 	}

@@ -160,7 +160,7 @@ func TestDeniedReads_SkipLinksThatNeedNoDeny(t *testing.T) {
 	storeLink(t, "loop", filepath.Join(home, ".aws/loop"))
 	storeLink(t, "/nonexistent-forgectl/x", filepath.Join(home, ".aws/dangling"))
 
-	targets, err := credentialLinkTargets(reviewCredentialPaths(""))
+	targets, err := credentialLinkTargets(home, reviewCredentialPaths(""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestDeniedReads_LinkCycleBetweenStores(t *testing.T) {
 	storeLink(t, filepath.Join(dots, "a"), filepath.Join(dots, "b/a"))
 	storeLink(t, filepath.Join(dots, "a"), filepath.Join(home, ".aws"))
 
-	targets, err := credentialLinkTargets(reviewCredentialPaths(""))
+	targets, err := credentialLinkTargets(home, reviewCredentialPaths(""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,6 +218,17 @@ func TestDeniedReads_RefuseWhatCannotBeDenied(t *testing.T) {
 		}
 		refusals(t, "too many to search for links")
 	})
+	t.Run("too many targets", func(t *testing.T) {
+		home, dots := linkedHome(t)
+		orig := credentialTargetMax
+		t.Cleanup(func() { credentialTargetMax = orig })
+		credentialTargetMax = 2
+		for _, name := range []string{"a", "b", "c"} {
+			storeFile(t, filepath.Join(dots, name))
+			storeLink(t, filepath.Join(dots, name), filepath.Join(home, ".password-store", name))
+		}
+		refusals(t, "more than the sandbox can deny")
+	})
 	t.Run("no home", func(t *testing.T) {
 		linkedHome(t)
 		credentialHome = func() (string, error) { return "", errors.New("HOME is not set") }
@@ -244,10 +255,13 @@ func TestReviewSandbox_RefusesAStoreLinkHoldingTheReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	plain := mkdir(filepath.Join(elsewhere, "ws"))
+	viaLink := filepath.Join(elsewhere, "dots-link")
+	storeLink(t, dots, viaLink)
 	cases := map[string]struct{ workspace, tmp string }{
-		"workspace":      {inside, ""},
-		"temp dir":       {plain, inside},
-		"shared git dir": {worktree, ""},
+		"workspace":                {inside, ""},
+		"temp dir":                 {plain, inside},
+		"shared git dir":           {worktree, ""},
+		"workspace through a link": {filepath.Join(viaLink, "review"), ""},
 	}
 	for name, c := range cases {
 		if _, err := reviewSandbox(c.workspace, c.tmp, "github.com"); err != nil {
@@ -256,8 +270,107 @@ func TestReviewSandbox_RefusesAStoreLinkHoldingTheReview(t *testing.T) {
 	}
 	storeLink(t, dots, filepath.Join(home, ".aws"))
 	for name, c := range cases {
-		if _, err := reviewSandbox(c.workspace, c.tmp, "github.com"); err == nil || !strings.Contains(err.Error(), "a directory the review needs") {
+		if _, err := reviewSandbox(c.workspace, c.tmp, "github.com"); err == nil || !strings.Contains(err.Error(), "a path the review needs") {
 			t.Errorf("%s: error = %v, want a refusal", name, err)
 		}
+	}
+}
+
+// A PR review needs gh's config, its token file and the CA bundles; a local
+// one needs its findings dir. A store linked to any of them refuses, and
+// neither kind refuses for what only the other needs. Mutation: drop
+// ghReadPaths, its hosts.yml entry, or localProfile's findingsDir.
+func TestDeniedReads_RefuseAStoreLinkHoldingWhatTheReviewReads(t *testing.T) {
+	remote := func() error {
+		_, err := remoteProfile("github.com", Ref{Owner: "o", Repo: "r", Number: 42})
+		return err
+	}
+	refused := func(err error) bool { return err != nil && strings.Contains(err.Error(), "a path the review needs") }
+
+	t.Run("gh config dir", func(t *testing.T) {
+		home, _ := linkedHome(t)
+		storeFile(t, filepath.Join(home, ".config/gh/config.yml"))
+		storeLink(t, home, filepath.Join(home, ".aws/home"))
+		if err := remote(); !refused(err) {
+			t.Errorf("error = %v, want a refusal", err)
+		}
+	})
+	t.Run("gh token file", func(t *testing.T) {
+		home, dots := linkedHome(t)
+		storeFile(t, filepath.Join(dots, "gh-hosts.yml"))
+		storeLink(t, filepath.Join(dots, "gh-hosts.yml"), filepath.Join(home, ".config/gh/hosts.yml"))
+		storeLink(t, dots, filepath.Join(home, ".aws"))
+		if err := remote(); !refused(err) {
+			t.Errorf("error = %v, want a refusal", err)
+		}
+		if _, err := localProfile("/tmp/forgectl-findings-x"); err != nil {
+			t.Errorf("a local review runs no gh, but was refused: %v", err)
+		}
+	})
+	t.Run("CA bundle", func(t *testing.T) {
+		home, dots := linkedHome(t)
+		bundle := filepath.Join(dots, "certs/bundle.crt")
+		storeFile(t, bundle)
+		orig := publicCertBundles
+		t.Cleanup(func() { publicCertBundles = orig })
+		publicCertBundles = []string{bundle}
+		link := filepath.Join(home, ".docker/certs.d/example.invalid/ca.crt")
+		storeLink(t, bundle, link)
+		targets, err := credentialLinkTargets(home, reviewCredentialPaths("github.com"))
+		if err != nil || len(targets) != 0 {
+			t.Errorf("a link to a public CA bundle: targets %v, err %v; want neither", targets, err)
+		}
+		// A folder holding the bundle may hold secrets too.
+		storeLink(t, filepath.Join(dots, "certs"), filepath.Join(home, ".aws"))
+		if err := remote(); !refused(err) {
+			t.Errorf("error = %v, want a refusal", err)
+		}
+	})
+	t.Run("findings dir", func(t *testing.T) {
+		home, dots := linkedHome(t)
+		storeLink(t, dots, filepath.Join(home, ".aws"))
+		if _, err := localProfile(filepath.Join(dots, "findings")); !refused(err) {
+			t.Errorf("error = %v, want a refusal", err)
+		}
+	})
+}
+
+// Only a path nobody can follow, and a directory that is gone or closed to
+// this user, are skipped; any other failure refuses. Mutation: return nil
+// from either function.
+func TestDeniedReads_OtherErrorsRefuse(t *testing.T) {
+	dir := t.TempDir()
+	other := errors.New("input/output error")
+	if err := skipUnresolvable(dir, other); !errors.Is(err, other) {
+		t.Errorf("skipUnresolvable on a path that exists = %v, want its error", err)
+	}
+	if err := skipUnresolvable(filepath.Join(dir, "gone"), other); err != nil {
+		t.Errorf("skipUnresolvable on a missing path = %v, want nil", err)
+	}
+	if err := skipUnlistable(dir, other); !errors.Is(err, other) {
+		t.Errorf("skipUnlistable = %v, want its error", err)
+	}
+	if err := skipUnlistable(dir, os.ErrNotExist); err != nil {
+		t.Errorf("skipUnlistable on a missing directory = %v, want nil", err)
+	}
+	// dir can be searched, so links in it work though it was not listed.
+	if err := skipUnlistable(dir, os.ErrPermission); !errors.Is(err, os.ErrPermission) {
+		t.Errorf("skipUnlistable on a searchable directory = %v, want a refusal", err)
+	}
+	if err := skipUnlistable(filepath.Join(dir, "closed"), os.ErrPermission); err != nil {
+		t.Errorf("skipUnlistable on a directory that cannot be searched = %v, want nil", err)
+	}
+}
+
+// A dry run reports the refusal instead of printing a plan that cannot run.
+// Mutation: drop the reviewDeniedReads call from PrepareLocal.
+func TestPrepareLocal_DryRunReportsAnUndeniableStore(t *testing.T) {
+	home, dots := linkedHome(t)
+	storeFile(t, filepath.Join(dots, "aws [old]/credentials"))
+	storeLink(t, filepath.Join(dots, "aws [old]"), filepath.Join(home, ".aws"))
+	c := testClient(t, localGitRunner())
+	_, err := c.PrepareLocal(t.Context(), t.TempDir(), PrepareLocalOpts{DryRun: true})
+	if err == nil || !strings.Contains(err.Error(), "cannot be denied") {
+		t.Errorf("error = %v, want the refusal", err)
 	}
 }

@@ -120,6 +120,14 @@ func (c *Client) PrepareLocal(ctx context.Context, path string, opts PrepareLoca
 		return Session{}, err
 	}
 
+	// Refuse a credential store whose links cannot be denied here too, so a
+	// dry run reports it. Codex does not use these denies.
+	if LaunchPathFor(opts.Agent) != CodexExec {
+		if _, err := reviewDeniedReads(""); err != nil {
+			return Session{}, err
+		}
+	}
+
 	sess := Session{
 		Ref:        ref,
 		HeadRef:    headRef,

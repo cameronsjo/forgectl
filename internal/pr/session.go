@@ -115,6 +115,15 @@ func (c *Client) Prepare(ctx context.Context, ref Ref, opts PrepareOpts) (Sessio
 	if err := CheckAgentForReview(opts.Agent, provenance); err != nil {
 		return Session{}, err
 	}
+	// The same goes for a credential store whose links cannot be denied: say so
+	// before the clone, and in a dry run.
+	host, _, err := c.prHost(ref)
+	if err != nil {
+		return Session{}, err
+	}
+	if _, err := reviewDeniedReads(host); err != nil {
+		return Session{}, err
+	}
 	slog.Debug("Preparing to set up clean-room review.", "ref", ref.String(), "dryRun", opts.DryRun)
 
 	view, err := c.viewPR(ctx, ref)
@@ -151,10 +160,6 @@ func (c *Client) Prepare(ctx context.Context, ref Ref, opts PrepareOpts) (Sessio
 		return Session{}, errors.New("PR head repo reported by gh is outside the allowed owner/repo charset")
 	}
 	// The clone comes from the PR's own host, the one viewPR just asked.
-	host, _, err := c.prHost(ref)
-	if err != nil {
-		return Session{}, err
-	}
 	repoURL := "https://" + host + "/" + headOwner + "/" + headName
 	if err := sandbox.RejectOptionLike("ref", view.HeadRefName); err != nil {
 		return Session{}, err

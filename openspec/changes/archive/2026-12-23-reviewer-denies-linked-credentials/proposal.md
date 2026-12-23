@@ -5,7 +5,7 @@ The Claude reviewer is denied reads of credential stores by the path each one is
 ## What Changes
 
 - The reviewer's permission rules and its sandbox also deny the real location of every symlinked store and of every link inside a store.
-- A review is refused when that location cannot be denied: its path holds a pattern character, it holds a directory the review works in, or the stores hold too many files to search.
+- A review is refused when that location cannot be denied: its path holds a pattern character, it is or holds a path the review uses, or the stores hold too many files or links.
 
 ## Impact
 

@@ -149,16 +149,12 @@ func reviewSandbox(workspace, tmpDir, ghHost string) (sandboxSettings, error) {
 	if err != nil {
 		return sandboxSettings{}, err
 	}
-	reads := reviewCredentialPaths(ghHost)
-	targets, err := credentialLinkTargets(reads)
-	if err != nil {
-		return sandboxSettings{}, err
-	}
 	shared, err := linkedWorktreeGitDir(workspace)
 	if err != nil {
 		return sandboxSettings{}, err
 	}
-	if err := refuseHeldPaths(targets, workspace, tmpDir, shared); err != nil {
+	reads, err := reviewDeniedReads(ghHost, workspace, tmpDir, shared)
+	if err != nil {
 		return sandboxSettings{}, err
 	}
 	domains := []string{}
@@ -170,7 +166,7 @@ func reviewSandbox(workspace, tmpDir, ghHost string) (sandboxSettings, error) {
 		FailIfUnavailable:        true,
 		AllowUnsandboxedCommands: false,
 		AutoAllowBashIfSandboxed: false,
-		Filesystem:               sandboxFilesystem{DenyWrite: denyWrite, DenyRead: credentialDenyRead(append(reads, targets...))},
+		Filesystem:               sandboxFilesystem{DenyWrite: denyWrite, DenyRead: credentialDenyRead(reads)},
 		Network:                  sandboxNetwork{AllowedDomains: domains, StrictAllowlist: true},
 	}, nil
 }

@@ -268,7 +268,7 @@ Before any workspace exists, forgectl MUST check that `hc` is on `PATH` and that
 - **THEN** the running review is left alone
 
 ### Requirement: Credential denies follow symlinks
-When a credential store the Claude reviewer is denied is a symlink, sits under one, or holds one at any depth, the real file or folder it leads to MUST be denied too, to the reviewer's tools and to its commands. A link that leads nowhere readable or to a device SHALL be ignored. The review MUST be refused when a link's target cannot be denied, when it holds the workspace, the review's temp dir or a worktree's shared git directory, or when the stores hold more than 200,000 entries.
+When a credential store the Claude reviewer is denied is a symlink, sits under one, or holds one at any depth, the real file or folder it led to at launch MUST be denied too, to the reviewer's tools and to its commands. A link that leads nowhere readable, to a device, or to the system's public CA bundle SHALL be ignored, and a folder the caller can neither list nor search SHALL be skipped with a warning. The review MUST be refused when a link's target cannot be denied, when it is or holds a path the review uses (the workspace, its temp dir, a worktree's shared git directory, a local review's findings dir, or a PR review's gh config and CA bundles), when the stores hold more than 200,000 entries, or when they link to more than 1,000 targets.
 
 #### Scenario: Linked file inside a store
 - **WHEN** `~/.kube/config` is a link to a file in a dotfiles folder
