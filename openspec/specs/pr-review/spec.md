@@ -279,7 +279,7 @@ When a credential store the Claude reviewer is denied is a symlink, sits under o
 - **THEN** the reviewer can read nothing in that folder
 
 ### Requirement: Undeniable credential links refuse the review
-A Claude review, or its dry run, MUST be refused with an error naming the path when a link's target cannot be denied, or is or holds a path the review uses: its own directories, or a PR review's gh config and CA bundles. It MUST also be refused when the stores hold more than 200,000 entries or link to more than 1,000 targets.
+A Claude review MUST be refused with an error naming the path when a link's target cannot be denied, or is or holds a path the review uses: its own directories, or a PR review's gh config and CA bundles. It MUST also be refused when the stores hold more than 200,000 entries or link to more than 1,000 targets. A dry run MUST report the same refusals, except for the review's own directories.
 
 #### Scenario: Too many links
 - **WHEN** `~/.password-store` holds 3,000 links to separate files elsewhere

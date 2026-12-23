@@ -307,6 +307,18 @@ func TestDeniedReads_RefuseAStoreLinkHoldingWhatTheReviewReads(t *testing.T) {
 			t.Errorf("a local review runs no gh, but was refused: %v", err)
 		}
 	})
+	for _, name := range []string{"GH_CONFIG_DIR", "XDG_CONFIG_HOME", "SSL_CERT_FILE"} {
+		t.Run(name, func(t *testing.T) {
+			home, dots := linkedHome(t)
+			moved := filepath.Join(dots, "moved")
+			storeFile(t, moved)
+			credentialEnv = func(k string) (string, bool) { return moved, k == name }
+			storeLink(t, dots, filepath.Join(home, ".aws"))
+			if err := remote(); !refused(err) {
+				t.Errorf("error = %v, want a refusal", err)
+			}
+		})
+	}
 	t.Run("CA bundle", func(t *testing.T) {
 		home, dots := linkedHome(t)
 		bundle := filepath.Join(dots, "certs/bundle.crt")
@@ -372,5 +384,42 @@ func TestPrepareLocal_DryRunReportsAnUndeniableStore(t *testing.T) {
 	_, err := c.PrepareLocal(t.Context(), t.TempDir(), PrepareLocalOpts{DryRun: true})
 	if err == nil || !strings.Contains(err.Error(), "cannot be denied") {
 		t.Errorf("error = %v, want the refusal", err)
+	}
+}
+
+// Prepare reports it too, before it asks gh about the PR. Mutation: drop the
+// reviewDeniedReads call from Prepare.
+func TestPrepare_ReportsAnUndeniableStoreBeforeAnyCommand(t *testing.T) {
+	home, dots := linkedHome(t)
+	storeFile(t, filepath.Join(dots, "aws [old]/credentials"))
+	storeLink(t, filepath.Join(dots, "aws [old]"), filepath.Join(home, ".aws"))
+	fake := localGitRunner()
+	c := testClient(t, fake)
+	_, err := c.Prepare(t.Context(), Ref{Owner: "o", Repo: "r", Number: 42}, PrepareOpts{DryRun: true})
+	if err == nil || !strings.Contains(err.Error(), "cannot be denied") {
+		t.Errorf("error = %v, want the refusal", err)
+	}
+	if len(fake.Calls) != 0 {
+		t.Errorf("ran %v before refusing", fake.Calls)
+	}
+}
+
+// A store directory that can be searched but not listed hides a link that
+// still works for the reviewer. Mutation: return nil for every error in
+// addLinksIn's walk.
+func TestDeniedReads_RefuseAStoreThatCannotBeListed(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can list any directory")
+	}
+	home, dots := linkedHome(t)
+	storeFile(t, filepath.Join(dots, "awscreds"))
+	storeLink(t, filepath.Join(dots, "awscreds"), filepath.Join(home, ".aws/credentials"))
+	dir := filepath.Join(home, ".aws")
+	if err := os.Chmod(dir, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // G302: a dir needs its search bit to be removed
+	if _, err := credentialLinkTargets(home, reviewCredentialPaths("")); err == nil || !strings.Contains(err.Error(), "cannot be listed") {
+		t.Errorf("error = %v, want a refusal", err)
 	}
 }
