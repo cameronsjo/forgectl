@@ -429,6 +429,17 @@ func TestReviewCredentialPaths_FollowTheWiderRelocations(t *testing.T) {
 		"TF_CLI_CONFIG_FILE":    "/tf/rc",
 		"SOPS_AGE_KEY_FILE":     "/s/keys.txt",
 		"XDG_DATA_HOME":         "/xd",
+
+		"GOOGLE_APPLICATION_CREDENTIALS": "/gac/key.json",
+		"CLAUDE_CODE_CLIENT_KEY":         "/mtls/client.key",
+		"AWS_WEB_IDENTITY_TOKEN_FILE":    "/awt/token",
+		"AZURE_CLIENT_CERTIFICATE_PATH":  "/acc/cert.pem",
+		"AZURE_FEDERATED_TOKEN_FILE":     "/aft/token",
+
+		"AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE": "/act/token",
+		"ANTHROPIC_CONFIG_DIR":                   "/ant",
+		"ANTHROPIC_IDENTITY_TOKEN_FILE":          "/ait/token",
+		"XDG_CONFIG_HOME":                        "/xc",
 	}
 	credentialEnv = func(k string) (string, bool) { v, ok := env[k]; return v, ok }
 	remote, err := remoteProfile("github.com", Ref{Owner: "o", Repo: "r", Number: 42})
@@ -438,7 +449,8 @@ func TestReviewCredentialPaths_FollowTheWiderRelocations(t *testing.T) {
 	for _, want := range []string{
 		"Read(//k/one)", "Read(//k/two)", "Read(//a/config)", "Read(//g/**)", "Read(//d/**)", "Read(//az/**)",
 		"Read(//ps/**)", "Read(//pg/pass)", "Read(//n/npmrc)", "Read(//n/lower-npmrc)", "Read(//c/credentials)", "Read(//c/credentials.toml)",
-		"Read(//tf/rc)", "Read(//s/keys.txt)", "Read(//xd/keyrings/**)",
+		"Read(//tf/rc)", "Read(//s/keys.txt)", "Read(//xd/keyrings/**)", "Read(//gac/key.json)", "Read(//mtls/client.key)",
+		"Read(//awt/token)", "Read(//acc/cert.pem)", "Read(//aft/token)", "Read(//act/token)", "Read(//ant/**)", "Read(//ait/token)", "Read(//xc/anthropic/**)", "Read(~/.config/anthropic/**)",
 		"Read(~/Library/Application Support/sops/age/keys.txt)",
 	} {
 		if !contains(remote.Deny, want) {

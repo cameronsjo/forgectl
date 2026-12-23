@@ -39,6 +39,7 @@ var credentialPaths = []credentialPath{
 	{"~/.aws", true},
 	{"~/.azure", true},
 	{"~/.config/gcloud", true},
+	{"~/.config/anthropic", true},
 	{"~/.kube", true},
 	{"~/.docker", true},
 	{"~/.config/sops", true},
@@ -90,7 +91,7 @@ type relocation struct {
 // sees.
 var relocations = []relocation{
 	{variable: "XDG_CONFIG_HOME", targets: []credentialPath{
-		{"gcloud", true}, {"sops", true}, {"hub", true}, {"rclone", true}, {"op", true}, {"git/credentials", false},
+		{"gcloud", true}, {"anthropic", true}, {"sops", true}, {"hub", true}, {"rclone", true}, {"op", true}, {"git/credentials", false},
 	}},
 	{variable: "XDG_CONFIG_HOME", targets: []credentialPath{{"gh", true}}, localOnly: true},
 	{variable: "XDG_DATA_HOME", targets: []credentialPath{{"keyrings", true}}},
@@ -98,7 +99,12 @@ var relocations = []relocation{
 	{variable: "CLOUDSDK_CONFIG", targets: []credentialPath{{"", true}}},
 	{variable: "AWS_SHARED_CREDENTIALS_FILE", targets: []credentialPath{{"", false}}},
 	{variable: "AWS_CONFIG_FILE", targets: []credentialPath{{"", false}}},
+	{variable: "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE", targets: []credentialPath{{"", false}}},
+	{variable: "AWS_WEB_IDENTITY_TOKEN_FILE", targets: []credentialPath{{"", false}}},
+	{variable: "GOOGLE_APPLICATION_CREDENTIALS", targets: []credentialPath{{"", false}}},
 	{variable: "AZURE_CONFIG_DIR", targets: []credentialPath{{"", true}}},
+	{variable: "AZURE_CLIENT_CERTIFICATE_PATH", targets: []credentialPath{{"", false}}},
+	{variable: "AZURE_FEDERATED_TOKEN_FILE", targets: []credentialPath{{"", false}}},
 	{variable: "KUBECONFIG", targets: []credentialPath{{"", false}}, list: true},
 	{variable: "GNUPGHOME", targets: []credentialPath{{"", true}}},
 	{variable: "DOCKER_CONFIG", targets: []credentialPath{{"", true}}},
@@ -112,6 +118,9 @@ var relocations = []relocation{
 	{variable: "TF_CLI_CONFIG_FILE", targets: []credentialPath{{"", false}}},
 	{variable: "SOPS_AGE_KEY_FILE", targets: []credentialPath{{"", false}}},
 	{variable: "CLAUDE_CONFIG_DIR", targets: []credentialPath{{".credentials.json", false}}},
+	{variable: "ANTHROPIC_CONFIG_DIR", targets: []credentialPath{{"", true}}},
+	{variable: "ANTHROPIC_IDENTITY_TOKEN_FILE", targets: []credentialPath{{"", false}}},
+	{variable: "CLAUDE_CODE_CLIENT_KEY", targets: []credentialPath{{"", false}}},
 	{variable: "CODEX_HOME", targets: []credentialPath{{"auth.json", false}}},
 }
 
