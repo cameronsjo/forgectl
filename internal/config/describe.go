@@ -113,6 +113,9 @@ func describeFile(path string) (Config, Report) {
 	}
 	meta, err := toml.Decode(string(data), &cfg)
 	cfg.Launch.Defaults.binaryTrust = binaryTrust{trust, trust, trust}
+	// As the loader records it, so an empty [launch] table still counts as
+	// the section (HasLaunchSection).
+	cfg.launchSet = meta.IsDefined("launch")
 	rep.Found = true
 	if err != nil {
 		rep.DecodeErr = tomlerr.Scrub(err)
