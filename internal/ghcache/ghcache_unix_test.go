@@ -47,7 +47,7 @@ func fails(stderr string) func(context.Context) (string, error) {
 	}
 }
 
-const secretStderr = "HTTP 403: API rate limit exceeded; token ghp_SECRETVALUE"
+const secretStderr = "HTTP 403: API rate limit exceeded; token ghp_SECRETVALUE" //nolint:gosec // G101: a fake token in fake gh output
 
 type rig struct {
 	*Cache
