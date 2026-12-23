@@ -16,8 +16,8 @@ One table for every forgectl verb ([ADR-0015](adr/0015-exit-code-table.md), [#10
 
 ## Outside the table
 
-- **75** (`desk watch` reached `--deadline`, and the last line holds the resume command; `desk run` reached its deadline while the run goes on, and the verdict's `resume` holds the `desk watch` command; `surface send` queued a message it could not deliver yet, and a later `send`, `flush` or hook event retries it), **130** (interrupted) and **141** (stdout closed); `desk run` uses both only after the run has started, and the run goes on. `resume` also uses 130 for a cancelled pick.
-- **Pass-through verbs** return a child's code: `launch`, `surface _exec`, `docs read` (the reader's status), `k8s` (kubectl's, including a remote command's), and `desk watch` for its run's rc. Their help says so. 126, 127 and 128 and above are never assigned for forgectl's own errors, apart from 130 and 141.
+- **75** (`slot run` found no free slot within `--wait` and did not run the command; `desk watch` reached `--deadline`, and the last line holds the resume command; `desk run` reached its deadline while the run goes on, and the verdict's `resume` holds the `desk watch` command; `surface send` queued a message it could not deliver yet, and a later `send`, `flush` or hook event retries it), **130** (interrupted) and **141** (stdout closed); `desk run` uses both only after the run has started, and the run goes on. `resume` also uses 130 for a cancelled pick.
+- **Pass-through verbs** return a child's code: `launch`, `surface _exec`, `docs read` (the reader's status), `k8s` (kubectl's, including a remote command's), `desk watch` for its run's rc, and `slot run` (the command's). Their help says so. 126, 127 and 128 and above are never assigned for forgectl's own errors, apart from 130 and 141.
 
 ## Where usage keeps exit 1
 
