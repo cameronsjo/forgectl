@@ -134,7 +134,9 @@ terminal that answers, about 4.5 s per render on a bare pty that never answers
 (#1099). Piped output never queries.
 
 A bad `[theme]` never stops the binary starting: it is reported by `doctor` and
-`launch doctor`, and the default palette is used. Run `forgectl theme show` to
+`launch doctor`, and the default palette is used. forgectl, `forgectl-docs` and
+`forgectl-herdr` also print one `[theme] ignored` line on stderr, except under
+`--json`, where stderr is left to the JSON failure object. Run `forgectl theme show` to
 see what actually resolved, including which roles came from an override and
 whether any override is inert. Role names and the contrast column are
 documented in [commands/theme.md](commands/theme.md).

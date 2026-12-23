@@ -67,8 +67,18 @@ func Execute(ctx context.Context) error {
 
 	// The forgectl palette, and no background query where the policy refuses
 	// one (#1152, #546).
-	th := fangsafe.ThemeFromConfig(cfg.Theme, os.Stderr, "forgectl-herdr")
+	th := fangsafe.ThemeFromConfig(cfg.Theme, themeWarnWriter(os.Args[1:]), "forgectl-herdr")
 	return runRoot(ctx, root, th)
+}
+
+// themeWarnWriter is where a bad [theme] is named: stderr, or nowhere under
+// --json (#1567). No herdr flag takes a separate value, so a plain scan of
+// args is exact.
+func themeWarnWriter(args []string) io.Writer {
+	if fangsafe.ArgvAsksJSON(args) {
+		return io.Discard
+	}
+	return os.Stderr
 }
 
 // herdrProbeUnsafe reports whether fang's terminal-background query would go
