@@ -115,9 +115,18 @@ func TestSnapshot_KeepsTasksDuringExitCleanup(t *testing.T) {
 	})
 	t.Run("process exits during the check", func(t *testing.T) {
 		f, taskDir, now := deletionFixture(t)
-		noSettleWait(t, func() { f.remove(filepath.Join(f.Paths.registryDir(), "777.json")) })
 		f.remove(filepath.Join(taskDir, "2.json"))
-		wantTasks(t, f, now, "1", "2")
+		// After the wait, the pass probes the process twice to list it as
+		// live, and once more before it drops a task. It is gone by then.
+		noSettleWait(t, func() {
+			probes := 0
+			pidAlive = func(int) bool { probes++; return probes <= 2 }
+		})
+		// One session written: it was still listed as live, so the last probe
+		// is what kept task 2.
+		if res := Snapshot(f.Paths, now); res.Sessions != 1 || res.Tasks != 2 || len(res.Errs) != 0 {
+			t.Fatalf("Snapshot = %+v, want one session written with both tasks", res)
+		}
 	})
 }
 
@@ -188,7 +197,8 @@ func TestSnapshot_KeepsATaskCaughtMidWrite(t *testing.T) {
 }
 
 // TestSnapshot_SettleWaitDoesNotOverwriteANewerRecord: while one hook waits,
-// the session's own hook can store a newer record and the session can exit.
+// the session's own hook can store a newer record and the session can start to
+// exit: its task files are gone while its process is still up.
 func TestSnapshot_SettleWaitDoesNotOverwriteANewerRecord(t *testing.T) {
 	f, taskDir, now := deletionFixture(t)
 	f.remove(filepath.Join(taskDir, "2.json"))
@@ -197,9 +207,10 @@ func TestSnapshot_SettleWaitDoesNotOverwriteANewerRecord(t *testing.T) {
 		settleWait = func() {}
 		wantTasks(t, f, now, "1", "3")
 		f.remove(taskDir)
-		f.remove(filepath.Join(f.Paths.registryDir(), "777.json"))
 	})
-	Snapshot(f.Paths, now)
+	if res := Snapshot(f.Paths, now); res.Sessions != 1 || len(res.Errs) != 0 {
+		t.Fatalf("Snapshot = %+v, want the session written", res)
+	}
 	rec, _ := Load(f.Paths.StoreDir, deletionID)
 	if len(rec.Tasks) != 2 || rec.Tasks[1].ID != "3" {
 		t.Errorf("store holds %+v, want the newer record's tasks 1 and 3", rec.Tasks)
