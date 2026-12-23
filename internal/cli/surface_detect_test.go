@@ -20,6 +20,7 @@ type fakeDetectHc struct {
 	version    string
 	versionErr error
 	pid        int
+	space      string
 	pidErr     error
 	calls      int
 }
@@ -29,9 +30,9 @@ func (f *fakeDetectHc) CoreVersion(context.Context) (string, error) {
 	return f.version, f.versionErr
 }
 
-func (f *fakeDetectHc) LiveProgram(context.Context, string) (int, error) {
+func (f *fakeDetectHc) LiveTerminalAt(context.Context, string) (hcadapter.LiveTerminal, error) {
 	f.calls++
-	return f.pid, f.pidErr
+	return hcadapter.LiveTerminal{PID: f.pid, Space: f.space}, f.pidErr
 }
 
 // TestDetectHcSurface pins forgectl#1437: what each finding is, that hc runs
@@ -50,12 +51,12 @@ func TestDetectHcSurface(t *testing.T) {
 		asks    bool   // hc may run
 	}{
 		"inside a live terminal": {
-			env: inHc, state: hcadapter.CoreRunning, hc: fakeDetectHc{version: "0.1.23", pid: 42}, asks: true,
+			env: inHc, state: hcadapter.CoreRunning, hc: fakeDetectHc{version: "0.1.23", pid: 42, space: "sp1"}, asks: true,
 			want: detectedSurface{CLIFound: true, Server: "running", Version: "0.1.23", Worker: "supported",
 				CallerInside: true, Terminal: "t7", Space: "sp1", LaunchAccepts: true},
 		},
 		"inherited through a tmux server": {
-			env: inHc, state: hcadapter.CoreRunning, hc: fakeDetectHc{version: "0.1.21", pid: 99}, asks: true,
+			env: inHc, state: hcadapter.CoreRunning, hc: fakeDetectHc{version: "0.1.21", pid: 99, space: "sp1"}, asks: true,
 			want:   detectedSurface{CLIFound: true, Server: "running", Version: "0.1.21", Worker: "supported", LaunchAccepts: true},
 			reason: "not an ancestor",
 		},
@@ -96,7 +97,7 @@ func TestDetectHcSurface(t *testing.T) {
 		},
 		"inside a worker": {
 			env: map[string]string{"HC_TERMINAL_ID": "t7", launch.DrainWorkerEnv: "1"}, state: hcadapter.CoreRunning,
-			hc: fakeDetectHc{version: "0.1.23", pid: 42}, asks: true,
+			hc: fakeDetectHc{version: "0.1.23", pid: 42, space: "sp1"}, asks: true,
 			want: detectedSurface{CLIFound: true, Server: "running", Version: "0.1.23", Worker: "supported",
 				CallerInside: true, Terminal: "t7", Space: "sp1"},
 			launch: "refuses to run inside a drain worker",
@@ -109,7 +110,6 @@ func TestDetectHcSurface(t *testing.T) {
 				openHc:    func() (detectHc, error) { return &hc, tc.openErr },
 				coreState: func(context.Context) hcadapter.CoreState { return tc.state },
 				ancestors: func() map[int]bool { return map[int]bool{41: true, 42: true} },
-				space:     func(context.Context, string) string { return "sp1" },
 			})
 			if len(res.Surfaces) != 1 {
 				t.Fatalf("surfaces = %+v, want hc alone", res.Surfaces)

@@ -209,11 +209,11 @@ forgectl surface launch . --surface hc --name release-notes --brief @handoff.md 
 `forgectl surface detect [--json]` reports, for each surface forgectl launches on (hc today), what a caller would otherwise probe by hand (forgectl#1437). It is read-only and never starts, stops or updates a server.
 
 - **`cli_found`**: `hc` is on `PATH`.
-- **`server`**: `running` when a core listens on the socket of the session this environment selects, `not-running` when nothing listens at any path hc is known to use, `unknown` when a path could not be checked or `HC_SESSION` is not usable. Every hc command starts a core when none runs, `hc server status` included, so detect connects to the socket itself and runs hc only once a core listens.
+- **`server`**: `running` when a core listens on the socket of the session this environment selects, `not-running` when nothing listens at any path hc is known to use for this environment, `unknown` when a path could not be checked or `HC_SESSION` is not usable. Every hc command starts a core when none runs, `hc server status` included, so detect connects to the socket itself and runs hc only once a core listens.
 - **`version`** and **`worker`**: the running core's version, and `supported` from 0.1.15 on, the oldest hc the worker verbs were checked against. An older or unreadable version, or no running core, is `unknown`.
 - **`caller_inside`**, with **`terminal`** or **`caller_reason`**: true only when hc confirms `$HC_TERMINAL_ID` is live and its program's pid is an ancestor of the caller. The variable alone proves nothing: every child inherits it, a tmux server started from an hc terminal included.
-- **`herdr_space`**: the herdr-app space that shows the caller's terminal, when it is in one.
-- **`launch_accepts`**, with **`launch_reason`** when false, and the top-level **`launch_surface`**: whether `surface launch` gets past its own checks here, and the `--surface` value it takes. It does not promise the launch works, and `surface launch` still needs `--surface`.
+- **`herdr_space`**: the herdr-app space hc has the caller's terminal labeled for (`herdr.space`), when there is one. It comes from hc's own record, so `herdr-app` is not run.
+- **`launch_accepts`**, with **`launch_reason`** when false, and the top-level **`launch_surface`**: whether `surface launch` finds `hc`, a usable `HC_SESSION` and no drain worker around it, and the `--surface` value it takes. It does not promise the launch works, and `surface launch` still needs `--surface`.
 
 It exits 0 whatever it finds. The shape is stable and additive.
 

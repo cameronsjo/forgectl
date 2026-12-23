@@ -43,7 +43,7 @@ func TestSurfaceDetectCommand(t *testing.T) {
 echo "$*" >>'` + log + `'
 case "$*" in
 "server status --json") echo '{"core":{"id":"core1"},"version":"0.1.23"}' ;;
-"get --json -- t7") echo '{"address":"t7","created_ms":1,"state":"live","pid":` + strconv.Itoa(pid) + `}' ;;
+"get --json -- t7") echo '{"address":"t7","created_ms":1,"state":"live","pid":` + strconv.Itoa(pid) + `,"labels":{"herdr.space":"sp1"}}' ;;
 *) exit 9 ;;
 esac
 `
@@ -71,7 +71,7 @@ esac
 	if got := detect(); got.Server != "not-running" || !got.CLIFound || got.CallerInside || !got.LaunchAccepts {
 		t.Fatalf("no core: %+v", got)
 	}
-	if ran, err := os.ReadFile(log); err == nil {
+	if ran, err := os.ReadFile(log); err == nil { //nolint:gosec // G304: a file in the test's own temp directory
 		t.Fatalf("detect ran hc with no core listening, which starts one: %s", ran)
 	}
 
@@ -84,7 +84,7 @@ esac
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = l.Close() })
-	if got := detect(); got.Server != "running" || got.Version != "0.1.23" || got.Worker != "supported" || !got.CallerInside || got.Terminal != "t7" {
+	if got := detect(); got.Server != "running" || got.Version != "0.1.23" || got.Worker != "supported" || !got.CallerInside || got.Terminal != "t7" || got.Space != "sp1" {
 		t.Fatalf("inside: %+v", got)
 	}
 	writeHc(os.Getpid()) // this process is not its own ancestor

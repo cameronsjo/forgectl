@@ -5,14 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	osexec "os/exec"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
-	"github.com/cameronsjo/forgectl/internal/herdr"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/resume"
 	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
@@ -64,15 +62,15 @@ type detectedSurface struct {
 	Terminal string `json:"terminal,omitempty"`
 	// CallerReason says why CallerInside is false.
 	CallerReason string `json:"caller_reason,omitempty"`
-	// Space is the herdr-app space that shows the caller's terminal, if any.
+	// Space is the herdr-app space hc has the caller's terminal labeled for.
 	Space string `json:"herdr_space,omitempty"`
-	// LaunchAccepts is whether `surface launch --surface <surface>` gets past
-	// its own checks here; LaunchReason says why not.
+	// LaunchAccepts is whether `surface launch --surface <surface>` finds
+	// what it needs here; LaunchReason says why not.
 	LaunchAccepts bool   `json:"launch_accepts"`
 	LaunchReason  string `json:"launch_reason,omitempty"`
 }
 
-func newSurfaceDetectCmd(deps module.Deps) *cobra.Command {
+func newSurfaceDetectCmd(_ module.Deps) *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "detect",
@@ -97,10 +95,11 @@ and its program is an ancestor of this process; caller_reason says why not.
 
 worker is supported for a running core at ` + oldestMeasuredHc + ` or newer, the oldest version
 the worker verbs were checked against, and unknown otherwise. herdr_space is the
-herdr-app space showing the caller's terminal, when there is one.
+herdr-app space hc has the caller's terminal labeled for, when there is one.
 
-launch_accepts means surface launch would get past its own checks, not that the
-launch will work: a launch may still start a core, and the core can refuse.
+launch_accepts means surface launch would find hc, a usable HC_SESSION and no
+drain worker around it. It is not a promise: the launch still checks its own
+flags, folder and harness, may start a core, and that core can refuse.
 detect picks nothing; surface launch still needs --surface.
 
 Exit 0: printed, whatever was found. Exit 2: a usage error.
@@ -111,7 +110,7 @@ Exit 0: printed, whatever was found. Exit 2: a usage error.
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, cancel := context.WithTimeout(cmd.Context(), detectTimeout)
 			defer cancel()
-			return reportDetect(cmd, detectSurfaces(ctx, realDetectProbes(deps, os.Getenv)), asJSON)
+			return reportDetect(cmd, detectSurfaces(ctx, realDetectProbes(os.Getenv)), asJSON)
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false,
@@ -122,22 +121,20 @@ Exit 0: printed, whatever was found. Exit 2: a usage error.
 // detectHc is the read-only hc access detect uses once a core is running.
 type detectHc interface {
 	CoreVersion(ctx context.Context) (string, error)
-	LiveProgram(ctx context.Context, address string) (int, error)
+	LiveTerminalAt(ctx context.Context, address string) (hcadapter.LiveTerminal, error)
 }
 
 // detectProbes are detect's reads, injected so each answer is testable without
-// hc or herdr-app.
+// hc.
 type detectProbes struct {
 	getenv func(string) string
 	// openHc resolves hc on PATH and builds the adapter; it runs nothing.
 	openHc    func() (detectHc, error)
 	coreState func(context.Context) hcadapter.CoreState
 	ancestors func() map[int]bool
-	// space finds the herdr-app space that shows a terminal, or "".
-	space func(ctx context.Context, terminal string) string
 }
 
-func realDetectProbes(deps module.Deps, getenv func(string) string) detectProbes {
+func realDetectProbes(getenv func(string) string) detectProbes {
 	return detectProbes{
 		getenv: getenv,
 		openHc: func() (detectHc, error) { return newHcClient() },
@@ -145,18 +142,6 @@ func realDetectProbes(deps module.Deps, getenv func(string) string) detectProbes
 			return hcadapter.CoreStateOf(ctx, getenv)
 		},
 		ancestors: resume.AncestorPids,
-		space: func(ctx context.Context, terminal string) string {
-			if _, err := osexec.LookPath(herdr.AppBinary); err != nil {
-				return ""
-			}
-			ctx, cancel := context.WithTimeout(ctx, herdrSpaceTimeout)
-			defer cancel()
-			space, _, err := herdr.NewApp(deps.Runner).LocateTerminal(ctx, terminal)
-			if err != nil {
-				return "" // not shown in the window, or no window
-			}
-			return space
-		},
 	}
 }
 
@@ -203,17 +188,17 @@ func detectHcSurface(ctx context.Context, p detectProbes) detectedSurface {
 	if s.CallerReason != "" {
 		return s
 	}
-	pid, err := client.LiveProgram(ctx, own)
+	term, err := client.LiveTerminalAt(ctx, own)
 	switch {
 	case errors.Is(err, hcadapter.ErrNoTerminal):
 		s.CallerReason = "the core this environment selects has no terminal " + own
 	case err != nil:
 		s.CallerReason = "hc did not confirm " + own + ": " + termsafe.SafeLineMax(err.Error(), maxLedgerFailureLen)
-	case !p.ancestors()[pid]:
-		s.CallerReason = own + "'s program is not an ancestor of this process, so HC_TERMINAL_ID was inherited from outside this terminal"
+	case !p.ancestors()[term.PID]:
+		s.CallerReason = own + "'s program is not an ancestor this process can see, so HC_TERMINAL_ID was probably inherited from outside that terminal"
 	default:
 		s.CallerInside, s.Terminal = true, own
-		s.Space = p.space(ctx, own)
+		s.Space = term.Space
 	}
 	return s
 }

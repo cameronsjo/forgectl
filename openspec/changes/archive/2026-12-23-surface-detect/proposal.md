@@ -6,7 +6,7 @@ Tracking: cameronsjo/forgectl#1437.
 
 ## What Changes
 
-- New read-only `forgectl surface detect [--json]`. Per surface it reports whether the CLI is on `PATH`, whether the server runs, the running version and whether it hosts workers, whether the caller is verified inside it, the herdr-app space that shows the caller's terminal, and whether `surface launch` accepts it.
+- New read-only `forgectl surface detect [--json]`. Per surface it reports whether the CLI is on `PATH`, whether the server runs, the running version and whether it hosts workers, whether the caller is verified inside it, the herdr-app space hc has the caller's terminal labeled for, and whether `surface launch` accepts it.
 - It runs hc only after a connect shows a core listening.
 - `surface launch` is unchanged: `--surface` is still required and nothing is picked for the caller.
 

@@ -32,12 +32,27 @@ const (
 )
 
 // CoreStateOf reports the state of the core getenv selects, by connecting to
-// its socket (CoreAnswers). It runs no hc.
+// its socket. It runs no hc.
+//
+// It looks only where a forgectl hc call would: those calls drop
+// HC_TERMINAL_SOCKET, and hc does not fall back to HOME when XDG_STATE_HOME is
+// set. A core listening anywhere else would not keep hc from starting one. With
+// XDG_RUNTIME_DIR set, both it and the state home count, because which one hc
+// uses changed between 0.1.15 and 0.1.23.
 func CoreStateOf(ctx context.Context, getenv func(string) string) CoreState {
-	if CoreAnswers(ctx, getenv) {
+	if _, err := Selection(getenv); err != nil {
+		return CoreUnknown
+	}
+	seen := func(key string) string {
+		if key == "HC_TERMINAL_SOCKET" || (key == "HOME" && getenv("XDG_STATE_HOME") != "") {
+			return ""
+		}
+		return getenv(key)
+	}
+	if CoreAnswers(ctx, seen) {
 		return CoreRunning
 	}
-	candidates := SocketCandidates(getenv)
+	candidates := SocketCandidates(seen)
 	if len(candidates) == 0 {
 		return CoreUnknown
 	}
@@ -50,9 +65,7 @@ func CoreStateOf(ctx context.Context, getenv func(string) string) CoreState {
 }
 
 // nothingListens reports a path proved to have no listener: it does not exist,
-// is not a socket, or refuses the connection. A path that accepts one here is
-// another session's (CoreAnswers already said no for this one), so it is no
-// listener for this selection either.
+// is not a socket, or refuses the connection.
 func nothingListens(ctx context.Context, path string) bool {
 	fi, err := os.Stat(path)
 	if err != nil {
@@ -65,8 +78,8 @@ func nothingListens(ctx context.Context, path string) bool {
 	if err != nil {
 		return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, fs.ErrNotExist)
 	}
-	_ = conn.Close()
-	return true
+	_ = conn.Close() // a core came up since CoreAnswers looked
+	return false
 }
 
 // CoreVersion returns the running core's version from `hc server status`. Ask
@@ -86,27 +99,41 @@ func (a *Adapter) CoreVersion(ctx context.Context) (string, error) {
 	return st.Version, nil
 }
 
-// LiveProgram returns the pid of the program running in the terminal at
-// address, on the core this environment selects. The same rule applies as for
-// CoreVersion. ErrNoTerminal means that core has no such terminal.
-func (a *Adapter) LiveProgram(ctx context.Context, address string) (int, error) {
+// LiveTerminal is a terminal whose program is running.
+type LiveTerminal struct {
+	PID int
+	// Space is the herdr-app space the terminal is labeled for (herdr.space),
+	// or "".
+	Space string
+}
+
+// LiveTerminalAt reads the terminal at address on the core this environment
+// selects. The same rule applies as for CoreVersion. ErrNoTerminal means that
+// core has no such terminal.
+func (a *Adapter) LiveTerminalAt(ctx context.Context, address string) (LiveTerminal, error) {
 	if !ValidAddress(address) {
-		return 0, ErrBadAddress
+		return LiveTerminal{}, ErrBadAddress
 	}
 	raw, err := a.GetJSON(ctx, address)
 	if err != nil {
-		return 0, err
+		return LiveTerminal{}, err
 	}
 	var t struct {
 		Address string `json:"address"`
 		State   string `json:"state"`
 		PID     int    `json:"pid"`
+
+		Labels map[string]string `json:"labels"`
 	}
 	if err := json.Unmarshal(raw, &t); err != nil || t.Address != address {
-		return 0, fmt.Errorf("%w: hc get returned no usable terminal", ErrQueryFailed)
+		return LiveTerminal{}, fmt.Errorf("%w: hc get returned no usable terminal", ErrQueryFailed)
 	}
 	if t.State != stateLive || t.PID <= 1 {
-		return 0, fmt.Errorf("%w: hc get reports no running program at %s", ErrQueryFailed, address)
+		return LiveTerminal{}, fmt.Errorf("%w: hc get reports no running program at %s", ErrQueryFailed, address)
 	}
-	return t.PID, nil
+	live := LiveTerminal{PID: t.PID}
+	if space := t.Labels[spaceLabel]; validSpaceID(space) {
+		live.Space = space
+	}
+	return live, nil
 }
