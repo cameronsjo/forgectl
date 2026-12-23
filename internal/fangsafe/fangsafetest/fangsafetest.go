@@ -32,8 +32,8 @@ func AssertProbeFreePathMatchesFang(t *testing.T, run Run) {
 	t.Helper()
 	noTerminalStdout(t)
 	for _, c := range []struct {
-		name string
-		env  map[string]string
+		name  string
+		env   map[string]string
 		color bool
 	}{
 		{"no color", map[string]string{"NO_COLOR": "1", "CLICOLOR_FORCE": ""}, false},
