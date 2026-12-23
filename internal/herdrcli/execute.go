@@ -72,8 +72,8 @@ func Execute(ctx context.Context) error {
 }
 
 // themeWarnWriter is where a bad [theme] is named: stderr, or nowhere under
-// --json (#1567). No herdr flag takes a separate value, so a plain scan of
-// args is exact.
+// --json (#1567). organize is the only verb with --json and none of its flags
+// takes a value, so a plain scan of args is enough.
 func themeWarnWriter(args []string) io.Writer {
 	if fangsafe.ArgvAsksJSON(args) {
 		return io.Discard

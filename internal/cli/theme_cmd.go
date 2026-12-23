@@ -41,7 +41,8 @@ func printThemeWarning(w io.Writer, warning string, root *cobra.Command, args []
 // asksForJSON reports whether args ask for --json. The verb's own flags decide
 // when it declares --json (a --json that is another flag's value is data).
 // Any other argv is scanned plainly: an unknown verb reports under --json as
-// JSON too, and a plugin or harness verb hands the flag on.
+// JSON too, and a plugin or harness verb hands the flag on. On a verb without
+// --json, one that is another flag's value then costs only this warning.
 func asksForJSON(root *cobra.Command, args []string) bool {
 	if cmd, _, err := root.Find(args); err == nil && cmd.Flags().Lookup("json") != nil {
 		return argvWantsJSONIn(cmd, args)
