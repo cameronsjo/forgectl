@@ -48,7 +48,9 @@ func TestLaunchDoctor_ControlRefusalNeverParsesPotentiallyBlockingConfigPath(t *
 	go func() { done <- cmd.Execute() }()
 	select {
 	case <-done:
-	case <-time.After(time.Second):
+	// A hang detector, not a speed bar: a blocked open(2) never returns, and
+	// a correct run on a loaded host can take over a second (forgectl#1120).
+	case <-time.After(10 * time.Second):
 		t.Fatal("doctor blocked opening the refused config FIFO")
 	}
 }
