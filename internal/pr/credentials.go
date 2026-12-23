@@ -98,6 +98,7 @@ var relocations = []relocation{
 	{variable: "CLOUDSDK_CONFIG", targets: []credentialPath{{"", true}}},
 	{variable: "AWS_SHARED_CREDENTIALS_FILE", targets: []credentialPath{{"", false}}},
 	{variable: "AWS_CONFIG_FILE", targets: []credentialPath{{"", false}}},
+	{variable: "GOOGLE_APPLICATION_CREDENTIALS", targets: []credentialPath{{"", false}}},
 	{variable: "AZURE_CONFIG_DIR", targets: []credentialPath{{"", true}}},
 	{variable: "KUBECONFIG", targets: []credentialPath{{"", false}}, list: true},
 	{variable: "GNUPGHOME", targets: []credentialPath{{"", true}}},
@@ -112,6 +113,7 @@ var relocations = []relocation{
 	{variable: "TF_CLI_CONFIG_FILE", targets: []credentialPath{{"", false}}},
 	{variable: "SOPS_AGE_KEY_FILE", targets: []credentialPath{{"", false}}},
 	{variable: "CLAUDE_CONFIG_DIR", targets: []credentialPath{{".credentials.json", false}}},
+	{variable: "CLAUDE_CODE_CLIENT_KEY", targets: []credentialPath{{"", false}}},
 	{variable: "CODEX_HOME", targets: []credentialPath{{"auth.json", false}}},
 }
 

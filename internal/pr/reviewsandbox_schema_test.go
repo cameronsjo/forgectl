@@ -31,6 +31,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -100,6 +101,45 @@ func emittedDocuments(t *testing.T) map[string]string {
 	}
 	docs["local relocated"] = doc
 	return docs
+}
+
+// TestReviewProviderEnv_CoversTheSchemasProviders fails when a refreshed schema
+// names a model provider the reviewer's environment would drop. Every provider
+// has a CLAUDE_CODE_SKIP_<name>_AUTH beside its CLAUDE_CODE_USE_<name>.
+func TestReviewProviderEnv_CoversTheSchemasProviders(t *testing.T) {
+	data, err := os.ReadFile(filepath.Clean(filepath.Join("testdata", "claude-code-settings.schema.json")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema struct {
+		Properties struct {
+			Env struct {
+				Properties map[string]json.RawMessage `json:"properties"`
+			} `json:"env"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(data, &schema); err != nil {
+		t.Fatal(err)
+	}
+	providers := 0
+	for key := range schema.Properties.Env.Properties {
+		name, ok := strings.CutPrefix(key, "CLAUDE_CODE_SKIP_")
+		if !ok {
+			continue
+		}
+		if name, ok = strings.CutSuffix(name, "_AUTH"); !ok {
+			continue
+		}
+		providers++
+		for _, want := range []string{key, "CLAUDE_CODE_USE_" + name} {
+			if !slices.Contains(reviewProviderEnv, want) {
+				t.Errorf("reviewProviderEnv lacks %s", want)
+			}
+		}
+	}
+	if providers < 5 {
+		t.Fatalf("found %d providers in the schema, want at least 5: the names changed, so this test covers nothing", providers)
+	}
 }
 
 func decodeInstance(t *testing.T, doc string) map[string]any {

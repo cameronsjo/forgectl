@@ -589,11 +589,16 @@ func TestHcLaunch_GivesTheReviewerWhatTheSpecSays(t *testing.T) {
 			// file that could bring these back, and no other reviewer needs them.
 			providers := []string{
 				"CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_SKIP_FOUNDRY_AUTH", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+				"CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_SKIP_MANTLE_AUTH", "CLAUDE_CODE_CLIENT_CERT", "CLAUDE_CODE_CLIENT_KEY_PASSPHRASE",
+				"CLAUDE_CODE_PROXY_RESOLVES_HOSTS", "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS",
 			}
 			shared := []string{"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"}
 			for _, k := range slices.Concat(providers, shared) {
 				t.Setenv(k, "provider-setting")
 			}
+			// Kept only as a path the review can also deny reading.
+			const clientKey = "/callers/client.key"
+			t.Setenv("CLAUDE_CODE_CLIENT_KEY", clientKey)
 			windowEnv := pr.WithWindowEnv(func() ([]string, error) { return []string{"HTTPS_PROXY=http://proxy:1", "NO_PROXY="}, nil })
 			b := newHcBench(t)
 
@@ -688,6 +693,9 @@ func TestHcLaunch_GivesTheReviewerWhatTheSpecSays(t *testing.T) {
 				if want := agent == "claude" || slices.Contains(shared, k); (env[k] == "provider-setting") != want {
 					t.Errorf("%s = %q, want the caller's = %v", k, env[k], want)
 				}
+			}
+			if want := agent == "claude"; (env["CLAUDE_CODE_CLIENT_KEY"] == clientKey) != want {
+				t.Errorf("CLAUDE_CODE_CLIENT_KEY = %q, want the caller's = %v", env["CLAUDE_CODE_CLIENT_KEY"], want)
 			}
 			for _, k := range append(launchers,
 				"CORE_ONLY", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "HC_TERMINAL_ID", "FORGECTL_WORKER", "FORGECTL_INBOX", "FORGECTL_LEDGER",
