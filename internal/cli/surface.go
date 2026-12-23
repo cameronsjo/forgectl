@@ -60,7 +60,10 @@ exists.
   forgectl surface launch forgectl --surface hc
   forgectl surface launch ~/Projects/thing --surface hc --name review
 
-The backend is always explicit. There is no default and no detection.
+The backend is always explicit: a launch has no default and picks nothing for
+you. detect reports what is here, and starts nothing:
+
+  forgectl surface detect --json
 
 status shows a worker's PR, its checks and its review markers:
 
@@ -99,6 +102,7 @@ reports, PRs, and the selected worker's screen:
 	cmd.AddCommand(newSurfaceFlushCmd(deps))
 	cmd.AddCommand(newSurfaceEventCmd(deps))
 	cmd.AddCommand(newSurfaceWatchCmd(deps))
+	cmd.AddCommand(newSurfaceDetectCmd(deps))
 	return cmd
 }
 
