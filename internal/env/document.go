@@ -103,9 +103,6 @@ type Document struct {
 	// uniformly to every line; each untouched Line reproduces its own
 	// recorded terminator instead (see Bytes).
 	crlf bool
-	// anyCRLF reports whether any line ends in CRLF. A Set then writes a
-	// newline inside a value as an escape (see encodeValue).
-	anyCRLF bool
 	// finalNL reports whether the source had a trailing newline after its
 	// last line. Set-append always leaves this true (an appended pair line
 	// always ends in a newline); an in-place Set never changes it.
@@ -151,7 +148,6 @@ func Parse(r io.Reader) (*Document, error) {
 		return doc, nil
 	}
 	doc.crlf, doc.finalNL = dominantEOL(data)
-	doc.anyCRLF = bytes.Contains(data, []byte("\r\n"))
 
 	pos := 0
 	for pos < len(data) {
@@ -445,7 +441,7 @@ func (d *Document) Bytes() []byte {
 	for i, l := range d.Lines {
 		isLastLine := i == last
 		if l.dirty {
-			b.WriteString(encode(l.Export, l.Key, l.Value, l.Inline, d.anyCRLF))
+			b.WriteString(encode(l.Export, l.Key, l.Value, l.Inline, boundaryTerm(l, defaultTerm) == "\r\n"))
 			if !isLastLine || d.finalNL {
 				b.WriteString(boundaryTerm(l, defaultTerm))
 			}
@@ -554,6 +550,10 @@ func (d *Document) Set(key, value string) error {
 		}
 		return fmt.Errorf("duplicate key %q at lines %s; resolve manually", key, strings.Join(at, ","))
 	}
+	defaultTerm := "\n"
+	if d.crlf {
+		defaultTerm = "\r\n"
+	}
 	if len(idxs) == 1 {
 		i := idxs[0]
 		d.Lines[i].Value = value
@@ -561,15 +561,11 @@ func (d *Document) Set(key, value string) error {
 			d.Lines[i].Inline = ""
 		}
 		d.Lines[i].Quote = 0
-		if enc := encodeValue(value, d.Lines[i].Inline != "", d.anyCRLF); enc[0] == '"' || enc[0] == '\'' {
+		if enc := encodeValue(value, d.Lines[i].Inline != "", boundaryTerm(d.Lines[i], defaultTerm) == "\r\n"); enc[0] == '"' || enc[0] == '\'' {
 			d.Lines[i].Quote = enc[0]
 		}
 		d.Lines[i].dirty = true
 		return nil
-	}
-	defaultTerm := "\n"
-	if d.crlf {
-		defaultTerm = "\r\n"
 	}
 	d.Lines = append(d.Lines, Line{Kind: KindPair, Key: key, Value: value, dirty: true, term: []string{defaultTerm}})
 	// An appended pair line always ends in a newline — this is the ONE new
@@ -700,21 +696,21 @@ var bareValueRE = regexp.MustCompile(`^[A-Za-z0-9_./:+@%-]+$`)
 // encode renders a Line's Export/Key/Value/Inline into a single logical line
 // (no trailing terminator) — the dirty re-render path Bytes uses. inline is
 // the comment after the value, with its leading whitespace, or "".
-func encode(export bool, key, value, inline string, anyCRLF bool) string {
+func encode(export bool, key, value, inline string, crlf bool) string {
 	var b strings.Builder
 	if export {
 		b.WriteString("export ")
 	}
 	b.WriteString(key)
 	b.WriteByte('=')
-	b.WriteString(encodeValue(value, inline != "", anyCRLF))
+	b.WriteString(encodeValue(value, inline != "", crlf))
 	b.WriteString(inline)
 	return b.String()
 }
 
 // encodeValue renders value so that this package, bash and python-dotenv all
 // read it back unchanged wherever one form suits all three (#1694). quoted
-// rules out the bare form; anyCRLF says the file has CRLF line endings.
+// rules out the bare form; crlf says the line ends in CRLF.
 //
 //   - Bare, when it is made entirely of unambiguous characters.
 //   - Single-quoted, with no escaping, when it has no single quote.
@@ -727,10 +723,11 @@ func encode(export bool, key, value, inline string, anyCRLF bool) string {
 //     escape bash does not need would change the value there.
 //
 // A newline is written as itself, which all three read; bash reads `\n` as two
-// characters. A file with CRLF lines keeps the `\n` escape: bash misreads it
-// anyway, and an editor that normalizes line endings would turn a raw newline
-// into CRLF and so change the value. So does a value with a '\r', which
-// python-dotenv would fold into the newline.
+// characters. A line ending in CRLF keeps the `\n` escape: bash misreads that
+// line anyway, and an editor that normalizes line endings would turn a raw
+// newline into CRLF and so change the value. So does a value with a '\r', which
+// python-dotenv would fold into the newline. Neither applies to a value with a
+// backquote, which bash would run inside the double quotes the escape needs.
 //
 // Some values have no form all three read, such as one with both `'` and
 // `$name`. Those stay right for this package and bash, except that bash runs
@@ -745,11 +742,11 @@ func encode(export bool, key, value, inline string, anyCRLF bool) string {
 // to '\n'. No escape is added (it would change the meaning of existing
 // double-quoted `\r` on disk); instead `env set` refuses a \r in a NEW value
 // (commitSet), and docs/commands/env.md lists the consumer caveats (#566).
-func encodeValue(value string, quoted, anyCRLF bool) string {
+func encodeValue(value string, quoted, crlf bool) string {
 	if !quoted && bareValueRE.MatchString(value) {
 		return value
 	}
-	escapeNewline := strings.Contains(value, "\n") && (anyCRLF || strings.Contains(value, "\r"))
+	escapeNewline := strings.Contains(value, "\n") && !strings.Contains(value, "`") && (crlf || strings.Contains(value, "\r"))
 	if !strings.Contains(value, "'") && !escapeNewline {
 		pythonMisreads := strings.Contains(value, `\\`) || strings.HasSuffix(value, `\`)
 		if !pythonMisreads || strings.Contains(value, "`") {

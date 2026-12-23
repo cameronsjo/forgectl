@@ -1306,15 +1306,30 @@ func TestDocument_Set_KeepsTheTrailingComment(t *testing.T) {
 	}
 }
 
-// TestEncodeValue_CRLFFileKeepsTheEscapedNewline: bash cannot read a CRLF
-// file anyway, and an editor that normalizes line endings would turn a raw
-// line break inside the value into CRLF, changing the secret.
-func TestEncodeValue_CRLFFileKeepsTheEscapedNewline(t *testing.T) {
-	doc := parseString(t, "A=1\r\nK=old\r\n")
-	if err := doc.Set("K", "l1\nl2"); err != nil {
-		t.Fatal(err)
+// TestEncodeValue_NewlineFollowsTheLineEnding: a line ending in CRLF keeps the
+// "\n" escape, because bash misreads it anyway and an editor that normalizes
+// line endings would turn a raw line break into CRLF, changing the secret. A
+// CRLF elsewhere in the file does not matter, and a backquote never goes into
+// double quotes for this, because bash would run it.
+func TestEncodeValue_NewlineFollowsTheLineEnding(t *testing.T) {
+	cases := map[string]struct{ src, value, want string }{
+		"CRLF line":            {"A=1\r\nK=old\r\n", "l1\nl2", "A=1\r\nK=\"l1\\nl2\"\r\n"},
+		"appended to CRLF":     {"A=1\r\n", "l1\nl2", "A=1\r\nK=\"l1\\nl2\"\r\n"},
+		"LF line, CRLF nearby": {"A=1\nK=old\nC=2\r\n", "l1\nl2", "A=1\nK='l1\nl2'\nC=2\r\n"},
+		"CRLF line, backquote": {"K=old\r\n", "l1\n`id`", "K='l1\n`id`'\r\n"},
 	}
-	if got, want := string(doc.Bytes()), "A=1\r\nK=\"l1\\nl2\"\r\n"; got != want {
-		t.Errorf("Bytes() = %q, want %q", got, want)
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			doc := parseString(t, c.src)
+			if err := doc.Set("K", c.value); err != nil {
+				t.Fatal(err)
+			}
+			if got := string(doc.Bytes()); got != c.want {
+				t.Errorf("Bytes() = %q, want %q", got, c.want)
+			}
+			if got, ok := parseString(t, string(doc.Bytes())).Get("K"); !ok || got != c.value {
+				t.Errorf("reads back %q, %v; want %q", got, ok, c.value)
+			}
+		})
 	}
 }
