@@ -275,7 +275,8 @@ const maxMatchSymlinks = 40
 
 // RefusedMatch is a [[launch.project]] block that would have applied in the
 // working directory but does not, because its match goes through a symlink
-// inside a git worktree (physicalMatch).
+// inside a git worktree (physicalMatch). As with that warning, a refused path
+// that cannot be followed at all is listed from every directory.
 type RefusedMatch struct {
 	Match   string // as configured
 	Symlink string // the symlink that was not followed
