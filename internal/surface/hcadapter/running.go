@@ -18,9 +18,9 @@ import (
 // looks for a listening core before it runs hc at all (forgectl#1448).
 
 var (
-	// ErrCoreNotRunning reports that the hc core a worker was launched on is
-	// not running. It says nothing about whether the worker's terminal exists.
-	ErrCoreNotRunning = errors.New("hc: the core this worker was launched on is not running, and forgectl did not start one; start it with hc server status, then try again")
+	// ErrCoreNotRunning reports that nothing listens where the hc core a worker
+	// was launched on should. It says nothing about whether the worker's terminal exists.
+	ErrCoreNotRunning = errors.New("hc: the core this worker was launched on is not running where forgectl looked, and forgectl did not start one; run hc server status in the environment the worker was launched from, or set HC_SOCKET to its socket")
 	// ErrCoreElsewhere reports that the worker's core is running, but this
 	// environment selects another one, which is not.
 	ErrCoreElsewhere = errors.New("hc: the core this worker was launched on is running, but this environment selects another that is not; run this with the HC_SOCKET, XDG paths and HOME the worker was launched under")
@@ -73,28 +73,45 @@ func (a *Adapter) checkCore(ctx context.Context) error {
 		// This environment reaches the core the socket belongs to, whether or
 		// not its path is one SocketCandidates knows.
 		return nil
-	case CoreAnswers(ctx, a.getenv):
+	case findSocket(ctx, withoutTerminalSocket(a.getenv)) != "":
 		// Which core this is, locate settles by its id. The recorded socket
 		// may be gone while the same core listens elsewhere: hc 0.1.23 moved
-		// it, and a core keeps its id across an update.
+		// it, and a core keeps its id across an update. The caller's
+		// HC_TERMINAL_SOCKET is no evidence here: hc never sees it, so it can
+		// name another core while hc starts one at this environment's paths.
 		return nil
+	case ctx.Err() != nil:
+		return ctx.Err() // the connects were cut short, so they prove nothing
 	case recorded:
 		return ErrCoreElsewhere
 	}
 	return ErrCoreNotRunning
 }
 
+// coreCause classifies a checkCore refusal.
+func coreCause(err error) backend.StartCause {
+	switch {
+	case errors.Is(err, context.Canceled):
+		return backend.NewStartCause(backend.FailureCanceled, err)
+	case errors.Is(err, context.DeadlineExceeded):
+		return backend.NewStartCause(backend.FailureTimeout, err)
+	}
+	return backend.NewStartCause(backend.FailureUnavailable, err)
+}
+
 // recordedCoreAnswers reports whether a core listens on the socket the launch
 // recorded.
 func (a *Adapter) recordedCoreAnswers(ctx context.Context) bool {
-	return a.guard != nil && a.guard.socket != "" && socketAnswers(ctx, a.guard.socket)
+	return a.guard.socket != "" && socketAnswers(ctx, a.guard.socket)
 }
 
-// otherCore is the cause for a core whose id is not the reference's. When the
-// worker's own core is known to be down, that is the reason to give: the core
-// that answered is some other one.
+// otherCore is the cause for a core whose id is not the reference's. When this
+// environment is not the launch's and the worker's own socket is quiet, the
+// reason to give is that the worker's core is down: the core that answered is
+// some other one. Under the launch's own environment it is a mismatch, such as
+// a core whose state was wiped.
 func (a *Adapter) otherCore(ctx context.Context) (locateState, backend.StartCause) {
-	if a.guard != nil && a.guard.socket != "" && !a.recordedCoreAnswers(ctx) {
+	if g := a.guard; g != nil && g.socket != "" && g.selection != a.selection && !a.recordedCoreAnswers(ctx) && ctx.Err() == nil {
 		return locateUnreadable, backend.NewStartCause(backend.FailureUnavailable, ErrCoreNotRunning)
 	}
 	return locateMismatch, backend.NewStartCause(backend.FailureIdentityMismatch,
@@ -108,31 +125,20 @@ const maxSocketPathLen = 1024
 // ListeningSocket is the socket the hc core getenv selects is listening on, or
 // "" when none is found, without running hc. A launch records it for ForWorker.
 //
-// It takes HC_TERMINAL_SOCKET only when that socket is the selected session's,
-// because forgectl drops the variable from its own hc calls and another
-// session's core answering there says nothing about this one. It comes last:
-// the other candidates are the paths those calls look at.
+// The launcher's HC_TERMINAL_SOCKET is the last resort, for a layout
+// SocketCandidates does not know: hc never sees that variable from forgectl, so
+// the paths it does look at come first. Taken that way it may name another
+// core of the same session name, and the worker's verbs could then still start
+// one, as they did before the guard.
 func ListeningSocket(ctx context.Context, getenv func(string) string) string {
-	session := defaultSession
-	if s := getenv("HC_SESSION"); s != "" {
-		session = s
+	p := findSocket(ctx, withoutTerminalSocket(getenv))
+	if p == "" {
+		p = findSocket(ctx, getenv)
 	}
-	without := func(key string) string {
-		if key == "HC_TERMINAL_SOCKET" {
-			return ""
-		}
-		return getenv(key)
+	if len(p) > maxSocketPathLen || !filepath.IsAbs(p) {
+		return ""
 	}
-	candidates := SocketCandidates(without)
-	if sock := getenv("HC_TERMINAL_SOCKET"); filepath.Base(sock) == session+".sock" {
-		candidates = append(candidates, SocketCandidates(getenv)...)
-	}
-	for _, p := range candidates {
-		if len(p) <= maxSocketPathLen && filepath.IsAbs(p) && socketAnswers(ctx, p) {
-			return p
-		}
-	}
-	return ""
+	return p
 }
 
 // CoreAnswers reports whether an hc core is listening for the selection getenv
@@ -142,7 +148,37 @@ func ListeningSocket(ctx context.Context, getenv func(string) string) string {
 //
 // False means "no core was found", which is not proof that no terminal runs.
 func CoreAnswers(ctx context.Context, getenv func(string) string) bool {
-	return ListeningSocket(ctx, getenv) != ""
+	return findSocket(ctx, getenv) != ""
+}
+
+// withoutTerminalSocket is getenv with no HC_TERMINAL_SOCKET, the environment
+// forgectl's own hc calls get.
+func withoutTerminalSocket(getenv func(string) string) func(string) string {
+	return func(key string) string {
+		if key == "HC_TERMINAL_SOCKET" {
+			return ""
+		}
+		return getenv(key)
+	}
+}
+
+// findSocket is the first of getenv's SocketCandidates something listens on, or
+// "". It takes HC_TERMINAL_SOCKET only when that socket is the selected
+// session's: another session's core answering there says nothing about this one.
+func findSocket(ctx context.Context, getenv func(string) string) string {
+	session := defaultSession
+	if s := getenv("HC_SESSION"); s != "" {
+		session = s
+	}
+	if filepath.Base(getenv("HC_TERMINAL_SOCKET")) != session+".sock" {
+		getenv = withoutTerminalSocket(getenv)
+	}
+	for _, p := range SocketCandidates(getenv) {
+		if socketAnswers(ctx, p) {
+			return p
+		}
+	}
+	return ""
 }
 
 // socketAnswers reports whether path is a unix socket something listens on.

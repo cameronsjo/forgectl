@@ -181,6 +181,8 @@ func SocketCandidates(getenv func(string) string) []string {
 		add(sock)
 	}
 	if dir := getenv("XDG_RUNTIME_DIR"); dir != "" {
+		// Not measured: hc 0.1.23's own-directory layout, were it used here too.
+		add(filepath.Join(dir, inOwnDir))
 		add(filepath.Join(dir, "herdr-core", name))
 	}
 	if dir := getenv("XDG_STATE_HOME"); dir != "" {

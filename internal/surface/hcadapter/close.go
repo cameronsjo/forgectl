@@ -46,7 +46,7 @@ func (a *Adapter) locate(ctx context.Context, ref backend.Ref) (terminal, locate
 			errors.New("the reference names a different hc session selection"))
 	}
 	if err := a.checkCore(ctx); err != nil {
-		return terminal{}, locateUnreadable, backend.NewStartCause(backend.FailureUnavailable, err)
+		return terminal{}, locateUnreadable, coreCause(err)
 	}
 	server, cause := a.readiness(ctx)
 	if cause != nil {

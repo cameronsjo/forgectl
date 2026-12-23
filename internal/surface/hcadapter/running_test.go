@@ -3,6 +3,7 @@
 package hcadapter
 
 import (
+	"context"
 	"errors"
 	"net"
 	"os"
@@ -31,29 +32,35 @@ func TestForWorkerNeverStartsACore(t *testing.T) {
 		return path
 	}
 	up, other, down := listen("up.sock"), listen("other.sock"), filepath.Join(dir, "down.sock")
+	named := listen("default.sock") // the selected session's name, at a path hc is not told of
 
 	for name, tc := range map[string]struct {
-		socket  string // recorded at launch
-		env     string // HC_SOCKET now
-		changed bool   // the environment's selection is not the launch's
-		coreID  string // the core that answers hc, "core1" being the worker's
-		want    error
-		runs    bool // hc may run
+		socket   string // recorded at launch
+		env      string // HC_SOCKET now
+		terminal string // HC_TERMINAL_SOCKET now, with env then under XDG_RUNTIME_DIR
+		changed  bool   // the environment's selection is not the launch's
+		coreID   string // the core that answers hc, "core1" being the worker's
+		want     error
+		runs     bool // hc may run
 	}{
-		"recorded core is up":                        {socket: up, env: up, coreID: "core1", runs: true},
-		"recorded core up at a path only it knew":    {socket: up, env: down, coreID: "core1", runs: true},
-		"recorded core is down":                      {socket: down, env: down, coreID: "core1", want: ErrCoreNotRunning},
-		"recorded socket moved, same core":           {socket: down, env: up, coreID: "core1", runs: true},
-		"recorded core is down, another answers":     {socket: down, env: other, coreID: "core2", runs: true, want: ErrCoreNotRunning},
-		"recorded core is up, environment elsewhere": {socket: up, env: down, changed: true, coreID: "core1", want: ErrCoreElsewhere},
-		"environment changed, still the same core":   {socket: up, env: other, changed: true, coreID: "core1", runs: true},
-		"old row, a core answers":                    {env: up, coreID: "core1", runs: true},
-		"old row, no core":                           {env: down, coreID: "core1", want: ErrCoreNotRunning},
+		"recorded core is up":                         {socket: up, env: up, coreID: "core1", runs: true},
+		"recorded core up at a path only it knew":     {socket: up, env: down, coreID: "core1", runs: true},
+		"recorded core is down":                       {socket: down, env: down, coreID: "core1", want: ErrCoreNotRunning},
+		"recorded socket moved, same core":            {socket: down, env: up, coreID: "core1", runs: true},
+		"recorded core is down, another answers":      {socket: down, env: other, changed: true, coreID: "core2", runs: true, want: ErrCoreNotRunning},
+		"only the caller's own terminal's core is up": {socket: down, env: down, terminal: named, coreID: "core1", want: ErrCoreNotRunning},
+		"recorded core is up, environment elsewhere":  {socket: up, env: down, changed: true, coreID: "core1", want: ErrCoreElsewhere},
+		"environment changed, still the same core":    {socket: up, env: other, changed: true, coreID: "core1", runs: true},
+		"old row, a core answers":                     {env: up, coreID: "core1", runs: true},
+		"old row, no core":                            {env: down, coreID: "core1", want: ErrCoreNotRunning},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := &fakeHC{coreID: "core1", terminals: map[string]string{}}
 			a, err := New(f.runner(), "/usr/local/bin/hc", func(k string) string {
-				if k == "HC_SOCKET" {
+				switch {
+				case tc.terminal != "" && k == "HC_TERMINAL_SOCKET":
+					return tc.terminal
+				case tc.terminal == "" && k == "HC_SOCKET":
 					return tc.env
 				}
 				return ""
@@ -87,6 +94,30 @@ func TestForWorkerNeverStartsACore(t *testing.T) {
 				t.Errorf("hc ran %q, want any = %v", f.verbs, tc.runs)
 			}
 		})
+	}
+}
+
+// TestForWorkerCanceledIsNotCoreDown: a connect cut short proves nothing, so a
+// canceled call is not reported as a core that is down.
+func TestForWorkerCanceledIsNotCoreDown(t *testing.T) {
+	f := &fakeHC{coreID: "core1", terminals: map[string]string{}}
+	a := newTestAdapter(t, f, "")
+	ref := startWorker(t, f, a)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := a.ForWorker("", "").WorkerStatus(ctx, ref); !errors.Is(err, ErrUnreadable) || CoreDown(err) != nil {
+		t.Fatalf("canceled = %v, want unreadable and no word on the core", err)
+	}
+}
+
+// TestCoreAnswersTakesARelativeSocket: only a recorded path must be absolute.
+func TestCoreAnswersTakesARelativeSocket(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := listenUnixTemp(t, "rel.sock"); err != nil {
+		t.Fatal(err)
+	}
+	if !CoreAnswers(t.Context(), func(k string) string { return map[string]string{"HC_SOCKET": "rel.sock"}[k] }) {
+		t.Fatal("CoreAnswers = false for a live core at a relative HC_SOCKET")
 	}
 }
 

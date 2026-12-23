@@ -600,7 +600,7 @@ When the worker's hc core is not running, each worker verb MUST say so rather th
 - **THEN** it exits 1 saying the core is not running, runs no hc command, and keeps the ledger row
 
 #### Scenario: Another core answers
-- **WHEN** the recorded socket does not answer and the core that does has another id
+- **WHEN** the recorded socket does not answer, this environment is not the launch's, and the core that answers it has another id
 - **THEN** the verb reports the worker's core as not running, not an identity mismatch
 
 #### Scenario: Core restarts during a wait

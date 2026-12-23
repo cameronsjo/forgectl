@@ -95,7 +95,8 @@ case "$*" in
 "get "*) echo '{"address":"t8","created_ms":` + strconv.FormatInt(f.recordedCreateMS, 10) + `,"state":"live","turn":1,"status":{"state":"idle","app":"claude-code"},"labels":{"forgectl.surface":"` + f.ownershipLabel + `"}}' ;;
 "read --json --lines "*) cat '` + f.history + `' ;;
 "read --json -- t8") cat '` + f.screen + `' ;;
-"kill "*|"rm "*) echo '{}' ;;
+"send "*) echo '{"status":"working","turn":2}' ;;
+"keys "*|"kill "*|"rm "*) echo '{}' ;;
 *) echo "unexpected: $*" >&2; exit 9 ;;
 esac
 `
@@ -121,10 +122,13 @@ func (f *hcVerbFixture) startCore() {
 	f.t.Cleanup(f.stopCore)
 }
 
-func (f *hcVerbFixture) reads(history, screen bool) {
+func (f *hcVerbFixture) reads(history, screen bool) { f.shows("claude-ready-acceptedits", history, screen) }
+
+// shows makes both reads return the captured screen named.
+func (f *hcVerbFixture) shows(captured string, history, screen bool) {
 	f.t.Helper()
 	for path, complete := range map[string]bool{f.history: history, f.screen: screen} {
-		reply, err := json.Marshal(map[string]any{"complete": complete, "text": hcFixture("claude-ready-acceptedits")}) //nolint:forbidigo // a test fixture file, never a terminal
+		reply, err := json.Marshal(map[string]any{"complete": complete, "text": hcFixture(captured)}) //nolint:forbidigo // a test fixture file, never a terminal
 		if err != nil {
 			f.t.Fatal(err)
 		}
@@ -179,12 +183,26 @@ func TestReadyAcceptsAnIncompleteHistory(t *testing.T) {
 	}
 }
 
+// TestBriefAcceptsAnIncompleteHistory is the same for brief: it sends on a
+// complete screen without the history, and there too refuses a typed draft.
+func TestBriefAcceptsAnIncompleteHistory(t *testing.T) {
+	f := newHcVerbFixture(t)
+	f.shows("claude-typed-unsent", false, true)
+	if out, calls, err := f.run(newSurfaceBriefCmd, "w", "carry on"); err == nil || !strings.Contains(err.Error(), "already holds text") || strings.Contains(calls, "send ") {
+		t.Fatalf("typed draft: brief = %v, hc calls %q\n%s", err, calls, out)
+	}
+	f.reads(false, true)
+	if out, calls, err := f.run(newSurfaceBriefCmd, "w", "carry on"); err != nil || !strings.Contains(calls, "send ") {
+		t.Fatalf("empty prompt: brief = %v, hc calls %q\n%s", err, calls, out)
+	}
+}
+
 // TestWorkerVerbsNeverStartACore pins forgectl#1448 at the commands: with the
 // worker's core down, each verb that reads or closes a worker fails saying so,
 // at once, and runs hc not at all, since any hc command would start a core. It
 // holds for a row that records its socket and for one from before the field.
 func TestWorkerVerbsNeverStartACore(t *testing.T) {
-	const why = "is not running, and forgectl did not start one"
+	const why = "is not running where forgectl looked, and forgectl did not start one"
 	for name, recorded := range map[string]bool{"recorded socket": true, "old row": false} {
 		t.Run(name, func(t *testing.T) {
 			f := newHcVerbFixture(t)
@@ -254,5 +272,21 @@ func TestWaitReadyRidesOutACoreRestart(t *testing.T) {
 	loop, _ = scriptedLoop([]func() (ready.Screen, error){screen("booting"), failRead(down)}, byText, 3*time.Second)
 	if got := waitReady(t.Context(), loop); got.State != readyStateCoreDown {
 		t.Fatalf("state %q (%s), want %q", got.State, got.Reason, readyStateCoreDown)
+	}
+}
+
+// TestWorkerStepsFindTheCoreSocket: the real launch steps look for the core's
+// socket, and say so when a core that just started the worker is at no path
+// forgectl knows.
+func TestWorkerStepsFindTheCoreSocket(t *testing.T) {
+	f := newHcVerbFixture(t)
+	var warn bytes.Buffer
+	steps := workerSetup{top: f.repo}.steps(module.Deps{Runner: exec.OSRunner{}}, workerSpec{name: "w2"}, "", nil, &warn)
+	if got := steps.hcSocket(t.Context()); got != f.sock || warn.Len() > 0 {
+		t.Fatalf("hcSocket = %q (%q), want %q and no note", got, warn.String(), f.sock)
+	}
+	f.stopCore()
+	if got := steps.hcSocket(t.Context()); got != "" || !strings.Contains(warn.String(), "socket was not found") {
+		t.Fatalf("hcSocket = %q (%q), want none and a note", got, warn.String())
 	}
 }

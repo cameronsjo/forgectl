@@ -408,7 +408,14 @@ func (s workerSetup) steps(deps module.Deps, spec workerSpec, prompt string, bri
 		now:         time.Now,
 		brief:       brief,
 		hcSelection: hcSelectionOf(s.adapter),
-		hcSocket:    func(ctx context.Context) string { return hcadapter.ListeningSocket(ctx, os.Getenv) },
+		hcSocket: func(ctx context.Context) string {
+			sock := hcadapter.ListeningSocket(ctx, os.Getenv)
+			if sock == "" {
+				// A core just started the worker, so it listens somewhere.
+				_, _ = fmt.Fprintln(warn, "forgectl: note: the worker started, but its hc core's socket was not found at any path forgectl knows, so list, read, ready, wait, brief and close will say the core is not running; set HC_SOCKET to its socket for them")
+			}
+			return sock
+		},
 		showName: func(ctx context.Context, ref backend.Ref) {
 			showWorkerName(ctx, s.adapter, ref, spec.name, warn)
 		},
