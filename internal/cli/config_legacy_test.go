@@ -85,7 +85,8 @@ func TestIntegration_Config_ShowsTheLegacyLaunchProfile(t *testing.T) {
 }
 
 // TestIntegration_Config_EmptyLaunchTableShadowsLegacy: an empty [launch]
-// table is still the authoritative section, for config as for launch.
+// table is still the authoritative section when migration is switched off, for
+// config as for launch.
 func TestIntegration_Config_EmptyLaunchTableShadowsLegacy(t *testing.T) {
 	h := newLegacyHarness(t)
 	if err := os.WriteFile(childConfigPath(h.base), []byte("[launch]\n"), 0o600); err != nil {
@@ -111,5 +112,56 @@ func TestConfig_UnparseableFileDoesNotClaimTheLegacyProfile(t *testing.T) {
 	view := effectiveLaunchView(nil, config.Config{}, config.Report{Path: "/x/config.toml", Found: true, DecodeErr: errors.New("bad")})
 	if view.ConfigPath != "/x/config.toml" || view.ConfigNote == "legacy" || view.ConfigNote == "" {
 		t.Errorf("source = %q %q, want config.toml with a note that it did not parse", view.ConfigPath, view.ConfigNote)
+	}
+}
+
+// TestIntegration_Config_ShowsAPendingLegacyMerge: without the skip variable a
+// launch first merges claunch.conf into [launch] and runs with the result, so
+// config must agree with the `launch which` that follows it.
+func TestIntegration_Config_ShowsAPendingLegacyMerge(t *testing.T) {
+	for name, section := range map[string]string{
+		"partial section": "[launch.defaults]\nmodel = \"opus\"\n",
+		"empty section":   "[launch]\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newLegacyHarness(t)
+			cfgPath, legacy := childConfigPath(h.base), legacyConfigPath(h.base)
+			if err := os.WriteFile(cfgPath, []byte(section), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(legacy, []byte("[defaults]\nmodel = \"sonnet\"\npermission_mode = \"acceptEdits\"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			type posture struct {
+				Model          string `json:"model"`
+				PermissionMode string `json:"permission_mode"`
+				ConfigNote     string `json:"config_note"`
+			}
+			var got struct {
+				LaunchResolved posture `json:"launch_resolved"`
+			}
+			stdout, stderr, err := h.execTopLevelEnv(t, nil, "config", "--json")
+			if err != nil {
+				t.Fatalf("config --json: %v\n%s", err, stderr)
+			}
+			if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+				t.Fatal(err)
+			}
+			if after, err := os.ReadFile(cfgPath); err != nil || string(after) != section { //nolint:gosec // G304: the harness's own fixture
+				t.Fatalf("config changed config.toml: %q, %v", after, err)
+			}
+			if got.LaunchResolved.ConfigNote != launchNoteMergePending {
+				t.Errorf("config_note = %q, want the pending merge", got.LaunchResolved.ConfigNote)
+			}
+
+			var which posture
+			stdout, _ = h.run(t, "which", "--json")
+			if err := json.Unmarshal([]byte(stdout), &which); err != nil {
+				t.Fatal(err)
+			}
+			if got.LaunchResolved.Model != which.Model || got.LaunchResolved.PermissionMode != which.PermissionMode || which.PermissionMode != "acceptEdits" {
+				t.Errorf("config shows %+v, launch which shows %+v", got.LaunchResolved, which)
+			}
+		})
 	}
 }
