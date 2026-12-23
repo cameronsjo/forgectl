@@ -21,7 +21,7 @@ func TestRenderVault_FoldableCallout(t *testing.T) {
 		{"open", "> [!tip]+ More\n> body\n", `<details class="callout tip" open=""><summary class="callout-title">`},
 		{"any case, alias", "> [!FAQ]- More\n> body\n", `<details class="callout note"><summary class="callout-title">`},
 		{"block id", "> [!tip]- More\n> body\n\n^co\n", `<details id="^co" class="callout tip"><summary class="callout-title">`},
-		{"alias with the default label", "> [!attention]-\n> body\n", `</svg> Attention</summary><p>body</p></details>`},
+		{"alias with the default label", "> [!attention]-\n> body\n", `</svg> Attention</summary><div class="callout-body"><p>body</p></div></details>`},
 		{"no fold sign", "> [!tip] More\n> body\n", `<blockquote class="callout tip"><div class="callout-title">`},
 	}
 	for _, c := range cases {
@@ -59,6 +59,8 @@ func TestRenderVault_FoldableCalloutMatchesPlain(t *testing.T) {
 		"> [!tip]%s Title\n>\n> ## Head\n>\n> ```go\n> x := 1\n> ```\n",
 		"> [!tip]%s Title\n> body\n>\n> > [!warning] Inner\n> > deep\n",
 		"> [!tip]%s <script>x</script>\n> body\n",
+		"> [!tip]%s See ![[pic.png]]\n> body\n",
+		"> [!tip]%s <!-- note --> T\n> body\n",
 	}
 	parts := func(out string) (string, string) {
 		m := split.FindStringSubmatch(out)
@@ -69,6 +71,10 @@ func TestRenderVault_FoldableCalloutMatchesPlain(t *testing.T) {
 		// dropped by the tree path; neither shows anything.
 		// Nor does whitespace at the start of a paragraph.
 		body := strings.ReplaceAll(m[2], "<p>\n", "<p>")
+		// The fold's body wrapper is part of the container.
+		if in, ok := strings.CutPrefix(body, `<div class="callout-body">`); ok {
+			body = strings.TrimSuffix(in, "</div>")
+		}
 		return m[1], strings.TrimSpace(strings.Replace(body, "<p></p>", "", 1))
 	}
 	for _, b := range bodies {
@@ -102,6 +108,21 @@ func TestRenderVault_NestedFoldableCallouts(t *testing.T) {
 	}
 }
 
+// TestRenderVault_FoldableCalloutContainsItsBody: raw HTML the author left
+// open in the body must not pull the rest of the note into a closed callout.
+func TestRenderVault_FoldableCalloutContainsItsBody(t *testing.T) {
+	for _, open := range []string{"<details><summary>x</summary>", "<div>", "<b>", "<ul><li>"} {
+		out := renderTrim(t, "> [!tip]- T\n> "+open+"\n> body\n\n## After\n\nrest\n", RootVault)
+		at := strings.Index(out, `<h2 id="after">`)
+		if at < 0 {
+			t.Fatalf("%s: heading lost: %s", open, out)
+		}
+		if opened, closed := strings.Count(out[:at], "<details"), strings.Count(out[:at], "</details>"); opened != closed {
+			t.Errorf("%s: the note after the callout is inside it: %s", open, out)
+		}
+	}
+}
+
 // TestRender_FoldSignLeftAlone: what is not a foldable callout is not made
 // into one.
 func TestRender_FoldSignLeftAlone(t *testing.T) {
@@ -131,7 +152,7 @@ func TestRender_FoldSignLeftAlone(t *testing.T) {
 // must still see the headings, links and comments inside, and a comment in
 // the title must stay out of the page and the word count.
 func TestRenderVault_FoldableCalloutKeepsIndex(t *testing.T) {
-	const src = "> [!tip]- Title %%secret ^gone%%\n> see [[Other]]\n>\n> ## Inside\n"
+	const src = "> [!tip]- Title ![[pic.png]] %%secret ^gone%%\n> see [[Other]]\n>\n> ## Inside\n"
 	scan, err := scanBodyFor(RootVault, []byte(src))
 	if err != nil {
 		t.Fatal(err)
@@ -139,7 +160,7 @@ func TestRenderVault_FoldableCalloutKeepsIndex(t *testing.T) {
 	if len(scan.headings) != 1 || scan.headings[0].Slug != "inside" {
 		t.Errorf("headings = %+v", scan.headings)
 	}
-	if len(scan.links) != 1 || scan.links[0].Path != "Other" || scan.links[0].Line != 2 {
+	if len(scan.links) != 2 || scan.links[0].Path != "pic.png" || scan.links[1].Path != "Other" || scan.links[1].Line != 2 {
 		t.Errorf("links = %+v", scan.links)
 	}
 	if len(scan.hidden) != 1 {

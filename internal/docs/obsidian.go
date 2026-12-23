@@ -264,8 +264,7 @@ func (commentTransformer) Transform(doc *ast.Document, reader text.Reader, pc pa
 }
 
 // removedCommentsKey holds, in the parser context, the source range of each
-// comment in a paragraph commentTransformer removed, and of each one in a
-// foldable callout's title (takeCalloutTitle). Those comments are no
+// comment in a paragraph commentTransformer removed. Those comments are no
 // longer in the tree, so linkscan reads them from here to keep a block-id
 // marker inside one out of the index.
 var removedCommentsKey = parser.NewContextKey()
@@ -933,6 +932,7 @@ func (obsidianRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
 	reg.Register(wikilink.Kind, renderWikilinkSource)
 	reg.Register(kindWikilink, renderResolvedWikilink)
 	reg.Register(kindCalloutFold, renderCalloutFold)
+	reg.Register(kindCalloutTitle, renderCalloutTitle)
 }
 
 // renderWikilinkSource renders a wikilink wikilinkTransformer left in the

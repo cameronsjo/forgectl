@@ -1,6 +1,7 @@
 package docs
 
 import (
+	"bytes"
 	"html"
 	"regexp"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
+	"go.abhg.dev/goldmark/wikilink"
 )
 
 // A foldable callout ("> [!tip]- Title", vault roots only) renders as a
@@ -19,21 +21,38 @@ import (
 // this adds nothing to it. A callout with no fold sign stays a blockquote,
 // built by transformCallouts.
 
-var kindCalloutFold = ast.NewNodeKind("ObsidianCalloutFold")
+var (
+	kindCalloutFold  = ast.NewNodeKind("ObsidianCalloutFold")
+	kindCalloutTitle = ast.NewNodeKind("ObsidianCalloutTitle")
+)
 
-// calloutFoldNode replaces the blockquote of a foldable callout. Its children
-// are the callout's body. title is plain text, escaped when rendered.
+// calloutFoldNode replaces the blockquote of a foldable callout. Its first
+// child is a calloutTitleNode and the rest are the callout's body.
 type calloutFoldNode struct {
 	ast.BaseBlock
-	style calloutStyle
-	title string
-	open  bool
+	tier string
+	open bool
 }
 
 func (n *calloutFoldNode) Kind() ast.NodeKind { return kindCalloutFold }
 
 func (n *calloutFoldNode) Dump(source []byte, level int) {
-	ast.DumpHelper(n, source, level, map[string]string{"Title": n.title}, nil)
+	ast.DumpHelper(n, source, level, map[string]string{"Tier": n.tier}, nil)
+}
+
+// calloutTitleNode is a foldable callout's title. It renders as text, which
+// is plain and escaped when written. Its children are the inline nodes the
+// text was read from: they render nothing, but the link scan and the word
+// count still find the embeds and comments among them.
+type calloutTitleNode struct {
+	ast.BaseBlock
+	icon, text string
+}
+
+func (n *calloutTitleNode) Kind() ast.NodeKind { return kindCalloutTitle }
+
+func (n *calloutTitleNode) Dump(source []byte, level int) {
+	ast.DumpHelper(n, source, level, map[string]string{"Text": n.text}, nil)
 }
 
 // calloutFoldMarker matches a foldable callout's marker at the start of its
@@ -45,7 +64,7 @@ var calloutFoldMarker = regexp.MustCompile(`^\s*\[!(?i:(` + calloutAlternation(o
 // a wikilink in the title is a node of its own.
 type calloutFoldTransformer struct{}
 
-func (calloutFoldTransformer) Transform(doc *ast.Document, reader text.Reader, pc parser.Context) {
+func (calloutFoldTransformer) Transform(doc *ast.Document, reader text.Reader, _ parser.Context) {
 	source := reader.Source()
 	var quotes []ast.Node
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
@@ -55,13 +74,13 @@ func (calloutFoldTransformer) Transform(doc *ast.Document, reader text.Reader, p
 		return ast.WalkContinue, nil
 	})
 	for _, q := range quotes {
-		foldCallout(q, source, pc)
+		foldCallout(q, source)
 	}
 }
 
 // foldCallout replaces blockquote q with a calloutFoldNode when its first
 // paragraph opens with a fold marker, and leaves it alone otherwise.
-func foldCallout(q ast.Node, source []byte, pc parser.Context) {
+func foldCallout(q ast.Node, source []byte) {
 	p := q.FirstChild()
 	if p == nil || p.Kind() != ast.KindParagraph || p.Lines().Len() == 0 {
 		return
@@ -77,10 +96,13 @@ func foldCallout(q ast.Node, source []byte, pc parser.Context) {
 	if !ok || !cutLeadingText(p, line.Start+m[1]-line.Padding) {
 		return
 	}
-	n := &calloutFoldNode{style: style, title: takeCalloutTitle(p, source, pc), open: value[m[4]] == '+'}
-	if n.title == "" {
-		n.title = style.label
+	title := takeCalloutTitle(p, source)
+	title.icon = style.icon
+	if title.text == "" {
+		title.text = style.label
 	}
+	n := &calloutFoldNode{tier: style.tier, open: value[m[4]] == '+'}
+	n.AppendChild(n, title)
 	if id, ok := q.AttributeString("id"); ok {
 		n.SetAttributeString("id", id)
 	}
@@ -120,40 +142,48 @@ func cutLeadingText(p ast.Node, end int) bool {
 	return true
 }
 
-// takeCalloutTitle reads the rest of the marker's line as the callout's title
-// and removes it from p, by calloutTitle's rule: plain text only. A line that
-// holds any markup is left in the body and the title is "". A comment in the
-// line is not on the page either way; its range is recorded in pc, as
-// commentTransformer does for one it removes, so the index and the word count
-// still leave it out.
-func takeCalloutTitle(p ast.Node, source []byte, pc parser.Context) string {
-	var title strings.Builder
+// takeCalloutTitle moves the rest of the marker's line out of p and into a
+// title node, by calloutTitle's rule: plain text only. An embed counts as
+// text, since the reader shows its source, and a comment of either kind as
+// nothing. A line that holds any other markup stays in the body, and the
+// title's text is "".
+func takeCalloutTitle(p ast.Node, source []byte) *calloutTitleNode {
+	title := &calloutTitleNode{}
+	var b strings.Builder
 	var taken []ast.Node
-	var comments []text.Segment
 scan:
 	for c := p.FirstChild(); c != nil; c = c.NextSibling() {
 		switch t := c.(type) {
 		case *commentSpanNode:
-			comments = append(comments, text.NewSegment(t.Start, t.Stop))
-			taken = append(taken, c)
+		case *ast.RawHTML:
+			if t.Segments.Len() == 0 || !bytes.HasPrefix(source[t.Segments.At(0).Start:], []byte("<!--")) {
+				trimLeadingSpace(p, source)
+				return title
+			}
+		case *wikilink.Node:
+			start, stop, ok := wikilinkSourceRange(t, source)
+			if !t.Embed || !ok {
+				trimLeadingSpace(p, source)
+				return title
+			}
+			b.Write(source[start:stop])
 		case *ast.Text:
-			appendRenderedText(&title, t, source)
-			taken = append(taken, c)
+			appendRenderedText(&b, t, source)
 			if t.SoftLineBreak() || t.HardLineBreak() {
+				taken = append(taken, c)
 				break scan
 			}
 		default:
 			trimLeadingSpace(p, source)
-			return ""
+			return title
 		}
+		taken = append(taken, c)
 	}
 	for _, c := range taken {
-		p.RemoveChild(p, c)
+		title.AppendChild(title, c)
 	}
-	if len(comments) > 0 {
-		pc.Set(removedCommentsKey, append(removedComments(pc), comments...))
-	}
-	return strings.TrimSpace(title.String())
+	title.text = strings.TrimSpace(b.String())
+	return title
 }
 
 // trimLeadingSpace drops the space between a marker and the title line left
@@ -164,16 +194,20 @@ func trimLeadingSpace(p ast.Node, source []byte) {
 	}
 }
 
-// renderCalloutFold writes the container and its summary. Everything in it is
-// this package's own markup except the title, escaped here, and the block id,
-// whose characters blockIDPattern limits.
+// renderCalloutFold writes the container. The id is a block id, whose
+// characters blockIDPattern limits; the rest is this package's own markup.
+//
+// The body sits in a <div>, whose end tag also closes whatever raw HTML the
+// author left open in it. Without one, this node's </details> would close an
+// author's unclosed <details> instead, and the rest of the note would fold
+// away with the callout.
 func renderCalloutFold(w util.BufWriter, _ []byte, n ast.Node, entering bool) (ast.WalkStatus, error) {
 	c, ok := n.(*calloutFoldNode)
 	if !ok {
 		return ast.WalkContinue, nil
 	}
 	if !entering {
-		_, _ = w.WriteString("</details>\n")
+		_, _ = w.WriteString("</div></details>\n")
 		return ast.WalkContinue, nil
 	}
 	_, _ = w.WriteString("<details")
@@ -182,11 +216,20 @@ func renderCalloutFold(w util.BufWriter, _ []byte, n ast.Node, entering bool) (a
 			_, _ = w.WriteString(` id="` + html.EscapeString(string(id)) + `"`)
 		}
 	}
-	_, _ = w.WriteString(` class="callout ` + c.style.tier + `"`)
+	_, _ = w.WriteString(` class="callout ` + c.tier + `"`)
 	if c.open {
 		_, _ = w.WriteString(` open=""`)
 	}
-	_, _ = w.WriteString(`><summary class="callout-title"><svg viewBox="0 0 24 24">` + c.style.icon + `</svg> ` +
-		html.EscapeString(c.title) + "</summary>\n")
+	_, _ = w.WriteString(">")
 	return ast.WalkContinue, nil
+}
+
+// renderCalloutTitle writes the summary and opens the body's <div>, which
+// renderCalloutFold closes.
+func renderCalloutTitle(w util.BufWriter, _ []byte, n ast.Node, entering bool) (ast.WalkStatus, error) {
+	if t, ok := n.(*calloutTitleNode); ok && entering {
+		_, _ = w.WriteString(`<summary class="callout-title"><svg viewBox="0 0 24 24">` + t.icon + `</svg> ` +
+			html.EscapeString(t.text) + "</summary>\n" + `<div class="callout-body">` + "\n")
+	}
+	return ast.WalkSkipChildren, nil
 }

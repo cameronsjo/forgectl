@@ -10,6 +10,11 @@ Plain callouts are built after the sanitizer: `transformCallouts` finds `<blockq
 4. **The title follows the plain callout's rule.** Plain text becomes the title; a line with markup keeps the type's label and stays in the body. A test renders each shape both ways and compares them.
 5. **The icon is skipped by the pan/zoom script by position.** The sanitizer drops `aria-hidden`, which that script uses to tell icons from diagrams. Admitting the attribute would widen the policy, so the script skips an SVG inside `summary.callout-title`.
 
+6. **The body sits in a `<div>`.** Its end tag closes raw HTML an author left open in the body. Otherwise an unclosed `<details>` there would take the callout's own `</details>`, and the rest of the note would fold away.
+
 ## Risks / Trade-offs
+
+- A stray `</details>` in the body ends the callout early, as a stray `</blockquote>` ends a plain one.
+- Live reload keeps a callout as it is on screen, so changing its `-` to `+` while the page is open shows after a manual reload. Hand-written `<details>` behave the same way.
 
 - Plain and foldable callouts are built in two places. The comparison test is what keeps them alike.
