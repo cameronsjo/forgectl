@@ -110,6 +110,9 @@ type SearchResponse struct {
 	// SkippedPaths is additive (ADR-0008): a separate key because Skipped
 	// already counts dropped hits.
 	SkippedPaths []SkippedPath `json:"skipped_paths"`
+	// oversized is how many of Skipped were records over maxRgRecordBytes,
+	// which may have been good hits; the rest were refused by the index.
+	oversized int
 }
 
 // ValidateQuery rejects a query before any subprocess sees it: an empty or
@@ -341,6 +344,7 @@ func (s Searcher) searchRoot(ctx context.Context, idx *Index, root Root, rgPath,
 	runErr := s.Runner.RunStreaming(runCtx, nil, stream, stderr, rgPath, rgArgs(q, path)...)
 	stream.Close()
 	resp.Skipped += stream.oversized
+	resp.oversized += stream.oversized
 
 	if ctxErr := ctx.Err(); ctxErr != nil && !resp.Truncated {
 		return false, fmt.Errorf("docs search: %w", ctxErr)

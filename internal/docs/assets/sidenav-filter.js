@@ -81,7 +81,7 @@
     if (empty) {
       var anyLink = links.some(function (a) { return matches(a, q); });
       empty.hidden = anyLink;
-      empty.textContent = anyLink ? "" : "No docs match \u201c" + input.value.trim() + "\u201d.";
+      empty.textContent = anyLink ? "" : "No doc titles match \u201c" + input.value.trim() + "\u201d.";
     }
 
     groups.forEach(function (g) {

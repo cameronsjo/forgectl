@@ -142,7 +142,9 @@ func TestScanDoc_HeadingsWithSlug(t *testing.T) {
 		t.Fatalf("Headings = %+v, want %+v", meta.Headings, want)
 	}
 	for i, w := range want {
-		if meta.Headings[i] != w {
+		got := meta.Headings[i]
+		got.Line = 0 // TestScanDoc_HeadingLines
+		if got != w {
 			t.Errorf("Headings[%d] = %+v, want %+v", i, meta.Headings[i], w)
 		}
 	}

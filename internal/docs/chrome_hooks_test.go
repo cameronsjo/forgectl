@@ -119,7 +119,7 @@ func chromeRead(t *testing.T, rel string) string {
 // targets by data-* attributes or by the elements this repo's scripts hand
 // them.
 var chromeScripts = []string{
-	"copy.js", "math-init.js", "mermaid-init.js", "nav-toggle.js",
+	"copy.js", "docs-search.js", "math-init.js", "mermaid-init.js", "nav-toggle.js",
 	"reload.js", "sidenav-filter.js", "svg-panzoom.js",
 }
 

@@ -218,6 +218,17 @@ main.surface-document { max-width: 820px; }
    (docs/artificer-adaptations.md A6). */
 .docs-nav .search > input:focus-visible { outline: none; }
 
+/* ── Full-text hits (docs-search.js): above the tree, scrolling on their own
+   so the tree stays in reach. ── */
+.search-hits { flex: none; max-height: 50%; overflow-y: auto; margin-top: var(--s-sm); border-bottom: 1px solid var(--border); font-size: 13px; }
+.search-hits__status { margin: 0; padding: 0 var(--s-md) var(--s-xs); color: var(--fg-secondary); font-size: 12px; }
+.search-hits__list { list-style: none; margin: 0; padding: 0 0 var(--s-sm); }
+.search-hits__hit { display: block; padding: 4px var(--s-md); text-decoration: none; color: var(--fg); }
+.search-hits__hit:hover { background: var(--bg); color: var(--fg); }
+.search-hits__hit:focus-visible { outline-offset: var(--focus-offset-inset); }
+.search-hits__title { display: block; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-hits__snippet { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; color: var(--fg-secondary); font-size: 12px; line-height: 1.4; }
+
 /* ── Landing page ── */
 .home h1 { margin-bottom: 0; }
 .doc-body .empty-state__title { margin: 0; font-size: var(--t-body-lg-size); color: var(--fg); }
@@ -311,6 +322,7 @@ main.surface-document:focus-visible { outline: var(--focus-width) solid var(--ac
 <script src="/assets/artificer-tree.js" defer></script>
 <script src="/assets/sidenav-filter.js" defer></script>
 <script src="/assets/nav-toggle.js" defer></script>
+<script src="/assets/docs-search.js" defer></script>
 <script src="/assets/copy.js" defer></script>
 <!-- mermaid must be parsed before its init script runs; both are deferred, and
      deferred scripts execute in document order, so this ordering is the
@@ -338,10 +350,14 @@ main.surface-document:focus-visible { outline: var(--focus-width) solid var(--ac
     <aside class="docs-nav" id="docs-nav" data-fc="docs-nav">
       <div class="search">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <label class="sr-only" for="doc-filter">Filter docs</label>
-        <input id="doc-filter" data-fc="doc-filter" type="search" placeholder="Filter docs…" autocomplete="off"/>
+        <label class="sr-only" for="doc-filter">Search docs</label>
+        <input id="doc-filter" data-fc="doc-filter" type="search" placeholder="Search docs…" aria-keyshortcuts="/" autocomplete="off"/>
       </div>
       <p class="note sidenav-empty" id="filter-empty" data-fc="filter-empty" role="status" hidden></p>
+      <section class="search-hits" data-fc="search-hits" aria-label="Text matches" hidden>
+        <p class="search-hits__status" data-fc="search-status" role="status"></p>
+        <ul class="search-hits__list" data-fc="search-list"></ul>
+      </section>
       <nav class="sidenav" data-fc="sidenav" aria-label="Indexed docs">
         {{range .Groups}}
         <div class="sidenav__group">{{.Root}}</div>

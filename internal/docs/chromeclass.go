@@ -25,7 +25,7 @@ import (
 var chromeClassFamilies = []string{
 	// The reader shell (templates/shell.html.tmpl).
 	"appbar", "content-grid", "doc-body", "docs-nav", "empty-state", "home",
-	"live-dot", "live-status", "nav-toggle", "outline", "sidenav",
+	"live-dot", "live-status", "nav-toggle", "outline", "search-hits", "sidenav",
 	"skip-link", "status-item", "status-spacer", "statusbar",
 	"surface-document", "surface-tool", "theme-toggle", "wordmark",
 	// Generated after the sanitizer (frontmatterHTML), so a doc never
