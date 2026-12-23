@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Search route
-`docs serve` SHALL answer `GET /api/search?q=` with at most 30 full-text hits as `{"query","results","truncated","partial"}`, each result carrying `root`, `path`, `title`, `line`, `snippet`, the `heading` slug it sits under and an `href`. It MUST use ripgrep, pass every hit through the docs index, and read no parameter but `q`. `truncated` means more hits may exist, including in a doc that returned five. An invalid query is 400 and MUST NOT start a process. Hits come from the markdown source, so they can include text the page hides.
+`docs serve` SHALL answer `GET /api/search?q=` with at most 30 full-text hits as `{"query","results","truncated","partial"}`, each result carrying `root`, `path`, `title`, `line`, `snippet`, the `heading` slug it sits under and an `href`. It MUST use ripgrep, pass every hit through the docs index, and read no parameter but `q`.
 
 #### Scenario: Hit under a heading
 - **WHEN** the reader's page searches for text that follows `## Step One`
@@ -10,6 +10,13 @@
 #### Scenario: Doc outside the root
 - **WHEN** a symlink in the root points at a matching file outside it
 - **THEN** no hit names that file
+
+### Requirement: Search route answers
+`truncated` SHALL be true when more hits may exist, including in a doc that returned five. An invalid query is 400 and MUST NOT start a process. Hits come from the markdown source, so they can include text the page hides.
+
+#### Scenario: Line break in the query
+- **WHEN** the query holds a line break
+- **THEN** the answer is 400 and no search runs
 
 ### Requirement: Search route limits
 The search route SHALL run at most two searches at once, each under a five second deadline, and answer 429 when no slot frees within a second. Besides the checks every route has, it MUST answer 403 when the `X-Forgectl-Search` header is absent, `Sec-Fetch-Site` is present and not `same-origin` or `none`, or `Sec-Fetch-Dest` is present and not `empty`. A response MUST NOT contain an absolute path or a backend's error text.
