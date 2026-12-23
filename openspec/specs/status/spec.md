@@ -62,15 +62,15 @@ Every section error and note SHALL be escaped for the terminal and capped at 200
 - **THEN** `bound` is `{"limit": 0, "truncated": false, "cut": []}` and nothing is cut
 
 ### Requirement: Flag refusals before any source runs
-`status` MUST refuse, before any section runs and with exit 1, a `--timeout` of zero or less, a negative `--limit` (code `usage_error` under `--json`), `--limit` with `--tui`, and `--tui` with `--json` or `--strict`.
+`status` MUST refuse, before any section runs and with exit 2 (code `usage_error` under `--json`), a `--timeout` of zero or less, a negative `--limit`, `--limit` with `--tui`, and `--tui` with `--json` or `--strict`.
 
 #### Scenario: Zero timeout
 - **WHEN** `forgectl status --timeout 0s` is run
-- **THEN** it exits 1 and no section source runs
+- **THEN** it exits 2 and no section source runs
 
 #### Scenario: Negative limit under --json
 - **WHEN** `forgectl status --json --limit -1` is run
-- **THEN** stdout is empty, stderr holds one object with code `usage_error`, and the exit status is 1
+- **THEN** stdout is empty, stderr holds one object with code `usage_error`, and the exit status is 2
 
 ### Requirement: Human view leads with a verdict
 Without `--json`, the first line SHALL say how many problems need attention, naming the affected sections and a reason, or `nothing needs you`. Sections sharing a cause MUST count as one problem. Each section line leads with its state glyph, and lists are capped at 10 projects and 5 PRs unless `--limit` is given.

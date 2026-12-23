@@ -46,7 +46,7 @@ GitHub degradation notes SHALL name a cause and fix where gh's exit status or ou
 - **THEN** the note names the cause and `gh auth login` as the fix, with no gh stderr text
 
 ### Requirement: Bounded list output
-`--limit N` SHALL keep the first N rows; `--limit 0` keeps every row. The human table MUST default to 100 rows and print a `showing N of M` hint on stderr when cut. With `--json`, no `--limit` keeps the bare array; any `--limit` SHALL emit `{truncated,total,shown,limit,hint,notes,items}` in that key order. `--fields` (with `--json`) SHALL keep only named row keys in order; an unknown name MUST exit 1 listing valid names.
+`--limit N` SHALL keep the first N rows; `--limit 0` keeps every row. The human table MUST default to 100 rows and print a `showing N of M` hint on stderr when cut. With `--json`, no `--limit` keeps the bare array; any `--limit` SHALL emit `{truncated,total,shown,limit,hint,notes,items}` in that key order. `--fields` (with `--json`) SHALL keep only named row keys in order; an unknown name MUST exit 2 listing valid names. `--fields` without `--json` and a negative `--limit` MUST exit 2.
 
 #### Scenario: Bounded JSON
 - **WHEN** the inventory has 120 rows and the operator runs `projects list --json --limit 50`
@@ -54,7 +54,7 @@ GitHub degradation notes SHALL name a cause and fix where gh's exit status or ou
 
 #### Scenario: Unknown field
 - **WHEN** the operator passes `--fields host,bogus`
-- **THEN** the command exits 1 and lists the valid field names
+- **THEN** the command exits 2 and lists the valid field names
 
 ### Requirement: Headless selector contract
 `clone` and `worktree` SHALL show an interactive picker when stdin and stdout are both terminals. `projects` and `projects pick` SHALL show one, drawn on stderr, when stdin and stderr are both terminals. Without those terminals an ambiguous selection MUST print one sanitized display identity per candidate and exit 1 rather than guessing: `clone` and `worktree` on stdout, `projects` and `projects pick` on stderr.

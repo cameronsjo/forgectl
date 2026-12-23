@@ -77,7 +77,7 @@ The recent rows SHALL hold command paths only, each resolved against the registe
 - **THEN** a recent row shows at most the command path `env set`, never `TOKEN=abc`
 
 ### Requirement: menu scoped to one group
-`forgectl menu <group>` SHALL accept a command name (keeping rows whose command path starts with it) or an area name (keeping `commands` rows in that area), keeping `header` and `first_run`. A name that is neither MUST be a usage error, exit 1 with code `usage_error` under `--json`, that lists every valid command and area name.
+`forgectl menu <group>` SHALL accept a command name (keeping rows whose command path starts with it) or an area name (keeping `commands` rows in that area), keeping `header` and `first_run`. A name that is neither MUST be a usage error, exit 2 with code `usage_error` under `--json`, that lists every valid command and area name.
 
 #### Scenario: One area
 - **WHEN** `forgectl menu --json repos` is run
@@ -85,7 +85,7 @@ The recent rows SHALL hold command paths only, each resolved against the registe
 
 #### Scenario: Unknown group
 - **WHEN** `forgectl menu --json nosuch` is run
-- **THEN** stdout is empty, stderr holds one object with code `usage_error`, and the exit status is 1
+- **THEN** stdout is empty, stderr holds one object with code `usage_error`, and the exit status is 2
 
 ### Requirement: menu reads only git files and the review store
 The status line SHALL come from the checkout's `.git` files and the PR review store, both read locally under the hub's short time budget. `menu` MUST NOT use the network, and the review store MUST be read only when it already exists.

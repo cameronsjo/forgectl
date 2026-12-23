@@ -46,6 +46,8 @@ Setup failures raised before any verb starts (an unresolvable `$HOME`, a relativ
 | `resume` flag and argument errors (not `resume snapshot`) | 1 | 2 |
 | `sessions sync`, `search`, `why`, `last` with no concordance DSN configured (`usage_error` under `--json`; `sync --dry-run` needs no DSN; a DSN that cannot be reached stays 1) | 1 | 2 |
 | `review` with a malformed `--repo` or an unknown `--kind` (`usage_error` under `--json`) | 1 | 2 |
+| `review` and `projects list` with a negative `--limit`, an unknown `--fields` name, or `--fields` without `--json`; `menu` with an unknown group (`usage_error` under `--json`) | 1 | 2 |
+| `status` with a negative `--limit`, a `--timeout` of zero or less, `--limit` with `--tui`, or `--tui` with `--json` or `--strict` (`usage_error` under `--json`) | 1 | 2 |
 | `pr prs` when every gh query failed (no list; under `--json` one failure object) | 0 | 1 |
 | `pr dash` when both gh queries failed (the dashboard is still written) | 0 | 1 |
 

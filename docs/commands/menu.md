@@ -28,7 +28,7 @@ The line under the list shows the exact `$ forgectl …` the selected row runs. 
 - **A command** (`forgectl menu --json desk`, `forgectl menu --json pr`): the `pinned`, `recent` and `commands` rows whose command path starts with that name.
 - **An area** (`forgectl menu --json repos`): the `commands` rows whose `group` key is that area. The areas are `agents`, `repos`, `shell`, `setup`, and `other` while some command is not placed in one of the first four. Every area name `forgectl menu --help` lists is accepted, even on a build where one has no command registered (it prints an empty document). An area has no pinned or recent rows.
 
-`header` and `first_run` stay, so the shape does not change. A name that is neither is a usage error (exit 1, code `usage_error` under `--json`) that lists every command name and every area name. `forgectl menu --help` carries the same pointer.
+`header` and `first_run` stay, so the shape does not change. A name that is neither is a usage error (exit 2, code `usage_error` under `--json`) that lists every command name and every area name. `forgectl menu --help` carries the same pointer.
 
 `menu` changes nothing and never runs a row. It needs no TTY and opens no screen. It exits 0.
 

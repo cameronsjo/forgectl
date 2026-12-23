@@ -27,7 +27,7 @@ forgectl status --tui                    # the cockpit: the same sections on one
 
 The sections run concurrently, and each has its own deadline, set with `--timeout` (default 20s). A section fails when its source returns an error, panics on the goroutine that runs it, or misses the deadline. A source that returns after the deadline counts as missing it, even when it returned data, because sources read under a cancelled context can report ordinary-looking data such as an `unknown` tree. A source that returned before the deadline is judged on what it returned, however late the report reads it. A failed section is reported as failed, and the other sections still report. A failed section never fails the command.
 
-`status` exits 0 whatever the sections report, like `bench status` and `pr dash`. With `--strict`, it writes the full report and then exits 1 when any section is not `ok`, like `projects list --strict`. Under `--json`, that exit adds nothing to stderr, because the report on stdout is the verdict ([json-contract.md](../json-contract.md)). A `--timeout` of zero or less is refused before any source runs (exit 1).
+`status` exits 0 whatever the sections report, like `bench status` and `pr dash`. With `--strict`, it writes the full report and then exits 1 when any section is not `ok`, like `projects list --strict`. Under `--json`, that exit adds nothing to stderr, because the report on stdout is the verdict ([json-contract.md](../json-contract.md)). A `--timeout` of zero or less is refused before any source runs (exit 2, code `usage_error` under `--json`).
 
 ## Bounding the output with `--limit`
 
@@ -48,7 +48,7 @@ The sections run concurrently, and each has its own deadline, set with `--timeou
 
 **What a cut keeps.** When `--limit` is above 0, `git.projects` is sorted attention-first (dirty, ahead or unreadable trees, then clean trees, then plain directories; discovery order within each group) before the cut. The text view lists exactly the first group, so both views keep the same projects. Without `--limit`, the order is unchanged. The three `prs` lists keep their own order.
 
-Without `--json`, `--limit N` replaces the text view's caps (10 projects, 5 PRs) with N for each list; `--limit 0` lists every row. `--fields` exists only on `review` and `projects list`. `--limit` with `--tui` is refused (exit 1): the cockpit has its own layout. A negative `--limit` is a usage error (exit 1, code `usage_error` under `--json`). `--limit` does not shorten the run, since every section still runs under its `--timeout`.
+Without `--json`, `--limit N` replaces the text view's caps (10 projects, 5 PRs) with N for each list; `--limit 0` lists every row. `--fields` exists only on `review` and `projects list`. `--limit` with `--tui` is refused (exit 2): the cockpit has its own layout. A negative `--limit` is a usage error (exit 2, code `usage_error` under `--json`). `--limit` does not shorten the run, since every section still runs under its `--timeout`.
 
 ## `--json` shape
 
@@ -155,6 +155,6 @@ The human view can change between releases. Scripts should read `--json`, whose 
 
 - **Refresh.** Opening the cockpit runs one full collection. After that, only `git` refreshes itself, every 60s; it reads local clones and makes no network call. `prs` (which calls `gh`), `clean` and `bench` refresh only when you press `r` or `R`. A section refreshes at most once every 15s, and only one refresh per section runs at a time. A section whose source is still running after its `--timeout` shows as failed, but stays `refreshing…`, and refuses another refresh, until that source has actually returned.
 
-`--tui` needs a terminal on both stdin and stdout. Without one, it exits 1 and points at `--json`. Under `TERM=dumb`, which cannot draw a full-screen view, it exits 1 and points at plain `status`. It can't be combined with `--json` or `--strict`. `--timeout` still bounds each section. Every name, title, path, note and error is escaped for the terminal and capped.
+`--tui` needs a terminal on both stdin and stdout. Without one, it exits 1 and points at `--json`. Under `TERM=dumb`, which cannot draw a full-screen view, it exits 1 and points at plain `status`. It can't be combined with `--json` or `--strict` (exit 2). `--timeout` still bounds each section. Every name, title, path, note and error is escaped for the terminal and capped.
 
 Unlike the hub, the cockpit has no `1`–`9` keys. Its rows carry no visible numbers, and a digit on a PR row would start a review on a row nobody saw numbered.

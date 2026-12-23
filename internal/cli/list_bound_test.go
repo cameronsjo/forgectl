@@ -501,7 +501,7 @@ func TestReviewJSON_NoReviewedStorePathIsANote(t *testing.T) {
 	}
 }
 
-func TestListBound_BadValuesAreUsageErrorsWithExitOne(t *testing.T) {
+func TestListBound_BadValuesAreUsageErrors(t *testing.T) {
 	// review: a negative --limit and an unknown --fields name.
 	for _, args := range [][]string{
 		{"--json", "--limit", "-1"},
@@ -513,8 +513,8 @@ func TestListBound_BadValuesAreUsageErrorsWithExitOne(t *testing.T) {
 		cmd.SetErr(&stderr)
 		cmd.SetArgs(args)
 		err := cmd.ExecuteContext(context.Background())
-		if err == nil || ExitCode(err) != 1 {
-			t.Errorf("review %v: err %v exit %d, want an error with exit 1 (unchanged by this PR)", args, err, ExitCode(err))
+		if err == nil || ExitCode(err) != exitUsage {
+			t.Errorf("review %v: err %v exit %d, want exit 2", args, err, ExitCode(err))
 		}
 		if got := failureCode(t, stderr.String()); got != "usage_error" {
 			t.Errorf("review %v: code %q, want usage_error", args, got)
@@ -533,8 +533,8 @@ func TestListBound_BadValuesAreUsageErrorsWithExitOne(t *testing.T) {
 		cmd.SetErr(&stderr)
 		cmd.SetArgs(args)
 		err := cmd.ExecuteContext(context.Background())
-		if err == nil || ExitCode(err) != 1 {
-			t.Errorf("projects list %v: err %v exit %d, want exit 1", args, err, ExitCode(err))
+		if err == nil || ExitCode(err) != exitUsage {
+			t.Errorf("projects list %v: err %v exit %d, want exit 2", args, err, ExitCode(err))
 		}
 		if got := failureCode(t, stderr.String()); got != "usage_error" {
 			t.Errorf("projects list %v: code %q, want usage_error", args, got)
@@ -547,8 +547,8 @@ func TestListBound_BadValuesAreUsageErrorsWithExitOne(t *testing.T) {
 	cmd.SetErr(&stderr)
 	cmd.SetArgs([]string{"--json", "--limit", "-3"})
 	err := cmd.ExecuteContext(context.Background())
-	if err == nil || ExitCode(err) != 1 {
-		t.Errorf("status --limit -3: err %v exit %d, want exit 1", err, ExitCode(err))
+	if err == nil || ExitCode(err) != exitUsage {
+		t.Errorf("status --limit -3: err %v exit %d, want exit 2", err, ExitCode(err))
 	}
 	if got := failureCode(t, stderr.String()); got != "usage_error" {
 		t.Errorf("status --limit -3: code %q, want usage_error", got)
