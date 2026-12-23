@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -575,6 +576,28 @@ func (d *Document) Set(key, value string) error {
 	return nil
 }
 
+// keyShapedLineRE matches a line a line-based reader such as docker's
+// --env-file takes as an assignment.
+var keyShapedLineRE = regexp.MustCompile(`^[ \t]*(?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*=`)
+
+// splitsIntoKey reports whether a reader that takes one line at a time would
+// find another assignment inside key's value: the value is written over
+// several raw lines, and one after the first is shaped like KEY=.
+func (d *Document) splitsIntoKey(key string) bool {
+	defaultTerm := "\n"
+	if d.crlf {
+		defaultTerm = "\r\n"
+	}
+	for _, l := range d.Lines {
+		if l.Kind != KindPair || l.Key != key {
+			continue
+		}
+		written := strings.Split(encodeValue(l.Value, l.Inline != "", boundaryTerm(l, defaultTerm) == "\r\n"), "\n")
+		return slices.ContainsFunc(written[1:], keyShapedLineRE.MatchString)
+	}
+	return false
+}
+
 // lineNumber returns the 1-based physical source line number where
 // d.Lines[idx] begins, for duplicate-key error messages.
 func (d *Document) lineNumber(idx int) int {
@@ -708,8 +731,8 @@ func encode(export bool, key, value, inline string, crlf bool) string {
 	return b.String()
 }
 
-// encodeValue renders value so that this package, bash and python-dotenv all
-// read it back unchanged wherever one form suits all three (#1694). quoted
+// encodeValue renders value so that this package, bash, zsh and python-dotenv all
+// read it back unchanged wherever one form suits all four (#1694). quoted
 // rules out the bare form; crlf says the line ends in CRLF.
 //
 //   - Bare, when it is made entirely of unambiguous characters.
@@ -718,19 +741,19 @@ func encode(export bool, key, value, inline string, crlf bool) string {
 //     value with a double or trailing backslash is double-quoted instead,
 //     unless it has a backquote, which bash would run.
 //   - Double-quoted otherwise, escaping backslash FIRST, then '"', then '$'
-//     (any other order double-escapes). '$' is escaped only when bash would
-//     expand one of them: python-dotenv keeps the backslash of `\$`, so an
-//     escape bash does not need would change the value there.
+//     (any other order double-escapes). '$' is escaped only when bash or zsh
+//     would expand one of them: python-dotenv keeps the backslash of `\$`, so
+//     an escape neither shell needs would change the value there.
 //
-// A newline is written as itself, which all three read; bash reads `\n` as two
+// A newline is written as itself, which all four read; bash reads `\n` as two
 // characters. A line ending in CRLF keeps the `\n` escape: bash misreads that
 // line anyway, and an editor that normalizes line endings would turn a raw
 // newline into CRLF and so change the value. So does a value with a '\r', which
 // python-dotenv would fold into the newline. Neither applies to a value with a
 // backquote, which bash would run inside the double quotes the escape needs.
 //
-// Some values have no form all three read, such as one with both `'` and
-// `$name`. Those stay right for this package and bash, except that bash runs
+// Some values have no form all four read, such as one with both `'` and
+// `$name`. Those stay right for this package and the shells, except that a shell runs
 // a backquote inside double quotes. docs/commands/env.md lists them.
 //
 // A carriage return is deliberately NOT escaped. A '\r' is written raw,
@@ -756,7 +779,7 @@ func encodeValue(value string, quoted, crlf bool) string {
 	v := value
 	v = strings.ReplaceAll(v, `\`, `\\`)
 	v = strings.ReplaceAll(v, `"`, `\"`)
-	if bashExpandsDollar(value) {
+	if shellExpandsDollar(value) {
 		v = strings.ReplaceAll(v, `$`, `\$`)
 	}
 	if escapeNewline {
@@ -765,19 +788,25 @@ func encodeValue(value string, quoted, crlf bool) string {
 	return `"` + v + `"`
 }
 
-// bashExpandsDollar reports whether bash would expand any '$' in value inside
-// double quotes: one followed by a name, a digit, a special parameter, or an
-// opening brace, parenthesis or bracket. A non-ASCII byte counts too, because
-// bash can read it as a letter depending on the locale.
-func bashExpandsDollar(value string) bool {
+// shellExpandsDollar reports whether bash or zsh would expand any '$' in value
+// inside double quotes: one followed by a name, a digit, a special parameter,
+// or an opening brace, parenthesis or bracket. A non-ASCII byte counts too,
+// because a shell can read it as a letter depending on the locale.
+//
+// zsh alone also drops `$=`, `$~` and `$^` whatever follows, and expands `$+`
+// before a name (measured on zsh 5.9).
+func shellExpandsDollar(value string) bool {
+	startsName := func(c byte) bool {
+		return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c >= 0x80
+	}
 	for i := 0; i+1 < len(value); i++ {
 		if value[i] != '$' {
 			continue
 		}
 		c := value[i+1]
 		switch {
-		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c >= 0x80,
-			strings.IndexByte("_{([@*#?$!-", c) >= 0:
+		case startsName(c), strings.IndexByte("{([@*#?$!-=~^", c) >= 0,
+			c == '+' && i+2 < len(value) && startsName(value[i+2]):
 			return true
 		}
 	}

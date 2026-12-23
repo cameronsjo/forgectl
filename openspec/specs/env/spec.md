@@ -122,7 +122,7 @@ Scratch files and directories forgectl creates beside a target MUST carry a hash
 - **THEN** the next `env set --sops` on that target refuses and names the directory
 
 ### Requirement: New values read back the same elsewhere
-`env set` SHALL write a value so that forgectl, `bash` sourcing the file, and python-dotenv all read it back unchanged, whenever one form does that for all three. Where none does, forgectl MUST still read it back unchanged, and `docs/commands/env.md` SHALL list the case. Changing how new values are written MUST NOT change how a value already on disk is read.
+`env set` SHALL write a value so that forgectl, `bash` and `zsh` sourcing the file, and python-dotenv all read it back unchanged, whenever one form does that for all of them. Where none does, forgectl MUST still read it back unchanged, and `docs/commands/env.md` SHALL list the case. Changing how new values are written MUST NOT change how a value already on disk is read.
 
 #### Scenario: Apostrophe and a dollar sign bash leaves alone
 - **WHEN** the value `it's 5$` is piped into `env set`
@@ -132,9 +132,16 @@ Scratch files and directories forgectl creates beside a target MUST carry a hash
 - **WHEN** a PEM key is piped into `env set` on a file with LF line endings
 - **THEN** forgectl, bash and python-dotenv each read back the same lines
 
-#### Scenario: No form suits all three
-- **WHEN** the value `it's $5` is piped into `env set`
-- **THEN** forgectl and bash read it back unchanged
+#### Scenario: No form suits every reader
+- **WHEN** the value `it's $5` or `it's $+HOME` is piped into `env set`
+- **THEN** forgectl, bash and zsh read it back unchanged
+
+### Requirement: Warn when a value line looks like a key
+When a value is written over several lines and one after the first is shaped like `KEY=`, `env set` MUST warn on stderr, naming the key and no part of the value.
+
+#### Scenario: A line of the value looks like a key
+- **WHEN** a value whose second line is `INNER=x` is piped into `env set KEY` on a file with LF line endings
+- **THEN** the value is written, and stderr warns that `KEY` spans several lines without printing `INNER`
 
 ### Requirement: Setting a key keeps its trailing comment
 When the key's current value is quoted and followed by a comment, `env set` MUST keep that comment, with its leading whitespace, after the new value, and MUST quote the new value. `env redact` MUST still mask the comment.
