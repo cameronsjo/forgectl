@@ -122,7 +122,9 @@ func (f *hcVerbFixture) startCore() {
 	f.t.Cleanup(f.stopCore)
 }
 
-func (f *hcVerbFixture) reads(history, screen bool) { f.shows("claude-ready-acceptedits", history, screen) }
+func (f *hcVerbFixture) reads(history, screen bool) {
+	f.shows("claude-ready-acceptedits", history, screen)
+}
 
 // shows makes both reads return the captured screen named.
 func (f *hcVerbFixture) shows(captured string, history, screen bool) {
