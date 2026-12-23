@@ -127,7 +127,7 @@ func runSurfaceReady(cmd *cobra.Command, deps module.Deps, opts readyOptions) er
 	ctx, cancel := context.WithTimeout(cmd.Context(), opts.Timeout+opts.Interval)
 	defer cancel()
 	res := waitReady(ctx, readyLoop{
-		read:     w.read,
+		read:     w.readPrompt,
 		evaluate: w.evaluate,
 		now:      time.Now,
 		sleep:    resume.SleepContext,
@@ -149,15 +149,30 @@ type openedWorker struct {
 	table *ready.Table
 }
 
-// read reads the worker's screen for ready, wait and brief. An hc worker
-// whose program has exited reads as gone.
+// read reads the worker's screen and history for wait, which looks for a
+// REPORT line in them. A worker whose program has exited reads as gone.
 func (w *openedWorker) read(ctx context.Context) (ready.Screen, error) {
-	return hcScreenReader(w.hc, w.ref, true)(ctx)
+	return liveScreen(w.hc.WorkerScreen(ctx, w.ref))
+}
+
+// readPrompt is read for ready, which needs only the prompt at the bottom of
+// the screen: a history hc cannot return whole does not fail it
+// (forgectl#1471).
+func (w *openedWorker) readPrompt(ctx context.Context) (ready.Screen, error) {
+	return liveScreen(w.hc.WorkerPromptScreen(ctx, w.ref))
+}
+
+// liveScreen is a worker read as a ready.Screen, gone once its program exited.
+func liveScreen(w hcadapter.Worker, err error) (ready.Screen, error) {
+	if err != nil {
+		return ready.Screen{}, err
+	}
+	return screenOfWorker(w, true)
 }
 
 // liveScreenText is brief's screen read: a worker whose program exited after
-// the status check is gone, not a screen to judge, since WorkerScreen returns
-// a finished terminal's history.
+// the status check is gone, not a screen to judge, since WorkerPromptScreen
+// returns a finished terminal's history.
 func liveScreenText(w hcadapter.Worker, err error) (string, error) {
 	if err != nil {
 		return "", err

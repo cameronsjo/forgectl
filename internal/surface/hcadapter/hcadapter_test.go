@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -22,8 +23,10 @@ type fakeHC struct {
 	createExit  int
 	// sendKind, when set, is the error kind `hc send` fails with.
 	sendKind string
-	// partialRead makes `hc read` report an incomplete screen.
-	partialRead bool
+	// partialRead makes an `hc read` that asks for history (--lines) report an
+	// incomplete one, and partialScreen a read of the screen alone.
+	partialRead   bool
+	partialScreen bool
 	// lsReply, when set, is what `hc ls` prints; lsFail makes it fail.
 	lsReply string
 	lsFail  bool
@@ -71,6 +74,9 @@ func (f *fakeHC) runner() *exec.FakeSensitiveRunner {
 			// hc answers a finished terminal from history, never complete.
 			if strings.Contains(f.terminals[lastAddress(cmd, f.terminals)], `"state":"finished"`) {
 				return ok(`{"complete":false,"how":"history","text":"last screen\n"}`), nil
+			}
+			if history := slices.ContainsFunc(cmd.Args, exec.MustFixed("--lines").Equal); !history {
+				return ok(`{"complete":` + strconv.FormatBool(!f.partialScreen) + `,"how":"screen","text":"the screen\n"}`), nil
 			}
 			if f.partialRead {
 				return ok(`{"complete":false,"how":"screen","text":"hel"}`), nil
@@ -694,6 +700,47 @@ func TestIncompleteReadIsUnreadable(t *testing.T) {
 	ref := startWorker(t, f, a)
 	if _, err := a.WorkerScreen(context.Background(), ref); !errors.Is(err, ErrUnreadable) {
 		t.Fatalf("err = %v, want ErrUnreadable", err)
+	}
+}
+
+// TestPromptScreenAcceptsAnIncompleteHistory pins forgectl#1471: ready and
+// brief need only the prompt at the bottom of the screen, so a history hc
+// cannot return whole does not fail them, while a screen hc cannot return
+// whole still does. A complete history is one read, as before.
+func TestPromptScreenAcceptsAnIncompleteHistory(t *testing.T) {
+	for name, tc := range map[string]struct {
+		partialRead, partialScreen bool
+		want                       string
+		complete                   bool
+		reads                      int
+	}{
+		"whole history":     {want: "hello\nREPORT m1: done", complete: true, reads: 1},
+		"history cut off":   {partialRead: true, want: "the screen", reads: 2},
+		"screen cut off":    {partialRead: true, partialScreen: true, reads: 2},
+		"only screen flaky": {partialScreen: true, want: "hello\nREPORT m1: done", complete: true, reads: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeHC{coreID: "core1", terminals: map[string]string{}, partialRead: tc.partialRead, partialScreen: tc.partialScreen}
+			a := newTestAdapter(t, f, "")
+			ref := startWorker(t, f, a)
+			w, err := a.WorkerPromptScreen(t.Context(), ref)
+			if tc.want == "" {
+				if !errors.Is(err, ErrUnreadable) {
+					t.Fatalf("err = %v, want ErrUnreadable", err)
+				}
+			} else if err != nil || w.Text != tc.want || w.Complete != tc.complete || !w.Live {
+				t.Fatalf("read = %+v, %v; want text %q complete %v", w, err, tc.want, tc.complete)
+			}
+			reads := 0
+			for _, v := range f.verbs {
+				if v == "read" {
+					reads++
+				}
+			}
+			if reads != tc.reads {
+				t.Fatalf("hc read ran %d times, want %d", reads, tc.reads)
+			}
+		})
 	}
 }
 

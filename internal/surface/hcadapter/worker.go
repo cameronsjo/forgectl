@@ -67,8 +67,9 @@ type Worker struct {
 	// Turn is hc's turn counter for the terminal.
 	Turn int
 	// Complete is hc's word that Text holds the whole screen and history. A
-	// live worker's read is always complete (WorkerScreen refuses one that is
-	// not); a finished worker's is answered from history and may be cut off.
+	// live worker's WorkerScreen is always complete (it refuses one that is
+	// not), and its WorkerPromptScreen is not when only the screen could be
+	// read; a finished worker's is answered from history and may be cut off.
 	Complete bool
 	// Text is the screen plus up to screenLines rows of history. It is
 	// untrusted: matched against, never rendered raw.
@@ -91,20 +92,65 @@ func workerOf(t terminal) Worker {
 	return w
 }
 
-// WorkerScreen reads the worker's status and its screen text.
+// WorkerScreen reads the worker's status, its screen and its history. A live
+// worker's read that hc could not return whole is ErrUnreadable: it could hide
+// a REPORT line and read as "no report yet".
 func (a *Adapter) WorkerScreen(ctx context.Context, ref backend.Ref) (Worker, error) {
 	t, err := a.owned(ctx, ref)
 	if err != nil {
 		return Worker{}, err
 	}
-	res, runErr := a.run.RunSensitive(ctx, a.command(exec.KindHcRead,
-		exec.MustFixed("read"),
-		exec.MustFixed("--json"),
-		exec.MustFixed("--lines"),
-		exec.MustFixed(screenLines),
-		exec.EndOfOptions(),
-		exec.Opaque(t.Address),
-	))
+	w, err := a.readTerminal(ctx, t, exec.MustFixed("--lines"), exec.MustFixed(screenLines))
+	if err != nil {
+		return Worker{}, err
+	}
+	if w.Live && !w.Complete {
+		return Worker{}, errIncomplete
+	}
+	return w, nil
+}
+
+// WorkerPromptScreen is WorkerScreen for a caller that judges only the prompt
+// at the bottom of the screen (ready and brief). When hc could not return a
+// live worker's history whole, it reads the screen alone, and refuses only
+// when hc could not return that whole either (forgectl#1471). Text then holds
+// no history and Complete is false, so it proves nothing about a missing
+// REPORT line.
+func (a *Adapter) WorkerPromptScreen(ctx context.Context, ref backend.Ref) (Worker, error) {
+	t, err := a.owned(ctx, ref)
+	if err != nil {
+		return Worker{}, err
+	}
+	w, err := a.readTerminal(ctx, t, exec.MustFixed("--lines"), exec.MustFixed(screenLines))
+	if err != nil || !w.Live || w.Complete {
+		return w, err
+	}
+	// Without --lines hc read returns the screen alone, so its "complete" is
+	// about the screen.
+	if w, err = a.readTerminal(ctx, t); err != nil {
+		return Worker{}, err
+	}
+	if !w.Complete {
+		return Worker{}, errIncomplete
+	}
+	w.Complete = false
+	return w, nil
+}
+
+// errIncomplete is a live terminal's read that hc could not return whole.
+var errIncomplete = fmt.Errorf("%w: hc read returned an incomplete screen", ErrUnreadable)
+
+// readTerminal runs one `hc read --json` with the extra options on a terminal
+// owned already proved to be the worker's. hc says in Complete when it could
+// not return everything asked for, and each caller decides what that means. A
+// finished terminal never reads complete (hc answers from history), and its
+// text is no verdict: ready, wait and brief's screen reads check Live first,
+// and surface read --report checks Complete before it calls a missing REPORT
+// line absent.
+func (a *Adapter) readTerminal(ctx context.Context, t terminal, options ...exec.Arg) (Worker, error) {
+	args := append([]exec.Arg{exec.MustFixed("read"), exec.MustFixed("--json")}, options...)
+	args = append(args, exec.EndOfOptions(), exec.Opaque(t.Address))
+	res, runErr := a.run.RunSensitive(ctx, a.command(exec.KindHcRead, args...))
 	if runErr != nil {
 		return Worker{}, fmt.Errorf("%w: hc read: %v", ErrUnreadable, classifyRunError(runErr))
 	}
@@ -118,15 +164,6 @@ func (a *Adapter) WorkerScreen(ctx context.Context, ref backend.Ref) (Worker, er
 	w := workerOf(t)
 	w.Text = strings.TrimRight(read.Text, "\n")
 	w.Complete = read.Complete
-	// hc says when it could not return the whole screen and history. A
-	// partial read of a live terminal could hide a REPORT line and read as "no
-	// report yet". A finished terminal never reads complete (hc answers from
-	// history), and its text is no verdict: ready, wait and brief's screen
-	// reads check Live first, and surface read --report checks Complete
-	// before it calls a missing REPORT line absent.
-	if w.Live && !read.Complete {
-		return Worker{}, fmt.Errorf("%w: hc read returned an incomplete screen", ErrUnreadable)
-	}
 	return w, nil
 }
 

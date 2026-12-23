@@ -207,24 +207,11 @@ func surfaceNoun(ref backend.Ref) string {
 	return "workspace"
 }
 
-// hcScreenReader reads an hc worker as a ready.Screen. Status and agent come
-// from hc's OSC 7501 report, text from `hc read`. With live set, a worker
-// whose program has exited reads as gone, which ends ready, wait and brief at
-// once; read itself still shows a finished worker's last screen.
-func hcScreenReader(hc *hcadapter.Adapter, ref backend.Ref, live bool) func(context.Context) (ready.Screen, error) {
-	return func(ctx context.Context) (ready.Screen, error) {
-		w, err := hc.WorkerScreen(ctx, ref)
-		if err != nil {
-			return ready.Screen{}, err
-		}
-		return screenOfWorker(w, live)
-	}
-}
-
-// screenOfWorker is hcScreenReader's decision, apart from its hc read. With
-// live set, a worker whose program has exited is an error: a
+// screenOfWorker reads an hc worker as a ready.Screen. Status and agent come
+// from hc's OSC 7501 report, text from `hc read`. With live set, a worker whose
+// program has exited is an error, which ends ready and wait at once: a
 // hcadapter.FinishedError (also gone) after a clean exit, plain gone after any
-// other ending.
+// other ending. read itself still shows a finished worker's last screen.
 func screenOfWorker(w hcadapter.Worker, live bool) (ready.Screen, error) {
 	if live && !w.Live {
 		if w.Finished {

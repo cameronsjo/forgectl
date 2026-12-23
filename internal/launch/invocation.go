@@ -471,6 +471,19 @@ const DrainWorkerEnv = "FORGECTL_DRAIN_WORKER"
 // it alone. Asking on demand (`/familiar ask`) still works in a worker.
 const QuestionAutoOpenEnv = "FAMILIAR_QUESTION_AUTO_OPEN"
 
+// PromptSuggestionEnv turns off Claude Code's prompt suggestions: after a turn
+// it draws a predicted next prompt, dim, in the empty input box.
+// BuildInvocation sets it to "false" on every claude worker launch, alongside
+// QuestionAutoOpenEnv. `hc read` returns text with no attributes, so a
+// suggestion there reads as a draft someone is typing, and `surface brief`
+// refuses the worker (forgectl#1471). Nobody is at a worker's prompt to take a
+// suggestion. Measured on Claude Code 2.1.357: with "true" the box read
+// "❯ yes, make the fix and add the test" after a second turn, with "false" it
+// stayed empty, and one Escape clears neither a suggestion nor a draft, so
+// brief's own Escape cannot tell them apart. The variable is used rather than
+// the promptSuggestionEnabled setting because it takes precedence over it.
+const PromptSuggestionEnv = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION"
+
 // workerBaseEnv keeps the entries of env named in workerEnvKeys, and the
 // LC_* locale variables.
 func workerBaseEnv(env []string) []string {
@@ -797,6 +810,7 @@ func buildEnv(req InvocationRequest, profile Profile) []string {
 		workerEnv := map[string]string{DrainWorkerEnv: "1"}
 		if profile.Harness == "claude" {
 			workerEnv[QuestionAutoOpenEnv] = "0"
+			workerEnv[PromptSuggestionEnv] = "false"
 		}
 		env = MergeEnv(env, MergeMaps(req.WorkerEnv, workerEnv))
 	}
