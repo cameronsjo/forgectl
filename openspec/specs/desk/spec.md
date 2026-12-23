@@ -489,3 +489,14 @@ A forgectl process with `FORGECTL_DESK_ITEM` set MUST NOT write OSC 7501 on a ho
 #### Scenario: Details pane too short for the hash
 - **WHEN** `desk ui` shows a script's details in a window 66 columns wide and so few rows that only the hash's first line fits
 - **THEN** that line ends in `…`
+
+### Requirement: Runs name an item as status does
+`desk runs --json` and `desk show --json` SHALL give each desk item's `state` and `item_kind` with the values `desk status --json` gives as `state` and `kind`. For a log, `state` MUST be `running`, `done` or `unknown` and `item_kind` MUST be `""`. `live` and `kind` SHALL keep their values.
+
+#### Scenario: Finished script
+- **WHEN** a script item has finished and `desk runs --json` and `desk status --json` both list it
+- **THEN** its `state` is `done` in both and `item_kind` equals status's `kind`, `script`, while `live` is still `ended` and `kind` still `desk`
+
+#### Scenario: Replay
+- **WHEN** `desk show NAME --json --at 1` replays a finished run
+- **THEN** `state` is the state after that event, as `live` is, not `done`

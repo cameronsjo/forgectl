@@ -158,7 +158,7 @@ func TestDeskShow_JSONContract(t *testing.T) {
 	name := batchRun(t, dir, pipeEvents, 1)
 	out, _, err := deskRun(t, deskDeps(), "show", name, "--json")
 	wantExit(t, err, 0)
-	want := []string{"counts", "edges", "events", "events_total", "exit", "kind", "live", "name", "partial", "source", "steps", "at", "held", "note"}
+	want := []string{"counts", "edges", "events", "events_total", "exit", "kind", "live", "name", "partial", "source", "steps", "at", "held", "note", "state", "item_kind"}
 	got := jsonKeys(t, []byte(out))
 	for _, k := range want {
 		if !strings.Contains(" "+strings.Join(got, " ")+" ", " "+k+" ") {
@@ -211,6 +211,89 @@ func TestDeskRuns_ListsProgressAndSkipsPending(t *testing.T) {
 	}
 	if len(rows) != 2 {
 		t.Fatalf("runs --json = %d rows, want 2:\n%s", len(rows), out)
+	}
+}
+
+// state and item_kind say what `desk status` says as state and kind, for an
+// item in every state each verb shows, while live and kind keep their own
+// words (forgectl#1095).
+func TestDeskRunsAndShow_NameStateAndKindAsStatusDoes(t *testing.T) {
+	dir := newDeskDir(t)
+	d := openTestDesk(t, dir)
+	batch := batchRun(t, dir, pipeEvents, 1)
+	done, sha := queueItem(t, "ok.sh", "echo ok\n")
+	finishRun(t, d, done, sha, 0)
+	running, sha := queueItem(t, "busy.sh", "echo busy\n")
+	startRun(t, d, running, sha, os.Getpid())
+	skipped, _ := queueItem(t, "no.sh", "echo no\n")
+	if _, _, err := deskRun(t, deskDeps(), "skip", skipped, "--reason", "dup"); err != nil {
+		t.Fatal(err)
+	}
+	waiting, _ := queueItem(t, "later.sh", "echo later\n")
+	held, _ := queueItem(t, "held.sh", "# AFTER: 90-missing\necho held\n")
+
+	out, _, err := deskRun(t, deskDeps(), "runs", "--json")
+	wantExit(t, err, 0)
+	var rows []deskRunJSON
+	if err := json.Unmarshal([]byte(out), &rows); err != nil {
+		t.Fatal(err)
+	}
+	inRuns := map[string]deskRunJSON{}
+	for _, r := range rows {
+		inRuns[r.Name] = r
+	}
+	for _, c := range []struct{ name, state, kind, live string }{
+		{batch, "done", "batch", "ended"},
+		{done, "done", "script", "ended"},
+		{running, "running", "script", "running"},
+		{skipped, "skipped", "script", "skipped"},
+		{waiting, "waiting", "script", "waiting"},
+		{held, "held", "script", "waiting"},
+	} {
+		out, _, err := deskRun(t, deskDeps(), "status", c.name, "--json")
+		wantExit(t, err, 0)
+		var status deskDetailJSON
+		if err := json.Unmarshal([]byte(out), &status); err != nil {
+			t.Fatal(err)
+		}
+		if status.Item.State != c.state || status.Item.Kind != c.kind {
+			t.Fatalf("status %s = %s %s, want %s %s", c.name, status.Item.State, status.Item.Kind, c.state, c.kind)
+		}
+		out, _, err = deskRun(t, deskDeps(), "show", c.name, "--json")
+		wantExit(t, err, 0)
+		var show deskShowJSON
+		if err := json.Unmarshal([]byte(out), &show); err != nil {
+			t.Fatal(err)
+		}
+		if show.State != c.state || show.ItemKind != c.kind || show.Live != c.live || show.Kind != "desk" {
+			t.Errorf("show %s: state=%s item_kind=%s live=%s kind=%s, want %s %s %s desk", c.name, show.State, show.ItemKind, show.Live, show.Kind, c.state, c.kind, c.live)
+		}
+		r, listed := inRuns[c.name]
+		if pending := c.live == "waiting"; listed == pending {
+			t.Errorf("runs lists %s = %v", c.name, listed)
+		}
+		if listed && (r.State != c.state || r.ItemKind != c.kind || r.Live != c.live || r.Kind != "desk") {
+			t.Errorf("runs %s: state=%s item_kind=%s live=%s kind=%s, want %s %s %s desk", c.name, r.State, r.ItemKind, r.Live, r.Kind, c.state, c.kind, c.live)
+		}
+	}
+
+	log := writeTemp(t, "app.jsonl", `{"event":"boot"}`+"\n")
+	for _, c := range []struct {
+		state, kind string
+		args        []string
+	}{
+		{"running", "batch", []string{"show", batch, "--json", "--at", "1"}},
+		{"unknown", "", []string{"show", "--log", log, "--json"}},
+	} {
+		out, _, err := deskRun(t, deskDeps(), c.args...)
+		wantExit(t, err, 0)
+		var show deskShowJSON
+		if err := json.Unmarshal([]byte(out), &show); err != nil {
+			t.Fatal(err)
+		}
+		if show.State != c.state || show.ItemKind != c.kind {
+			t.Errorf("%v: state=%q item_kind=%q, want %q %q", c.args, show.State, show.ItemKind, c.state, c.kind)
+		}
 	}
 }
 
