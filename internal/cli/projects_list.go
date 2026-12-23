@@ -76,7 +76,9 @@ func newProjectsListCmd(client *projects.Client) *cobra.Command {
 				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "github host: %s\n", safeTitle(gh))
 			}
 
-			repos, notes, fresh, err := client.CachedInventory(ctx, refresh)
+			// The bare array has no room to say its rows are stale.
+			bareJSON := asJSON && !bound.set
+			repos, notes, fresh, err := client.CachedInventory(ctx, refresh, bareJSON)
 			// Per-host degradation notes are diagnostics → stderr, never stdout,
 			// and escaped on the way: a note can carry a filesystem path or a
 			// host label built from low-trust config. They render BEFORE the

@@ -38,13 +38,13 @@ Several forgectl processes often ask GitHub the same question: two cockpits, a `
   | `status --json` | the same, under `prs.data` |
   | `projects list --json --limit N` | `github` |
 
-  Plain `projects list --json` is a bare array with no room for it. Pass `--limit 0` for every row plus `github`.
+  Plain `projects list --json` is a bare array with no room for it. So it never prints stale rows without a note on stderr, which `--strict` turns into exit 1. Pass `--limit 0` for every row plus `github`.
 
 ## How it behaves
 
-- **One process asks.** A process that finds a stale result takes that entry's lock and asks. The others show the stale result at once, marked stale. With nothing to show yet, they wait for the one that is asking and use its answer.
+- **One process asks.** A process that finds a stale result takes that entry's lock and asks. The others show the stale result at once, marked stale. With nothing to show yet, they wait for the one that is asking and use its answer. Plain `projects list --json` and `--refresh` wait too. If the wait runs out, they show the earlier result with a `refresh failed (…)` note.
 - **A rate-limited read is not retried for a minute**, unless you pass `--refresh`. Any other failure is retried on the next run.
-- **A hung GitHub does not hide an earlier result.** When there is one, a refetch gives up after 30 seconds, or after three quarters of the caller's `--timeout` if that is sooner.
+- **A hung GitHub does not hide an earlier result.** When there is one, a refetch, or a wait for another process's, gives up after 30 seconds, or after three quarters of the caller's `--timeout` if that is sooner.
 - **It is optional.** If the directory cannot be used, forgectl asks GitHub directly.
 
 ## The files

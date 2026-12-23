@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/sys/unix"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/ghcache"
@@ -198,6 +200,79 @@ func TestProjectsList_SharesItsReadsAndKeepsThemWhenGitHubFails(t *testing.T) {
 	}
 	if g.reads.Load() == before {
 		t.Error("Inventory was served from the cache")
+	}
+}
+
+// The bare --json array cannot say its rows are stale, so it does not print
+// them silently while another process holds the entry's lock to refetch them.
+func TestProjectsList_BareJSONIsNeverSilentlyStale(t *testing.T) {
+	t.Setenv("PROJECTS_DIR", t.TempDir())
+	g := &cachedGH{}
+	run := g.runner(t)
+	base := filepath.Join(t.TempDir(), "forgectl")
+	list := func(ctx context.Context, args ...string) (stdout, stderr string, err error) {
+		var out, errOut bytes.Buffer
+		cmd := newProjectsListCmd(projects.New(run, projects.WithListCache(ghcache.New(base)), projects.WithGitHubOwners([]string{"octo"})))
+		cmd.SetArgs(args)
+		cmd.SetOut(&out)
+		cmd.SetErr(&errOut)
+		err = cmd.ExecuteContext(ctx)
+		return out.String(), errOut.String(), err
+	}
+	if _, _, err := list(t.Context(), "--json"); err != nil {
+		t.Fatal(err)
+	}
+
+	entries, err := filepath.Glob(filepath.Join(base, "gh", "repos-*.json"))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("entries = %v, %v; want one", entries, err)
+	}
+	b, err := os.ReadFile(entries[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entry map[string]any
+	if err := json.Unmarshal(b, &entry); err != nil {
+		t.Fatal(err)
+	}
+	entry["fetched_at"] = time.Now().UTC().Add(-22 * 24 * time.Hour)
+	if b, err = json.Marshal(entry); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(entries[0], b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := os.OpenFile(strings.TrimSuffix(entries[0], ".json")+".lock", os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close() //nolint:errcheck // releasing it twice is harmless
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+
+	// The object form says stale itself, so it still answers at once.
+	out, errOut, err := list(t.Context(), "--json", "--limit", "0", "--strict")
+	if err != nil || !strings.Contains(out, `"stale": true`) {
+		t.Errorf("--limit 0 = %v\n%s\n%s", err, out, errOut)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	out, errOut, err = list(ctx, "--json", "--strict")
+	if ExitCode(err) != 1 || !strings.Contains(out, `"hearth"`) ||
+		!regexp.MustCompile(`github\(octo\): refresh failed \(.*\); showing data as of \d{4}-`).MatchString(errOut) {
+		t.Errorf("stale rows after the wait = %v, want exit 1, the rows and a dated note\n%s\n%s", err, out, errOut)
+	}
+
+	before := g.reads.Load()
+	time.AfterFunc(200*time.Millisecond, func() { _ = lock.Close() })
+	out, errOut, err = list(t.Context(), "--json", "--strict")
+	if err != nil || !strings.Contains(out, `"hearth"`) || strings.Contains(errOut, "showing data") {
+		t.Errorf("list once the lock is free = %v\n%s\n%s", err, out, errOut)
+	}
+	if got := g.reads.Load() - before; got != 1 {
+		t.Errorf("list made %d GitHub reads, want 1 for current rows", got)
 	}
 }
 

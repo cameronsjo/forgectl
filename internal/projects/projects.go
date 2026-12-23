@@ -644,9 +644,15 @@ func (c *Client) Inventory(ctx context.Context) ([]Repo, []string, error) {
 // CachedInventory is Inventory for a caller that only displays the rows: the
 // GitHub listing is read through WithListCache's cache, and the Freshness says
 // how old it is. Local and Gitea rows are always read now. refresh asks GitHub
-// even when the cached listing is fresh.
-func (c *Client) CachedInventory(ctx context.Context, refresh bool) ([]Repo, []string, ghcache.Freshness, error) {
-	return c.inventory(ctx, c.listCache, refresh)
+// even when the cached listing is fresh. wait is for a caller that cannot show
+// the Freshness: a stale listing another process is refetching is waited for,
+// and is returned only with a note.
+func (c *Client) CachedInventory(ctx context.Context, refresh, wait bool) ([]Repo, []string, ghcache.Freshness, error) {
+	cache := c.listCache
+	if wait {
+		cache = cache.WaitForRefetch()
+	}
+	return c.inventory(ctx, cache, refresh)
 }
 
 func (c *Client) inventory(ctx context.Context, cache *ghcache.Cache, refresh bool) ([]Repo, []string, ghcache.Freshness, error) {

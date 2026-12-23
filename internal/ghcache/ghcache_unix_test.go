@@ -272,6 +272,36 @@ func TestRead_ServesStaleWhileAnotherProcessRefetches(t *testing.T) {
 	}
 }
 
+// A caller that asked for a newer result, or cannot say that this one is stale,
+// waits for the holder. If the wait runs out it gets the stale result with the
+// reason, and the entry does not record it.
+func TestRead_AWaitForTheHolderThatRunsOutIsATimeout(t *testing.T) {
+	refresh := query()
+	refresh.Refresh = true
+	for name, q := range map[string]Query{"waiting": query(), "refresh": refresh} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.must(t, query())
+			r.clock = r.clock.Add(time.Hour)
+			release, _ := r.hold(t, query())
+			defer release()
+			c := r.Cache
+			if !q.Refresh {
+				c = c.WaitForRefetch()
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			out, f, err := c.Read(ctx, r.gh, q)
+			if err != nil || out != `["one"]` || !f.Stale || f.LastError == nil || f.LastError.Cause != ghfail.Timeout {
+				t.Fatalf("Read = %q %+v, %v; want the stale answer and a timeout", out, f, err)
+			}
+			if _, f := r.must(t, query()); f.LastError != nil {
+				t.Errorf("the entry records %+v, want nothing", f.LastError)
+			}
+		})
+	}
+}
+
 // With nothing to show, a process waits for the one already asking, and takes
 // its answer or its failure rather than asking again.
 func TestRead_AColdReadWaitsForTheHolder(t *testing.T) {

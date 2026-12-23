@@ -139,6 +139,20 @@ type Cache struct {
 	// base is the parent of the "gh" directory the entries are in.
 	base string
 	now  func() time.Time
+	// waits is set on WaitForRefetch's copy.
+	waits bool
+}
+
+// WaitForRefetch is c for a caller that cannot say a result is stale. When
+// another process is refetching a stale result, it waits for that one, as a
+// refresh does, instead of returning the stale result at once.
+func (c *Cache) WaitForRefetch() *Cache {
+	if c == nil {
+		return nil
+	}
+	w := *c
+	w.waits = true
+	return &w
 }
 
 // Default is the user's cache: $XDG_CACHE_HOME/forgectl/gh, or
@@ -256,7 +270,7 @@ func (c *Cache) Read(ctx context.Context, run exec.Runner, q Query) (string, Fre
 	waited := false
 	unlock, locked, err := st.tryLock()
 	if err == nil && !locked {
-		if e.hasData() && !q.Refresh {
+		if e.hasData() && !q.Refresh && !c.waits {
 			return e.serve(start, q.TTL) // another process is refetching it
 		}
 		waited = true
@@ -267,7 +281,11 @@ func (c *Cache) Read(ctx context.Context, run exec.Runner, q Query) (string, Fre
 				return "", failed(ctx.Err(), c.now), ctx.Err()
 			case e.hasData():
 				out, f, err := e.serve(c.stamp(), q.TTL)
+				// This caller asked for a newer result and did not get one, so
+				// it says so. Nothing is recorded: the other process may yet
+				// succeed.
 				f.Stale = true
+				f.LastError = &Failure{Cause: ghfail.Timeout, At: c.stamp()}
 				return out, f, err
 			}
 			return live(ctx, run, q, c.now)

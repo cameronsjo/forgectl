@@ -24,11 +24,15 @@ A read that decides a review, a clone, a prune or a merge MUST ask GitHub every 
 - **THEN** its rows come from new GitHub searches
 
 ### Requirement: One process refetches
-When a saved result is stale, one process SHALL refetch it while others show the stale result marked stale. A process with no result to show SHALL wait for the one that is asking and use its answer or its failure.
+When a saved result is stale, one process SHALL refetch it while others show the stale result marked stale. A process with no result to show SHALL wait for the one that is asking and use its answer or its failure. So SHALL `--refresh`, and `projects list --json` without `--limit`, whose bare array cannot say its rows are stale. When that wait runs out, the earlier rows SHALL be shown with a note giving the cause and their age.
 
 #### Scenario: Two panes at once
 - **WHEN** a saved result is stale and two processes read it together
 - **THEN** one asks GitHub and the other shows the earlier rows as stale
+
+#### Scenario: Bare array while another process refetches
+- **WHEN** the saved repository list is stale, another process is refetching it, and `projects list --json --strict` runs
+- **THEN** it prints the new rows once that process finishes, or, when the wait runs out, the earlier rows with a note on stderr and exit 1
 
 ### Requirement: A failed read keeps the last good result
 When a fetch fails, forgectl SHALL keep showing the last good result, mark it stale, and add a note with the cause and the result's age. With no earlier result the read SHALL be reported as failed, never as an empty list. `pr dash` MUST still exit 1 when both of its queries failed. A rate-limited read SHALL NOT be retried for one minute unless `--refresh` is given.
