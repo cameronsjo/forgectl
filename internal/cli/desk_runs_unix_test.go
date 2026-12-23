@@ -268,6 +268,19 @@ func TestDeskRunsAndShow_NameStateAndKindAsStatusDoes(t *testing.T) {
 		if show.State != c.state || show.ItemKind != c.kind || show.Live != c.live || show.Kind != "desk" {
 			t.Errorf("show %s: state=%s item_kind=%s live=%s kind=%s, want %s %s %s desk", c.name, show.State, show.ItemKind, show.Live, show.Kind, c.state, c.kind, c.live)
 		}
+		// Replaying an item that never ran leaves its state: the empty fold
+		// reads as live.
+		if show.EventsTotal == 0 {
+			out, _, err = deskRun(t, deskDeps(), "show", c.name, "--json", "--at", "0")
+			wantExit(t, err, 0)
+			var replay deskShowJSON
+			if err := json.Unmarshal([]byte(out), &replay); err != nil {
+				t.Fatal(err)
+			}
+			if replay.State != c.state {
+				t.Errorf("show %s --at 0: state=%s, want %s", c.name, replay.State, c.state)
+			}
+		}
 		r, listed := inRuns[c.name]
 		if pending := c.live == "waiting"; listed == pending {
 			t.Errorf("runs lists %s = %v", c.name, listed)

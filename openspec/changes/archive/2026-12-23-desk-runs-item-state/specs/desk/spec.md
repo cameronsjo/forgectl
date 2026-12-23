@@ -10,3 +10,7 @@
 #### Scenario: Replay
 - **WHEN** `desk show NAME --json --at 1` replays a finished run
 - **THEN** `state` is the state after that event, as `live` is, not `done`
+
+#### Scenario: Replay of an item that never ran
+- **WHEN** `desk show NAME --json --at 0` names a waiting, held or skipped item with no events
+- **THEN** `state` is still the item's own, not `running`

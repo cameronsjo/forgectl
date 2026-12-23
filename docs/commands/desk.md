@@ -317,7 +317,7 @@ Every run with its progress, one line each: live runs first, then the most recen
 
 `live` is `running`, `ended`, `lost`, `skipped` or `changed` (skipped because its bytes changed after it was queued; it never ran) for a desk run; `live` or `ended` for a log read through a lens that can end it; and `unknown` for any other log. Like `status`, `runs` only reads the desk.
 
-`state` and `item_kind`, in `runs --json` and `show --json`, are the item's `state` and `kind` as `desk status` gives them, so one comparison works on every desk verb. `state` is `running`, `done`, `lost` or `skipped` (both `skipped` and `changed` in `live`), and in `show` also `waiting`, `held` or `refused`; for a log it is `running`, `done` or `unknown`. `item_kind` is `script` or `batch`, and `""` for a log. `kind` stays the run's source, `desk` or `log`. With `show --at N`, `state` is the state after the first `N` events, as `live` is.
+`state` and `item_kind`, in `runs --json` and `show --json`, are the item's `state` and `kind` as `desk status` gives them, so one comparison works on every desk verb. `state` is `running`, `done`, `lost` or `skipped` (both `skipped` and `changed` in `live`), and in `show` also `waiting`, `held` or `refused`; for a log it is `running`, `done` or `unknown`. `item_kind` is `script` or `batch`, and `""` for a log. `kind` stays the run's source, `desk` or `log`. With `show --at N`, `state` is the state after the first `N` events; an item with no events keeps its own state.
 
 Exit codes: 0 listed; 1 a source or a run could not be read in full (the rest are still listed, and stderr names each one, with `--json` too: the array has no field for it); 2 a usage error.
 

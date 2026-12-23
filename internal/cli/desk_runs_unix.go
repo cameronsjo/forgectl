@@ -71,8 +71,12 @@ func (r *loadedRun) isLive() bool {
 
 // itemState is the run's live state in the words `desk status` uses for an
 // item, so state means one thing in every desk verb. A log is running, done
-// or unknown.
+// or unknown. A desk item with no events has nothing to replay, so its state
+// is its own even when the fold's is live.
 func (r *loadedRun) itemState() string {
+	if r.folder.Len() == 0 && r.delta.ItemState != "" {
+		return r.delta.ItemState
+	}
 	switch r.live {
 	case runview.LiveLive, runview.LiveRunning:
 		return string(desk.StateRunning)
@@ -83,7 +87,7 @@ func (r *loadedRun) itemState() string {
 	case runview.LiveSkipped, runview.LiveChanged:
 		return string(desk.StateSkipped)
 	case runview.LiveWaiting:
-		return r.delta.ItemState // waiting, held or refused
+		return r.delta.ItemState // waiting, held, refused, or just claimed
 	}
 	return string(runview.LiveUnknown)
 }
