@@ -49,11 +49,24 @@ func finishedReason(code int) string {
 }
 
 // readyStateGone and readyStateUnreadable extend ready.State for outcomes the
-// predicates never see: the workspace is gone, or herdr could not be read.
+// predicates never see: the workspace is gone, or hc could not be read.
 const (
 	readyStateGone       ready.State = "gone"
 	readyStateUnreadable ready.State = "unreadable"
+	// readyStateCoreDown: the worker's hc core is not running, and forgectl
+	// did not start one to look (forgectl#1448).
+	readyStateCoreDown ready.State = "core-not-running"
 )
+
+// unreadableState is the state for a failed worker read. A core that is down
+// at the first read ends the wait, since only the operator starts one; one
+// that goes away later may be restarting, so the wait goes on.
+func unreadableState(err error, first bool) (state ready.State, ends bool) {
+	if hcadapter.CoreDown(err) != nil {
+		return readyStateCoreDown, first
+	}
+	return readyStateUnreadable, false
+}
 
 type readyOptions struct {
 	Repo string
@@ -91,7 +104,11 @@ Predicates are built in, and can be replaced by
 <config dir>/forgectl/surface-ready.toml. They are never read from a repo or
 worktree.
 
-Exit 0: ready. Exit 1: blocked, gone, unreadable, or not ready by --timeout.
+ready never starts an hc core. When the one the worker was launched on is not
+running, it exits 1 at once with state core-not-running.
+
+Exit 0: ready. Exit 1: blocked, gone, unreadable, core-not-running, or not
+ready by --timeout.
 Exit 2: a usage or setup error (no such worker, a ledger or predicate file
 that cannot be used, a harness with no predicates).
 
@@ -136,6 +153,15 @@ func runSurfaceReady(cmd *cobra.Command, deps module.Deps, opts readyOptions) er
 	})
 	res.Name, res.Harness = w.row.Name, w.row.Harness
 	return reportReady(cmd, res, opts.JSON)
+}
+
+// unreadableReason is a failed worker read's reason: the adapter's own words
+// for a core that is down, and the cleaned error otherwise.
+func unreadableReason(err error) string {
+	if down := hcadapter.CoreDown(err); down != nil {
+		return down.Error()
+	}
+	return termsafe.SafeLineMax(err.Error(), maxLedgerFailureLen)
 }
 
 // openedWorker is one launched hc worker, ready to be read and written: its
@@ -226,7 +252,7 @@ func openWorker(ctx context.Context, warn io.Writer, deps module.Deps, repo, nam
 	if !table.Has(row.Harness) {
 		return nil, WithExitCode(fmt.Errorf("no readiness predicates for harness %q (built-in table, or %s)", row.Harness, path), exitUsage)
 	}
-	return &openedWorker{hc: wl.hc, led: led, row: row, ref: ref, table: table}, nil
+	return &openedWorker{hc: wl.hc.ForWorker(row.HcSocket, row.HcSelection), led: led, row: row, ref: ref, table: table}, nil
 }
 
 // launchedWorker finds the row named name and decodes its reference. Only a
@@ -286,7 +312,11 @@ func waitReady(ctx context.Context, l readyLoop) readyResult {
 			last.Reason = fmt.Sprintf("not ready after %s: %s", l.timeout, last.Reason)
 			return finish(last, start, l.now())
 		case err != nil:
-			last = readyResult{State: readyStateUnreadable, Reason: termsafe.SafeLineMax(err.Error(), maxLedgerFailureLen)}
+			state, ends := unreadableState(err, last.State == "")
+			last = readyResult{State: state, Reason: unreadableReason(err)}
+			if ends {
+				return finish(last, start, l.now())
+			}
 		default:
 			v := l.evaluate(s)
 			last = readyResult{State: v.State, Blocking: v.Blocking, Reason: v.Reason, Input: v.Input}

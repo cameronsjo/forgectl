@@ -5,6 +5,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -16,8 +17,10 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/herdr/ready"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/surface/backend"
+	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
 	"github.com/cameronsjo/forgectl/internal/surface/worker"
 )
 
@@ -131,9 +134,9 @@ func (f *hcVerbFixture) reads(history, screen bool) {
 	}
 }
 
-// run runs one verb on the fixture's repository and returns its stdout, its
-// error, and the hc calls it made.
-func (f *hcVerbFixture) run(build func(module.Deps) *cobra.Command, args ...string) (string, error, string) {
+// run runs one verb on the fixture's repository and returns its stdout, the hc
+// calls it made, and its error.
+func (f *hcVerbFixture) run(build func(module.Deps) *cobra.Command, args ...string) (string, string, error) {
 	f.t.Helper()
 	if err := os.WriteFile(f.log, nil, 0o600); err != nil {
 		f.t.Fatal(err)
@@ -149,7 +152,7 @@ func (f *hcVerbFixture) run(build func(module.Deps) *cobra.Command, args ...stri
 	if rerr != nil {
 		f.t.Fatal(rerr)
 	}
-	return out.String(), err, string(calls)
+	return out.String(), string(calls), err
 }
 
 // TestReadyAcceptsAnIncompleteHistory pins forgectl#1471 at the command: ready
@@ -161,17 +164,95 @@ func TestReadyAcceptsAnIncompleteHistory(t *testing.T) {
 	readyArgs := []string{"w", "--timeout", "1ms", "--interval", "1s", "--json"}
 
 	f.reads(false, true)
-	if out, err, _ := f.run(newSurfaceReadyCmd, readyArgs...); err != nil || !strings.Contains(out, `"state": "ready"`) {
+	if out, _, err := f.run(newSurfaceReadyCmd, readyArgs...); err != nil || !strings.Contains(out, `"state": "ready"`) {
 		t.Fatalf("incomplete history: ready = %v\n%s", err, out)
 	}
-	if out, err, _ := f.run(newSurfaceWaitCmd, readyArgs...); err == nil || !strings.Contains(out, "incomplete screen") {
+	if out, _, err := f.run(newSurfaceWaitCmd, readyArgs...); err == nil || !strings.Contains(out, "incomplete screen") {
 		t.Fatalf("incomplete history: wait = %v, want unreadable\n%s", err, out)
 	}
-	if out, err, _ := f.run(newSurfaceReadCmd, "w", "--report"); err == nil || !strings.Contains(err.Error(), "incomplete screen") {
+	if out, _, err := f.run(newSurfaceReadCmd, "w", "--report"); err == nil || !strings.Contains(err.Error(), "incomplete screen") {
 		t.Fatalf("incomplete history: read --report = %v, want unreadable\n%s", err, out)
 	}
 	f.reads(false, false)
-	if out, err, _ := f.run(newSurfaceReadyCmd, readyArgs...); err == nil || !strings.Contains(out, "incomplete screen") {
+	if out, _, err := f.run(newSurfaceReadyCmd, readyArgs...); err == nil || !strings.Contains(out, "incomplete screen") {
 		t.Fatalf("incomplete screen: ready = %v, want unreadable\n%s", err, out)
+	}
+}
+
+// TestWorkerVerbsNeverStartACore pins forgectl#1448 at the commands: with the
+// worker's core down, each verb that reads or closes a worker fails saying so,
+// at once, and runs hc not at all, since any hc command would start a core. It
+// holds for a row that records its socket and for one from before the field.
+func TestWorkerVerbsNeverStartACore(t *testing.T) {
+	const why = "is not running, and forgectl did not start one"
+	for name, recorded := range map[string]bool{"recorded socket": true, "old row": false} {
+		t.Run(name, func(t *testing.T) {
+			f := newHcVerbFixture(t)
+			f.reads(true, true)
+			selection, err := hcadapter.Selection(os.Getenv)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if recorded {
+				if err := openPruneLedger(t).Update("w", func(r *worker.Row) { r.HcSocket, r.HcSelection = f.sock, selection }); err != nil {
+					t.Fatal(err)
+				}
+			}
+			verbs := map[string]struct {
+				build func(module.Deps) *cobra.Command
+				args  []string
+				state string
+				fails bool
+			}{
+				"ready": {newSurfaceReadyCmd, []string{"w", "--json"}, `"state": "core-not-running"`, true},
+				"wait":  {newSurfaceWaitCmd, []string{"w", "--json"}, `"state": "core-not-running"`, true},
+				"read":  {newSurfaceReadCmd, []string{"w"}, "", true},
+				"brief": {newSurfaceBriefCmd, []string{"w", "carry on", "--json"}, `"outcome": "refused"`, true},
+				"list":  {newSurfaceListCmd, []string{"--json"}, `"state": "unreadable"`, false},
+				"close": {newSurfaceCloseCmd, []string{"w", "--json"}, `"closed": false`, true},
+			}
+			// The core is up: the same calls reach hc.
+			if out, calls, err := f.run(newSurfaceReadyCmd, "w", "--json"); err != nil || calls == "" {
+				t.Fatalf("core up: ready = %v, hc calls %q\n%s", err, calls, out)
+			}
+			f.stopCore()
+			for verb, tc := range verbs {
+				start := time.Now()
+				out, calls, err := f.run(tc.build, tc.args...)
+				if err != nil {
+					out += err.Error()
+				}
+				if (err != nil) != tc.fails || (tc.fails && ExitCode(err) != exitFailed) {
+					t.Errorf("%s: err = %v (exit %d), want failure %v", verb, err, ExitCode(err), tc.fails)
+				}
+				if !strings.Contains(out, why) || !strings.Contains(out, tc.state) {
+					t.Errorf("%s: output does not name the core that is down:\n%s", verb, out)
+				}
+				if calls != "" {
+					t.Errorf("%s: ran hc with no core up: %q", verb, calls)
+				}
+				if took := time.Since(start); took > 10*time.Second {
+					t.Errorf("%s: took %s, want to fail at once", verb, took)
+				}
+			}
+			if got := ledgerNames(t); got != "w" {
+				t.Errorf("ledger holds %q, want the worker's row kept", got)
+			}
+		})
+	}
+}
+
+// TestWaitReadyRidesOutACoreRestart: a core that goes away after the first
+// read may be restarting, so the wait goes on, and names the core when it is
+// still down at the timeout.
+func TestWaitReadyRidesOutACoreRestart(t *testing.T) {
+	down := fmt.Errorf("%w: %w", hcadapter.ErrUnreadable, hcadapter.ErrCoreNotRunning)
+	loop, _ := scriptedLoop([]func() (ready.Screen, error){screen("booting"), failRead(down), screen("ready")}, byText, time.Minute)
+	if got := waitReady(t.Context(), loop); got.State != ready.StateReady {
+		t.Fatalf("state %q (%s), want ready after the core came back", got.State, got.Reason)
+	}
+	loop, _ = scriptedLoop([]func() (ready.Screen, error){screen("booting"), failRead(down)}, byText, 3*time.Second)
+	if got := waitReady(t.Context(), loop); got.State != readyStateCoreDown {
+		t.Fatalf("state %q (%s), want %q", got.State, got.Reason, readyStateCoreDown)
 	}
 }

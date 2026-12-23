@@ -444,7 +444,7 @@ func sendBriefHC(ctx context.Context, s hcBriefSteps, text, marker string) brief
 	}
 	before, err := s.status(ctx)
 	if err != nil {
-		return refuse("check", "the worker's terminal could not be read: "+termsafe.SafeLineMax(err.Error(), maxLedgerFailureLen), ready.Verdict{})
+		return refuse("check", "the worker's terminal could not be read: "+unreadableReason(err), ready.Verdict{})
 	}
 	if !before.Live {
 		return refuse("check", "the worker's program has exited", ready.Verdict{})

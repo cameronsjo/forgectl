@@ -306,6 +306,9 @@ func (a *Adapter) owned(ctx context.Context, ref backend.Ref) (terminal, error) 
 		return terminal{}, ErrWorkerGone
 	case locateMismatch, locateUnreadable, locateInvalid:
 	}
+	if down := CoreDown(cause); down != nil {
+		return terminal{}, fmt.Errorf("%w: %w", ErrUnreadable, down)
+	}
 	return terminal{}, fmt.Errorf("%w: %v", ErrUnreadable, cause)
 }
 

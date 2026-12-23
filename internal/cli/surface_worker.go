@@ -55,6 +55,10 @@ type workerSteps struct {
 	// hcSelection is an hc worker's core selection digest, written with the
 	// pending row; empty for herdr.
 	hcSelection string
+	// hcSocket, when set, finds the socket the worker's hc core listens on. It
+	// runs after the launch, when that core is running, and its result goes on
+	// the launched row.
+	hcSocket func(ctx context.Context) string
 }
 
 // workerLaunched is what a successful worker launch reports.
@@ -145,8 +149,13 @@ func runWorkerSteps(ctx context.Context, led workerLedger, name, branch string, 
 		return workerLaunched{ref: ref, worktree: wt.Path},
 			fmt.Errorf("the worker started but its surface reference could not be recorded: %w", err)
 	}
+	socket := ""
+	if s.hcSocket != nil {
+		socket = s.hcSocket(ctx)
+	}
 	if err := led.Update(name, func(r *worker.Row) {
 		r.Stage = worker.StageLaunched
+		r.HcSocket = socket
 		r.Ref = encoded
 	}); err != nil {
 		// The worker is running; only the bookkeeping failed. Say so rather
@@ -399,6 +408,7 @@ func (s workerSetup) steps(deps module.Deps, spec workerSpec, prompt string, bri
 		now:         time.Now,
 		brief:       brief,
 		hcSelection: hcSelectionOf(s.adapter),
+		hcSocket:    func(ctx context.Context) string { return hcadapter.ListeningSocket(ctx, os.Getenv) },
 		showName: func(ctx context.Context, ref backend.Ref) {
 			showWorkerName(ctx, s.adapter, ref, spec.name, warn)
 		},
