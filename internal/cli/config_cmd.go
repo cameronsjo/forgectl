@@ -499,10 +499,15 @@ const launchNoteMergePending = "with claunch.conf, which the next launch merges 
 // pendingLegacyMerge returns the [launch] profile the next launch would run
 // with after merging a legacy claunch.conf into config.toml's section, and
 // false when it would merge nothing: no section, no usable legacy file, a
-// legacy file forgectl refuses to migrate, or migration switched off.
+// legacy file forgectl refuses to migrate, a config.toml that fails the check
+// the migration runs first (launch then runs unmerged), or migration switched
+// off.
 func pendingLegacyMerge(boundary *config.LegacyMigrationBoundary, cfg config.Config) (config.LaunchConfig, bool) {
 	if os.Getenv(skipLegacyMigrateEnv) != "" || !cfg.HasLaunchSection() ||
 		boundary == nil || boundary.Refusal != nil || boundary.Source == nil || unsupportedFieldsCause(boundary) != nil {
+		return config.LaunchConfig{}, false
+	}
+	if config.ValidatePath(boundary.ConfigPath) != nil {
 		return config.LaunchConfig{}, false
 	}
 	merged, added := config.MergeLegacyIntoLaunch(cfg, boundary.Source.Launch)

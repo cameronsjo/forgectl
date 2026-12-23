@@ -165,3 +165,54 @@ func TestIntegration_Config_ShowsAPendingLegacyMerge(t *testing.T) {
 		})
 	}
 }
+
+// TestIntegration_Config_RefusedMergeShowsTheUnmergedProfile: the migration
+// refuses a config.toml that fails its check, even in a section launch does not
+// use, and launch then runs unmerged. config must not claim a pending merge.
+func TestIntegration_Config_RefusedMergeShowsTheUnmergedProfile(t *testing.T) {
+	const launchSection = "[launch.defaults]\nmodel = \"opus\"\n"
+	for name, invalid := range map[string]string{
+		"unknown resume key": "\n[resume]\nno_such_key = true\n",
+		"bad theme":          "\n[theme]\npreset = \"neon\"\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newLegacyHarness(t)
+			cfgPath := childConfigPath(h.base)
+			if err := os.WriteFile(cfgPath, []byte(launchSection+invalid), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := config.ValidatePath(cfgPath); err == nil {
+				t.Fatal("precondition: the config must fail the migration's check")
+			}
+			if err := os.WriteFile(legacyConfigPath(h.base), []byte("[defaults]\npermission_mode = \"acceptEdits\"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			type posture struct {
+				Model          string `json:"model"`
+				PermissionMode string `json:"permission_mode"`
+				ConfigNote     string `json:"config_note"`
+			}
+			var got struct {
+				LaunchResolved posture `json:"launch_resolved"`
+			}
+			stdout, stderr, err := h.execTopLevelEnv(t, nil, "config", "--json")
+			if err != nil {
+				t.Fatalf("config --json: %v\n%s", err, stderr)
+			}
+			if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+				t.Fatal(err)
+			}
+			var which posture
+			stdout, _ = h.run(t, "which", "--json")
+			if err := json.Unmarshal([]byte(stdout), &which); err != nil {
+				t.Fatal(err)
+			}
+			if which.PermissionMode == "acceptEdits" {
+				t.Fatalf("precondition: launch must run unmerged, got %+v", which)
+			}
+			if got.LaunchResolved != which {
+				t.Errorf("config shows %+v, launch which shows %+v", got.LaunchResolved, which)
+			}
+		})
+	}
+}
