@@ -10,8 +10,11 @@
 # changelog-owner check, and the -v rerun of the sops integration tests (the
 # same tests already run, and must pass, in step "test").
 #
-# Usage: scripts/check.sh          run every step (from anywhere in the repo)
-#        scripts/check.sh gofmt    run only the gofmt step
+# Usage: scripts/check.sh            run every step (from anywhere in the repo)
+#        scripts/check.sh --no-test  run every step but the tests, the slowest
+#                                    one, for a stop check with a time limit;
+#                                    rg, sops and age are not needed
+#        scripts/check.sh gofmt      run only the gofmt step
 set -uo pipefail
 
 # Prints the header comment above: every line from line 2 up to the first
@@ -21,12 +24,14 @@ usage() {
 }
 
 only=
+run_tests=1
 case "${1:-}" in
 -h | --help | help)
 	usage
 	exit 0
 	;;
 gofmt) only=gofmt ;;
+--no-test) run_tests=0 ;;
 "") ;;
 *)
 	echo "check.sh: unknown argument: $1" >&2
@@ -133,10 +138,12 @@ tools_ok=1
 need_tool git "lint compares against origin/main" || tools_ok=0
 need_tool go "build, vet, test, lint" || tools_ok=0
 need_tool gofmt "formatting check" || tools_ok=0
-need_tool rg "FORGECTL_REQUIRE_RG tests" || tools_ok=0
-need_tool sops "FORGECTL_REQUIRE_SOPS_INTEGRATION tests" || tools_ok=0
-need_tool age "FORGECTL_REQUIRE_SOPS_INTEGRATION tests" || tools_ok=0
-need_tool age-keygen "FORGECTL_REQUIRE_SOPS_INTEGRATION tests" || tools_ok=0
+if [ "$run_tests" -eq 1 ]; then
+	need_tool rg "FORGECTL_REQUIRE_RG tests" || tools_ok=0
+	need_tool sops "FORGECTL_REQUIRE_SOPS_INTEGRATION tests" || tools_ok=0
+	need_tool age "FORGECTL_REQUIRE_SOPS_INTEGRATION tests" || tools_ok=0
+	need_tool age-keygen "FORGECTL_REQUIRE_SOPS_INTEGRATION tests" || tools_ok=0
+fi
 
 if command -v go >/dev/null 2>&1; then
 	step "build" go build ./...
@@ -145,8 +152,10 @@ if command -v go >/dev/null 2>&1; then
 	step "vet (GOOS=freebsd)" env GOOS=freebsd go vet ./...
 	# The FORGECTL_REQUIRE_* variables turn a tool-absent skip into a failure,
 	# as in CI. With a tool missing these tests fail; that failure is wanted.
-	step "test" env FORGECTL_REQUIRE_SOPS_INTEGRATION=1 \
-		FORGECTL_REQUIRE_RG=1 go test ./...
+	if [ "$run_tests" -eq 1 ]; then
+		step "test" env FORGECTL_REQUIRE_SOPS_INTEGRATION=1 \
+			FORGECTL_REQUIRE_RG=1 go test ./...
+	fi
 	if command -v gofmt >/dev/null 2>&1; then
 		step "gofmt" gofmt_clean
 	fi
@@ -157,7 +166,11 @@ fi
 
 echo
 if [ "${#failed[@]}" -eq 0 ] && [ "$tools_ok" -eq 1 ]; then
-	echo "check.sh: all checks passed"
+	if [ "$run_tests" -eq 1 ]; then
+		echo "check.sh: all checks passed"
+	else
+		echo "check.sh: all checks passed; tests NOT run (--no-test)"
+	fi
 	exit 0
 fi
 echo "check.sh: ${#failed[@]} failed:"
