@@ -195,10 +195,14 @@ func remoteProfile(host string, ref Ref) (permissions, error) {
 	if err != nil {
 		return permissions{}, err
 	}
+	reads, err := reviewDeniedReads(host)
+	if err != nil {
+		return permissions{}, err
+	}
 	return permissions{
 		DefaultMode: "plan",
 		Allow:       append(append([]string{}, allowReadOnly...), ghReads...),
-		Deny:        append(append([]string{}, denyPosting...), credentialReadDeny(reviewCredentialPaths(host))...),
+		Deny:        append(append([]string{}, denyPosting...), credentialReadDeny(reads)...),
 	}, nil
 }
 
@@ -260,10 +264,14 @@ func localProfile(findingsDir string) (permissions, error) {
 	if err != nil {
 		return permissions{}, err
 	}
+	reads, err := reviewDeniedReads("", findingsDir)
+	if err != nil {
+		return permissions{}, err
+	}
 	return permissions{
 		DefaultMode: "plan",
 		Allow:       append(append([]string{}, localAllowReadOnly...), grant),
-		Deny:        append(append([]string{}, localDenyNetwork...), credentialReadDeny(reviewCredentialPaths(""))...),
+		Deny:        append(append([]string{}, localDenyNetwork...), credentialReadDeny(reads)...),
 	}, nil
 }
 
