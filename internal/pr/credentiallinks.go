@@ -137,37 +137,37 @@ type linkScan struct {
 // would break git (reviewGitEnv points core.hooksPath at it), and so is a
 // public CA bundle (publicCertBundles).
 func (s *linkScan) add(path, spelled string) error {
-	real, err := filepath.EvalSymlinks(path)
+	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return skipUnresolvable(path, err)
 	}
-	if s.seen[real] {
+	if s.seen[resolved] {
 		return nil
 	}
-	info, err := os.Stat(real)
+	info, err := os.Stat(resolved)
 	if err != nil {
 		return skipUnresolvable(path, err)
 	}
 	if info.Mode()&fs.ModeDevice != 0 {
 		return nil
 	}
-	s.seen[real] = true
-	if real != spelled && isPublicCertBundle(real) {
+	s.seen[resolved] = true
+	if resolved != spelled && isPublicCertBundle(resolved) {
 		return nil
 	}
-	if real != spelled {
+	if resolved != spelled {
 		if len(s.targets) >= credentialTargetMax {
 			return fmt.Errorf("the credential stores link to more than %d files and folders, more than the sandbox can deny (stopped at %q); link whole folders instead of single files", credentialTargetMax, path)
 		}
-		if strings.ContainsAny(real, permissionPathMeta) {
-			return fmt.Errorf("the credential path %q leads to %q, which holds a character a deny rule reads as a pattern, so it cannot be denied; rename it or remove the link", path, real)
+		if strings.ContainsAny(resolved, permissionPathMeta) {
+			return fmt.Errorf("the credential path %q leads to %q, which holds a character a deny rule reads as a pattern, so it cannot be denied; rename it or remove the link", path, resolved)
 		}
-		s.targets = append(s.targets, credentialPath{real, info.IsDir()})
+		s.targets = append(s.targets, credentialPath{resolved, info.IsDir()})
 	}
 	if !info.IsDir() {
 		return nil
 	}
-	return s.addLinksIn(real)
+	return s.addLinksIn(resolved)
 }
 
 // addLinksIn covers what each symlink under dir, a real path already denied
@@ -190,14 +190,14 @@ func (s *linkScan) addLinksIn(dir string) error {
 		return fmt.Errorf("search a credential store for links: %w", err)
 	}
 	for _, link := range links {
-		real, err := filepath.EvalSymlinks(link)
+		resolved, err := filepath.EvalSymlinks(link)
 		if err != nil {
 			if err := skipUnresolvable(link, err); err != nil {
 				return err
 			}
 			continue
 		}
-		if pathWithin(real, dir) {
+		if pathWithin(resolved, dir) {
 			continue // the deny on dir already covers it
 		}
 		if err := s.add(link, ""); err != nil {
@@ -241,10 +241,10 @@ func skipUnresolvable(path string, err error) error {
 	return fmt.Errorf("resolve the credential path %q: %w", path, err)
 }
 
-// isPublicCertBundle reports whether real, a resolved path, is one of
+// isPublicCertBundle reports whether resolved, a resolved path, is one of
 // publicCertBundles.
-func isPublicCertBundle(real string) bool {
-	return slices.ContainsFunc(publicCertBundles, func(bundle string) bool { return resolvedOrSelf(bundle) == real })
+func isPublicCertBundle(resolved string) bool {
+	return slices.ContainsFunc(publicCertBundles, func(bundle string) bool { return resolvedOrSelf(bundle) == resolved })
 }
 
 // refuseHeldPaths refuses a review when a link target it must deny is, or

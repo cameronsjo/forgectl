@@ -415,7 +415,7 @@ func TestDeniedReads_RefuseAStoreThatCannotBeListed(t *testing.T) {
 	storeFile(t, filepath.Join(dots, "awscreds"))
 	storeLink(t, filepath.Join(dots, "awscreds"), filepath.Join(home, ".aws/credentials"))
 	dir := filepath.Join(home, ".aws")
-	if err := os.Chmod(dir, 0o300); err != nil {
+	if err := os.Chmod(dir, 0o300); err != nil { //nolint:gosec // G302: a dir that can be searched but not listed is the case under test
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // G302: a dir needs its search bit to be removed
