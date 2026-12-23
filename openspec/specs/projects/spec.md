@@ -46,7 +46,7 @@ GitHub degradation notes SHALL name a cause and fix where gh's exit status or ou
 - **THEN** the note names the cause and `gh auth login` as the fix, with no gh stderr text
 
 ### Requirement: Bounded list output
-`--limit N` SHALL keep the first N rows; `--limit 0` keeps every row. The human table MUST default to 100 rows and print a `showing N of M` hint on stderr when cut. With `--json`, no `--limit` keeps the bare array; any `--limit` SHALL emit `{truncated,total,shown,limit,hint,notes,items}` in that key order. `--fields` (with `--json`) SHALL keep only named row keys in order; an unknown name MUST exit 2 listing valid names. `--fields` without `--json` and a negative `--limit` MUST exit 2.
+`--limit N` SHALL keep the first N rows; `--limit 0` keeps every row. The human table MUST default to 100 rows and print a `showing N of M` hint on stderr when cut. With `--json`, no `--limit` keeps the bare array; any `--limit` SHALL emit `{truncated,total,shown,limit,hint,notes,github,items}` in that key order, where `github` says how old the GitHub rows are. `--fields` (with `--json`) SHALL keep only named row keys in order; an unknown name MUST exit 2 listing valid names. `--fields` without `--json` and a negative `--limit` MUST exit 2.
 
 #### Scenario: Bounded JSON
 - **WHEN** the inventory has 120 rows and the operator runs `projects list --json --limit 50`

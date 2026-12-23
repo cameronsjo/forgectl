@@ -111,3 +111,16 @@ func TestCategorizedSurvivesAWrap(t *testing.T) {
 		t.Errorf("Categorize carried gh's text: %q", wrapped.Error())
 	}
 }
+
+func TestCode_RoundTrips(t *testing.T) {
+	seen := map[string]bool{}
+	for c := Other; c <= Unreachable; c++ {
+		if got := ParseCode(c.Code()); got != c || seen[c.Code()] {
+			t.Errorf("cause %d: code %q parses to %d (seen %v)", c, c.Code(), got, seen[c.Code()])
+		}
+		seen[c.Code()] = true
+	}
+	if ParseCode("from a later version") != Other || Cause(99).Code() != "other" {
+		t.Error("an unknown code or cause must be Other")
+	}
+}

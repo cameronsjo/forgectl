@@ -39,8 +39,8 @@ func TestDashJSON_EmptySectionsEncodeAsArrays(t *testing.T) {
 			t.Errorf("%s = %s, want []", key, got)
 		}
 	}
-	if len(raw) != 3 {
-		t.Errorf("got %d top-level keys, want exactly 3: %s", len(raw), out)
+	if len(raw) != 4 || raw["freshness"] == nil {
+		t.Errorf("got %d top-level keys, want the three lists and freshness: %s", len(raw), out)
 	}
 }
 

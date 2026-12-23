@@ -8,6 +8,7 @@ import (
 
 	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/ghcache"
 	"github.com/cameronsjo/forgectl/internal/launch"
 	"github.com/cameronsjo/forgectl/internal/sandbox"
 	"github.com/cameronsjo/forgectl/internal/theme"
@@ -34,6 +35,10 @@ type Client struct {
 	// an identity pin, which only tests rely on.
 	githubHost string
 	pin        func(host string) exec.Runner
+
+	// dashCache is what Dash's searches read through; nil asks GitHub every
+	// time (WithDashCache).
+	dashCache *ghcache.Cache
 
 	// sessionsDir is the forgectl-owned breadcrumb directory
 	// (config.PrSessionsDir); the breadcrumb location check enforces that a
@@ -172,6 +177,13 @@ func WithWindowEnv(resolve func() ([]string, error)) Option {
 // failing construction for verbs that never reach gh.
 func WithGitHubHost(host string, pin func(host string) exec.Runner) Option {
 	return func(c *Client) { c.githubHost, c.pin = host, pin }
+}
+
+// WithDashCache gives Dash a cache for its two searches. Nothing else reads
+// through it: PRs feeds the picker and the reviewed-store prune, and every
+// review verb acts on what it reads, so those always ask GitHub.
+func WithDashCache(cache *ghcache.Cache) Option {
+	return func(c *Client) { c.dashCache = cache }
 }
 
 // GitHubHost is the configured [github] host: what an empty Ref.Host means,

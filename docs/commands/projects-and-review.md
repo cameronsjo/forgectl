@@ -6,8 +6,9 @@
 forgectl projects list [query]           # list all projects: local clones + your GitHub repos + your Gitea repos
 forgectl projects list --json            # machine-readable JSON (safe to pipe; degradation notes go to stderr)
 forgectl projects list --json --strict   # same, but exit 1 when any host degraded (output still written)
-forgectl projects list --json --limit 50 # first 50 rows in a {truncated,total,shown,limit,hint,notes,items} document
+forgectl projects list --json --limit 50 # first 50 rows in a {truncated,total,shown,limit,hint,notes,github,items} document
 forgectl projects list --json --fields host,owner,name  # only those row fields
+forgectl projects list --refresh         # ask GitHub now, not a listing up to 5 minutes old
 forgectl projects list --host github.com   # filter to one hostname (or "local")
 forgectl projects list --host git.example.com forge  # host filter + name substring
 forgectl projects pick [query]           # print the chosen project's path, cloning it if needed (aliases: p, open)
@@ -64,6 +65,10 @@ Both verbs list everything by default, and `review --json` was measured at 473 K
 ```
 
 Key order is stable and `items` comes last, so a caller that reads only the first bytes of a large document still sees `truncated`. `truncated` is true only when `shown` is less than `total`. `hint` appears only when truncated. `notes` carries the notes the verb also writes to stderr (degradation notes, and for `review` the "reviewed-store path unavailable" note), so a caller that reads only stdout still sees an upstream "results may be truncated at N" (the GitHub search cap): `truncated: false` with that note means the source, not `--limit`, cut the list. **`--limit 0` is every row in the same shape as a bounded call**: the object with `truncated: false`. Any `--limit` (zero included) switches `--json` from the bare array to the object, so a caller that passes `--limit` always gets one shape; `status --json --limit 0` follows the same rule with its `bound` key. `--fields` alone keeps the bare array.
+
+## How old the GitHub rows are
+
+`projects list` reuses a GitHub listing for up to five minutes, across processes, and says `GitHub rows as of 14:02` on stderr. `--refresh` asks GitHub now, so use it to see a repository you just created. When GitHub fails and there is an earlier listing, its rows stay and a note gives the cause and their age; `--strict` still exits 1. Under `--json`, any `--limit` adds a `github` object (`fetched_at`, `stale`, `last_error`) before `items`. Local and Gitea rows are always read now, and `pick`, `clone` and `worktree` always ask GitHub. See [the shared GitHub cache](../github-cache.md).
 
 **`projects list` has no `--dir` flag.** Its local scan reads the real projects root (`PROJECTS_DIR`, read-only), so a test or a review of this verb must point `PROJECTS_DIR` at a fixture directory.
 

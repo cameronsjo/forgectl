@@ -40,7 +40,7 @@ func TestGithubList_ConfiguredOwnersQueryEachOnceAndPinTheHost(t *testing.T) {
 		},
 	}
 
-	repos, notes, err := githubList(context.Background(), fake, []string{"alpha", "beta"}, githubauth.DefaultHost)
+	repos, notes, _, err := githubList(context.Background(), fake, nil, false, []string{"alpha", "beta"}, githubauth.DefaultHost)
 	if err != nil {
 		t.Fatalf("githubList: %v", err)
 	}
@@ -84,7 +84,7 @@ func TestGithubList_AbsentConfigDiscoversLoginOnce(t *testing.T) {
 		},
 	}
 
-	repos, _, err := githubList(context.Background(), fake, nil, githubauth.DefaultHost)
+	repos, _, _, err := githubList(context.Background(), fake, nil, false, nil, githubauth.DefaultHost)
 	if err != nil {
 		t.Fatalf("githubList: %v", err)
 	}
@@ -116,7 +116,7 @@ func TestGithubList_CaseVariantsQueryOnce(t *testing.T) {
 		},
 	}
 
-	if _, _, err := githubList(context.Background(), fake, []string{"Alpha", "alpha", "ALPHA"}, githubauth.DefaultHost); err != nil {
+	if _, _, _, err := githubList(context.Background(), fake, nil, false, []string{"Alpha", "alpha", "ALPHA"}, githubauth.DefaultHost); err != nil {
 		t.Fatalf("githubList: %v", err)
 	}
 
@@ -147,7 +147,7 @@ func TestGithubList_MalformedOwnerYieldsZeroQueries(t *testing.T) {
 				},
 			}
 
-			repos, _, err := githubList(context.Background(), fake, tc.configured, githubauth.DefaultHost)
+			repos, _, _, err := githubList(context.Background(), fake, nil, false, tc.configured, githubauth.DefaultHost)
 
 			if err == nil {
 				t.Fatalf("githubList = %+v, want an error", repos)
@@ -178,7 +178,7 @@ func TestGithubList_PartialFailureKeepsHealthyRowsAndNotesCategorically(t *testi
 		},
 	}
 
-	repos, notes, err := githubList(context.Background(), fake, []string{"alpha", "beta"}, githubauth.DefaultHost)
+	repos, notes, _, err := githubList(context.Background(), fake, nil, false, []string{"alpha", "beta"}, githubauth.DefaultHost)
 
 	if err != nil {
 		t.Fatalf("partial failure returned err = %v, want nil with healthy rows preserved", err)
@@ -200,7 +200,7 @@ func TestGithubList_EveryOwnerFailingReturnsSafeAggregate(t *testing.T) {
 		RunFunc: func(name string, args []string) (string, error) { return "", hostile },
 	}
 
-	repos, notes, err := githubList(context.Background(), fake, []string{"alpha", "beta"}, githubauth.DefaultHost)
+	repos, notes, _, err := githubList(context.Background(), fake, nil, false, []string{"alpha", "beta"}, githubauth.DefaultHost)
 
 	if err == nil {
 		t.Fatal("all owners failing must return an error")
@@ -222,7 +222,7 @@ func TestGithubList_BadJSONIsACategoricalOwnerFailure(t *testing.T) {
 		RunFunc: func(name string, args []string) (string, error) { return "not json", nil },
 	}
 
-	_, notes, err := githubList(context.Background(), fake, []string{"alpha"}, githubauth.DefaultHost)
+	_, notes, _, err := githubList(context.Background(), fake, nil, false, []string{"alpha"}, githubauth.DefaultHost)
 
 	if err == nil {
 		t.Fatal("a JSON parse failure for the only owner must return an error")
