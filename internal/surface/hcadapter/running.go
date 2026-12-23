@@ -73,7 +73,7 @@ func (a *Adapter) checkCore(ctx context.Context) error {
 		// This environment reaches the core the socket belongs to, whether or
 		// not its path is one SocketCandidates knows.
 		return nil
-	case findSocket(ctx, withoutTerminalSocket(a.getenv)) != "":
+	case findSocket(ctx, asHcSees(a.getenv)) != "":
 		// Which core this is, locate settles by its id. The recorded socket
 		// may be gone while the same core listens elsewhere: hc 0.1.23 moved
 		// it, and a core keeps its id across an update. The caller's
@@ -125,13 +125,12 @@ const maxSocketPathLen = 1024
 // ListeningSocket is the socket the hc core getenv selects is listening on, or
 // "" when none is found, without running hc. A launch records it for ForWorker.
 //
-// The launcher's HC_TERMINAL_SOCKET is the last resort, for a layout
-// SocketCandidates does not know: hc never sees that variable from forgectl, so
-// the paths it does look at come first. Taken that way it may name another
+// The paths asHcSees leaves out, the launcher's HC_TERMINAL_SOCKET among them,
+// are the last resort, for a layout SocketCandidates does not know. Taken that way it may name another
 // core of the same session name, and the worker's verbs could then still start
 // one, as they did before the guard.
 func ListeningSocket(ctx context.Context, getenv func(string) string) string {
-	p := findSocket(ctx, withoutTerminalSocket(getenv))
+	p := findSocket(ctx, asHcSees(getenv))
 	if p == "" {
 		p = findSocket(ctx, getenv)
 	}
@@ -151,11 +150,14 @@ func CoreAnswers(ctx context.Context, getenv func(string) string) bool {
 	return findSocket(ctx, getenv) != ""
 }
 
-// withoutTerminalSocket is getenv with no HC_TERMINAL_SOCKET, the environment
-// forgectl's own hc calls get.
-func withoutTerminalSocket(getenv func(string) string) func(string) string {
+// asHcSees is getenv narrowed to what decides where forgectl's own hc calls
+// look: no HC_TERMINAL_SOCKET, which they drop, and no HOME when XDG_STATE_HOME
+// is set, which hc uses in its place. A core elsewhere is no reason to think hc
+// will not start one. With XDG_RUNTIME_DIR set, both it and the state home
+// count, because which one hc uses changed between 0.1.15 and 0.1.23.
+func asHcSees(getenv func(string) string) func(string) string {
 	return func(key string) string {
-		if key == "HC_TERMINAL_SOCKET" {
+		if key == "HC_TERMINAL_SOCKET" || (key == "HOME" && getenv("XDG_STATE_HOME") != "") {
 			return ""
 		}
 		return getenv(key)
@@ -171,7 +173,13 @@ func findSocket(ctx context.Context, getenv func(string) string) string {
 		session = s
 	}
 	if filepath.Base(getenv("HC_TERMINAL_SOCKET")) != session+".sock" {
-		getenv = withoutTerminalSocket(getenv)
+		all := getenv
+		getenv = func(key string) string {
+			if key == "HC_TERMINAL_SOCKET" {
+				return ""
+			}
+			return all(key)
+		}
 	}
 	for _, p := range SocketCandidates(getenv) {
 		if socketAnswers(ctx, p) {

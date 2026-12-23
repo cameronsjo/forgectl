@@ -110,6 +110,33 @@ func TestForWorkerCanceledIsNotCoreDown(t *testing.T) {
 	}
 }
 
+// TestForWorkerIgnoresACoreHcWillNotReach: with XDG_STATE_HOME set, hc does not
+// fall back to HOME, so a core there does not keep hc from starting another.
+func TestForWorkerIgnoresACoreHcWillNotReach(t *testing.T) {
+	home, err := os.MkdirTemp("/tmp", "ho")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	if err := listenUnixTemp(t, filepath.Join(home, ".local", "state", "herdr-core", "default", "default.sock")); err != nil {
+		t.Fatal(err)
+	}
+	for state, want := range map[string]error{"": nil, filepath.Join(home, "scratch"): ErrCoreNotRunning} {
+		f := &fakeHC{coreID: "core1", terminals: map[string]string{}}
+		a, err := New(f.runner(), "/usr/local/bin/hc", func(k string) string {
+			return map[string]string{"HOME": home, "XDG_STATE_HOME": state}[k]
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ref := startWorker(t, f, a)
+		f.verbs = nil
+		if _, err := a.ForWorker("", "").WorkerStatus(t.Context(), ref); !errors.Is(err, want) || (want != nil && len(f.verbs) > 0) {
+			t.Errorf("XDG_STATE_HOME=%q: %v, hc ran %q; want %v", state, err, f.verbs, want)
+		}
+	}
+}
+
 // TestCoreAnswersTakesARelativeSocket: only a recorded path must be absolute.
 func TestCoreAnswersTakesARelativeSocket(t *testing.T) {
 	t.Chdir(t.TempDir())
