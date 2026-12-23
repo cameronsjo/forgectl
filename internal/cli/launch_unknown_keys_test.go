@@ -2,10 +2,13 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/cameronsjo/forgectl/internal/config"
 )
 
 // TestIntegration_LaunchUnknownKeys_WarnAndFailDoctor pins forgectl#1699. A
@@ -62,5 +65,86 @@ func TestIntegration_LaunchUnknownKeys_SilentWhenSpelledRight(t *testing.T) {
 	}
 	if strings.Contains(stderr, "unknown key") {
 		t.Errorf("launch which warned on a valid config: %q", stderr)
+	}
+}
+
+// TestIntegration_LaunchUnknownKeys_LegacyMergeNamesTheBackup pins
+// forgectl#1743. Merging claunch.conf rewrites [launch] without the keys
+// forgectl does not read, so the warning must name the file that still holds
+// the misspelled line, not config.toml.
+func TestIntegration_LaunchUnknownKeys_LegacyMergeNamesTheBackup(t *testing.T) {
+	const line = "allow_dangr = false"
+	for _, verb := range []string{"which", "doctor"} {
+		t.Run(verb, func(t *testing.T) {
+			h := newShadowHarness(t)
+			cfgPath := childConfigPath(h.base)
+			body, err := os.ReadFile(cfgPath) //nolint:gosec // G304: the harness's own fixture
+			if err != nil {
+				t.Fatal(err)
+			}
+			body = append(body, []byte("\n[launch.worker]\n"+line+"\n")...)
+			if err := os.WriteFile(cfgPath, body, 0o600); err != nil { //nolint:gosec // G703: as above
+				t.Fatal(err)
+			}
+
+			stdout, stderr, err := h.exec(verb, "--json")
+			if verb == "doctor" && err == nil {
+				t.Error("doctor exited 0 on the run that dropped the key")
+			}
+			after, err := os.ReadFile(cfgPath) //nolint:gosec // G304: as above
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(after), line) {
+				t.Fatalf("the merge kept %q; the test proves nothing:\n%s", line, after)
+			}
+			backup := cfgPath + ".bak"
+			kept, err := os.ReadFile(backup) //nolint:gosec // G304: as above
+			if err != nil || !strings.Contains(string(kept), line) {
+				t.Fatalf("backup = %q, %v; want the misspelled line kept", kept, err)
+			}
+			out := stdout + stderr
+			if !strings.Contains(out, "launch.worker.allow_dangr") || !strings.Contains(out, backup) {
+				t.Errorf("%s names neither the key nor %s:\n%s", verb, backup, out)
+			}
+			if strings.Contains(out, "fix the spelling in config.toml") {
+				t.Errorf("%s points at config.toml, which no longer holds the key:\n%s", verb, out)
+			}
+		})
+	}
+}
+
+// TestLaunchUnknownKeys_WaiterAfterAPeerMerge: this process read config.toml
+// with a misspelled key, then waited while a peer merged claunch.conf and
+// rewrote config.toml without it. The warning must not send the operator to
+// config.toml for a line that is gone (#1743).
+func TestLaunchUnknownKeys_WaiterAfterAPeerMerge(t *testing.T) {
+	b := transactionBoundary(t, t.TempDir(), []byte("[defaults]\nmodel = \"sonnet\"\n"))
+	writeConfigTOML(t, b, "[launch.defaults]\nmodel = \"winner\"\nallow_dangr = false\n")
+	startup := config.LoadPath(b.ConfigPath)
+	writeConfigTOML(t, b, "[launch.defaults]\nmodel = \"winner\"\n")
+
+	_, _, _, warn := autoMigrateOrWarnLegacyLaunchWithOps(b, startup, peerRetiresSourceWhileWaiting(t))
+	if !strings.Contains(warn, "launch.defaults.allow_dangr") || !strings.Contains(warn, "config.toml.bak") {
+		t.Errorf("warning = %q, want it to name the key and the backup", warn)
+	}
+	if strings.Contains(warn, "fix the spelling in config.toml") {
+		t.Errorf("warning = %q points at a line config.toml no longer holds", warn)
+	}
+}
+
+// TestLaunchUnknownKeys_UnwrittenMergeKeepsTheConfigWarning: when the merge
+// never replaced config.toml, the misspelled line is still there, so the
+// ordinary warning stands.
+func TestLaunchUnknownKeys_UnwrittenMergeKeepsTheConfigWarning(t *testing.T) {
+	b := transactionBoundary(t, t.TempDir(), []byte("[defaults]\npermission_mode = \"plan\"\n"))
+	writeConfigTOML(t, b, "[launch.defaults]\nmodel = \"opus\"\nallow_dangr = false\n")
+	ops := nativeMigrationTxnOps()
+	ops.configBackup = func(string, []byte) (string, error) { return "", errors.New("disk full") }
+
+	cfg := config.LoadPath(b.ConfigPath)
+	_, _, _, warn := autoMigrateOrWarnLegacyLaunchWithOps(b, cfg, ops)
+	if want := cfg.LaunchUnknownKeysWarning(); warn != want || want == "" {
+		t.Errorf("warning = %q, want the config.toml warning %q", warn, want)
 	}
 }

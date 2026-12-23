@@ -29,14 +29,14 @@ func newLaunchWhichCmd(boundary *config.LegacyMigrationBoundary, cfg config.Conf
 			if err != nil {
 				return err
 			}
-			effLaunch, notice, effFrom := autoMigrateOrWarnLegacyLaunch(boundary, cfg)
+			effLaunch, notice, effFrom, unknownWarn := autoMigrateOrWarnLegacyLaunch(boundary, cfg)
 			if notice != "" && !asJSON {
 				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "forgectl: "+safeText(notice))
 			}
 			// Printed under --json too: stderr leaves the payload alone, and an
 			// ignored key changes the posture the payload reports (#1699).
-			if warn := cfg.LaunchUnknownKeysWarning(); warn != "" {
-				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "forgectl: "+warn)
+			if unknownWarn != "" {
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "forgectl: "+unknownWarn)
 			}
 			cfg.Launch = effLaunch
 			lc, source := resolveLaunchConfigSource(boundary, cfg, effFrom)

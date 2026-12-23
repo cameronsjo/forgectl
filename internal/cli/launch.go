@@ -205,12 +205,12 @@ func launchExec(boundary *config.LegacyMigrationBoundary, cfg config.Config, arg
 	}
 	noDanger = noDanger || ownFlags.noDanger
 
-	effLaunch, notice, effFrom := autoMigrateOrWarnLegacyLaunch(boundary, cfg)
+	effLaunch, notice, effFrom, unknownWarn := autoMigrateOrWarnLegacyLaunch(boundary, cfg)
 	if notice != "" {
 		fmt.Fprintln(os.Stderr, "forgectl: "+safeText(notice))
 	}
-	if warn := cfg.LaunchUnknownKeysWarning(); warn != "" {
-		fmt.Fprintln(os.Stderr, "forgectl: "+warn)
+	if unknownWarn != "" {
+		fmt.Fprintln(os.Stderr, "forgectl: "+unknownWarn)
 	}
 	cfg.Launch = effLaunch
 	lc, _ := resolveLaunchConfig(boundary, cfg, effFrom)
@@ -550,15 +550,17 @@ func resolveLaunchConfigSource(boundary *config.LegacyMigrationBoundary, cfg con
 // FORGECTL_SKIP_LEGACY_MIGRATE=1 disables all of this and restores the
 // original warn-only behavior (legacyShadowWarning).
 //
-// Returns three values: the effective LaunchConfig for this invocation —
+// Returns four values: the effective LaunchConfig for this invocation —
 // cfg.Launch, rewritten in place when a migration just ran, so callers don't
 // need to re-read config.toml — a message to print, or "" when there's
 // nothing to report, and the legacy path when that profile was read from the
 // legacy file rather than config.toml ("" when it came from config.toml).
 // Callers pass that third value to resolveLaunchConfig, which cannot
 // otherwise tell a legacy-sourced profile from a real [launch] section and
-// would credit config.toml for it (#418).
-func autoMigrateOrWarnLegacyLaunch(boundary *config.LegacyMigrationBoundary, cfg config.Config) (config.LaunchConfig, string, string) {
+// would credit config.toml for it (#418). The fourth is the unknown-key warning
+// to print, or "": callers use it rather than cfg.LaunchUnknownKeysWarning,
+// because the merge may have just removed those keys from config.toml (#1743).
+func autoMigrateOrWarnLegacyLaunch(boundary *config.LegacyMigrationBoundary, cfg config.Config) (config.LaunchConfig, string, string, string) {
 	return autoMigrateOrWarnLegacyLaunchWithOps(boundary, cfg, nativeMigrationTxnOps())
 }
 
@@ -566,14 +568,14 @@ func autoMigrateOrWarnLegacyLaunch(boundary *config.LegacyMigrationBoundary, cfg
 // the transaction's filesystem operations injected, so a test can stage a
 // race (a peer retiring the source while this process waits for the lock)
 // and still assert what the launch receives after the verdict funnel below.
-func autoMigrateOrWarnLegacyLaunchWithOps(boundary *config.LegacyMigrationBoundary, cfg config.Config, ops migrationTxnOps) (config.LaunchConfig, string, string) {
+func autoMigrateOrWarnLegacyLaunchWithOps(boundary *config.LegacyMigrationBoundary, cfg config.Config, ops migrationTxnOps) (config.LaunchConfig, string, string, string) {
 	if os.Getenv(skipLegacyMigrateEnv) != "" {
 		if !cfg.HasLaunchSection() && boundary != nil {
 			if fallback, err := boundary.LoadReadOnlyLegacy(); err == nil {
-				return fallback, "", boundary.LegacyPath
+				return fallback, "", boundary.LegacyPath, cfg.LaunchUnknownKeysWarning()
 			}
 		}
-		return cfg.Launch, legacyShadowWarning(boundary, cfg), ""
+		return cfg.Launch, legacyShadowWarning(boundary, cfg), "", cfg.LaunchUnknownKeysWarning()
 	}
 	result := migrateLegacyAutomatically(boundary, cfg, ops)
 	switch {
@@ -601,5 +603,6 @@ func autoMigrateOrWarnLegacyLaunchWithOps(boundary *config.LegacyMigrationBounda
 	// The migration re-reads config.toml under its lock and decodes it with no
 	// verdict, so the launch it returns is given back the verdicts LoadPath
 	// recorded for the file as it was read.
-	return result.Effective.WithBinaryTrustFrom(cfg.Launch), result.Notice, result.EffectiveFrom
+	return result.Effective.WithBinaryTrustFrom(cfg.Launch), result.Notice, result.EffectiveFrom,
+		launchUnknownKeysWarning(cfg, result)
 }

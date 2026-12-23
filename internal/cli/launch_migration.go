@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
+	"github.com/cameronsjo/forgectl/internal/tomlerr"
 )
 
 type configAction uint8
@@ -72,6 +74,65 @@ type MigrationResult struct {
 	// out of config.toml because nothing judged who could write the legacy
 	// file; the operator sets them in [launch.defaults] by hand.
 	DroppedBinaryKeys []string
+	// DroppedUnknownKeys names the [launch] keys forgectl does not read that
+	// the merge rewrite removed from config.toml. They survive only in
+	// ConfigBackupPath, so the unknown-key warning must point there (#1743).
+	DroppedUnknownKeys []string
+	// PeerMerged records that another process retired the legacy source while
+	// this one waited for the lock. PeerUnknownKeys is then what config.toml
+	// still holds of the [launch] keys forgectl does not read.
+	PeerMerged      bool
+	PeerUnknownKeys []string
+}
+
+// keysNotIn returns the keys of had that has lacks.
+func keysNotIn(had, has []string) []string {
+	var out []string
+	for _, k := range had {
+		if !slices.Contains(has, k) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// unknownKeysDroppedBy returns the unknown [launch] keys in before that the
+// rendered config.toml no longer holds.
+func unknownKeysDroppedBy(before config.Config, rendered []byte) []string {
+	had := before.LaunchUnknownKeys()
+	if len(had) == 0 {
+		return nil
+	}
+	after, err := config.DecodeStrict(rendered)
+	if err != nil {
+		return nil
+	}
+	return keysNotIn(had, after.LaunchUnknownKeys())
+}
+
+// launchUnknownKeysWarning is the unknown-key warning for a launch surface
+// that may have just migrated. It is cfg's own warning, which says to fix the
+// spelling in config.toml, unless a merge rewrote [launch] and removed the
+// keys from that file: then it names where the operator's lines still are
+// (#1743).
+func launchUnknownKeysWarning(cfg config.Config, result MigrationResult) string {
+	if len(result.DroppedUnknownKeys) > 0 {
+		return removedUnknownKeysWarning(result.DroppedUnknownKeys,
+			"merging claunch.conf removed them from config.toml, and the previous text is in "+termsafe.QuotePath(result.ConfigBackupPath))
+	}
+	if result.PeerMerged {
+		if gone := keysNotIn(cfg.LaunchUnknownKeys(), result.PeerUnknownKeys); len(gone) > 0 {
+			return removedUnknownKeysWarning(gone,
+				"another forgectl process has since rewritten config.toml without them, and the previous text is in the newest config.toml.bak file beside it")
+		}
+	}
+	return cfg.LaunchUnknownKeysWarning()
+}
+
+func removedUnknownKeysWarning(keys []string, where string) string {
+	return "[launch]: unknown key(s) " + tomlerr.KeyStrings(keys) +
+		" are ignored, so the built-in value applies in their place; " + where +
+		"; set the correctly spelled key in config.toml"
 }
 
 // binaryKeysNotUsed drops, from the legacy binary keys a migration left out,
@@ -373,7 +434,8 @@ func authoritativePeerWinner(raw []byte, locked config.Config, source config.Lau
 // The notice names the keys, as the peer's did.
 func peerWinnerResult(boundary *config.LegacyMigrationBoundary, locked config.Config) MigrationResult {
 	effective, _ := config.MergeLegacyIntoLaunch(locked, boundary.Source.Launch)
-	result := MigrationResult{Effective: effective, Action: configUnchanged, Backup: backupNotAllocated, Retirement: retirementRemoved}
+	result := MigrationResult{Effective: effective, Action: configUnchanged, Backup: backupNotAllocated, Retirement: retirementRemoved,
+		PeerMerged: true, PeerUnknownKeys: locked.LaunchUnknownKeys()}
 	_, legacyBinaryKeys := boundary.Source.Launch.WithoutLegacyBinaryPaths()
 	if dropped := binaryKeysNotUsed(legacyBinaryKeys, locked.Launch.Defaults); len(dropped) > 0 {
 		result.DroppedBinaryKeys = dropped
@@ -507,6 +569,9 @@ func migrateLocked(boundary *config.LegacyMigrationBoundary, ops migrationTxnOps
 			}
 		}
 		result.Commit, err = ops.writeConfig(boundary.ConfigPath, rendered, ops.atomic)
+		if shadow && result.Commit != commitNone {
+			result.DroppedUnknownKeys = unknownKeysDroppedBy(locked, rendered)
+		}
 		if err != nil {
 			result.Err = err
 			if result.Commit == commitNone {
