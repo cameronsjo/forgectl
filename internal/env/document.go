@@ -82,7 +82,7 @@ type Line struct {
 	// appended there would be invisible to Get and Keys.
 	unterminated bool
 
-	// dirty is set by Set. A dirty Line is re-rendered from Export/Key/Value
+	// dirty is set by Set. A dirty Line is re-rendered from Export/Key/Value/Inline
 	// via encode rather than emitted from Raw — Raw may be stale (or, for an
 	// appended Line, empty) once dirty is true.
 	dirty bool
@@ -103,6 +103,9 @@ type Document struct {
 	// uniformly to every line; each untouched Line reproduces its own
 	// recorded terminator instead (see Bytes).
 	crlf bool
+	// anyCRLF reports whether any line ends in CRLF. A Set then writes a
+	// newline inside a value as an escape (see encodeValue).
+	anyCRLF bool
 	// finalNL reports whether the source had a trailing newline after its
 	// last line. Set-append always leaves this true (an appended pair line
 	// always ends in a newline); an in-place Set never changes it.
@@ -148,6 +151,7 @@ func Parse(r io.Reader) (*Document, error) {
 		return doc, nil
 	}
 	doc.crlf, doc.finalNL = dominantEOL(data)
+	doc.anyCRLF = bytes.Contains(data, []byte("\r\n"))
 
 	pos := 0
 	for pos < len(data) {
@@ -423,7 +427,7 @@ func boundaryTerm(l Line, def string) string {
 // is emitted from Raw byte-for-byte, each physical line followed by its OWN
 // recorded terminator (see Line.term) — this is what gives a mixed CRLF/LF
 // file per-line fidelity rather than one style for the whole document. A
-// Line touched by Set is re-rendered from its Export/Key/Value fields via
+// Line touched by Set is re-rendered from its Export/Key/Value/Inline fields via
 // encode, followed by its boundary terminator (its term's last entry,
 // carried over from before the edit — see Set). A recorded terminator that
 // reads empty on a line that ISN'T actually the file's last physical line
@@ -441,7 +445,7 @@ func (d *Document) Bytes() []byte {
 	for i, l := range d.Lines {
 		isLastLine := i == last
 		if l.dirty {
-			b.WriteString(encode(l.Export, l.Key, l.Value))
+			b.WriteString(encode(l.Export, l.Key, l.Value, l.Inline, d.anyCRLF))
 			if !isLastLine || d.finalNL {
 				b.WriteString(boundaryTerm(l, defaultTerm))
 			}
@@ -505,11 +509,12 @@ func (d *Document) Get(key string) (string, bool) {
 // by hand. A Document holding an unterminated-quote region is refused too,
 // naming the line the quote opens on (#1693).
 //
-// Setting an existing pair clears its Quote/Inline — those describe the
-// OLD raw encoding, which Bytes no longer consults once the line is dirty,
-// but Redacted always renders straight from these fields regardless of
-// dirty state, so stale Quote/Inline would otherwise leak a comment that no
-// longer corresponds to anything.
+// Setting an existing pair keeps its trailing comment (#1695): the comment is
+// the operator's text, and it describes the key more often than the value.
+// The new value is then always quoted, because an unquoted value has no
+// comment boundary. Quote is set to what Bytes will write, so Redacted, which
+// renders from these fields, masks the comment as it would after a reparse.
+// Trailing whitespace alone is dropped.
 //
 // Set is EXPORTED and renders key verbatim into the file (see encode) — a
 // key containing '\n' or '=' would corrupt the file or inject an extra
@@ -552,8 +557,13 @@ func (d *Document) Set(key, value string) error {
 	if len(idxs) == 1 {
 		i := idxs[0]
 		d.Lines[i].Value = value
+		if strings.TrimLeft(d.Lines[i].Inline, " \t") == "" {
+			d.Lines[i].Inline = ""
+		}
 		d.Lines[i].Quote = 0
-		d.Lines[i].Inline = ""
+		if enc := encodeValue(value, d.Lines[i].Inline != "", d.anyCRLF); enc[0] == '"' || enc[0] == '\'' {
+			d.Lines[i].Quote = enc[0]
+		}
 		d.Lines[i].dirty = true
 		return nil
 	}
@@ -687,26 +697,44 @@ func redactMalformed(l Line) string {
 // bareValueRE matches a value safe to write unquoted.
 var bareValueRE = regexp.MustCompile(`^[A-Za-z0-9_./:+@%-]+$`)
 
-// encode renders a Line's Export/Key/Value into a single logical text line
-// (no trailing terminator) — the dirty re-render path Bytes uses.
-func encode(export bool, key, value string) string {
+// encode renders a Line's Export/Key/Value/Inline into a single logical line
+// (no trailing terminator) — the dirty re-render path Bytes uses. inline is
+// the comment after the value, with its leading whitespace, or "".
+func encode(export bool, key, value, inline string, anyCRLF bool) string {
 	var b strings.Builder
 	if export {
 		b.WriteString("export ")
 	}
 	b.WriteString(key)
 	b.WriteByte('=')
-	b.WriteString(encodeValue(value))
+	b.WriteString(encodeValue(value, inline != "", anyCRLF))
+	b.WriteString(inline)
 	return b.String()
 }
 
-// encodeValue picks the tightest safe encoding for value: bare when it's
-// made entirely of unambiguous characters, single-quoted (literal, no
-// escaping at all) when it contains neither a single quote nor a newline,
-// else double-quoted. Double-quote escaping order is pinned: backslash
-// FIRST, then '"', then '$', then newline→"\n" — escaping in any other
-// order double-escapes (e.g. escaping '"' before '\\' would re-escape the
-// backslash the quote-escape just introduced).
+// encodeValue renders value so that this package, bash and python-dotenv all
+// read it back unchanged wherever one form suits all three (#1694). quoted
+// rules out the bare form; anyCRLF says the file has CRLF line endings.
+//
+//   - Bare, when it is made entirely of unambiguous characters.
+//   - Single-quoted, with no escaping, when it has no single quote.
+//     python-dotenv still reads `\\` as `\` there and `\'` as a quote, so a
+//     value with a double or trailing backslash is double-quoted instead,
+//     unless it has a backquote, which bash would run.
+//   - Double-quoted otherwise, escaping backslash FIRST, then '"', then '$'
+//     (any other order double-escapes). '$' is escaped only when bash would
+//     expand one of them: python-dotenv keeps the backslash of `\$`, so an
+//     escape bash does not need would change the value there.
+//
+// A newline is written as itself, which all three read; bash reads `\n` as two
+// characters. A file with CRLF lines keeps the `\n` escape: bash misreads it
+// anyway, and an editor that normalizes line endings would turn a raw newline
+// into CRLF and so change the value. So does a value with a '\r', which
+// python-dotenv would fold into the newline.
+//
+// Some values have no form all three read, such as one with both `'` and
+// `$name`. Those stay right for this package and bash, except that bash runs
+// a backquote inside double quotes. docs/commands/env.md lists them.
 //
 // A carriage return is deliberately NOT escaped. A '\r' is written raw,
 // inside whichever quotes the rules above pick, and this package's parser
@@ -717,19 +745,46 @@ func encode(export bool, key, value string) string {
 // to '\n'. No escape is added (it would change the meaning of existing
 // double-quoted `\r` on disk); instead `env set` refuses a \r in a NEW value
 // (commitSet), and docs/commands/env.md lists the consumer caveats (#566).
-func encodeValue(value string) string {
-	if bareValueRE.MatchString(value) {
+func encodeValue(value string, quoted, anyCRLF bool) string {
+	if !quoted && bareValueRE.MatchString(value) {
 		return value
 	}
-	if !strings.Contains(value, "'") && !strings.Contains(value, "\n") {
-		return "'" + value + "'"
+	escapeNewline := strings.Contains(value, "\n") && (anyCRLF || strings.Contains(value, "\r"))
+	if !strings.Contains(value, "'") && !escapeNewline {
+		pythonMisreads := strings.Contains(value, `\\`) || strings.HasSuffix(value, `\`)
+		if !pythonMisreads || strings.Contains(value, "`") {
+			return "'" + value + "'"
+		}
 	}
 	v := value
 	v = strings.ReplaceAll(v, `\`, `\\`)
 	v = strings.ReplaceAll(v, `"`, `\"`)
-	v = strings.ReplaceAll(v, `$`, `\$`)
-	v = strings.ReplaceAll(v, "\n", `\n`)
+	if bashExpandsDollar(value) {
+		v = strings.ReplaceAll(v, `$`, `\$`)
+	}
+	if escapeNewline {
+		v = strings.ReplaceAll(v, "\n", `\n`)
+	}
 	return `"` + v + `"`
+}
+
+// bashExpandsDollar reports whether bash would expand any '$' in value inside
+// double quotes: one followed by a name, a digit, a special parameter, or an
+// opening brace, parenthesis or bracket. A non-ASCII byte counts too, because
+// bash can read it as a letter depending on the locale.
+func bashExpandsDollar(value string) bool {
+	for i := 0; i+1 < len(value); i++ {
+		if value[i] != '$' {
+			continue
+		}
+		c := value[i+1]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c >= 0x80,
+			strings.IndexByte("_{([@*#?$!-", c) >= 0:
+			return true
+		}
+	}
+	return false
 }
 
 // Diff compares file's and example's key sets by name only. missing is
