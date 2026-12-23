@@ -120,13 +120,25 @@ any worker.
 The recipient sees a header saying the text came from another agent, not
 the operator, so it can never approve anything.
 
+"sent" means the recipient's harness took the message. It does not mean the
+agent read it, and forgectl cannot tell:
+
+  claude  may hold the message for approval in its own window, or drop it,
+          and reports neither. A bypass-mode session holds it unless its
+          settings have crossSessionInbound set to "accept".
+  codex   stores a message for a thread whose TUI has quit, and delivers it
+          when the thread is resumed.
+
+So do not resend a sent message because no answer came: look at the worker
+(surface read), or ask for a reply in the text.
+
 send first retries anything already queued. A message the recipient's
 harness cannot take yet stays queued and later verbs retry it. So does one
 for a Codex worker that may have moved to another thread, as /new does,
 until a turn ends on the thread forgectl knows. If the worker did move,
 relaunch it and resend: a relaunch fails what was queued for the old one.
 
-Exit codes: 0 sent, 75 queued (not delivered yet; a later verb retries
+Exit codes: 0 sent (taken by the harness, not proof it was read), 75 queued (not delivered yet; a later verb retries
 it), 1 failed (a delivery that failed for good, a rate limit, a duplicate),
 2 usage (a bad call, an unknown or malformed name, no ledger here, an
 empty or oversized body), 4 refused (worker-to-worker messages are off).
@@ -260,6 +272,14 @@ func newSurfaceInboxCmd(deps module.Deps) *cobra.Command {
 or received, oldest first, with each one's status: queued, sent, failed or
 expired. The name defaults to the caller; --all lists every message.
 
+  queued   the harness has not taken it yet; a later verb retries it
+  sent     the harness took it. Not proof the agent read it: Claude Code can
+           hold or drop a message, and Codex keeps one for a TUI that quit
+  failed   it will not be retried
+  expired  it stayed queued too long; its sender got a notice
+
+--json's detail says what the harness did with a sent message.
+
 It only reads. Run flush, or any send, to retry what is queued.`,
 		Args:         cobra.MaximumNArgs(1),
 		SilenceUsage: true,
@@ -374,7 +394,8 @@ func newSurfaceFlushCmd(deps module.Deps) *cobra.Command {
 		Long: `flush retries every queued message whose backoff has passed, fails
 one that reached its attempt cap, and expires one older than the TTL,
 sending its sender a notice. There is no daemon: send, event and flush
-are what move the queue.
+are what move the queue. Its sent count is messages a harness took, not
+messages read (see forgectl surface send --help).
 
 Exit 0 means the flush ran. A message still queued afterwards is counted,
 not an error.`,
