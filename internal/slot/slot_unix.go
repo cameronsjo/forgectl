@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"log/slog"
 	"os"
 	"regexp"
@@ -33,6 +32,10 @@ const (
 	// lockWait bounds the wait for line.lock itself, so a caller suspended
 	// while it held the lock makes the others fail with a reason, not hang.
 	lockWait = 10 * time.Second
+	// overdue is how far past its deadline a caller may be. Its own process
+	// takes it out of the line, so one still there was suspended: the others
+	// pass it, and it must not start if it resumes.
+	overdue = 5 * time.Second
 )
 
 // errLineBusy reports line.lock held for all of lockWait.
@@ -47,6 +50,14 @@ type ticket struct {
 	running bool
 	seq     int64
 	entry   Entry
+	// leaves is when a waiting caller gives up.
+	leaves time.Time
+}
+
+// ticketBody is what a ticket file holds.
+type ticketBody struct {
+	Entry
+	Leaves time.Time `json:"leaves"`
 }
 
 func ticketFile(running bool, seq int64, pid int) string {
@@ -105,6 +116,7 @@ func (l *Line) Acquire(ctx context.Context, r Request) (*Held, error) {
 	}
 
 	entry := Entry{PID: os.Getpid(), Program: r.Program, Dir: r.Dir, Since: time.Now().UTC()}
+	body := ticketBody{Entry: entry, Leaves: deadline.UTC()}
 	var (
 		seq     int64
 		st      Status
@@ -119,7 +131,7 @@ func (l *Line) Acquire(ctx context.Context, r Request) (*Held, error) {
 		for _, t := range tickets {
 			seq = max(seq, t.seq+1)
 		}
-		if err := h.create(ticketFile(false, seq, entry.PID), entry); err != nil {
+		if err := h.create(ticketFile(false, seq, entry.PID), body); err != nil {
 			return err
 		}
 		st, granted, err = h.tryStart(tickets, seq, r.Max, entry)
@@ -145,6 +157,9 @@ func (l *Line) Acquire(ctx context.Context, r Request) (*Held, error) {
 		case <-time.After(min(pollEvery, left)):
 		}
 		err := locked(ctx, dir, func() error {
+			if time.Since(deadline) > overdue {
+				return ErrTimeout // suspended past its wait; one last try at the deadline is fine
+			}
 			tickets, err := live(dir, true)
 			if err != nil {
 				return err
@@ -162,7 +177,7 @@ func (l *Line) Acquire(ctx context.Context, r Request) (*Held, error) {
 
 // create makes this caller's ticket and locks it. The caller holds line.lock,
 // so no one can see the ticket before it is locked and take it for a dead one.
-func (h *Held) create(name string, e Entry) error {
+func (h *Held) create(name string, e ticketBody) error {
 	f, err := privdir.OpenFile(h.dir, name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return fmt.Errorf("create a slot ticket: %w", err)
@@ -174,7 +189,7 @@ func (h *Held) create(name string, e Entry) error {
 	return h.write(e)
 }
 
-func (h *Held) write(e Entry) error {
+func (h *Held) write(e ticketBody) error {
 	// termsafe:allow-raw-json a private state file, not terminal output; readers escape what they print
 	b, err := json.Marshal(e)
 	if err != nil {
@@ -197,7 +212,7 @@ func (h *Held) tryStart(tickets []ticket, seq int64, limit int, e Entry) (st Sta
 		switch {
 		case t.running:
 			st.Running = append(st.Running, t.entry)
-		case t.seq < seq:
+		case t.seq < seq && time.Since(t.leaves) <= overdue:
 			st.Waiting = append(st.Waiting, t.entry)
 		}
 	}
@@ -211,7 +226,7 @@ func (h *Held) tryStart(tickets []ticket, seq int64, limit int, e Entry) (st Sta
 	}
 	h.name = name
 	e.Since = time.Now().UTC()
-	if err := h.write(e); err != nil {
+	if err := h.write(ticketBody{Entry: e}); err != nil {
 		return st, false, err
 	}
 	return st, true, nil
@@ -229,7 +244,7 @@ func (l *Line) Holds(ctx context.Context, id string) (bool, error) {
 	return slices.ContainsFunc(tickets, func(t ticket) bool { return t.name == id }), nil
 }
 
-// Status reads the line. It creates and removes nothing.
+// Status reads the line. It never creates the directory or removes a ticket.
 func (l *Line) Status(ctx context.Context) (Status, error) {
 	tickets, err := l.read(ctx)
 	if err != nil {
@@ -304,18 +319,12 @@ func live(dir int, clean bool) ([]ticket, error) {
 		if m == nil {
 			continue
 		}
-		f, err := privdir.OpenFile(dir, name, os.O_RDONLY, 0o600)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue // released since the listing; Release does not take line.lock
-		}
-		if errors.Is(err, privdir.ErrUnsafeFile) {
-			// Not a file Acquire made, or one released during the open's own
-			// checks. Counting it could block the line for good.
-			slog.Debug("Skipped a slot ticket that is not safe to open.", "error", err)
-			continue
-		}
+		f, err := openTicket(dir, name)
 		if err != nil {
-			return nil, fmt.Errorf("open a slot ticket: %w", err)
+			return nil, fmt.Errorf("open the slot ticket %s: %w", name, err)
+		}
+		if f == nil {
+			continue
 		}
 		err = flock(f, unix.LOCK_EX|unix.LOCK_NB)
 		if err == nil { // nobody holds it: its owner is gone
@@ -331,7 +340,9 @@ func live(dir int, clean bool) ([]ticket, error) {
 		}
 		seq, _ := strconv.ParseInt(m[2], 10, 64)
 		pid, _ := strconv.Atoi(m[3])
-		t := ticket{name: name, running: m[1] == "run", seq: seq, entry: readEntry(f)}
+		t := ticket{name: name, running: m[1] == "run", seq: seq}
+		body := readTicket(f)
+		t.entry, t.leaves = body.Entry, body.Leaves
 		t.entry.PID = pid
 		_ = f.Close()
 		out = append(out, t)
@@ -340,13 +351,44 @@ func live(dir int, clean bool) ([]ticket, error) {
 	return out, nil
 }
 
-// readEntry reads a live ticket. One that does not parse still counts as a
-// live caller; it only has no description.
-func readEntry(f *os.File) Entry {
-	var e Entry
+// openTicket opens an existing ticket, or returns nil for a name that is gone
+// (Release does not take line.lock) or is not a file Acquire made: counting
+// one of those could block the line for good. Any other failure is an error,
+// never a skip, because an uncounted live caller breaks the limit.
+//
+// It is not privdir.OpenFile, which reports a full descriptor table and a
+// symlink alike as unsafe, and refuses a hardlinked file. A snapshot tool may
+// hardlink a live ticket, and the lock is on the inode either way.
+func openTicket(dir int, name string) (*os.File, error) {
+	var st unix.Stat_t
+	err := unix.Fstatat(dir, name, &st, unix.AT_SYMLINK_NOFOLLOW)
+	if errors.Is(err, unix.ENOENT) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG || int(st.Uid) != os.Geteuid() {
+		return nil, nil
+	}
+	// Read-write, because NFS takes an exclusive flock only on a writable file.
+	fd, err := unix.Openat(dir, name, unix.O_RDWR|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if errors.Is(err, unix.ENOENT) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), name), nil
+}
+
+// readTicket reads a live ticket. One that does not parse still counts as a
+// live caller; it only has no description, and a waiting one is passed.
+func readTicket(f *os.File) ticketBody {
+	var e ticketBody
 	b, err := io.ReadAll(io.LimitReader(f, maxTicketBytes))
 	if err != nil || json.Unmarshal(b, &e) != nil {
-		return Entry{}
+		return ticketBody{}
 	}
 	return e
 }

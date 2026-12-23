@@ -256,6 +256,59 @@ func TestAcquire_IgnoresFilesThatAreNotTickets(t *testing.T) {
 	acquire(t, l, Request{Max: 1})
 }
 
+// A live caller whose ticket was hardlinked (a snapshot) still counts.
+// Mutation: open tickets with privdir.OpenFile and skip what it refuses.
+func TestAcquire_CountsAHardlinkedTicket(t *testing.T) {
+	base := t.TempDir()
+	l := New(base)
+	h := acquire(t, l, Request{Max: 1})
+	if err := os.Link(filepath.Join(base, leafName, h.ID()), filepath.Join(base, "snapshot")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Acquire(t.Context(), Request{Max: 1}); !errors.Is(err, ErrTimeout) {
+		t.Errorf("err = %v, want ErrTimeout: the holder was not counted", err)
+	}
+}
+
+// A ticket that cannot be opened is a failure, not a free slot.
+func TestAcquire_UnopenableTicketIsAnError(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores file modes")
+	}
+	base := t.TempDir()
+	l := New(base)
+	h := acquire(t, l, Request{Max: 1})
+	if err := os.Chmod(filepath.Join(base, leafName, h.ID()), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Acquire(t.Context(), Request{Max: 1}); err == nil || errors.Is(err, ErrTimeout) {
+		t.Errorf("err = %v, want an open failure", err)
+	}
+}
+
+// A waiter suspended past its own wait cannot leave the line, so the others
+// pass it. Mutation: drop the overdue test in tryStart.
+func TestAcquire_PassesAWaiterPastItsDeadline(t *testing.T) {
+	l := New(t.TempDir())
+	acquire(t, l, Request{Max: 1})
+	dir, err := unix.Open(filepath.Join(l.base, leafName), unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stuck := &Held{dir: dir}
+	t.Cleanup(stuck.Release)
+	if err := stuck.create(ticketFile(false, 2, 1), ticketBody{Leaves: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Acquire(t.Context(), Request{Max: 5}); !errors.Is(err, ErrTimeout) {
+		t.Fatalf("err = %v, want ErrTimeout behind a waiter still in time", err)
+	}
+	if err := stuck.write(ticketBody{Leaves: time.Now().Add(-2 * overdue)}); err != nil {
+		t.Fatal(err)
+	}
+	acquire(t, l, Request{Max: 5})
+}
+
 func TestDefaultMax(t *testing.T) {
 	if n := DefaultMax(); n < 1 {
 		t.Errorf("DefaultMax() = %d", n)

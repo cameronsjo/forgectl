@@ -26,13 +26,13 @@ Each session can cap its own workers, but only the machine knows how many sessio
 | the command's own | it ran; 128 plus the signal number when a signal killed it |
 | 2 | bad flag, no command, or a command that is not found |
 | 75 | `--wait` ran out; the command did not run |
-| 1 | the line could not be read or written; the command did not run |
+| 1 | the line could not be read or written, or the command could not be started; it did not run |
 
 The command can return 1, 2 or 75 itself.
 
 ## Signals and crashes
 
-`slot run` passes SIGTERM, SIGHUP, SIGINT and SIGQUIT on to the command and holds the slot until the command has ended. A Ctrl-C typed in the terminal already reaches the command, so it is not sent twice.
+`slot run` passes SIGTERM, SIGHUP, SIGINT and SIGQUIT on to the command and holds the slot until the command has ended. In the terminal's foreground, SIGINT and SIGQUIT are not passed on, because a typed Ctrl-C already reaches the command. A signal sent to the whole process group, as `timeout` does, reaches the command twice: once directly and once from `slot run`, which cannot tell who it was sent to.
 
 Each caller locks a file of its own, and the kernel drops that lock when the process dies. The next caller then clears the file, so a crashed or killed `forgectl slot run` never keeps a slot or a place in the line.
 
@@ -40,8 +40,11 @@ Limits:
 
 - If `slot run` itself is killed with SIGKILL, its command runs on, but its slot is free. For that time one command more than the limit can run.
 - A command that hangs, or one suspended with Ctrl-Z, keeps its slot. Callers behind it give up after `--wait`.
+- A waiting `slot run` suspended with Ctrl-Z keeps its place until 5 seconds after its own `--wait` ends. Then the others pass it, and it exits 75 if it resumes.
+- A `slot run` suspended in the instant it updates the line makes the others exit 1 after 10 seconds, whatever their `--wait`.
 - Processes a command leaves in the background do not count once the command has ended.
-- There is one line for the machine, and no config key for its size yet.
+- There is one line per state directory, so another user, or a session with its own `HOME` or `XDG_STATE_HOME`, has its own. Do not delete the directory while something runs: the next caller starts a new line.
+- There is no config key for the size yet.
 
 ## Files
 

@@ -31,7 +31,7 @@ A caller with no free slot on arrival SHALL print one line to stderr with its wa
 - **THEN** stderr names that caller's program, pid and directory
 
 ### Requirement: The wait is bounded
-A caller SHALL leave the line after `--wait` (default 30 minutes; 0 does not wait), exit 75, and MUST NOT run the command.
+A caller SHALL leave the line after `--wait` (default 30 minutes; 0 does not wait), exit 75, and MUST NOT run the command. A waiting caller still in the line 5 seconds after its wait ended (a suspended one) MUST NOT hold up the others.
 
 #### Scenario: Wait runs out
 - **WHEN** `forgectl slot run --max 1 --wait 1s -- true` waits a second behind a held slot
