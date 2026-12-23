@@ -79,9 +79,7 @@ func TestReportOnSignal_DiesBySignal(t *testing.T) {
 			os.Exit(3) // the signal never arrived; not the behavior under test
 		}
 	}
-	// The command is this very test binary with a fixed -test.run pattern; no input reaches it.
-	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestReportOnSignal_DiesBySignal$") //nolint:gosec // G204/G702: re-executes this test binary, fixed arguments
-	cmd.Env = append(os.Environ(), "FORGECTL_SIGNAL_HELPER=1")
+	cmd := reExecTest(t.Context(), "TestReportOnSignal_DiesBySignal", "FORGECTL_SIGNAL_HELPER=1")
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
