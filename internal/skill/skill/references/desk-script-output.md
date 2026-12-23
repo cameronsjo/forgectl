@@ -16,9 +16,9 @@ if _c 2; then EY=$Y ER=$R EX=$X; else EY='' ER='' EX=''; fi
 case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in *UTF-8*|*utf-8*|*utf8*|*UTF8*) OK='✓' NO='✗' BAR='━━' DOT='·' VB='│';; *) OK='+' NO='x' BAR='==' DOT='-' VB='|';; esac
 _u()      { printf 'usage: %s\n' "$1" >&2; return 2; }
 # a misused helper returns 2; where set -e would then end the run, it ends with a verdict instead
-_m()      { local live; _u "$1" || :; case $- in *e*) live=1;; *) live='';; esac
-  local off="$(set -e; false; echo off)" # its own statement: set -e is ignored inside || and if
-  if [ -n "$live" ] && [ -z "$off" ] && [ "$BASH_SUBSHELL" = 0 ]; then verdict FAIL "stopped early: ${1%% *} was called with too few arguments"; fi; return 2; }
+_m()      { _u "$1" || :
+  (trap 'exit 0' EXIT; false; trap - EXIT; exit 1) # exits 0 only where set -e is live; its own statement: || and if turn set -e off
+  if [ $? = 0 ] && [ "$BASH_SUBSHELL" = 0 ]; then verdict FAIL "stopped early: ${1%% *} was called with too few arguments"; fi; return 2; }
 step()    { [ $# -ge 3 ] || { _m 'step N TOTAL "title"'; return; }; printf '\n%s%s Step %s of %s %s %s%s\n' "$B$C" "$BAR" "$1" "$2" "$DOT" "$3" "$X"; }
 ok()      { printf '  %s%s ok%s    %s\n' "$G" "$OK" "$X" "$*"; }
 info()    { printf '  %s%s %s%s\n' "$D" "$DOT" "$*" "$X"; }
