@@ -736,12 +736,24 @@ func TestDeskRunHarness_NotificationsGoToTheStub(t *testing.T) {
 		t.Skip("the macOS signal posts only on darwin; elsewhere Notify spawns nothing")
 	}
 	h := newDeskRunHarness(t)
-	h.add("stub-check.sh", "#!/bin/sh\necho hi\n")
-	b, err := os.ReadFile(h.notifyLog)
-	if err != nil {
-		t.Fatalf("no stub sender ran: %v", err)
+	// signalTimeout gives terminal-notifier about a second. On a busy machine
+	// the stub can be killed before it writes its line, and osascript then
+	// posts instead, so one slow add proves nothing: only a run of them does.
+	const attempts = 10
+	var got string
+	for range attempts {
+		h.add("stub-check.sh", "#!/bin/sh\necho hi\n")
+		b, err := os.ReadFile(h.notifyLog)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		got = string(b)
+		if strings.HasPrefix(got, "terminal-notifier ") && !strings.Contains(got, "osascript ") {
+			return
+		}
+		if err := os.RemoveAll(h.notifyLog); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if got := string(b); !strings.HasPrefix(got, "terminal-notifier ") || strings.Contains(got, "osascript ") {
-		t.Errorf("stub log = %q, want terminal-notifier only", got)
-	}
+	t.Errorf("after %d desk adds the last stub log = %q, want terminal-notifier only", attempts, got)
 }
