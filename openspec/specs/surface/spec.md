@@ -188,6 +188,17 @@ A claude, codex or pi launch MUST be refused before anything is created when its
 - **WHEN** listing the skip-worktree and assume-unchanged files fails
 - **THEN** the worktree is kept
 
+### Requirement: Close keeps git to the worktree's repositories
+The `git worktree remove` that `surface close` runs MUST NOT run git in any repository except the main repository and the worktree's own, submodules included. When git would, the remove SHALL fail and the worktree is kept.
+
+#### Scenario: Submodule populated during the remove
+- **WHEN** a process puts a repository at a gitlink's path after git has checked the worktree for submodules
+- **THEN** no filter driver of that repository runs, and the worktree is kept with git's refusal named
+
+#### Scenario: Worktree's .git replaced during the remove
+- **WHEN** a process points the worktree's `.git` at another repository after git has validated it
+- **THEN** no filter driver of that repository runs, and the worktree is kept with git's refusal named
+
 ### Requirement: Merged pull request proof
 `surface close` SHALL count the commits of a branch with no upstream as saved when a merged pull request from that branch, in the repository recorded at launch and not a fork, has the worktree's HEAD as its head commit. It SHALL read GitHub only when those commits are the one failed check, in `--dry-run` too. A failed read, or a row with no recorded repository, MUST keep the worktree.
 
