@@ -41,7 +41,7 @@ func TestCodexDeliver(t *testing.T) {
 	if last := r.Last(); last.Name != "codex" || !reflect.DeepEqual(last.Args, want) {
 		t.Fatalf("ran %s %q, want codex %q", last.Name, last.Args, want)
 	}
-	if !strings.Contains(detail, "th_1") || !strings.Contains(detail, "waits until the thread is resumed") {
+	if !strings.Contains(detail, "th_1") || !strings.Contains(detail, "delivers it when the thread is resumed") {
 		t.Fatalf("detail %q", detail)
 	}
 

@@ -70,7 +70,7 @@ func (a CodexAdapter) Deliver(ctx context.Context, w Worker, m Message, text str
 	}
 	// Codex takes a message for a thread whose TUI has quit, and delivers it
 	// when the thread is resumed (forgectl#1194).
-	return "queued on codex thread " + w.ThreadID + "; if its TUI has quit, it waits until the thread is resumed", nil
+	return "codex stored it for thread " + w.ThreadID + "; if its TUI has quit, codex delivers it when the thread is resumed", nil
 }
 
 // State is the last state a notify event recorded; Codex has no registry

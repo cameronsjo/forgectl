@@ -128,9 +128,12 @@ agent read it, and forgectl cannot tell:
           settings have crossSessionInbound set to "accept".
   codex   stores a message for a thread whose TUI has quit, and delivers it
           when the thread is resumed.
+  pi      its forgectl extension accepted the message; pi may not have
+          read it yet.
 
-So do not resend a sent message because no answer came: look at the worker
-(surface read), or ask for a reply in the text.
+So do not resend a sent message only because no answer came. Ask for a reply
+in the text if you need to know. A coordinator can also look at a worker's
+screen with forgectl surface read <name>.
 
 send first retries anything already queued. A message the recipient's
 harness cannot take yet stays queued and later verbs retry it. So does one
@@ -138,10 +141,11 @@ for a Codex worker that may have moved to another thread, as /new does,
 until a turn ends on the thread forgectl knows. If the worker did move,
 relaunch it and resend: a relaunch fails what was queued for the old one.
 
-Exit codes: 0 sent (taken by the harness, not proof it was read), 75 queued (not delivered yet; a later verb retries
-it), 1 failed (a delivery that failed for good, a rate limit, a duplicate),
-2 usage (a bad call, an unknown or malformed name, no ledger here, an
-empty or oversized body), 4 refused (worker-to-worker messages are off).
+Exit codes: 0 sent (taken by the harness, not proof it was read),
+75 queued (not delivered yet; a later verb retries it), 1 failed (a delivery
+that failed for good, a rate limit, a duplicate), 2 usage (a bad
+call, an unknown or malformed name, no ledger here, an empty or oversized
+body), 4 refused (worker-to-worker messages are off).
 A --watch that does not register is a warning on stderr, not a new code.`,
 		Example: `  forgectl surface send coordinator "tests pass on the branch"
   forgectl surface send pi-2 @notes.md --priority later
@@ -276,9 +280,10 @@ expired. The name defaults to the caller; --all lists every message.
   sent     the harness took it. Not proof the agent read it: Claude Code can
            hold or drop a message, and Codex keeps one for a TUI that quit
   failed   it will not be retried
-  expired  it stayed queued too long; its sender got a notice
+  expired  it stayed queued too long; forgectl queues its sender a notice
 
---json's detail says what the harness did with a sent message.
+--json's detail says how a sent message was handed over, and what its
+harness does not report.
 
 It only reads. Run flush, or any send, to retry what is queued.`,
 		Args:         cobra.MaximumNArgs(1),
