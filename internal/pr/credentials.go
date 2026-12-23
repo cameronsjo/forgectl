@@ -176,7 +176,8 @@ func hasDotDot(path string) bool {
 
 // reviewCredentialPaths are the credential paths a review denies reads of:
 // credentialPaths, the same stores where an environment variable moved
-// them, and gh's config dir for a local review (ghHost "").
+// them, and gh's config dir for a local review (ghHost ""). They are as
+// spelled; reviewDeniedReads adds what their symlinks lead to.
 func reviewCredentialPaths(ghHost string) []credentialPath {
 	local := ghHost == ""
 	paths := append([]credentialPath{}, credentialPaths...)

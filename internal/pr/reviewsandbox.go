@@ -100,7 +100,9 @@ type sandboxSettings struct {
 // the whole host. Paths are `~/`-rooted, which the sandbox resolves against
 // the home directory (measured on Claude Code 2.1.296 on Linux: `~/x`, `/x`
 // and `//x` spellings of the same directory each made a sandboxed read of a
-// file in it fail). A listed path that does not exist is accepted.
+// file in it fail). A listed path that does not exist is accepted. What a
+// symlink in a store leads to is listed as well, by its absolute real path
+// (credentialLinkTargets).
 //
 // Claude Code's built-in protected paths already refuse `.git/config` and
 // `.git/hooks`, but not the rest of the git directory, and git follows
@@ -147,6 +149,14 @@ func reviewSandbox(workspace, tmpDir, ghHost string) (sandboxSettings, error) {
 	if err != nil {
 		return sandboxSettings{}, err
 	}
+	shared, err := linkedWorktreeGitDir(workspace)
+	if err != nil {
+		return sandboxSettings{}, err
+	}
+	reads, err := reviewDeniedReads(ghHost, workspace, tmpDir, shared)
+	if err != nil {
+		return sandboxSettings{}, err
+	}
 	domains := []string{}
 	if ghHost != "" {
 		domains = ghAPIDomains(ghHost)
@@ -156,7 +166,7 @@ func reviewSandbox(workspace, tmpDir, ghHost string) (sandboxSettings, error) {
 		FailIfUnavailable:        true,
 		AllowUnsandboxedCommands: false,
 		AutoAllowBashIfSandboxed: false,
-		Filesystem:               sandboxFilesystem{DenyWrite: denyWrite, DenyRead: credentialDenyRead(reviewCredentialPaths(ghHost))},
+		Filesystem:               sandboxFilesystem{DenyWrite: denyWrite, DenyRead: credentialDenyRead(reads)},
 		Network:                  sandboxNetwork{AllowedDomains: domains, StrictAllowlist: true},
 	}, nil
 }
