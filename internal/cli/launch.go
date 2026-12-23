@@ -463,6 +463,9 @@ type launchConfigSource struct {
 	Note string
 }
 
+// launchNoteLegacy is the note for a profile read from a legacy claunch.conf.
+const launchNoteLegacy = "legacy"
+
 // label is the human source label: the path, then the note in parentheses.
 func (s launchConfigSource) label() string {
 	if s.Note == "" {
@@ -480,7 +483,7 @@ func resolveLaunchConfigSource(boundary *config.LegacyMigrationBoundary, cfg con
 	// crediting config.toml for it, and naming a path that need not even
 	// exist. The provenance settles it (#418 review).
 	if effectiveFrom != "" {
-		return cfg.Launch, launchConfigSource{effectiveFrom, "legacy"}
+		return cfg.Launch, launchConfigSource{effectiveFrom, launchNoteLegacy}
 	}
 	path := ""
 	if boundary != nil {
@@ -503,7 +506,7 @@ func resolveLaunchConfigSource(boundary *config.LegacyMigrationBoundary, cfg con
 	switch {
 	case err == nil:
 		slog.Debug("Using legacy claunch config (no [launch] section in config.toml).", "path", termsafe.QuotePath(legacyPath))
-		return legacy, launchConfigSource{legacyPath, "legacy"}
+		return legacy, launchConfigSource{legacyPath, launchNoteLegacy}
 	case !errors.Is(err, config.ErrNoLegacyLaunch):
 		// A malformed or unreadable legacy file shouldn't block normal launch —
 		// warn and fall through to config.toml (an absent file is silent).

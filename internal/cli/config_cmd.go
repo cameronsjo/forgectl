@@ -125,6 +125,12 @@ type launchResolvedView struct {
 	BinaryLabel    string `json:"binary_label"`
 	BinaryPath     string `json:"binary_path"`
 	Projects       int    `json:"projects"`
+	// ConfigPath is the file this profile came from, and ConfigNote says why
+	// when it is not simply that file's [launch] section ("legacy",
+	// "missing — built-in defaults"): the same pair `launch which --json`
+	// reports.
+	ConfigPath string `json:"config_path"`
+	ConfigNote string `json:"config_note"`
 	// HomeNote is set when any home-relative ("~") path in [launch] (a
 	// defaults or project add_dir, or a project match) cannot be expanded
 	// because the home directory is unresolved.
@@ -154,7 +160,7 @@ type configReport struct {
 	EnvResolved []envResolvedEntry `json:"env_resolved"`
 }
 
-func newConfigCmd(module.Deps) *cobra.Command {
+func newConfigCmd(deps module.Deps) *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:     "config",
@@ -171,7 +177,7 @@ func newConfigCmd(module.Deps) *cobra.Command {
 			cfg, rep := config.Describe()
 			entries := walkConfig(cfg, rep)
 			hosts := resolveHostView(cfg)
-			resolved := resolveLaunchView(cfg)
+			resolved := effectiveLaunchView(deps.LegacyBoundary, cfg, rep)
 			envResolved := resolveEnvView(cfg, deskGetenv)
 
 			if asJSON {
@@ -461,6 +467,25 @@ func resolveHostView(cfg config.Config) hostResolvedView {
 	}
 }
 
+// effectiveLaunchView is resolveLaunchView over the profile `forgectl launch`
+// would use. That is config.toml's [launch] section when it has one, else a
+// legacy claunch.conf (forgectl#1702). It only reads: migrating the legacy
+// file is the launch verbs' job. A config.toml that did not parse keeps its
+// own partial values, because whether it has a [launch] section is unknown
+// and launch refuses to run on it.
+func effectiveLaunchView(boundary *config.LegacyMigrationBoundary, cfg config.Config, rep config.Report) launchResolvedView {
+	src := launchConfigSource{Path: rep.Path, Note: "did not parse"}
+	switch {
+	case rep.PathErr != nil:
+		src.Note = "unavailable — built-in defaults"
+	case rep.DecodeErr == nil:
+		cfg.Launch, src = resolveLaunchConfigSource(boundary, cfg, "")
+	}
+	view := resolveLaunchView(cfg)
+	view.ConfigPath, view.ConfigNote = src.Path, src.Note
+	return view
+}
+
 // resolveLaunchView reproduces the pre-existing bespoke [launch] block: the
 // resolved defaults profile plus the exec target chosen by launch's own
 // precedence. Kept verbatim in content — only its home moved.
@@ -567,6 +592,9 @@ func renderConfigText(out io.Writer, entries []configEntry, rep config.Report, h
 	}
 
 	fmt.Fprintf(out, "\n[launch] resolved (built-in fallbacks and binary precedence applied)\n")
+	if resolved.ConfigNote == launchNoteLegacy {
+		_, _ = fmt.Fprintf(out, "  launch.config        %s (legacy; config.toml has no [launch] section)\n", termsafe.QuotePath(resolved.ConfigPath))
+	}
 	_, _ = fmt.Fprintf(out, "  launch.harness       %s\n", safeTitle(resolved.Harness))
 	if resolved.Harness == "pi" && resolved.Provider != "" {
 		_, _ = fmt.Fprintf(out, "  launch.provider      %s\n", safeTitle(resolved.Provider))
