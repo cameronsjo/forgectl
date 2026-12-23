@@ -186,3 +186,67 @@ func TestSnapshot_KeepsATaskCaughtMidWrite(t *testing.T) {
 	f.write(filepath.Join(taskDir, "2.json"), `{"id":"2","subj`)
 	wantTasks(t, f, now, "1", "2")
 }
+
+// TestSnapshot_SettleWaitDoesNotOverwriteANewerRecord: while one hook waits,
+// the session's own hook can store a newer record and the session can exit.
+func TestSnapshot_SettleWaitDoesNotOverwriteANewerRecord(t *testing.T) {
+	f, taskDir, now := deletionFixture(t)
+	f.remove(filepath.Join(taskDir, "2.json"))
+	noSettleWait(t, func() {
+		f.task(taskDir, "3", "third")
+		settleWait = func() {}
+		wantTasks(t, f, now, "1", "3")
+		f.remove(taskDir)
+		f.remove(filepath.Join(f.Paths.registryDir(), "777.json"))
+	})
+	Snapshot(f.Paths, now)
+	rec, _ := Load(f.Paths.StoreDir, deletionID)
+	if len(rec.Tasks) != 2 || rec.Tasks[1].ID != "3" {
+		t.Errorf("store holds %+v, want the newer record's tasks 1 and 3", rec.Tasks)
+	}
+}
+
+// TestSnapshot_KeepsTasksWhenAnotherProcessHeldTheSession: one session open in
+// two terminals. The first one's exit cleanup empties the directory both use.
+func TestSnapshot_KeepsTasksWhenAnotherProcessHeldTheSession(t *testing.T) {
+	for name, next := range map[string]string{"list stays empty": "", "new task first": "3"} {
+		t.Run(name, func(t *testing.T) {
+			f, taskDir, now := deletionFixture(t)
+			f.process(778, now.Add(time.Second))
+			wantTasks(t, f, now, "1", "2")
+			f.remove(filepath.Join(taskDir, "1.json"))
+			f.remove(filepath.Join(taskDir, "2.json"))
+			f.remove(filepath.Join(f.Paths.registryDir(), "777.json"))
+			want := []string{"1", "2"}
+			if next != "" {
+				f.task(taskDir, next, "third")
+				want = append(want, next)
+			}
+			wantTasks(t, f, now, want...)
+			wantTasks(t, f, now.Add(2*emptyGrace), want...)
+			wantTasks(t, f, now.Add(4*emptyGrace), want...)
+		})
+	}
+}
+
+// TestSnapshot_KeepsTasksWhenTheRecordPointsAtATeamDirectory: a resumed
+// session reads its own directory, so what happens in the team directory the
+// record still names is not its doing.
+func TestSnapshot_KeepsTasksWhenTheRecordPointsAtATeamDirectory(t *testing.T) {
+	f := newFixture(t)
+	pinPids(t, map[int]bool{777: true})
+	now := time.Now()
+	team := filepath.Join(f.Paths.tasksDir(), "session-12345678")
+	f.task(team, "1", "first")
+	f.task(team, "2", "second")
+	if err := Save(f.Paths.StoreDir, &Record{ID: deletionID, Cwd: "/work", LastSeen: now, TaskDir: team, Tasks: ReadTaskDir(team)}); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := RestoreFor(f.Paths, deletionID); err != nil || res.Written != 2 {
+		t.Fatalf("RestoreFor = %+v, %v", res, err)
+	}
+	f.process(777, now)
+	wantTasks(t, f, now, "1", "2")
+	f.remove(filepath.Join(team, "2.json"))
+	wantTasks(t, f, now, "1", "2")
+}

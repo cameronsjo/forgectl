@@ -38,7 +38,17 @@ func Snapshot(p Paths, now time.Time) SnapshotResult {
 	// turn, with every record carrying full task bodies; the per-session prior
 	// used to be a second read of a file this map already holds. Prune consumes
 	// the same map, so bounding the store costs no additional reads.
+	//
+	// The one exception is a pass that must first wait out a possible exit
+	// cleanup: it reads the store again afterwards, so it never writes back a
+	// record older than the wait.
 	store := LoadAll(p.StoreDir)
+	settled := partlyEmptied(p, store)
+	if len(settled) > 0 {
+		settleWait()
+		store = LoadAll(p.StoreDir)
+	}
+	holders := liveHolders(p)
 	claimed := claimsFrom(store)
 	keep := map[string]bool{}
 	for _, e := range LiveEntries(p) {
@@ -70,8 +80,8 @@ func Snapshot(p Paths, now time.Time) SnapshotResult {
 			}
 		}
 
-		st := reconcileTasks(p, e, prior, dir, now)
-		rec.Proc, rec.Tasks, rec.SeenTasks, rec.EmptySince = procKey(e), st.Tasks, st.SeenTasks, st.EmptySince
+		st := reconcileTasks(p, e, prior, dir, holders[e.SessionID], settled[e.SessionID], now)
+		rec.Proc, rec.Tasks, rec.SeenTasks, rec.EmptySince = st.Proc, st.Tasks, st.SeenTasks, st.EmptySince
 
 		// Claimed before the write, not after. A Save that fails must still
 		// take this id off the prune table — a record this pass could not
