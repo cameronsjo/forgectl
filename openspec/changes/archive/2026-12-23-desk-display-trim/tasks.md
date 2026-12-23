@@ -8,7 +8,7 @@
 ## 2. Run view and desk ui
 
 - [x] 2.1 Show a desk run's events in plain words, raw behind `o`
-- [x] 2.2 Offer only the keys the selected ask takes; widen titles; name scripts as the dashboard does; render steps
+- [x] 2.2 Offer only the keys the selected ask takes; widen titles; name scripts as the dashboard does
 
 ## 3. Changed items
 

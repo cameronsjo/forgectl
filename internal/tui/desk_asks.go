@@ -812,7 +812,9 @@ func (m deskAsksModel) detailLines(width int) []string {
 	}
 	lines = append(lines, s.Muted.Render(strings.Join(meta, " · ")), "")
 	if a.Steps != "" {
-		lines = append(lines, stepsLines(s, a.Steps, width)...)
+		for _, raw := range strings.Split(a.Steps, "\n") {
+			lines = append(lines, wrapSafe(raw, width)...)
+		}
 		lines = append(lines, "")
 	}
 	for _, l := range a.Links {

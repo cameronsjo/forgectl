@@ -36,6 +36,12 @@ func TestDeskWords(t *testing.T) {
 		{ev("RUN-END", "", "rc", "1", "reason", "failed", "ok", "1", "failed", "1", "skipped", "1"), "run failed · exit 1 · 1 ok · 1 failed · 1 skipped"},
 		{ev("RUN-END", "", "rc", "143", "reason", "interrupted"), "run failed · exit 143 · interrupted"},
 		{ev("RUN-LOST", "", "pid", "7"), "run lost · it stopped with no end"},
+		{ev("STEP-END", "run", "rc", "0", "dur", "0.4", "reason", "ok"), "step run done in 0.4s"},
+		{ev("STEP-FAIL", "run", "rc", "1", "reason", "failed"), "step run failed · exit 1"},
+		{ev("STEP-END", "a", "rc", "0", "reason", "failed"), ""},
+		{ev("RUN-END", "", "rc", "0", "reason", "failed"), ""},
+		{ev("RUN-END", "", "reason", "failed"), ""},
+		{ev("RUN-END", "", "rc", "0", "reason", "ok"), "run finished · exit 0"},
 		{ev("STEP-START", ""), ""},
 		{ev("SOMETHING", "x"), ""},
 	} {

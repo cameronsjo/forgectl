@@ -422,3 +422,27 @@ func TestDeskAskLaterArrivalDoesNotMoveTheCursor(t *testing.T) {
 		t.Fatalf("a later arrival moved the cursor to %q", got)
 	}
 }
+
+// The footer offers only what the selected row takes, a title uses the row's
+// whole width, and a script is named as the dashboard names it (#1490).
+func TestDeskAskFooterTitleAndName(t *testing.T) {
+	title := "Sign in to the package registry on the build host"
+	s := deskAskFixture(ask.Ask{Title: title, Allow: []ask.Kind{ask.KindReply}})
+	m := newDeskAskTestModel(t, s, []DeskAskScript{{Name: "01-merge-1201", State: "waiting", What: "Merge", SHA256: strings.Repeat("ab", 32)}})
+	m.width, m.height = 66, 30
+	screen := func() string { return ansi.Strip(m.View().Content) }
+	last := func() string { l := strings.Split(strings.TrimRight(screen(), "\n "), "\n"); return l[len(l)-1] }
+	if f := last(); !strings.Contains(f, "r reply") || strings.Contains(f, "d done") || strings.Contains(f, "l link") || !strings.Contains(f, "q quit") {
+		t.Errorf("footer for a reply-only ask: %q", f)
+	}
+	if out := screen(); !strings.Contains(out, "▸ "+title+"  1h") {
+		t.Errorf("the title is cut though the row has room:\n%s", out)
+	}
+	m.move(1)
+	if f := last(); strings.Contains(f, "r reply") || strings.Contains(f, "s snooze") || !strings.Contains(f, "↑/↓ select") {
+		t.Errorf("footer for a script: %q", f)
+	}
+	if out := screen(); !strings.Contains(out, "▸ 01 merge-1201  Merge") || strings.Contains(out, "01-merge-1201") {
+		t.Errorf("the script is not named as the dashboard names it:\n%s", out)
+	}
+}

@@ -21,6 +21,9 @@ func DeskWords(e Event) string {
 	if step == "" && strings.HasPrefix(e.Name, "STEP-") {
 		return ""
 	}
+	if step == "run" {
+		step = "step run" // or "run done" would read as the whole run ending
+	}
 	// after is " after 0.4s", or "" when the event carries no length.
 	after := func() string {
 		if d := get("dur"); d != "" {
@@ -40,6 +43,9 @@ func DeskWords(e Event) string {
 		}
 		return step + " started"
 	case deskStepEnd:
+		if why := get("reason"); why != "" && why != desk.StepOK {
+			return "" // rc and reason disagree: show the line as written
+		}
 		if d := get("dur"); d != "" {
 			return step + " done in " + d + "s"
 		}
@@ -78,11 +84,13 @@ func DeskWords(e Event) string {
 // is not just "failed", and a batch's counts that are not zero.
 func runEndWords(get func(string) string) string {
 	rc := get("rc")
-	out := "run ended"
+	var out string
 	switch {
-	case rc == "0":
+	case rc == "0" && (get("reason") == "" || get("reason") == desk.StepOK):
 		out = "run finished · exit 0"
-	case rc != "":
+	case rc == "" || rc == "0":
+		return "" // no exit code, or one its reason contradicts: as written
+	default:
 		out = "run failed · exit " + rc
 		if why := get("reason"); why != "" && why != desk.StepFailed {
 			out += " · " + why
