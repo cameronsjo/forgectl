@@ -278,10 +278,10 @@ minute; prs, clean and bench refresh when you press r or R.`,
 			// Checked here, not with cobra's flag groups: a flag-group error is
 			// raised outside the sites the --json stderr contract wraps.
 			if asTUI && (asJSON || strict) {
-				return errors.New("--tui is the interactive cockpit; it cannot be combined with --json or --strict")
+				return usageFailure(cmd, errors.New("--tui is the interactive cockpit; it cannot be combined with --json or --strict"), asJSON)
 			}
 			if timeout <= 0 {
-				return errors.New("invalid --timeout: must be greater than zero")
+				return usageFailure(cmd, errors.New("invalid --timeout: must be greater than zero"), asJSON)
 			}
 			limitSet := cmd.Flags().Changed("limit")
 			if limit < 0 {

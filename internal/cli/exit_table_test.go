@@ -36,6 +36,20 @@ func TestExitTable_UsageErrors(t *testing.T) {
 		{"config with a stray argument", []string{"config", "zzbogus"}, 2},
 		{"resume flag error", []string{"resume", "--zz-no-such-flag"}, 2},
 
+		// Values a verb refuses in RunE, before any source is read.
+		{"menu unknown group", []string{"menu", "zzbogus"}, 2},
+		{"review negative limit", []string{"review", "--limit", "-1"}, 2},
+		{"review unknown field", []string{"review", "--json", "--fields", "zzbogus"}, 2},
+		{"review fields without json", []string{"review", "--fields", "key"}, 2},
+		{"projects list negative limit", []string{"projects", "list", "--limit", "-1"}, 2},
+		{"projects list unknown field", []string{"projects", "list", "--json", "--fields", "zzbogus"}, 2},
+		{"projects list fields without json", []string{"projects", "list", "--fields", "name"}, 2},
+		{"status negative limit", []string{"status", "--limit", "-1"}, 2},
+		{"status zero timeout", []string{"status", "--timeout", "0s"}, 2},
+		{"status tui with limit", []string{"status", "--tui", "--limit", "3"}, 2},
+		{"status tui with json", []string{"status", "--tui", "--json"}, 2},
+		{"status tui with strict", []string{"status", "--tui", "--strict"}, 2},
+
 		{"env check flag error stays 1", []string{"env", "check", "--zz-no-such-flag"}, 1},
 		{"resume snapshot flag error stays 1", []string{"resume", "snapshot", "--zz-no-such-flag"}, 1},
 		{"resume snapshot stray argument stays 1", []string{"resume", "snapshot", "x"}, 1},
