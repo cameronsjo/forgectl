@@ -17,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/gitenv"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
@@ -279,7 +280,9 @@ func RemoveWorktree(ctx context.Context, run GitRunner, top, path string) error 
 	// InspectWorktree's status pins it: no would let git delete untracked files.
 	args := append(confine, "-c", "status.showUntrackedFiles=all", "worktree", "remove", "--", path)
 	if _, err := gitenv.RunUnfilteredAlso(ctx, run, gitenv.Bin, top, []string{path}, args...); err != nil {
-		if strings.Contains(err.Error(), confinePoison) {
+		// The rendered error holds the argv, and so the poison, every time.
+		var cmdErr *exec.CommandError
+		if errors.As(err, &cmdErr) && strings.Contains(cmdErr.Stderr, confinePoison) {
 			// git's own message is long and names only the config key.
 			slog.Debug("git worktree remove met another repository.", "path", path, "error", err)
 			return fmt.Errorf("%w: another repository appeared in %s while git was removing it, and git refused to run there", ErrUnsafeWorktreeRoot, path)

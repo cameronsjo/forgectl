@@ -217,3 +217,19 @@ func TestConfineArgsKeepsItsConfigOutOfTMPDIR(t *testing.T) {
 		t.Errorf("config files left behind: %v, %v", left, err)
 	}
 }
+
+// Any other refusal keeps git's own reason: the argv in the error always
+// names the config key, so only git's stderr says which refusal it was.
+func TestRemoveWorktreeKeepsGitsReasonForAnOrdinaryRefusal(t *testing.T) {
+	ctx, run := context.Background(), fexec.OSRunner{}
+	top := gitRepo(t)
+	wt, err := AddWorktree(ctx, run, top, "w", "feat", baseOf(t, top))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(wt.Path, "late"), "x\n")
+	err = RemoveWorktree(ctx, run, top, wt.Path)
+	if err == nil || errors.Is(err, ErrUnsafeWorktreeRoot) || !strings.Contains(err.Error(), "modified or untracked files") {
+		t.Fatalf("RemoveWorktree error = %v, want git's own reason", err)
+	}
+}

@@ -189,7 +189,7 @@ A claude, codex or pi launch MUST be refused before anything is created when its
 - **THEN** the worktree is kept
 
 ### Requirement: Close keeps git to the worktree's repositories
-The `git worktree remove` that `surface close` runs MUST NOT let git run in a repository whose git dir is neither the main repository's nor the worktree's own, submodules included. When git would, the remove SHALL fail and the worktree is kept. The config that enforces this MUST NOT be written to the temporary directory.
+The `git worktree remove` that `surface close` runs MUST NOT let git run in a repository whose git dir is neither the main repository's nor the worktree's own, submodules included. When git would, the remove SHALL fail and the worktree is kept. The config that enforces this MUST NOT be written to the temporary directory. A process that can write inside the main repository's `.git` is not covered.
 
 #### Scenario: Submodule populated during the remove
 - **WHEN** a process puts a repository at a gitlink's path after git has checked the worktree for submodules
