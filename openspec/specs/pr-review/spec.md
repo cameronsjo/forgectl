@@ -187,7 +187,7 @@ The reviewer's environment SHALL be the calling shell's, with the review's setti
 - **THEN** the review starts on the core `HC_SESSION` selects, and the reviewer has none of the three
 
 ### Requirement: Reviewer model access
-The Claude reviewer SHALL keep the caller's variables that pick a model provider, sign in to it, or get requests through a company gateway or proxy. A credential file one of the caller's login variables names MUST be denied to the reviewer's tools and commands, and the variable MUST be unset when its path cannot be denied. A review setting MUST win over any kept variable.
+The Claude reviewer SHALL keep the caller's variables that pick a model provider, sign in to it, or get requests through a company gateway or proxy. For each credential-path variable `docs/commands/pr.md` lists, the file or folder it names MUST be denied to the reviewer's tools and commands, and the variable MUST be unset when its path cannot be denied. A review setting MUST win over any kept variable.
 
 #### Scenario: Foundry configured through variables
 - **WHEN** `CLAUDE_CODE_USE_FOUNDRY` is set in the calling shell
