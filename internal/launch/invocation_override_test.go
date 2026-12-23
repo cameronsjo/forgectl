@@ -854,3 +854,42 @@ func TestWorkerSettingsKeepClassifyAllShellThroughMerges(t *testing.T) {
 		})
 	}
 }
+
+// TestWorkerEnvTurnsOffPromptSuggestions pins forgectl#1471: a claude worker
+// starts with Claude Code's prompt suggestions off, over the profile's env, so
+// a suggestion never sits in its input box looking like a typed draft. A
+// person-facing launch and a non-claude worker are left alone.
+func TestWorkerEnvTurnsOffPromptSuggestions(t *testing.T) {
+	const key = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION" // the name Claude Code reads
+	target := projectDir(t)
+	entries := func(worker bool, harness string, profileEnv map[string]string) []string {
+		built, err := BuildInvocation(InvocationRequest{
+			StdoutTerminal: true,
+			Config:         config.LaunchConfig{Defaults: config.LaunchDefaults{PermissionMode: "plan", Env: profileEnv}},
+			CWD:            target, Worker: worker, Harness: harness, BaseEnv: []string{"PATH=/usr/bin"},
+			Resolve: fixedResolver(ResolvedBinary{Path: "/stub/harness", Source: BinaryPATH}),
+		})
+		if err != nil {
+			t.Fatalf("BuildInvocation: %v", err)
+		}
+		return slices.DeleteFunc(slices.Clone(built.Invocation.Env), func(e string) bool { return !strings.HasPrefix(e, key+"=") })
+	}
+	on := map[string]string{key: "true"}
+	for _, tc := range []struct {
+		name, harness string
+		worker        bool
+		profile       map[string]string
+		want          []string
+	}{
+		{name: "claude worker", worker: true, want: []string{key + "=false"}},
+		{name: "claude worker over the profile", worker: true, profile: on, want: []string{key + "=false"}},
+		{name: "person-facing launch", want: []string{}},
+		{name: "person-facing launch keeps the profile", profile: on, want: []string{key + "=true"}},
+		{name: "codex worker", worker: true, harness: "codex", want: []string{}},
+		{name: "pi worker", worker: true, harness: "pi", want: []string{}},
+	} {
+		if got := entries(tc.worker, tc.harness, tc.profile); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: env carries %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

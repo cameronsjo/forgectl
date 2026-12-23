@@ -94,6 +94,11 @@ type Row struct {
 	// calls a changed core id a wiped core only when the digest is the same
 	// now. Empty for a herdr worker and for a row from before the field.
 	HcSelection string `json:"hc_selection,omitempty"`
+	// HcSocket is the socket the worker's hc core listened on when the launch
+	// finished (hcadapter.ListeningSocket). The worker verbs check it before
+	// they run hc, which would start a core when none runs. Empty when no
+	// socket was found and for a row from before the field.
+	HcSocket string `json:"hc_socket,omitempty"`
 }
 
 // PostureSetting is one resolved worker posture field and its source.

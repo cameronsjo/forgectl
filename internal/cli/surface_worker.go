@@ -55,6 +55,10 @@ type workerSteps struct {
 	// hcSelection is an hc worker's core selection digest, written with the
 	// pending row; empty for herdr.
 	hcSelection string
+	// hcSocket, when set, finds the socket the worker's hc core listens on. It
+	// runs after the launch, when that core is running, and its result goes on
+	// the launched row.
+	hcSocket func(ctx context.Context) string
 }
 
 // workerLaunched is what a successful worker launch reports.
@@ -145,8 +149,13 @@ func runWorkerSteps(ctx context.Context, led workerLedger, name, branch string, 
 		return workerLaunched{ref: ref, worktree: wt.Path},
 			fmt.Errorf("the worker started but its surface reference could not be recorded: %w", err)
 	}
+	socket := ""
+	if s.hcSocket != nil {
+		socket = s.hcSocket(ctx)
+	}
 	if err := led.Update(name, func(r *worker.Row) {
 		r.Stage = worker.StageLaunched
+		r.HcSocket = socket
 		r.Ref = encoded
 	}); err != nil {
 		// The worker is running; only the bookkeeping failed. Say so rather
@@ -399,6 +408,14 @@ func (s workerSetup) steps(deps module.Deps, spec workerSpec, prompt string, bri
 		now:         time.Now,
 		brief:       brief,
 		hcSelection: hcSelectionOf(s.adapter),
+		hcSocket: func(ctx context.Context) string {
+			sock := hcadapter.ListeningSocket(ctx, os.Getenv)
+			if sock == "" {
+				// A core just started the worker, so it listens somewhere.
+				_, _ = fmt.Fprintln(warn, "forgectl: note: the worker started, but its hc core's socket was not found at any path forgectl knows, so list, read, ready, wait, brief and close will say the core is not running; set HC_SOCKET to its socket for them")
+			}
+			return sock
+		},
 		showName: func(ctx context.Context, ref backend.Ref) {
 			showWorkerName(ctx, s.adapter, ref, spec.name, warn)
 		},

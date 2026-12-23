@@ -33,6 +33,9 @@ const (
 //  3. The terminal carries the reference's ownership marker in its
 //     forgectl.surface label and was created at the reference's time. An
 //     address hc handed out again after `hc rm` fails here.
+//
+// An adapter from ForWorker first checks that a core listens, so none of this
+// starts one.
 func (a *Adapter) locate(ctx context.Context, ref backend.Ref) (terminal, locateState, backend.StartCause) {
 	id, err := ref.HcIdentity()
 	if err != nil {
@@ -42,13 +45,16 @@ func (a *Adapter) locate(ctx context.Context, ref backend.Ref) (terminal, locate
 		return terminal{}, locateMismatch, backend.NewStartCause(backend.FailureIdentityMismatch,
 			errors.New("the reference names a different hc session selection"))
 	}
+	if err := a.checkCore(ctx); err != nil {
+		return terminal{}, locateUnreadable, coreCause(err)
+	}
 	server, cause := a.readiness(ctx)
 	if cause != nil {
 		return terminal{}, locateUnreadable, *cause
 	}
 	if !ref.Server().Matches(server) {
-		return terminal{}, locateMismatch, backend.NewStartCause(backend.FailureIdentityMismatch,
-			errors.New("the hc core is not the one this reference was taken on"))
+		state, cause := a.otherCore(ctx)
+		return terminal{}, state, cause
 	}
 	t, state, gcause := a.get(ctx, id.Terminal())
 	switch state {
