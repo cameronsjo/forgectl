@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.74.0](https://github.com/cameronsjo/forgectl/compare/v0.73.0...v0.74.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* **tmux:** remove tmux. The `tmux` command and its `forgectl-tmux` plugin, the session picker, `surface launch --surface tmux`, the `tmux` check in `doctor` and `header.tmux_sessions` in `menu --json` are gone. `projects pick` now prints the chosen folder's path instead of opening a tmux session, so use `cd "$(forgectl projects pick)"`. Before you upgrade, finish or tear down any review an older version started in tmux: this version lists it but cannot see, attach to or end it. Delete any old `forgectl-tmux` from your `PATH`, because it would keep `forgectl tmux` working.
+
+### Features
+
+* **tmux:** remove tmux. The `tmux` command and its `forgectl-tmux` plugin, the session picker, `surface launch --surface tmux`, the `tmux` check in `doctor` and `header.tmux_sessions` in `menu --json` are gone. `projects pick` now prints the chosen folder's path instead of opening a tmux session, so use `cd "$(forgectl projects pick)"`. Before you upgrade, finish or tear down any review an older version started in tmux: this version lists it but cannot see, attach to or end it. Delete any old `forgectl-tmux` from your `PATH`, because it would keep `forgectl tmux` working. ([d7990a3](https://github.com/cameronsjo/forgectl/commit/d7990a369fbdbe8716bd751b89c5953579c678fe))
+
+
+### Bug Fixes
+
+* **events:** report checks that finished before the first poll ([#1760](https://github.com/cameronsjo/forgectl/issues/1760)) ([56ae433](https://github.com/cameronsjo/forgectl/commit/56ae433deb1793b8dea1ac0158d4b21d6c0b85e5))
+* **pr:** the Claude reviewer keeps login settings for Bedrock Mantle, Claude Platform on AWS, Claude Models on Google Cloud, client certificates, and company gateways and proxies, and can't read the key files they name ([22e0267](https://github.com/cameronsjo/forgectl/commit/22e0267e2014b8726d88e2c6945109fbb5fac3d2))
+
 ## [0.73.0](https://github.com/cameronsjo/forgectl/compare/v0.72.0...v0.73.0) (2026-12-22)
 
 
