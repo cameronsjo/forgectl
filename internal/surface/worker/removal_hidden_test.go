@@ -193,10 +193,12 @@ func TestInspectWorktreeIgnoresASparseCheckoutsAbsentPaths(t *testing.T) {
 	if listing := mustGit(t, wt.Path, "ls-files", "-v"); strings.Count(listing, "S out/") != n {
 		// Seen on one Mac and not reproduced elsewhere (#1770), so say what
 		// git and the listing were, not only the count.
-		t.Fatalf("%d skip-worktree paths, want %d\n%s\nsparse-checkout list: %q\nls-files -v starts: %.300q\nconfig:\n%s",
-			strings.Count(listing, "S out/"), n, mustGit(t, wt.Path, "--version"),
-			mustGit(t, wt.Path, "sparse-checkout", "list"), listing,
-			mustGit(t, wt.Path, "config", "--list", "--show-scope"))
+		t.Errorf("%d skip-worktree paths, want %d; ls-files -v starts: %.300q", strings.Count(listing, "S out/"), n, listing)
+		for _, args := range [][]string{{"--version"}, {"sparse-checkout", "list"}, {"config", "--list", "--show-scope"}} {
+			out, err := fexec.OSRunner{}.Run(ctx, "git", append([]string{"-C", wt.Path}, args...)...)
+			t.Logf("git %v: err %v\n%s", args, err, out)
+		}
+		t.FailNow()
 	}
 	f, err := InspectWorktree(ctx, fexec.OSRunner{}, top, "w", wt.Base)
 	if err != nil {

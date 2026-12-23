@@ -128,6 +128,16 @@ func TestCheckShNoTest(t *testing.T) {
 		t.Errorf("--no-test did not say the tests were not run:\n%s", output)
 	}
 
+	// A failing step still fails the run, and still says the tests did not run.
+	writeCheckShFile(t, repo, "b.go", "package a\nfunc  F() {}\n")
+	output, _, err = run("--no-test")
+	if err == nil || !strings.Contains(output, "tests NOT run") {
+		t.Errorf("--no-test with an unformatted file: err %v; want a failure that says the tests were not run:\n%s", err, output)
+	}
+	if err := os.Remove(filepath.Join(repo, "b.go")); err != nil {
+		t.Fatalf("remove b.go: %v", err)
+	}
+
 	// Positive control: without the flag the tests run, and their missing
 	// tools are failures.
 	output, goCalls, err = run()

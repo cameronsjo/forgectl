@@ -165,12 +165,11 @@ if command -v go >/dev/null 2>&1; then
 fi
 
 echo
+if [ "$run_tests" -eq 0 ]; then
+	echo "check.sh: tests NOT run (--no-test)"
+fi
 if [ "${#failed[@]}" -eq 0 ] && [ "$tools_ok" -eq 1 ]; then
-	if [ "$run_tests" -eq 1 ]; then
-		echo "check.sh: all checks passed"
-	else
-		echo "check.sh: all checks passed; tests NOT run (--no-test)"
-	fi
+	echo "check.sh: all checks passed"
 	exit 0
 fi
 echo "check.sh: ${#failed[@]} failed:"
