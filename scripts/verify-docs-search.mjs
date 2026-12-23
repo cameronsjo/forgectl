@@ -108,9 +108,20 @@ try {
   check('a click lands on the heading', Math.abs(await top()) < 120, `top ${await top()}`);
 
   await box.click();
+  await page.keyboard.type('needle');
+  await hits.first().waitFor({ timeout: 5000 });
+  await page.route('**/api/search*', async (r) => { await new Promise((f) => setTimeout(f, 800)); await r.continue(); });
+  await box.press('Control+a');
   await page.keyboard.type('zzqx');
+  check('old hits go when the query changes', await hits.count() === 0);
   await pane.getByText('No text matches').waitFor({ timeout: 5000 });
   check('no match says so', true);
+  await page.unroute('**/api/search*');
+  await page.route('**/api/search*', (r) => r.fulfill({ status: 401, contentType: 'text/plain', body: 'unauthorized' }));
+  await page.keyboard.type('y');
+  await pane.getByText('the server answered 401').waitFor({ timeout: 5000 });
+  check('a plain-text refusal is reported', true);
+  errors.length = 0; // the refused fetch is reported as a failed load
   await box.press('Control+a');
   await box.press('Delete');
   check('a cleared box empties the pane', await pane.isHidden());

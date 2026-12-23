@@ -59,10 +59,17 @@
     var ctl = new AbortController();
     inFlight = ctl;
     fetch("/api/search?q=" + encodeURIComponent(q), {
-      cache: "no-store", credentials: "same-origin", signal: ctl.signal
+      cache: "no-store", credentials: "same-origin", signal: ctl.signal,
+      // The route wants a header no markup can send, so that a document
+      // cannot start a search by naming this URL in an image.
+      headers: { "X-Forgectl-Search": "1" }
     }).then(function (res) {
       if (res.status === 404) { off = true; show(""); return; }
-      return res.json().then(function (body) {
+      // The Host, cross-site and token checks answer in plain text.
+      var answer = res.ok ? res.json() : res.json().catch(function () {
+        return { error: "the server answered " + res.status };
+      });
+      return answer.then(function (body) {
         // A newer query, or a cleared box, owns the pane now.
         if (inFlight !== ctl) { return; }
         if (!res.ok) { show("Text search failed: " + body.error); return; }
@@ -87,6 +94,8 @@
     cancel();
     var q = input.value.trim();
     if (q.length < MIN_CHARS) { show(""); return; }
+    // The hits on screen answer the last query, not this one.
+    show("Searching\u2026");
     timer = setTimeout(function () { run(q); }, DELAY_MS);
   });
 

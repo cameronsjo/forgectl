@@ -10,6 +10,7 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -37,6 +38,8 @@ const (
 	// one rune of slack for a window that starts mid-rune. It is enough for
 	// snippetAround to cut the same snippet it would from the whole line.
 	snippetWindowBytes = (maxSnippetRunes + 1) * utf8.UTFMax
+	// maxHitsPerDoc is how many matching lines rg reports for one doc.
+	maxHitsPerDoc = 5
 	// maxSearchStderrBytes caps the rg diagnostics kept for an error message.
 	maxSearchStderrBytes = 4 << 10
 	// maxSearchErrorRunes caps one SearchError.Message after escaping.
@@ -213,7 +216,7 @@ func rgArgs(query, path string) []string {
 		"--iglob=*.markdown",
 		"--glob=!node_modules/",
 		"--glob=!vendor/",
-		"--max-count=5",
+		"--max-count=" + strconv.Itoa(maxHitsPerDoc),
 		"--max-filesize=1M",
 		"--sort=path",
 		"--",

@@ -17,6 +17,11 @@ import (
 // names it too.
 const searchPath = "/api/search"
 
+// searchHeader must be on every request to searchPath, with any value. A
+// script can set it; an <img>, a link or a form in a document cannot, and
+// from another origin it needs a CORS preflight this server never grants.
+const searchHeader = "X-Forgectl-Search"
+
 // Bounds on what one request to searchPath, and all of them together, can
 // cost. It is the only route that starts a process, so none of these is
 // something a request can change.
@@ -51,11 +56,14 @@ const (
 // SearchResponse: that one's Errors quote rg's stderr, which names absolute
 // paths, and those are never sent to a client (Doc.AbsPath).
 type searchAPIResponse struct {
-	Query     string         `json:"query"`
-	Results   []searchAPIHit `json:"results"`
-	Truncated bool           `json:"truncated"`
-	// Partial is true when some doc could not be searched, so a missing hit
-	// proves nothing. The reason is in the server's log.
+	Query   string         `json:"query"`
+	Results []searchAPIHit `json:"results"`
+	// Truncated is true when there may be more hits: past the limit, or in a
+	// doc that reached maxHitsPerDoc.
+	Truncated bool `json:"truncated"`
+	// Partial is true when rg failed on a root or a match was too long to
+	// read. A doc over rg's size limit is skipped without a word from rg, so
+	// it does not set this.
 	Partial bool `json:"partial"`
 }
 
@@ -160,9 +168,12 @@ func (a *searchAPI) handler(store *Store) http.HandlerFunc {
 //     ![](/api/search?q=x), and the browser calls that image request
 //     same-origin.
 //
-// A client that sends neither header is not a browser, or is one on a plain
-// HTTP non-loopback address, where the bearer token is the gate.
+// A browser sends neither header to a plain HTTP non-loopback address, so
+// searchHeader is required as well: it is what holds there.
 func scriptedSameOrigin(r *http.Request) bool {
+	if r.Header.Get(searchHeader) == "" {
+		return false
+	}
 	switch strings.ToLower(r.Header.Get("Sec-Fetch-Site")) {
 	case "", "same-origin", "none":
 	default:
@@ -234,8 +245,13 @@ func buildSearchResponse(idx *Index, resp SearchResponse) searchAPIResponse {
 			headings[key] = idx.docs[i].Headings
 		}
 	}
+	perDoc := make(map[searchKey]int, len(headings))
 	for _, h := range resp.Results {
-		slug := nearestHeading(headings[searchKey{root: h.Root, rel: h.Path}], h.Line)
+		key := searchKey{root: h.Root, rel: h.Path}
+		if perDoc[key]++; perDoc[key] >= maxHitsPerDoc {
+			out.Truncated = true
+		}
+		slug := nearestHeading(headings[key], h.Line)
 		if len(slug) > searchAPIHeadingBytes {
 			slug = ""
 		}

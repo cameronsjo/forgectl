@@ -184,9 +184,9 @@ Exit codes: no match exits 0 with an empty `results` (human output says `no matc
 
 ### In the reader
 
-The sidebar's search box also searches text. Type two or more characters and the matches appear above the doc tree, each linked to the heading it sits under; `/` moves the keyboard to the box. It searches the docs the server is serving, always with ripgrep (`search_backend` does not apply), and shows at most 30 matches. Without `rg` on `PATH` the pane says so and the title filter still works.
+The sidebar's search box also searches text. Type two or more characters and the matches appear above the doc tree, each linked to the heading it sits under; `/` moves the keyboard to the box. It searches the docs the server is serving, always with ripgrep (`search_backend` does not apply), and shows at most 30 matches, five from any one doc. As with `docs search`, a doc over 1 MB is not searched. Without `rg` on `PATH` the pane says so and the title filter still works.
 
-The page asks `GET /api/search?q=<text>`, which sits behind the same Host, cross-site and token checks as every other route. It also refuses, with 403, a request a browser marks as coming from another port on the same host, or as an image or link inside a document, because each search starts a process. Two searches run at once, each for at most five seconds; a request that finds no free slot within a second gets 429.
+The page asks `GET /api/search?q=<text>`, which sits behind the same Host, cross-site and token checks as every other route. Because each search starts a process, it also answers 403 to a request without an `X-Forgectl-Search` header, which an image or a link in a document cannot send, and to one a browser marks as coming from another port on the same host. Two searches run at once, each for at most five seconds; a request that finds no free slot within a second gets 429.
 
 Search reads the markdown source, here and in `docs search`, so a match can be text the page does not show, such as an HTML comment or a vault `%%comment%%`. Anyone who can reach the reader, including someone you gave its token to, can find that text.
 

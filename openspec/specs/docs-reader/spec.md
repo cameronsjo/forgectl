@@ -124,7 +124,7 @@ Every docs verb SHALL exit 2 when it fails before its real work (unreadable root
 - **THEN** stdout is the doc's absolute path, no server starts, and the exit is 0
 
 ### Requirement: Search route
-`docs serve` SHALL answer `GET /api/search?q=` with at most 30 full-text hits as `{"query","results","truncated","partial"}`, each result carrying `root`, `path`, `title`, `line`, `snippet`, the `heading` slug it sits under and an `href`. It MUST use ripgrep, pass every hit through the docs index, and read no parameter but `q`. An invalid query is 400 and MUST NOT start a process. Hits come from the markdown source, so they can include text the page hides.
+`docs serve` SHALL answer `GET /api/search?q=` with at most 30 full-text hits as `{"query","results","truncated","partial"}`, each result carrying `root`, `path`, `title`, `line`, `snippet`, the `heading` slug it sits under and an `href`. It MUST use ripgrep, pass every hit through the docs index, and read no parameter but `q`. `truncated` means more hits may exist, including in a doc that returned five. An invalid query is 400 and MUST NOT start a process. Hits come from the markdown source, so they can include text the page hides.
 
 #### Scenario: Hit under a heading
 - **WHEN** the reader's page searches for text that follows `## Step One`
@@ -135,7 +135,7 @@ Every docs verb SHALL exit 2 when it fails before its real work (unreadable root
 - **THEN** no hit names that file
 
 ### Requirement: Search route limits
-The search route SHALL run at most two searches at once, each under a five second deadline, and answer 429 when no slot frees within a second. Besides the checks every route has, it MUST answer 403 when `Sec-Fetch-Site` is present and not `same-origin` or `none`, or `Sec-Fetch-Dest` is present and not `empty`. A response MUST NOT contain an absolute path or a backend's error text.
+The search route SHALL run at most two searches at once, each under a five second deadline, and answer 429 when no slot frees within a second. Besides the checks every route has, it MUST answer 403 when the `X-Forgectl-Search` header is absent, `Sec-Fetch-Site` is present and not `same-origin` or `none`, or `Sec-Fetch-Dest` is present and not `empty`. A response MUST NOT contain an absolute path or a backend's error text.
 
 #### Scenario: Image in a document
 - **WHEN** a doc holds `![x](/api/search?q=word)` and a browser opens it

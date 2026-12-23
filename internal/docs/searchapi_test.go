@@ -1,10 +1,12 @@
 package docs
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -21,6 +23,7 @@ import (
 func searchGet(t *testing.T, h http.Handler, q string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, searchPath+"?q="+url.QueryEscape(q), nil)
+	req.Header.Set(searchHeader, "1")
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
@@ -109,6 +112,78 @@ func TestSearchAPI_RefusesOtherCallers(t *testing.T) {
 				t.Errorf("rg started = %v", started)
 			}
 		})
+	}
+}
+
+// TestSearchAPI_RequiresItsHeader: on a plain HTTP non-loopback bind the
+// browser sends no Sec-Fetch headers, so an image in a document looks like
+// curl. The header is what tells them apart.
+func TestSearchAPI_RequiresItsHeader(t *testing.T) {
+	idx, _ := searchRoot(t, "a.md")
+	rg := &fakeRg{}
+	if rec := searchGet(t, searchHandler(idx, rg), "x", map[string]string{searchHeader: ""}); rec.Code != http.StatusForbidden {
+		t.Errorf("status = %d, want 403", rec.Code)
+	}
+	if len(rg.calls) != 0 {
+		t.Error("rg started")
+	}
+}
+
+// TestSearchAPI_FullDocIsTruncated: rg stops at maxHitsPerDoc lines in one
+// doc without saying so, and the response must not claim that is all.
+func TestSearchAPI_FullDocIsTruncated(t *testing.T) {
+	requireRg(t)
+	for lines, want := range map[int]bool{maxHitsPerDoc - 1: false, maxHitsPerDoc + 3: true} {
+		idx := searchRootWith(t, map[string]string{"a.md": "# A\n" + strings.Repeat("needle\n", lines)})
+		h := NewHandler(NewStore(idx), nil, WithSearch(Searcher{Runner: forgexec.OSRunner{}}))
+		if resp := decodeSearch(t, searchGet(t, h, "needle", nil)); resp.Truncated != want {
+			t.Errorf("%d lines: truncated = %v, want %v", lines, resp.Truncated, want)
+		}
+	}
+}
+
+// deadlineRecorder records the write deadline a handler sets.
+type deadlineRecorder struct {
+	*httptest.ResponseRecorder
+	deadline time.Time
+}
+
+func (d *deadlineRecorder) SetWriteDeadline(t time.Time) error { d.deadline = t; return nil }
+
+func TestSearchAPI_SetsWriteDeadline(t *testing.T) {
+	rec := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+	writeSearchJSON(rec, http.StatusOK, searchAPIError{"x"})
+	if left := time.Until(rec.deadline); left <= 0 || left > searchAPIWriteDeadline {
+		t.Errorf("write deadline is %s away", left)
+	}
+}
+
+func TestSearchAPI_LongPathIsCutOnlyForDisplay(t *testing.T) {
+	path := strings.Repeat("d/", searchAPIPathRunes) + "a.md"
+	out := buildSearchResponse(&Index{}, SearchResponse{Results: []SearchResult{{Root: "r", Path: path}}})
+	if h := out.Results[0]; len(h.Path) > searchAPIPathRunes+len("…") || h.Href != "/doc/r/"+path {
+		t.Errorf("path %d bytes, href %d bytes", len(h.Path), len(h.Href))
+	}
+}
+
+// TestSearchAPI_PartialIsLoggedOncePerInterval: an unreadable directory would
+// otherwise log a line for every query.
+func TestSearchAPI_PartialIsLoggedOncePerInterval(t *testing.T) {
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(old)
+	a := &searchAPI{}
+	resp := SearchResponse{Errors: []SearchError{{Root: "r", Message: "m"}}}
+	a.logPartial(resp)
+	a.logPartial(resp)
+	if n := strings.Count(buf.String(), "fully searched"); n != 1 {
+		t.Errorf("logged %d times", n)
+	}
+	a.loggedAt = time.Now().Add(-searchAPILogEvery)
+	a.logPartial(resp)
+	if n := strings.Count(buf.String(), "fully searched"); n != 2 {
+		t.Errorf("after the interval: logged %d times", n)
 	}
 }
 
@@ -208,7 +283,9 @@ func TestSearchAPI_DeadlineAndCancel(t *testing.T) {
 	<-rg.started
 	go func() { <-rg.started; cancel() }()
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, searchPath+"?q=x", nil))
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, searchPath+"?q=x", nil)
+	req.Header.Set(searchHeader, "1")
+	h.ServeHTTP(rec, req)
 	if rec.Body.Len() != 0 {
 		t.Errorf("cancelled request got %s", rec.Body)
 	}
