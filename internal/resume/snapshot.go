@@ -70,11 +70,8 @@ func Snapshot(p Paths, now time.Time) SnapshotResult {
 			}
 		}
 
-		var priorTasks []Task
-		if hadPrior {
-			priorTasks = prior.Tasks
-		}
-		rec.Tasks = mergeTasks(priorTasks, ReadTaskDir(dir))
+		st := reconcileTasks(p, e, prior, dir, now)
+		rec.Proc, rec.Tasks, rec.SeenTasks, rec.EmptySince = procKey(e), st.Tasks, st.SeenTasks, st.EmptySince
 
 		// Claimed before the write, not after. A Save that fails must still
 		// take this id off the prune table — a record this pass could not
@@ -122,5 +119,10 @@ func RestoreFor(p Paths, id string) (RestoreResult, error) {
 	if !ok || len(rec.Tasks) == 0 {
 		return RestoreResult{}, nil
 	}
-	return Restore(TaskDirFor(p, id), rec.Tasks)
+	target := TaskDirFor(p, id)
+	res, err := Restore(target, rec.Tasks)
+	if err == nil {
+		markRestored(p, rec, target)
+	}
+	return res, err
 }
