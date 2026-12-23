@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/gitenv"
 )
 
@@ -24,6 +25,10 @@ import (
 // no boolean, on which git dies, and the git dirs listed get a valid value
 // back through includeIf "gitdir:", which git evaluates in each process for
 // the repository that process runs in. false is git's default for the key.
+//
+// This decides by git dir. It does not stop a process that can write inside
+// the main repository's own .git, which holds the worktree's git dir: that
+// process can change the config or the commondir file git reads there.
 const (
 	confineKey    = "feature.experimental"
 	confinePoison = "forgectl-refuses-this-repository"
@@ -33,10 +38,22 @@ const (
 // the repositories whose git dirs are gitDirs, each absolute with its
 // symbolic links resolved. cleanup removes the config files they name.
 //
+// git obeys whatever those files hold, so they are in forgectl's private
+// state directory, beside the ledger close already trusts, and never in
+// TMPDIR, which a sandboxed worker can often write.
+//
 // It fails closed: a git dir that matches no pattern, or an include file that
 // is gone, leaves the key without a valid value.
 func confineArgs(gitDirs ...string) (args []string, cleanup func(), err error) {
-	dir, err := os.MkdirTemp("", "forgectl-git-")
+	base, err := config.LaunchUsageBase()
+	if err != nil {
+		return nil, nil, err
+	}
+	parent, err := confineDir(base)
+	if err != nil {
+		return nil, nil, fmt.Errorf("git config directory: %w", err)
+	}
+	dir, err := os.MkdirTemp(parent, "remove-")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -46,10 +63,6 @@ func confineArgs(gitDirs ...string) (args []string, cleanup func(), err error) {
 			remove()
 		}
 	}()
-	// git takes no relative include path from -c, and TMPDIR may be relative.
-	if dir, err = filepath.Abs(dir); err != nil {
-		return nil, nil, err
-	}
 	section, key, _ := strings.Cut(confineKey, ".")
 	const allowed = "allowed"
 	if err := os.WriteFile(filepath.Join(dir, allowed), []byte("["+section+"]\n\t"+key+" = false\n"), 0o600); err != nil {

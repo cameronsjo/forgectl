@@ -49,6 +49,17 @@ func (s fileStore) pin(create bool) (int, error) {
 	})
 }
 
+// confineDir returns the directory confineArgs writes to, created private and
+// checked as the ledger's is.
+func confineDir(stateBase string) (string, error) {
+	spec := privdir.Spec{Base: filepath.Join(stateBase, "forgectl"), Leaf: "git-confine", Mode: 0o700, AncestorMode: 0o755, Create: true}
+	fd, err := privdir.Pin(spec)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(spec.Base, spec.Leaf), unix.Close(fd)
+}
+
 func (s fileStore) read() ([]byte, error) {
 	dir, err := s.pin(false)
 	if errors.Is(err, privdir.ErrAbsent) {

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -278,6 +279,11 @@ func RemoveWorktree(ctx context.Context, run GitRunner, top, path string) error 
 	// InspectWorktree's status pins it: no would let git delete untracked files.
 	args := append(confine, "-c", "status.showUntrackedFiles=all", "worktree", "remove", "--", path)
 	if _, err := gitenv.RunUnfilteredAlso(ctx, run, gitenv.Bin, top, []string{path}, args...); err != nil {
+		if strings.Contains(err.Error(), confinePoison) {
+			// git's own message is long and names only the config key.
+			slog.Debug("git worktree remove met another repository.", "path", path, "error", err)
+			return fmt.Errorf("%w: another repository appeared in %s while git was removing it, and git refused to run there", ErrUnsafeWorktreeRoot, path)
+		}
 		return fmt.Errorf("worker: git worktree remove %s: %w", path, err)
 	}
 	return nil

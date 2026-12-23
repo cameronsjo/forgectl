@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"os"
 	"os/exec"
@@ -115,7 +116,7 @@ func TestRemoveWorktreeEntersNoRepositorySwappedIn(t *testing.T) {
 			}
 			if err == nil {
 				t.Error("RemoveWorktree succeeded")
-			} else if !strings.Contains(err.Error(), confinePoison) {
+			} else if !errors.Is(err, ErrUnsafeWorktreeRoot) || !strings.Contains(err.Error(), "another repository appeared") {
 				t.Errorf("RemoveWorktree error = %v, want git's refusal of the repository", err)
 			}
 			if _, serr := os.Stat(filepath.Join(wt.Path, "tracked")); serr != nil {
@@ -183,13 +184,36 @@ func TestRemoveWorktreeRunsInItsOwnRepositories(t *testing.T) {
 
 // A config file that cannot name the git dir is refused, not written wrong.
 func TestConfineArgsRefusesAnUnnameableGitDir(t *testing.T) {
-	t.Setenv("TMPDIR", t.TempDir())
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
 	for _, dir := range []string{"/r\n[filter \"x\"]", "relative/.git", ""} {
 		if _, _, err := confineArgs(dir); err == nil {
 			t.Errorf("confineArgs(%q) was not refused", dir)
 		}
 	}
-	if left, err := os.ReadDir(os.TempDir()); err != nil || len(left) != 0 {
+	if left, err := os.ReadDir(filepath.Join(state, "forgectl", "git-confine")); err != nil || len(left) != 0 {
+		t.Errorf("config files left behind: %v, %v", left, err)
+	}
+}
+
+// The config git obeys is never in TMPDIR, which a sandboxed worker can often
+// write: one that raced it there could name programs for git to run.
+func TestConfineArgsKeepsItsConfigOutOfTMPDIR(t *testing.T) {
+	state, tmp := t.TempDir(), t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	t.Setenv("TMPDIR", tmp)
+	args, cleanup, err := confineArgs("/r/.git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left, err := os.ReadDir(tmp); err != nil || len(left) != 0 {
+		t.Errorf("TMPDIR holds %v, %v", left, err)
+	}
+	if last := args[len(args)-1]; !strings.HasPrefix(last, "include.path="+filepath.Join(state, "forgectl", "git-confine")) {
+		t.Errorf("config included from %q", last)
+	}
+	cleanup()
+	if left, err := os.ReadDir(filepath.Join(state, "forgectl", "git-confine")); err != nil || len(left) != 0 {
 		t.Errorf("config files left behind: %v, %v", left, err)
 	}
 }

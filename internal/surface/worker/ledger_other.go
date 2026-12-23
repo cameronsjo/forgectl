@@ -23,3 +23,5 @@ func (unsupportedStore) lockNamed(context.Context, string) (func(), error) {
 }
 
 func listLedgersAt(string) ([]LedgerID, []string, error) { return nil, nil, privdir.ErrUnsupported }
+
+func confineDir(string) (string, error) { return "", privdir.ErrUnsupported }
