@@ -95,8 +95,8 @@ type Row struct {
 	// now. Empty for a herdr worker and for a row from before the field.
 	HcSelection string `json:"hc_selection,omitempty"`
 	// ReadOnly marks a worker launched with --read-only: it runs in the
-	// repository's own checkout, so it has no branch and no worktree, and no
-	// verb may look for one under its name. Begin writes it.
+	// repository's own checkout, so it has no branch and no worktree, and
+	// one found under its name is not its own. Begin writes it.
 	ReadOnly bool `json:"read_only,omitempty"`
 }
 

@@ -708,6 +708,9 @@ func BuildInvocation(req InvocationRequest) (BuiltInvocation, error) {
 		if file, err = readWorkerSettingsFor(req.Config.Worker.Settings, os.UserHomeDir); err != nil {
 			return BuiltInvocation{}, err
 		}
+		if req.ReadOnly {
+			file = denyMCP(file)
+		}
 		// A worker runs in req.CWD (runDirectory), which is where Claude Code
 		// starts looking for .mcp.json files and project settings.
 		mcpOff, mcpLeft := pendingProjectMCPServers(projectMCPServerNames(req.CWD), projectMCPApproval(req.CWD, workerClaudeConfigDir(env)))
@@ -822,6 +825,9 @@ func buildEnv(req InvocationRequest, profile Profile) []string {
 		workerEnv := map[string]string{DrainWorkerEnv: "1"}
 		if profile.Harness == "claude" {
 			workerEnv[QuestionAutoOpenEnv] = "0"
+		}
+		if req.ReadOnly {
+			workerEnv[IDEAutoConnectEnv] = "false"
 		}
 		env = MergeEnv(env, MergeMaps(req.WorkerEnv, workerEnv))
 	}

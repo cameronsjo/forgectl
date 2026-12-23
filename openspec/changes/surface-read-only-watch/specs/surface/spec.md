@@ -16,7 +16,7 @@
 - **THEN** the launch exits 2 and creates nothing
 
 ### Requirement: Read-only worker tools
-A read-only worker's only tools MUST be `Read`, `Grep` and `Glob`, no MCP server SHALL load, and its permission mode MUST be no looser than `default`. `[launch.worker] tools` can remove one of the three and MUST NOT add another tool. A worker launch with no worktree MUST be refused when its invocation was not built read-only.
+A read-only worker's only tools MUST be `Read`, `Grep` and `Glob`, no MCP tool SHALL be available, an open editor's included, and its permission mode MUST be no looser than `default`. `[launch.worker] tools` can remove one of the three and MUST NOT add another tool. A worker launch with no worktree MUST be refused when its invocation was not built read-only.
 
 #### Scenario: Injected instruction to write
 - **WHEN** text the worker reads has it call `Write`, `Bash` or an MCP tool, and the operator's settings allow all three

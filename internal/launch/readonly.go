@@ -13,20 +13,52 @@ import (
 // brief: it reads text from outside the repository, and an instruction in that
 // text must find no tool that could carry it out.
 //
-// Two flags do it, both measured on Claude Code 2.1.357 against a stub API
+// Three things do it, measured on Claude Code 2.1.357 against a stub API
 // that asked for each tool:
 //
 //   - --tools with only readOnlyTools: Write and Bash answered "No such tool
 //     available", under a user settings file whose allow rules named both.
 //   - --strict-mcp-config with no --mcp-config: --tools does not cover MCP
 //     tools, and an allowed user-scope MCP tool still ran and wrote a file
-//     without this flag. With it, no MCP server loads.
+//     without this flag. With it, no user, local, project or plugin server
+//     starts.
+//   - the deny rule noMCPRule, and IDEAutoConnectEnv set to "false". An
+//     interactive session still connects to an open editor's own MCP server
+//     under --strict-mcp-config when auto-connect is on, and that server
+//     offers executeCode. The rule takes every MCP tool away whatever
+//     connected; the variable keeps it from connecting. The rule is the
+//     control, since a user settings env block can set the variable back.
 
 // readOnlyTools are the only tools a read-only worker may have. Each reads
 // local files and nothing else. Bash is out because no rule makes a shell
 // read-only, and WebFetch and WebSearch are out because their arguments leave
 // the machine: outside text could have the worker send a file's content away.
 var readOnlyTools = []string{"Read", "Grep", "Glob"}
+
+// noMCPRule is the deny rule that removes every MCP tool from a read-only
+// worker. A deny rule holds over any allow rule.
+const noMCPRule = "mcp__*"
+
+// IDEAutoConnectEnv is Claude Code's switch for connecting to a running
+// editor. BuildInvocation sets it to "false" on a read-only worker.
+const IDEAutoConnectEnv = "CLAUDE_CODE_AUTO_CONNECT_IDE"
+
+// denyMCP returns file, or an empty file when it is nil, with noMCPRule added
+// to its deny rules. file is not modified.
+func denyMCP(file *workerSettingsFile) *workerSettingsFile {
+	var out workerSettingsFile
+	var deny []string
+	if file != nil {
+		out = *file
+		if file.Permissions != nil {
+			deny = file.Permissions.Deny
+		}
+	}
+	out.Permissions = &struct {
+		Deny []string `json:"deny"`
+	}{Deny: append(slices.Clone(deny), noMCPRule)}
+	return &out
+}
 
 // readOnlyMaxPermissionMode caps a read-only worker's mode. The tools are the
 // control; the cap keeps the modes that approve edits (acceptEdits, auto) off

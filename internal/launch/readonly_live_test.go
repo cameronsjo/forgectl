@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/cameronsjo/forgectl/internal/config"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -76,9 +77,10 @@ func stubMessagesAPI(t *testing.T, calls []map[string]any) (url string, turns *a
 // TestLiveReadOnlyWorkerCannotWrite runs the real claude binary with the argv
 // a read-only worker gets, against a local stub API that asks it to write a
 // file with Write, with Bash and with an MCP tool, under user settings whose
-// allow rules name all three. No file may appear. The control leg takes the
-// read-only entries out of the same argv, and all three appear, so an empty
-// directory is the flags' doing. It needs node and no account, and calls
+// allow rules name all three. No file may appear. The control leg is an
+// ordinary worker in the same mode, and all three appear, so an empty
+// directory is the read-only build's doing. It runs claude -p, so it does not
+// cover the editor connection only an interactive session makes. It needs node and no account, and calls
 // nothing but the stub.
 func TestLiveReadOnlyWorkerCannotWrite(t *testing.T) {
 	if os.Getenv(liveClaudeEnv) != "1" {
@@ -117,18 +119,15 @@ func TestLiveReadOnlyWorkerCannotWrite(t *testing.T) {
 			})
 
 			built, err := BuildInvocation(InvocationRequest{
-				CWD: dir, Harness: "claude", Worker: true, ReadOnly: true, Prompt: "hi", ConfigDir: home,
+				Config: config.LaunchConfig{Worker: config.LaunchWorker{PermissionMode: "default"}},
+				CWD:    dir, Harness: "claude", Worker: true, ReadOnly: !control, Prompt: "hi", ConfigDir: home,
 				BaseEnv: []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home},
 				Resolve: fixedResolver(ResolvedBinary{Path: claude, Source: BinaryPATH}),
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
-			args := slices.Clone(built.Invocation.Args)
-			if control {
-				i := slices.Index(args, "--tools")
-				args = slices.Delete(args, i, i+3) // --tools <list> --strict-mcp-config
-			}
+			args := built.Invocation.Args
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 			defer cancel()
 			cmd := osexec.CommandContext(ctx, claude, append([]string{"-p"}, args...)...) //nolint:gosec // G204: the operator's claude binary, with the argv under test

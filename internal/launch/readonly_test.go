@@ -1,6 +1,7 @@
 package launch
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -53,7 +54,8 @@ func TestReadOnlyWorkerHasNoToolThatWrites(t *testing.T) {
 		"acceptEdits worker":   {cfg: config.LaunchConfig{Worker: config.LaunchWorker{PermissionMode: "acceptEdits"}}, tools: "Read,Grep,Glob", mode: "default"},
 		"plan worker stays":    {cfg: config.LaunchConfig{Worker: config.LaunchWorker{PermissionMode: "plan"}}, tools: "Read,Grep,Glob", mode: "plan"},
 		"tools list with Bash": {cfg: config.LaunchConfig{Worker: config.LaunchWorker{Tools: []string{"Bash", "Write", "Read", "WebFetch"}}}, tools: "Read", mode: "default"},
-		"dangerous defaults": {cfg: config.LaunchConfig{Defaults: config.LaunchDefaults{PermissionMode: "bypassPermissions", AddDir: []string{"/other"}}},
+		"dangerous defaults": {cfg: config.LaunchConfig{Defaults: config.LaunchDefaults{PermissionMode: "bypassPermissions", AddDir: []string{"/other"},
+			Env: map[string]string{IDEAutoConnectEnv: "true"}}},
 			tools: "Read,Grep,Glob", mode: "default"},
 		"worker settings": {cfg: config.LaunchConfig{Worker: config.LaunchWorker{Settings: settings}}, tools: "Read,Grep,Glob", mode: "default"},
 		"role": {cfg: config.LaunchConfig{Roles: map[string]config.LaunchRole{"watch": {CharterFile: charter}}}, role: "watch",
@@ -89,6 +91,18 @@ func TestReadOnlyWorkerHasNoToolThatWrites(t *testing.T) {
 				if count(bad) != 0 {
 					t.Errorf("argv carries %s: %q", bad, flags)
 				}
+			}
+			var doc struct {
+				Permissions struct{ Deny []string }
+			}
+			if err := json.Unmarshal([]byte(settingsArg(flags)), &doc); err != nil || !slices.Contains(doc.Permissions.Deny, "mcp__*") {
+				t.Errorf("--settings does not deny every MCP tool (err %v): %s", err, settingsArg(flags))
+			}
+			if name == "worker settings" && !slices.Contains(doc.Permissions.Deny, "Read(./secrets/**)") {
+				t.Errorf("the operator's own deny rule was lost: %q", doc.Permissions.Deny)
+			}
+			if got := envLookup(built.Invocation.Env, IDEAutoConnectEnv); got != "false" {
+				t.Errorf("%s = %q, want false", IDEAutoConnectEnv, got)
 			}
 			source := PostureFromReadOnly
 			if c.mode == "plan" {

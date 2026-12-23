@@ -164,13 +164,14 @@ With --read-only (--surface hc, --name required, no --worktree) the launch
 starts a watch agent: a claude worker in the repository root, with a ledger
 row but no worktree and no branch, and nothing checked out or created in the
 repository. It gets a worker's posture cap, environment and folder-trust
-check, and then less: its only tools are Read, Grep and Glob, no MCP server
-loads, and its permission mode is at most default. [launch.worker] tools can
+check, and then less: its only tools are Read, Grep and Glob, it has no MCP
+tool, and its permission mode is at most default. [launch.worker] tools can
 take one of the three away and never add one. It has no shell and no web
 tool, so it cannot fetch what it watches or run surface send: give it the
 text with --brief or surface brief, or as a file to read, and take its answer
 with surface read --report. codex and pi are refused, because forgectl cannot
-take every tool that writes from them. list, read, ready, wait, brief, usage,
+take every tool that writes from them. Do not resume its session with forgectl resume: that brings it
+back with every tool. list, read, ready, wait, brief, usage,
 close and forget work on it; status exits 2, since it has no pull request.
 
 --brief gives a worker its first brief as the harness's prompt argument, so
