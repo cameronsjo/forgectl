@@ -46,7 +46,7 @@ func githubList(ctx context.Context, run exec.Runner, cache *ghcache.Cache, refr
 	owners, err := githubauth.ResolveOwnersCached(ctx, run, cache, refresh, configured, host)
 	if err != nil {
 		slog.Warn("Failed to resolve GitHub owners.", "configured", len(configured), "error", err)
-		fresh := ghcache.Freshness{LastError: &ghcache.Failure{Cause: ghfail.Classify(err), At: time.Now().UTC()}}
+		fresh := ghcache.Freshness{Stale: true, LastError: &ghcache.Failure{Cause: ghfail.Classify(err), At: time.Now().UTC()}}
 		return nil, []string{ownersNote(err, host)}, fresh, err
 	}
 
@@ -121,7 +121,7 @@ func cachedListOrg(ctx context.Context, run exec.Runner, cache *ghcache.Cache, r
 		}
 		return nil
 	}
-	out, fresh, err := cache.Run(ctx, githubauth.Runner(run, host), ghcache.Query{
+	out, fresh, err := cache.Read(ctx, githubauth.Runner(run, host), ghcache.Query{
 		Kind: "repos", Host: host,
 		Args: []string{"repo", "list", org, "--limit", "1000", "--json", "name,sshUrl,isPrivate"},
 		TTL:  ghcache.RepoListTTL, Refresh: refresh, Validate: parse,

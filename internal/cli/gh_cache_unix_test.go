@@ -113,8 +113,6 @@ func TestDash_SharesItsReadsAndKeepsThemWhenGitHubFails(t *testing.T) {
 	}
 
 	out, errOut, err = dash()
-	// The saved rows are still inside their TTL here, so no query runs, but the
-	// last ones failed and the exit says so.
 	if ExitCode(err) != 1 || !regexp.MustCompile(`awaiting your review.* \(as of \d\d:\d\d, stale\)`).MatchString(out) {
 		t.Errorf("text view = %v\n%s\n%s", err, out, errOut)
 	}
@@ -245,5 +243,17 @@ func TestStatusPRs_ShowTheirAgeAndTheCause(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("status lacks %q:\n%s", want, out)
 		}
+	}
+}
+
+func TestStatusPRs_AListThatNeverLoadedHasNoCount(t *testing.T) {
+	at := time.Now()
+	head := statusPRsHeadline(prDashJSON{Freshness: prDashFreshnessJSON{
+		AwaitingYou: ghFreshnessJSON{Stale: true, LastError: &ghLastErrorJSON{Cause: "unreachable"}},
+		YourOpen:    ghFreshnessJSON{FetchedAt: &at},
+	}})
+	want := "0 active review(s), awaiting you not loaded, 0 open by you (as of " + at.Format("15:04") + ", stale)"
+	if head != want {
+		t.Errorf("headline = %q, want %q", head, want)
 	}
 }

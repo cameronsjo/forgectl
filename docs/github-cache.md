@@ -22,7 +22,7 @@ Several forgectl processes often ask GitHub the same question: two cockpits, a `
 ## What you see
 
 - **Text views** say `as of 14:02`, with the date when it was not today, and add `stale` when the result is past its time or the last attempt to replace it failed.
-- **A failed read keeps the last good result.** The rows stay, and a note gives the cause and the age: `your-open: refresh failed (github.com rate limit reached; retry in a few minutes); showing data as of 14:02`. With no earlier result, the note is `query failed (…)`, as before. Either way `projects list --strict` and `status --strict` exit 1, and `pr dash` exits 1 when both of its queries failed.
+- **A failed read keeps the last good result.** The rows stay, and a note gives the cause and the age: `your-open: refresh failed (github.com rate limit reached; retry in a few minutes); showing data as of 14:02`. With no earlier result, the note is `query failed (…)`, and `status` says `awaiting you not loaded` rather than 0. Either way `projects list --strict` and `status --strict` exit 1, and `pr dash` exits 1 when both of its queries failed.
 - **JSON** carries one object per GitHub-backed list:
 
   ```json
@@ -30,7 +30,7 @@ Several forgectl processes often ask GitHub the same question: two cockpits, a `
    "last_error": {"cause": "rate_limited", "message": "github.com rate limit reached; retry in a few minutes", "at": "2026-12-23T14:09:40Z"}}
   ```
 
-  `fetched_at` is null when there is no result, and `last_error` is null when the last attempt succeeded. `cause` is one of `gh_missing`, `timeout`, `canceled`, `not_signed_in`, `token_rejected`, `rate_limited`, `unreachable` or `other`.
+  `fetched_at` is null when there is no result (`stale` is then true), and `last_error` is null when the last attempt succeeded. `cause` is one of `gh_missing`, `timeout`, `canceled`, `not_signed_in`, `token_rejected`, `rate_limited`, `unreachable` or `other`.
 
   | Document | Where |
   | --- | --- |
@@ -51,6 +51,6 @@ Several forgectl processes often ask GitHub the same question: two cockpits, a `
 
 Entries are in `$XDG_CACHE_HOME/forgectl/gh/`, or `~/.cache/forgectl/gh/` when that is unset or relative. The directory is `0700` and the files `0600`. They hold what the list shows (PR titles, repository names and clone URLs, private ones included), the fetch time, and a failure's cause and time. They never hold a token or anything gh wrote to stderr. Deleting the directory is safe.
 
-Entries are separate for each GitHub host and for each login gh has stored for it, so `gh auth switch` never shows one account's rows to another. **When `GH_TOKEN` or `GITHUB_TOKEN` is set, reads of github.com skip the cache**: the token picks the account, and forgectl does not write anything derived from a token to disk.
+Entries are separate for each GitHub host and for each login gh has stored for it, so `gh auth switch` never shows one account's rows to another. A result is not saved if the login changed while gh was running. **When `GH_TOKEN` or `GITHUB_TOKEN` is set, reads of github.com skip the cache**: the token picks the account, and forgectl does not write anything derived from a token to disk.
 
 Refetches are full requests. GitHub sends no `ETag` on search results, and `gh repo list` is a GraphQL call, so there is no conditional request to make.

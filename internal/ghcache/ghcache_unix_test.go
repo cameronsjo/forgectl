@@ -80,9 +80,9 @@ func query() Query {
 
 func (r *rig) must(t *testing.T, q Query) (string, Freshness) {
 	t.Helper()
-	out, f, err := r.Run(t.Context(), r.gh, q)
+	out, f, err := r.Read(t.Context(), r.gh, q)
 	if err != nil {
-		t.Fatalf("Run: %v", err)
+		t.Fatalf("Read: %v", err)
 	}
 	return out, f
 }
@@ -105,7 +105,7 @@ func (r *rig) files(t *testing.T) map[string]string {
 	return got
 }
 
-func TestRun_ServesAFreshEntryAndRefetchesAStaleOne(t *testing.T) {
+func TestRead_ServesAFreshEntryAndRefetchesAStaleOne(t *testing.T) {
 	r := newRig(t)
 	began := r.clock
 	r.must(t, query())
@@ -124,7 +124,7 @@ func TestRun_ServesAFreshEntryAndRefetchesAStaleOne(t *testing.T) {
 	}
 }
 
-func TestRun_RefreshAsksEvenWhenFresh(t *testing.T) {
+func TestRead_RefreshAsksEvenWhenFresh(t *testing.T) {
 	r := newRig(t)
 	r.must(t, query())
 	r.gh.answer = says(`["two"]`)
@@ -141,7 +141,7 @@ func TestRun_RefreshAsksEvenWhenFresh(t *testing.T) {
 
 // A failed fetch keeps the last good result and records only the cause: gh's
 // stderr can hold a token and must not reach the disk.
-func TestRun_AFailureKeepsTheLastGoodResult(t *testing.T) {
+func TestRead_AFailureKeepsTheLastGoodResult(t *testing.T) {
 	r := newRig(t)
 	began := r.clock
 	r.must(t, query())
@@ -168,7 +168,7 @@ func TestRun_AFailureKeepsTheLastGoodResult(t *testing.T) {
 	}
 }
 
-func TestRun_OnlyARateLimitIsNotRetriedAtOnce(t *testing.T) {
+func TestRead_OnlyARateLimitIsNotRetriedAtOnce(t *testing.T) {
 	for name, tc := range map[string]struct {
 		stderr string
 		calls  int32
@@ -182,9 +182,9 @@ func TestRun_OnlyARateLimitIsNotRetriedAtOnce(t *testing.T) {
 			r.gh.answer = fails(tc.stderr)
 			var causes [2]ghfail.Cause
 			for i := range causes {
-				_, f, err := r.Run(t.Context(), r.gh, query())
+				_, f, err := r.Read(t.Context(), r.gh, query())
 				if err == nil || f.LastError == nil || !f.FetchedAt.IsZero() {
-					t.Fatalf("Run %d = %+v, %v; want an error and no result", i, f, err)
+					t.Fatalf("Read %d = %+v, %v; want an error and no result", i, f, err)
 				}
 				causes[i] = ghfail.Classify(err)
 				r.clock = r.clock.Add(15 * time.Second)
@@ -199,7 +199,7 @@ func TestRun_OnlyARateLimitIsNotRetriedAtOnce(t *testing.T) {
 	}
 }
 
-func TestRun_RefusedOutputIsAFailureAndIsNotStored(t *testing.T) {
+func TestRead_RefusedOutputIsAFailureAndIsNotStored(t *testing.T) {
 	r := newRig(t)
 	r.must(t, query())
 	r.gh.answer = says("<html>proxy login</html>")
@@ -216,7 +216,7 @@ func TestRun_RefusedOutputIsAFailureAndIsNotStored(t *testing.T) {
 
 // Two accounts never share an entry, and with no stored login to key on
 // nothing is read or written.
-func TestRun_KeysOnTheStoredLogin(t *testing.T) {
+func TestRead_KeysOnTheStoredLogin(t *testing.T) {
 	r := newRig(t)
 	r.must(t, query())
 	r.gh.login, r.gh.answer = "other", says(`["theirs"]`)
@@ -260,7 +260,7 @@ func (r *rig) hold(t *testing.T, q Query) (release func(), save func(entry)) {
 	return unlock, func(e entry) { r.write(st, e) }
 }
 
-func TestRun_ServesStaleWhileAnotherProcessRefetches(t *testing.T) {
+func TestRead_ServesStaleWhileAnotherProcessRefetches(t *testing.T) {
 	r := newRig(t)
 	r.must(t, query())
 	r.clock = r.clock.Add(time.Hour)
@@ -274,7 +274,7 @@ func TestRun_ServesStaleWhileAnotherProcessRefetches(t *testing.T) {
 
 // With nothing to show, a process waits for the one already asking, and takes
 // its answer or its failure rather than asking again.
-func TestRun_AColdReadWaitsForTheHolder(t *testing.T) {
+func TestRead_AColdReadWaitsForTheHolder(t *testing.T) {
 	for name, tc := range map[string]struct {
 		saved func(now time.Time) entry
 		out   string
@@ -295,9 +295,9 @@ func TestRun_AColdReadWaitsForTheHolder(t *testing.T) {
 				save(tc.saved(r.clock))
 				release()
 			}()
-			out, _, err := r.Run(t.Context(), r.gh, query())
+			out, _, err := r.Read(t.Context(), r.gh, query())
 			if out != tc.out || (err != nil) != (tc.out == "") {
-				t.Fatalf("Run = %q, %v; want %q", out, err, tc.out)
+				t.Fatalf("Read = %q, %v; want %q", out, err, tc.out)
 			}
 			if err != nil && ghfail.Classify(err) != tc.cause {
 				t.Errorf("cause = %v, want %v", ghfail.Classify(err), tc.cause)
@@ -311,7 +311,7 @@ func TestRun_AColdReadWaitsForTheHolder(t *testing.T) {
 
 // A caller that gives up at its deadline still gets the earlier result before
 // then when GitHub hangs.
-func TestRun_AHungRefetchEndsBeforeTheCallersDeadline(t *testing.T) {
+func TestRead_AHungRefetchEndsBeforeTheCallersDeadline(t *testing.T) {
 	r := newRig(t)
 	r.must(t, query())
 	r.clock = r.clock.Add(time.Hour)
@@ -321,16 +321,16 @@ func TestRun_AHungRefetchEndsBeforeTheCallersDeadline(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	out, f, err := r.Run(ctx, r.gh, query())
+	out, f, err := r.Read(ctx, r.gh, query())
 	if err != nil || ctx.Err() != nil || out != `["one"]` {
-		t.Fatalf("Run = %q, %v with ctx %v; want the stale answer in time", out, err, ctx.Err())
+		t.Fatalf("Read = %q, %v with ctx %v; want the stale answer in time", out, err, ctx.Err())
 	}
 	if f.LastError == nil || f.LastError.Cause != ghfail.Timeout {
 		t.Errorf("LastError = %+v, want a timeout", f.LastError)
 	}
 }
 
-func TestRun_ACancelledCallRecordsNothing(t *testing.T) {
+func TestRead_ACancelledCallRecordsNothing(t *testing.T) {
 	r := newRig(t)
 	r.must(t, query())
 	r.clock = r.clock.Add(time.Hour)
@@ -339,8 +339,8 @@ func TestRun_ACancelledCallRecordsNothing(t *testing.T) {
 		cancel()
 		return "", context.Canceled
 	}
-	if _, _, err := r.Run(ctx, r.gh, query()); !errors.Is(err, context.Canceled) {
-		t.Fatalf("Run = %v, want canceled", err)
+	if _, _, err := r.Read(ctx, r.gh, query()); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Read = %v, want canceled", err)
 	}
 	for name, body := range r.files(t) {
 		if strings.Contains(body, "last_error") {
@@ -350,7 +350,7 @@ func TestRun_ACancelledCallRecordsNothing(t *testing.T) {
 }
 
 // Trouble with the cache itself means a direct call, at once.
-func TestRun_AnUnusableCacheAsksGitHub(t *testing.T) {
+func TestRead_AnUnusableCacheAsksGitHub(t *testing.T) {
 	lockName := entryName(query(), "octo") + ".lock"
 	for name, breakIt := range map[string]func(t *testing.T, r *rig){
 		"base is a file": func(t *testing.T, r *rig) {
@@ -377,15 +377,15 @@ func TestRun_AnUnusableCacheAsksGitHub(t *testing.T) {
 			breakIt(t, r)
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			out, _, err := r.Run(ctx, r.gh, query())
+			out, _, err := r.Read(ctx, r.gh, query())
 			if err != nil || out != `["one"]` {
-				t.Fatalf("Run = %q, %v; want gh's answer", out, err)
+				t.Fatalf("Read = %q, %v; want gh's answer", out, err)
 			}
 		})
 	}
 }
 
-func TestRun_ADamagedEntryIsAMiss(t *testing.T) {
+func TestRead_ADamagedEntryIsAMiss(t *testing.T) {
 	for name, body := range map[string]string{
 		"not JSON":        "{",
 		"other version":   `{"version":99,"fetched_at":"2026-12-23T14:00:00Z","output":"[\"old\"]"}`,
@@ -400,13 +400,13 @@ func TestRun_ADamagedEntryIsAMiss(t *testing.T) {
 				t.Fatal(err)
 			}
 			if out, _ := r.must(t, query()); out != `["one"]` {
-				t.Fatalf("Run = %q, want gh's answer", out)
+				t.Fatalf("Read = %q, want gh's answer", out)
 			}
 		})
 	}
 }
 
-func TestRun_FilesArePrivate(t *testing.T) {
+func TestRead_FilesArePrivate(t *testing.T) {
 	r := newRig(t)
 	r.must(t, query())
 	dir := filepath.Join(r.base, "gh")
@@ -447,5 +447,87 @@ func TestMergeAndAsOf(t *testing.T) {
 	}
 	if got := AsOf(old.FetchedAt, now); got != "2026-12-22 14:02" {
 		t.Errorf("AsOf yesterday = %q", got)
+	}
+}
+
+// A failed refresh over a result still inside its TTL is retried by the next
+// run, which clears it.
+func TestRead_AFailedRefreshIsRetriedAtOnce(t *testing.T) {
+	r := newRig(t)
+	r.must(t, query())
+	q := query()
+	q.Refresh = true
+	r.gh.answer = fails("error connecting to api.github.com")
+	r.clock = r.clock.Add(time.Second)
+	if _, f := r.must(t, q); f.LastError == nil || !f.Stale {
+		t.Fatalf("failed refresh = %+v, want stale with an error", f)
+	}
+	r.gh.answer = says(`["two"]`)
+	r.clock = r.clock.Add(time.Second)
+	if out, f := r.must(t, query()); out != `["two"]` || f.LastError != nil || f.Stale {
+		t.Fatalf("next run = %q %+v, want a new answer", out, f)
+	}
+}
+
+func TestRead_AClockSetBackPinsNothing(t *testing.T) {
+	for name, first := range map[string]func(context.Context) (string, error){
+		"result":  says(`["one"]`),
+		"failure": fails("error connecting to api.github.com"),
+	} {
+		for _, refresh := range []bool{false, true} {
+			r := newRig(t)
+			r.gh.answer = first
+			_, _, _ = r.Read(t.Context(), r.gh, query())
+			r.clock = r.clock.Add(-time.Hour)
+			r.gh.answer = says(`["two"]`)
+			q := query()
+			q.Refresh = refresh
+			if out, _ := r.must(t, q); out != `["two"]` {
+				t.Errorf("%s from the future, refresh %v: %q, want a new answer", name, refresh, out)
+			}
+		}
+	}
+}
+
+func TestRead_AnAccountSwitchMidFetchSavesNothing(t *testing.T) {
+	r := newRig(t)
+	r.gh.answer = func(context.Context) (string, error) {
+		r.gh.login = "other"
+		return `["theirs"]`, nil
+	}
+	r.must(t, query())
+	r.gh.login, r.gh.answer = "octo", says(`["ours"]`)
+	if out, _ := r.must(t, query()); out != `["ours"]` {
+		t.Fatalf("first account read %q, want its own answer", out)
+	}
+}
+
+// A refresh that spent its time waiting for another process does not record
+// its own timeout over that process's good result.
+func TestRead_ATimeoutAfterALockWaitIsNotRecorded(t *testing.T) {
+	r := newRig(t)
+	r.must(t, query())
+	saved := r.clock.Add(time.Second)
+	r.clock = r.clock.Add(2 * time.Second)
+	release, save := r.hold(t, query())
+	go func() {
+		time.Sleep(3 * lockPoll)
+		save(entry{Version: entryVersion, FetchedAt: saved, Output: `["holder"]`})
+		release()
+	}()
+	r.gh.answer = func(ctx context.Context) (string, error) {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	q := query()
+	q.Refresh = true
+	out, f, err := r.Read(ctx, r.gh, q)
+	if err != nil || out != `["holder"]` || f.LastError == nil {
+		t.Fatalf("refresh = %q %+v, %v; want the holder's rows and a timeout", out, f, err)
+	}
+	if out, f := r.must(t, query()); out != `["holder"]` || f.Stale || f.LastError != nil {
+		t.Fatalf("next reader = %q %+v, want the holder's result, fresh", out, f)
 	}
 }

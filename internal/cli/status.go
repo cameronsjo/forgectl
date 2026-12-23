@@ -670,8 +670,16 @@ func statusGitHeadline(g statusGitJSON) string {
 // statusPRsHeadline is the prs section's headline: the three dash counts,
 // and how old the GitHub ones are.
 func statusPRsHeadline(d prDashJSON) string {
-	s := fmt.Sprintf("%d active review(s), %d awaiting you, %d open by you",
-		len(d.ActiveReviews), len(d.AwaitingYou), len(d.YourOpen))
+	// A list that never loaded has no count: 0 would read as an empty inbox.
+	count := func(n int, f ghFreshnessJSON, what string) string {
+		if f.FetchedAt == nil && f.LastError != nil {
+			return what + " not loaded"
+		}
+		return fmt.Sprintf("%d %s", n, what)
+	}
+	s := fmt.Sprintf("%d active review(s), %s, %s", len(d.ActiveReviews),
+		count(len(d.AwaitingYou), d.Freshness.AwaitingYou, "awaiting you"),
+		count(len(d.YourOpen), d.Freshness.YourOpen, "open by you"))
 	if age := asOf(d.Freshness.AwaitingYou, d.Freshness.YourOpen); age != "" {
 		s += " (" + age + ")"
 	}

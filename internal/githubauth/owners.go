@@ -74,7 +74,7 @@ func ResolveOwnersCached(ctx context.Context, run exec.Runner, cache *ghcache.Ca
 // is safe even when run is already pinned: the double wrap is idempotent for
 // the same host.
 func discoverLogin(ctx context.Context, run exec.Runner, cache *ghcache.Cache, refresh bool, host string) (string, error) {
-	out, _, err := cache.Run(ctx, Runner(run, host), ghcache.Query{
+	out, _, err := cache.Read(ctx, Runner(run, host), ghcache.Query{
 		Kind: "login", Host: host, Args: []string{"api", "user", "--jq", ".login"},
 		TTL: ghcache.LoginTTL, Refresh: refresh,
 		Validate: func(out string) error {

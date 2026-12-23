@@ -81,7 +81,7 @@ func cachedSearchPRs(ctx context.Context, run exec.Runner, cache *ghcache.Cache,
 	}
 	args = append(args, "--state", "open", "--json", prSearchFields, "--limit", strconv.Itoa(limit))
 
-	out, fresh, err := cache.Run(ctx, run, ghcache.Query{
+	out, fresh, err := cache.Read(ctx, run, ghcache.Query{
 		Kind: "prs", Host: host, Args: args, TTL: ghcache.PullRequestTTL, Refresh: refresh,
 		Validate: validSearchOutput,
 	})

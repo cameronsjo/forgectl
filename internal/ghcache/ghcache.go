@@ -184,12 +184,17 @@ func (e entry) failure() *Failure {
 	return &Failure{Cause: ghfail.ParseCode(e.LastError.Cause), At: e.LastError.At}
 }
 
-// fresh reports whether e can be served without asking GitHub. A fetch time
+// fresh reports whether e can be served without asking GitHub. A result whose
+// replacement failed is not fresh, so the next run tries again. A fetch time
 // ahead of the clock is not fresh, so a clock set back cannot pin an entry.
 func (e entry) fresh(now time.Time, ttl time.Duration) bool {
 	age := now.Sub(e.FetchedAt)
-	return e.hasData() && age >= 0 && age < ttl
+	return e.hasData() && e.LastError == nil && age >= 0 && age < ttl
 }
+
+// during reports whether t is between start and now. A time ahead of the clock
+// is not, for the reason fresh gives.
+func during(t, start, now time.Time) bool { return !t.Before(start) && !t.After(now) }
 
 // backingOff reports whether e's last fetch was rate limited too recently to
 // try again.
@@ -206,7 +211,7 @@ func (e entry) backingOff(now time.Time) bool {
 // freshness, or the recorded failure when there is no result.
 func (e entry) serve(now time.Time, ttl time.Duration) (string, Freshness, error) {
 	f := Freshness{FetchedAt: e.FetchedAt, LastError: e.failure()}
-	f.Stale = !e.fresh(now, ttl) || f.LastError != nil
+	f.Stale = !e.fresh(now, ttl)
 	if !e.hasData() {
 		if f.LastError == nil {
 			return "", f, errors.New("ghcache: empty entry")
@@ -216,12 +221,12 @@ func (e entry) serve(now time.Time, ttl time.Duration) (string, Freshness, error
 	return e.Output, f, nil
 }
 
-// Run answers q from the cache or from gh. run must be pinned to q.Host.
+// Read answers q from the cache or from gh. run must be pinned to q.Host.
 //
 // An error means there is no result to show, and the Freshness then carries
 // only the failure. A result that could not be refreshed is not an error: its
 // Freshness has Stale and LastError set.
-func (c *Cache) Run(ctx context.Context, run exec.Runner, q Query) (string, Freshness, error) {
+func (c *Cache) Read(ctx context.Context, run exec.Runner, q Query) (string, Freshness, error) {
 	if c == nil {
 		return live(ctx, run, q, time.Now)
 	}
@@ -248,16 +253,18 @@ func (c *Cache) Run(ctx context.Context, run exec.Runner, q Query) (string, Fres
 	wait, cancel := waitContext(ctx, e.hasData())
 	defer cancel()
 
+	waited := false
 	unlock, locked, err := st.tryLock()
 	if err == nil && !locked {
 		if e.hasData() && !q.Refresh {
 			return e.serve(start, q.TTL) // another process is refetching it
 		}
+		waited = true
 		unlock, locked, err = waitLock(wait, st)
 		if err == nil && !locked {
 			switch {
 			case ctx.Err() != nil:
-				return "", Freshness{}, ctx.Err()
+				return "", failed(ctx.Err(), c.now), ctx.Err()
 			case e.hasData():
 				out, f, err := e.serve(c.stamp(), q.TTL)
 				f.Stale = true
@@ -280,12 +287,17 @@ func (c *Cache) Run(ctx context.Context, run exec.Runner, q Query) (string, Fres
 	now := c.stamp()
 	switch {
 	case !q.Refresh && e.fresh(now, q.TTL),
-		q.Refresh && e.hasData() && !e.FetchedAt.Before(start),
-		e.LastError != nil && !e.LastError.At.Before(start):
+		q.Refresh && e.hasData() && e.LastError == nil && during(e.FetchedAt, start, now),
+		e.LastError != nil && during(e.LastError.At, start, now):
 		return e.serve(now, q.TTL)
 	}
 
 	out, f, err := live(wait, run, q, c.now)
+	if storedLogin(ctx, run, q.Host) != login {
+		// The account changed while gh ran, so this may be the other one's
+		// answer. It is still what gh says now, but it belongs to no entry.
+		return out, f, err
+	}
 	if err == nil {
 		c.write(st, entry{Version: entryVersion, FetchedAt: f.FetchedAt, Output: out})
 		return out, f, nil
@@ -296,11 +308,15 @@ func (c *Cache) Run(ctx context.Context, run exec.Runner, q Query) (string, Fres
 	}
 	e.Version = entryVersion
 	e.LastError = &entryFailure{Cause: f.LastError.Cause.Code(), At: f.LastError.At}
-	c.write(st, e)
+	// Waiting for the lock may have left this fetch too little time. A timeout
+	// then is this caller's own, and not worth telling every other process.
+	if !waited || f.LastError.Cause != ghfail.Timeout {
+		c.write(st, e)
+	}
 	if !e.hasData() {
 		return "", f, err
 	}
-	slog.Warn("GitHub refresh failed; serving the last good result.", "kind", q.Kind, "error", err)
+	slog.Warn("GitHub refresh failed; serving the last good result.", "kind", q.Kind, "cause", f.LastError.Cause.Code())
 	return e.serve(c.stamp(), q.TTL)
 }
 
@@ -319,9 +335,14 @@ func live(ctx context.Context, run exec.Runner, q Query, now func() time.Time) (
 		err = q.Validate(out)
 	}
 	if err != nil {
-		return "", Freshness{LastError: &Failure{Cause: ghfail.Classify(err), At: stamp(now)}}, err
+		return "", failed(err, now), err
 	}
 	return out, Freshness{FetchedAt: began}, nil
+}
+
+// failed is the freshness of a read that has no result.
+func failed(err error, now func() time.Time) Freshness {
+	return Freshness{Stale: true, LastError: &Failure{Cause: ghfail.Classify(err), At: stamp(now)}}
 }
 
 // waitContext bounds a refetch by maxWait, and by three quarters of the time
