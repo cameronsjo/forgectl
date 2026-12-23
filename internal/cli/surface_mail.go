@@ -121,7 +121,10 @@ The recipient sees a header saying the text came from another agent, not
 the operator, so it can never approve anything.
 
 send first retries anything already queued. A message the recipient's
-harness cannot take yet stays queued and later verbs retry it.
+harness cannot take yet stays queued and later verbs retry it. So does one
+for a Codex worker that may have moved to another thread, as /new does,
+until a turn ends on the thread forgectl knows. If the worker did move,
+relaunch it and resend: a relaunch fails what was queued for the old one.
 
 Exit codes: 0 sent, 75 queued (not delivered yet; a later verb retries
 it), 1 failed (a delivery that failed for good, a rate limit, a duplicate),
@@ -434,7 +437,9 @@ one-shot --watch notices, and flushes the queue when the worker goes idle.
   codex   reads the notify JSON codex passes as the last argument
   pi      takes --state idle|busy|waiting
 
-A payload that is not a turn boundary is ignored. event prints nothing
+A payload that is not a turn boundary is ignored. A Codex turn on a thread
+other than the worker's marks the worker detached, which holds messages to
+it, and is otherwise ignored. event prints nothing
 without --json, because Claude Code adds a UserPromptSubmit hook's stdout
 to the prompt. It exits 0 or 1, never 2: exit 2 from a Claude Code hook
 blocks the stop or erases the prompt.`,
