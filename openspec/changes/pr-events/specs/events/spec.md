@@ -22,18 +22,22 @@ A PR's owner and repository SHALL be folded to lower case, so every spelling of 
 - **THEN** one `pr.merged` event is recorded and the PR comes off every watch list
 
 ### Requirement: First snapshot is not news
-A PR's first snapshot SHALL record no event, unless the PR is already merged or closed: then it SHALL record one `pr.merged` or `pr.closed` event as the PR comes off every watch list.
+A PR's first snapshot SHALL record no event, with two exceptions. A PR already merged or closed SHALL record one `pr.merged` or `pr.closed` event as it comes off every watch list. An open PR whose check rollup is already `SUCCESS`, `FAILURE` or `ERROR` SHALL record one `pr.checks` event, since no later poll would report a rollup that does not change.
 
 #### Scenario: New watch
-- **WHEN** a session watches an open PR with green checks and the poller reads it for the first time
+- **WHEN** a session watches an open PR with pending checks and the poller reads it for the first time
 - **THEN** no event is recorded
+
+#### Scenario: Checks finished before the first poll
+- **WHEN** a session watches a PR whose checks pass before the poller first reads it
+- **THEN** one `pr.checks` event with `checks: SUCCESS` is recorded
 
 #### Scenario: Merged before the first poll
 - **WHEN** a session watches a PR that merges before the poller first reads it
 - **THEN** one `pr.merged` event is recorded and the PR comes off every watch list
 
 ### Requirement: Check events
-A check rollup SHALL make a `pr.checks` event only when it is `SUCCESS`, `FAILURE` or `ERROR` and differs from the last one or the head moved.
+A check rollup SHALL make a `pr.checks` event only when it is `SUCCESS`, `FAILURE` or `ERROR` and differs from the last one, the head moved, or the snapshot is the PR's first.
 
 #### Scenario: Checks fail
 - **WHEN** a watched PR's rollup goes from `PENDING` to `FAILURE` at the same head

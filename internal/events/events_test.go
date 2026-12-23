@@ -64,6 +64,9 @@ func TestDiff(t *testing.T) {
 		want string
 	}{
 		{"first look is not news", nil, open, ""},
+		{"first look, no checks", nil, snap("OPEN", shaA, ""), ""},
+		{"first look, checks already green", nil, snap("OPEN", shaA, "SUCCESS"), KindChecks},
+		{"first look, checks already red", nil, snap("OPEN", shaA, "FAILURE"), KindChecks},
 		{"first look already merged", nil, snap("MERGED", shaA, "SUCCESS"), KindMerged},
 		{"first look already closed", nil, snap("CLOSED", shaA, "FAILURE"), KindClosed},
 		{"nothing changed", &open, open, ""},
