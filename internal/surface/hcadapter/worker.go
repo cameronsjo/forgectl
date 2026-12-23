@@ -112,7 +112,8 @@ func (a *Adapter) WorkerScreen(ctx context.Context, ref backend.Ref) (Worker, er
 
 // WorkerPromptScreen is WorkerScreen for a caller that judges only the prompt
 // at the bottom of the screen (ready and brief). When hc could not return a
-// live worker's history whole, it reads the screen alone, and refuses only
+// live worker's history whole, or the history passed forgectl's own output
+// limit (exec.MaxOutputBytes), it reads the screen alone, and refuses only
 // when hc could not return that whole either (forgectl#1471). Text then holds
 // no history and Complete is false, so it proves nothing about a missing
 // REPORT line.
@@ -122,7 +123,8 @@ func (a *Adapter) WorkerPromptScreen(ctx context.Context, ref backend.Ref) (Work
 		return Worker{}, err
 	}
 	w, err := a.readTerminal(ctx, t, exec.MustFixed("--lines"), exec.MustFixed(screenLines))
-	if err != nil || !w.Live || w.Complete {
+	tooLong := t.State == stateLive && errors.Is(err, exec.ErrOutputLimit)
+	if !tooLong && (err != nil || !w.Live || w.Complete) {
 		return w, err
 	}
 	// Without --lines hc read returns the screen alone, so its "complete" is
@@ -152,7 +154,7 @@ func (a *Adapter) readTerminal(ctx context.Context, t terminal, options ...exec.
 	args = append(args, exec.EndOfOptions(), exec.Opaque(t.Address))
 	res, runErr := a.run.RunSensitive(ctx, a.command(exec.KindHcRead, args...))
 	if runErr != nil {
-		return Worker{}, fmt.Errorf("%w: hc read: %v", ErrUnreadable, classifyRunError(runErr))
+		return Worker{}, fmt.Errorf("%w: hc read: %w", ErrUnreadable, classifyRunError(runErr))
 	}
 	var read struct {
 		Complete bool   `json:"complete"`

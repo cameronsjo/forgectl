@@ -179,6 +179,18 @@ func TestReadyAcceptsAnIncompleteHistory(t *testing.T) {
 	if out, _, err := f.run(newSurfaceReadCmd, "w", "--report"); err == nil || !strings.Contains(err.Error(), "incomplete screen") {
 		t.Fatalf("incomplete history: read --report = %v, want unreadable\n%s", err, out)
 	}
+	// A history over forgectl's own output limit is one it could not read
+	// whole either.
+	tooLong := bytes.Repeat([]byte("x"), int(exec.MaxOutputBytes)+1)
+	if err := os.WriteFile(f.history, tooLong, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, _, err := f.run(newSurfaceReadyCmd, readyArgs...); err != nil || !strings.Contains(out, `"state": "ready"`) {
+		t.Fatalf("history over the output limit: ready = %v\n%s", err, out)
+	}
+	if out, _, err := f.run(newSurfaceWaitCmd, readyArgs...); err == nil {
+		t.Fatalf("history over the output limit: wait passed, want unreadable\n%s", out)
+	}
 	f.reads(false, false)
 	if out, _, err := f.run(newSurfaceReadyCmd, readyArgs...); err == nil || !strings.Contains(out, "incomplete screen") {
 		t.Fatalf("incomplete screen: ready = %v, want unreadable\n%s", err, out)

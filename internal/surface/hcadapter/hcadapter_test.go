@@ -27,6 +27,8 @@ type fakeHC struct {
 	// incomplete one, and partialScreen a read of the screen alone.
 	partialRead   bool
 	partialScreen bool
+	// historyFail, when set, is how an `hc read` that asks for history fails.
+	historyFail exec.Outcome
 	// lsReply, when set, is what `hc ls` prints; lsFail makes it fail.
 	lsReply string
 	lsFail  bool
@@ -77,6 +79,9 @@ func (f *fakeHC) runner() *exec.FakeSensitiveRunner {
 			}
 			if history := slices.ContainsFunc(cmd.Args, exec.MustFixed("--lines").Equal); !history {
 				return ok(`{"complete":` + strconv.FormatBool(!f.partialScreen) + `,"how":"screen","text":"the screen\n"}`), nil
+			}
+			if f.historyFail != 0 {
+				return exec.SensitiveResult{}, exec.SensitiveErrorForTest(cmd.Kind, f.historyFail)
 			}
 			if f.partialRead {
 				return ok(`{"complete":false,"how":"screen","text":"hel"}`), nil
@@ -706,21 +711,27 @@ func TestIncompleteReadIsUnreadable(t *testing.T) {
 // TestPromptScreenAcceptsAnIncompleteHistory pins forgectl#1471: ready and
 // brief need only the prompt at the bottom of the screen, so a history hc
 // cannot return whole does not fail them, while a screen hc cannot return
-// whole still does. A complete history is one read, as before.
+// whole still does. A history over forgectl's output limit counts as one not
+// returned whole; any other failed read does not. A complete history is one
+// read, as before.
 func TestPromptScreenAcceptsAnIncompleteHistory(t *testing.T) {
 	for name, tc := range map[string]struct {
 		partialRead, partialScreen bool
+		historyFail                exec.Outcome
 		want                       string
 		complete                   bool
 		reads                      int
 	}{
-		"whole history":     {want: "hello\nREPORT m1: done", complete: true, reads: 1},
-		"history cut off":   {partialRead: true, want: "the screen", reads: 2},
-		"screen cut off":    {partialRead: true, partialScreen: true, reads: 2},
-		"only screen flaky": {partialScreen: true, want: "hello\nREPORT m1: done", complete: true, reads: 1},
+		"whole history":                 {want: "hello\nREPORT m1: done", complete: true, reads: 1},
+		"history cut off":               {partialRead: true, want: "the screen", reads: 2},
+		"screen cut off":                {partialRead: true, partialScreen: true, reads: 2},
+		"history over limit":            {historyFail: exec.OutcomeOutputLimit, want: "the screen", reads: 2},
+		"over limit and screen cut off": {historyFail: exec.OutcomeOutputLimit, partialScreen: true, reads: 2},
+		"history read timed out":        {historyFail: exec.OutcomeTimeout, reads: 1},
+		"only screen flaky":             {partialScreen: true, want: "hello\nREPORT m1: done", complete: true, reads: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := &fakeHC{coreID: "core1", terminals: map[string]string{}, partialRead: tc.partialRead, partialScreen: tc.partialScreen}
+			f := &fakeHC{coreID: "core1", terminals: map[string]string{}, partialRead: tc.partialRead, partialScreen: tc.partialScreen, historyFail: tc.historyFail}
 			a := newTestAdapter(t, f, "")
 			ref := startWorker(t, f, a)
 			w, err := a.WorkerPromptScreen(t.Context(), ref)
