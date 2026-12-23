@@ -423,3 +423,47 @@ func TestRelativeMatches(t *testing.T) {
 		t.Errorf("RelativeMatches = %q; want %q", got, want)
 	}
 }
+
+// TestRefusedMatches lists exactly what Resolve warns about, without warning:
+// only blocks that would cover the cwd, in config order, with the match as
+// configured.
+func TestRefusedMatches(t *testing.T) {
+	base := symlinkFixture(t)
+	repo := filepath.Join(base, "repo")
+	mkdirs(t, filepath.Join(repo, ".git"), filepath.Join(base, "real"), filepath.Join(base, "other"))
+	symlink(t, "..", filepath.Join(repo, "up"))
+	symlink(t, filepath.Join(base, "real"), filepath.Join(base, "outside"))
+	t.Setenv("HOME", base)
+	lc := config.LaunchConfig{Projects: []config.LaunchProject{
+		{Match: ""},
+		{Match: "relative/path"},
+		{Match: filepath.Join(base, "missing")},
+		{Match: filepath.Join(base, "outside")},
+		{Match: "~/repo/up"},
+		{Match: filepath.Join(repo, "up", "real")},
+	}}
+
+	buf := captureSlog(t)
+	got, err := RefusedMatches(lc, filepath.Join(base, "other"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(repo, "up")
+	if len(got) != 1 || got[0] != (RefusedMatch{Match: "~/repo/up", Symlink: link, Worktree: repo}) {
+		t.Errorf("RefusedMatches = %+v, want only ~/repo/up", got)
+	}
+	if got, _ := RefusedMatches(lc, filepath.Join(base, "real")); len(got) != 2 {
+		t.Errorf("RefusedMatches in real = %+v, want both refused blocks", got)
+	}
+	if buf.Len() != 0 {
+		t.Errorf("RefusedMatches logged: %q", buf.String())
+	}
+
+	orig := findWorktree
+	probe := errors.New("probe failed")
+	findWorktree = func(string) (string, bool, error) { return "", false, probe }
+	t.Cleanup(func() { findWorktree = orig })
+	if got, _ := RefusedMatches(lc, filepath.Join(base, "other")); len(got) != 1 || !errors.Is(got[0].Err, probe) || got[0].Worktree != "" {
+		t.Errorf("RefusedMatches with a failing check = %+v, want the error and no worktree", got)
+	}
+}

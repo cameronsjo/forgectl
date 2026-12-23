@@ -84,9 +84,18 @@ func newLaunchWhichCmd(boundary *config.LegacyMigrationBoundary, cfg config.Conf
 			if err != nil {
 				return WithExitCode(termsafe.Error(err), exitUsage)
 			}
+			// The blocks that would have applied here but were refused for a
+			// symlink inside a repository. Resolve only logs them, and the
+			// payload would otherwise show the fallback posture with no hint
+			// why (forgectl#1571).
+			refused, err := launch.RefusedMatches(lc, cwd)
+			if err != nil {
+				return WithExitCode(termsafe.Error(err), exitUsage)
+			}
 			if asJSON {
 				doc := buildLaunchWhichJSON(profile, cwd, runDir, source, injected)
 				doc.Worker = buildLaunchWhichWorkerJSON(worker)
+				doc.RefusedMatches = buildLaunchWhichRefusedJSON(refused)
 				if resolvedRole != nil {
 					doc.Role = buildLaunchWhichRoleJSON(*resolvedRole)
 				}
@@ -94,6 +103,7 @@ func newLaunchWhichCmd(boundary *config.LegacyMigrationBoundary, cfg config.Conf
 			}
 			out := th.Writer(cmd.OutOrStdout(), os.Environ())
 			printLaunchProfile(out, th, profile, cwd, runDir, src, injected)
+			printRefusedMatches(out, th, refused)
 			if resolvedRole != nil {
 				printLaunchRole(out, th, *resolvedRole)
 			}
@@ -102,7 +112,7 @@ func newLaunchWhichCmd(boundary *config.LegacyMigrationBoundary, cfg config.Conf
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false,
-		`emit {"directory":...,"run_directory":...,"config":...,"config_path":...,"config_note":...,"matched":...,"harness":...,"model":...,"effort":...,"permission_mode":...,"allow_danger":...,"env_keys":[...],"injected_env_keys":[...],"add_dir":[...]} to stdout`)
+		`emit {"directory":...,"run_directory":...,"config":...,"config_path":...,"config_note":...,"matched":...,"harness":...,"model":...,"effort":...,"permission_mode":...,"allow_danger":...,"env_keys":[...],"injected_env_keys":[...],"add_dir":[...]} to stdout, plus "refused_matches":[{"match":...,"symlink":...,"worktree":...}] when a project block was refused here`)
 	cmd.Flags().StringVar(&roleName, "role", "", "preview a [launch.roles.<name>] role profile alongside the resolved directory profile")
 	cmd.Flags().BoolVar(&allowGuarded, "allow-guarded-plugin-disable", false, "bypass the fail-closed guard-hook safety check when previewing --role disable_plugins")
 	return cmd
@@ -149,6 +159,49 @@ type launchWhichJSON struct {
 	Worker *launchWhichWorkerJSON `json:"worker,omitempty"`
 	// Role is the resolved [launch.roles.<name>] profile when --role is given.
 	Role *launchWhichRoleJSON `json:"role,omitempty"`
+	// RefusedMatches is the project blocks that would have applied in
+	// Directory but were not followed, because their match goes through a
+	// symlink inside a git worktree. Absent when there are none.
+	RefusedMatches []launchWhichRefusedJSON `json:"refused_matches,omitempty"`
+}
+
+// launchWhichRefusedJSON is one refused [[launch.project]] match. Error is set,
+// and Worktree empty, when the check for a worktree itself failed.
+type launchWhichRefusedJSON struct {
+	Match    string `json:"match"`
+	Symlink  string `json:"symlink"`
+	Worktree string `json:"worktree,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
+func buildLaunchWhichRefusedJSON(refused []launch.RefusedMatch) []launchWhichRefusedJSON {
+	var out []launchWhichRefusedJSON
+	for _, r := range refused {
+		j := launchWhichRefusedJSON{Match: r.Match, Symlink: r.Symlink, Worktree: r.Worktree}
+		if r.Err != nil {
+			j.Error = r.Err.Error()
+		}
+		out = append(out, j)
+	}
+	return out
+}
+
+// printRefusedMatches renders one row per refused project block, under the
+// profile that applied instead.
+func printRefusedMatches(w io.Writer, th theme.Theme, refused []launch.RefusedMatch) {
+	styles := th.Styles()
+	for i, r := range refused {
+		label := ""
+		if i == 0 {
+			label = "refused"
+		}
+		why := r.Symlink + " is a symlink inside the git worktree " + r.Worktree
+		if r.Err != nil {
+			why = r.Symlink + " is a symlink that may be inside a git worktree: " + r.Err.Error()
+		}
+		_, _ = fmt.Fprintln(w, renderSafe(styles.Muted.Width(14).Render, label)+
+			renderSafe(styles.Muted.Italic(true).Render, "match "+r.Match+" does not apply: "+why))
+	}
 }
 
 // launchWhichRoleJSON is the --json wire shape for `launch which --role <name>`.
