@@ -39,6 +39,13 @@ func runInPrivateTempRoot(m *testing.M) int {
 		unsealTestTree(root)
 		_ = os.RemoveAll(root)
 	}()
+	// The credential denies follow the links in the home directory's stores,
+	// so give every test an empty home instead of the developer's.
+	home := filepath.Join(root, "home")
+	if err := os.Mkdir(home, 0o700); err != nil {
+		panic("create the test home: " + err.Error())
+	}
+	credentialHome = func() (string, error) { return home, nil }
 	if err := os.Setenv("TMPDIR", root); err != nil {
 		panic("set TMPDIR: " + err.Error())
 	}
