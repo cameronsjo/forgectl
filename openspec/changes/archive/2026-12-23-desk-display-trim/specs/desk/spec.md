@@ -58,8 +58,12 @@ The `desk ui` footer SHALL list a response key only when the selected ask is ope
 - **THEN** the footer lists `r reply` and none of `d done`, `l link` and `s snooze`
 
 ### Requirement: Desk ui steps
-`desk ui` SHALL draw an ask's steps without the marks of headings, bold text, bullets and code fences. Text in backticks or a fence MUST be drawn as written, and a link MUST show its URL.
+`desk ui` SHALL draw bold prose in an ask's steps without its `**` marks, and a link as its text followed by its URL. Every other line and mark, code fences, bullets and headings included, MUST be drawn as written, and no line may be left out.
 
 #### Scenario: Bold and code
 - **WHEN** a step reads ``Create a **publish** token named `NPM_TOKEN` ``
 - **THEN** it is drawn as ``Create a publish token named `NPM_TOKEN` ``
+
+#### Scenario: Stars in a command
+- **WHEN** a step reads `rm -rf build/**/cache/**`
+- **THEN** it is drawn unchanged

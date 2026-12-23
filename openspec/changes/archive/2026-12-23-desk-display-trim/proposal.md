@@ -9,7 +9,7 @@ The desk UI/UX review (`docs/research/2026-11-22-desk-ux-deep-dive.md`) left dis
 - A queue row for an item that has not run ends in its WHAT instead of an empty bar.
 - The timeline panel is one line until an item finishes or is skipped, and the queue may use the room.
 - The run view shows a desk run's events in plain words; `o` shows them as written.
-- `desk ui` offers only the response keys the selected ask takes, gives titles the row's width, names scripts as the dashboard does, and drops the marks of markdown steps.
+- `desk ui` offers only the response keys the selected ask takes, gives titles the row's width, names scripts as the dashboard does, and renders bold text and links in steps.
 - The desk records an item's line count when its hash is fixed and when it is skipped as changed, and the focus panel shows both.
 
 ## Impact

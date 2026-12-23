@@ -1506,3 +1506,26 @@ func TestDeskFrame_QueueRowShowsTheWhat(t *testing.T) {
 		t.Errorf("a row with no what lost its bar:\n%s", out)
 	}
 }
+
+// A long name never cuts a finished row's exit code or a running row's
+// length, at every width from the first that has room for both.
+func TestDeskFrame_LongNameKeepsTheExitCode(t *testing.T) {
+	failed := item("01-"+strings.Repeat("long-name-", 6), desk.KindScript, desk.StateDone)
+	failed.Started, failed.Ended, failed.ExitCode = ago(3*time.Minute), ago(2*time.Minute), rcPtr(137)
+	run := item("02-"+strings.Repeat("other-name-", 5), desk.KindScript, desk.StateRunning)
+	run.Started = ago(12*time.Minute + 34*time.Second)
+	_, opts := emptySnapshot()
+	for w := 46; w <= 130; w++ {
+		snap := &desk.Snapshot{Dir: "/d", Taken: deskNow, Running: []desk.Item{run}, Done: []desk.Item{failed}}
+		f := deskFrame{snap: snap, width: w, height: 40, now: deskNow, opts: opts}
+		st, _ := f.styles()
+		out := ansi.Strip(strings.Join(f.queuePanel(st, w, deskRows(snap, deskNow), 0, 2), "\n"))
+		want := "12:34 "
+		if w >= deskWideMin {
+			want = "12:34 so far"
+		}
+		if !strings.Contains(out, "exit 137") || !strings.Contains(out, want) {
+			t.Errorf("width %d cut a detail:\n%s", w, out)
+		}
+	}
+}

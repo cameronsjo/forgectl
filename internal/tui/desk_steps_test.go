@@ -17,8 +17,8 @@ func stepsText(steps string, width int) string {
 	return ansi.Strip(strings.Join(stepsLines(theme.Default().Styles(), steps, width), "\n"))
 }
 
-// desk ui drops the markdown marks a reader does not need and nothing that
-// could be part of a command or an address (#1490).
+// desk ui renders bold prose and links, and draws anything that could be part of
+// a command as written (#1490).
 func TestStepsLines_DropsMarksKeepsCommands(t *testing.T) {
 	for _, c := range []struct{ name, in, want string }{
 		{"bold", "2. Create a token with **publish** scope only.", "2. Create a token with publish scope only."},
@@ -26,13 +26,20 @@ func TestStepsLines_DropsMarksKeepsCommands(t *testing.T) {
 		{"stars in code", "Run `rm **/*.o **/*.a` now", "Run `rm **/*.o **/*.a` now"},
 		{"stars in a bare glob", "rm **/*.o **/*.a", "rm **/*.o **/*.a"},
 		{"underscores", "set __init__ and MY_VAR_X", "set __init__ and MY_VAR_X"},
-		{"heading", "## Before you start", "Before you start"},
-		{"not a heading", "#1490 is open", "#1490 is open"},
-		{"bullet", "- one\n  * two", "• one\n  • two"},
-		{"flag is no bullet", "--force stays", "--force stays"},
+		{"heading as written", "## Before you start", "## Before you start"},
+		{"commented command", "# reboot now", "# reboot now"},
+		{"bullets as written", "- one\n  * two", "- one\n  * two"},
+		{"crontab line", "* * * * * /usr/bin/backup", "* * * * * /usr/bin/backup"},
+		{"glob path", "rm -rf build/**/cache/**", "rm -rf build/**/cache/**"},
+		{"two globs", "cp a/**/b/**/c .", "cp a/**/b/**/c ."},
+		{"power operator", "2**8**2", "2**8**2"},
+		{"bold at the start", "**Stop**: read this", "Stop: read this"},
 		{"link shows its address", "[the portal](https://evil.example/x)", "the portal (https://evil.example/x)"},
-		{"fence", "```sh\n# **not** a heading\n- x\n```\nafter **it**", "# **not** a heading\n- x\nafter it"},
-		{"open fence", "```\n**a**", "**a**"},
+		{"fence", "```sh\n**not** bold\n```\nafter **it**", "```sh\n**not** bold\n```\nafter it"},
+		{"fence label is kept", "```sh # also deletes the bucket\necho hi\n```", "```sh # also deletes the bucket\necho hi\n```"},
+		{"tilde label is kept", "~~~ warning: do not approve\nx\n~~~", "~~~ warning: do not approve\nx\n~~~"},
+		{"inline code in three backticks", "```npm publish```\nthen **reply**", "```npm publish```\nthen reply"},
+		{"open fence", "```\n**a**", "```\n**a**"},
 		{"blank line", "a\n\nb", "a\n\nb"},
 	} {
 		if got := stepsText(c.in, 80); got != c.want {

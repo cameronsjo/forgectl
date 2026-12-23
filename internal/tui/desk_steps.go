@@ -5,6 +5,8 @@ package tui
 import (
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
 
@@ -12,18 +14,18 @@ import (
 	"github.com/cameronsjo/forgectl/internal/theme"
 )
 
-// An ask's steps are short markdown. `desk ui` drops the marks a reader does
-// not need (#1490) and keeps every character that could be part of a command
-// or an address: text in backticks or a fence is drawn as written, backticks
-// included, so it reads the same without colour, and a link shows its URL.
+// An ask's steps are short markdown an agent wrote, and may hold commands the
+// operator copies. `desk ui` renders only bold prose and links (#1490).
+// Everything else is drawn as written, fences, bullets, headings and backticks
+// included: a dropped mark could be part of a command (a glob, a crontab line,
+// a comment), and a dropped line could hide one.
 
 var (
-	stepsHeadingRe = regexp.MustCompile(`^ {0,3}#{1,6} +(.+?)(?: +#+)?$`)
-	stepsBulletRe  = regexp.MustCompile(`^( *)[-*+] +`)
-	stepsFenceRe   = regexp.MustCompile("^ {0,3}(```+|~~~+)")
-	// stepsInlineRe matches, in order of preference, a code span, a link, and
-	// bold text whose marks touch the words they wrap.
-	stepsInlineRe = regexp.MustCompile("(`+[^`]+`+)" + `|\[([^\[\]]+)\]\((https?://[^\s()]+)\)|\*\*([^\s*](?:[^*]*[^\s*])?)\*\*`)
+	// stepsFenceRe is a code fence. An opening backtick fence holds no other
+	// backtick on its line, or it is inline code.
+	stepsFenceRe = regexp.MustCompile("^ {0,3}(```+|~~~+)([^`]*)$")
+	// stepsInlineRe matches a code span, a link, or bold text.
+	stepsInlineRe = regexp.MustCompile("(`+[^`]+`+)" + `|\[([^\[\]]+)\]\((https?://[^\s()]+)\)|\*\*([^\s*/](?:[^*/]*[^\s*/])?)\*\*`)
 )
 
 // stepsLines draws an ask's steps wrapped to width.
@@ -31,21 +33,17 @@ func stepsLines(s theme.Styles, steps string, width int) []string {
 	var out []string
 	fence := ""
 	for _, raw := range strings.Split(steps, "\n") {
-		if m := stepsFenceRe.FindStringSubmatch(raw); m != nil {
-			switch {
-			case fence == "":
-				fence = m[1]
-				continue
-			case strings.HasPrefix(m[1], fence) && strings.TrimSpace(raw) == m[1]:
-				fence = ""
-				continue
-			}
-		}
-		if fence != "" {
-			out = append(out, wrapSafe(raw, width)...)
+		m := stepsFenceRe.FindStringSubmatch(raw)
+		switch {
+		case m != nil && fence == "":
+			fence = m[1]
+		case m != nil && strings.HasPrefix(m[1], fence) && strings.TrimSpace(m[2]) == "":
+			fence = ""
+		case fence == "":
+			out = append(out, stepsLine(s, raw, width)...)
 			continue
 		}
-		out = append(out, stepsLine(s, raw, width)...)
+		out = append(out, wrapSafe(raw, width)...)
 	}
 	return out
 }
@@ -54,31 +52,33 @@ func stepsLines(s theme.Styles, steps string, width int) []string {
 // style is added, so the only escapes in the result are the theme's.
 func stepsLine(s theme.Styles, raw string, width int) []string {
 	line := termsafe.SafeLineMax(strings.ReplaceAll(raw, "\t", "    "), 4096)
-	base := lipgloss.NewStyle()
-	if m := stepsHeadingRe.FindStringSubmatch(line); m != nil {
-		line, base = m[1], s.Header
-	} else {
-		line = stepsBulletRe.ReplaceAllString(line, "$1• ")
-	}
 	var b strings.Builder
 	at := 0
-	plain := func(t string) {
-		if t != "" {
-			b.WriteString(base.Render(t))
-		}
-	}
 	for _, m := range stepsInlineRe.FindAllStringSubmatchIndex(line, -1) {
-		plain(line[at:m[0]])
+		b.WriteString(line[at:m[0]])
 		switch {
 		case m[2] >= 0:
 			b.WriteString(s.Accent.Render(line[m[2]:m[3]]))
 		case m[4] >= 0:
-			plain(line[m[4]:m[5]] + " (" + line[m[6]:m[7]] + ")")
+			b.WriteString(line[m[4]:m[5]] + " (" + line[m[6]:m[7]] + ")")
+		case boldStandsAlone(line, m[0], m[1]):
+			b.WriteString(lipgloss.NewStyle().Bold(true).Render(line[m[8]:m[9]]))
 		default:
-			b.WriteString(base.Bold(true).Render(line[m[8]:m[9]]))
+			b.WriteString(line[m[0]:m[1]])
 		}
 		at = m[1]
 	}
-	plain(line[at:])
+	b.WriteString(line[at:])
 	return strings.Split(lipgloss.Wrap(b.String(), width, " "), "\n")
+}
+
+// boldStandsAlone reports whether the bold text at line[from:to] is set off
+// as prose: a space or opening bracket before it, and a space or closing
+// punctuation after it. Marks that touch anything else, as in 2**8**2 or
+// a path, may be part of a command and stay.
+func boldStandsAlone(line string, from, to int) bool {
+	before, _ := utf8.DecodeLastRuneInString(line[:from])
+	after, _ := utf8.DecodeRuneInString(line[to:])
+	return (from == 0 || unicode.IsSpace(before) || strings.ContainsRune(`("'`, before)) &&
+		(to == len(line) || unicode.IsSpace(after) || strings.ContainsRune(`.,;:!?)"'`, after))
 }

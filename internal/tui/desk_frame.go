@@ -915,7 +915,13 @@ func queueWidths(width int, rows []queueRow) (nameW, barW, detailW int) {
 	for _, r := range rows {
 		longest = max(longest, ansi.StringWidth(itemLabel(r.item.Name)))
 	}
-	limit := min(max((deskTextW(width)-queueLeadW)*9/20, 8), deskNameMax)
+	room := deskTextW(width) - queueLeadW
+	limit := room * 9 / 20
+	if slices.ContainsFunc(rows, func(r queueRow) bool { return r.kind == rowRunning || r.kind == rowDone || r.kind == rowFailed }) {
+		// A bar row keeps its whole detail: a cut exit code misleads.
+		limit = min(limit, room-barW-2-detailW)
+	}
+	limit = min(max(limit, 8), deskNameMax)
 	return min(max(longest, 8), limit), barW, detailW
 }
 
