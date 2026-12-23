@@ -94,6 +94,10 @@ type Row struct {
 	// calls a changed core id a wiped core only when the digest is the same
 	// now. Empty for a herdr worker and for a row from before the field.
 	HcSelection string `json:"hc_selection,omitempty"`
+	// ReadOnly marks a worker launched with --read-only: it runs in the
+	// repository's own checkout, so it has no branch and no worktree, and no
+	// verb may look for one under its name. Begin writes it.
+	ReadOnly bool `json:"read_only,omitempty"`
 }
 
 // PostureSetting is one resolved worker posture field and its source.

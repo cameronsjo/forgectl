@@ -144,7 +144,9 @@ func runSurfaceForget(cmd *cobra.Command, deps module.Deps, opts forgetOptions) 
 		},
 		remove: func() error { return w.led.RemoveIf(row.Name, worker.SameRow(row)) },
 	})
-	res.Worktree = worker.WorktreePath(w.top, row.Name)
+	if !row.ReadOnly {
+		res.Worktree = worker.WorktreePath(w.top, row.Name)
+	}
 	return reportForget(cmd, res, opts.JSON)
 }
 
@@ -254,7 +256,9 @@ func forgetWorker(ctx context.Context, row worker.Row, now time.Time, legacy boo
 		return refuse("hc could not prove the worker's terminal gone: " + termsafe.SafeLineMax(err.Error(), maxLedgerFailureLen))
 	}
 	res = s.removeRow(res, reason)
-	if res.Forgotten {
+	if res.Forgotten && row.ReadOnly {
+		res.Note = "the worker was read-only, so it left no worktree or branch"
+	} else if res.Forgotten {
 		res.Note = "the worktree and branch are left as they are; save any work and remove the worktree with git worktree remove"
 	}
 	return res

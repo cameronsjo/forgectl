@@ -129,6 +129,9 @@ const (
 	// (--inherit-mode): it capped the value from every other source, or, with
 	// [launch.worker] inherit_launcher_mode, replaced the built-in value.
 	PostureFromLauncher = "launcher"
+	// PostureFromReadOnly is the read-only launch's cap (`surface launch
+	// --read-only`), which lowered the value from every other source.
+	PostureFromReadOnly = "read-only"
 )
 
 // launcherModeCap is the loosest mode a launcher's mode passes to a worker.
