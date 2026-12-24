@@ -9,6 +9,7 @@ forgectl status --json --strict          # same, but exit 1 when any section deg
 forgectl status --json --limit 20        # each list cut to 20 rows; a top-level "bound" says what was cut
 forgectl status --limit 30               # the text view lists up to 30 rows per list instead of 10 and 5
 forgectl status --timeout 5s             # give each section five seconds (default 20s)
+forgectl status --refresh                # ask GitHub for the prs section now
 forgectl status --tui                    # the cockpit: the same sections on one screen, refreshing in place
 ```
 
@@ -17,7 +18,7 @@ forgectl status --tui                    # the cockpit: the same sections on one
 | Section | Source | Same data as |
 | --- | --- | --- |
 | `git` | Working-tree state of every local project under the projects root (`$PROJECTS_DIR`, else `~/Projects`). Local only: it runs `git status` per project and never queries a forge. | the local clones in `projects list` |
-| `prs` | Your active clean-room reviews, the PRs awaiting your review, and your own open PRs. The last two are `gh search prs` calls on the configured `[github]` host. | `pr dash --json` |
+| `prs` | Your active clean-room reviews, the PRs awaiting your review, and your own open PRs. The last two are `gh search prs` calls on the configured `[github]` host, reused for up to a minute ([the shared GitHub cache](../github-cache.md)). | `pr dash --json` |
 | `clean` | The dry-run reclaim total for dep/build directories under the `[clean]` root. | `clean --json`, totals only |
 | `bench` | The hearth and chronicle health card. | `bench status --json` |
 
@@ -79,7 +80,7 @@ Each section's `data`:
   - `status` is the object `projects list --json` carries per clone: `{"state", "modified", "untracked", "ahead"}`, where `state` is `ok`, `not-a-repo` or `unknown`.
   - `dirty` and `ahead` can count the same project.
   - `unknown` counts projects whose `git status` failed or could not be parsed. They are never counted as clean.
-- **`prs`**: the `pr dash --json` document, `{"active_reviews", "awaiting_you", "your_open"}`. `notes` carries the degradation notes `pr dash` writes to stderr.
+- **`prs`**: the `pr dash --json` document, `{"active_reviews", "awaiting_you", "your_open", "freshness"}`. `freshness` says how old each GitHub list is. When a search fails and there is an earlier result, the section is `degraded` and keeps those rows. `notes` carries the degradation notes `pr dash` writes to stderr.
 - **`clean`**: `{"root", "total_reclaimable_bytes", "reclaimable", "skipped"}`. `total_reclaimable_bytes` counts non-skipped targets only, as in `clean --json`. `clean --json` lists the targets.
 - **`bench`**: the `bench status --json` report, `{"hearth", "chronicle"}`.
 
@@ -93,7 +94,7 @@ Under `--json`, a failure before any section runs (a bad flag, or a bad `--timeo
 ✓ git    42 project(s) under "/Users/me/Projects": 38 clean, 3 dirty, 1 ahead, 0 unknown
     "forgectl"  [3 modified]
     "hearth"  [status unknown]
-! prs    1 active review(s), 3 awaiting you, 5 open by you
+! prs    1 active review(s), 3 awaiting you, 5 open by you (as of 14:02)
     cameronsjo/forgectl#42  fix(cli): cap the status rows
     note: your-open: query failed (gh is not signed in to github.com; run gh auth login)
 ✗ clean  failed: timed out after 20s
@@ -121,7 +122,7 @@ The human view can change between releases. Scripts should read `--json`, whose 
     alpha                     [clean]
   > beta                      [2 modified]
     gamma                     [1 ahead]
-! prs    0 active review(s), 2 awaiting you, 1 open by you
+! prs    0 active review(s), 2 awaiting you, 1 open by you (as of 14:02)
     note: your-open: query failed (gh is not signed in to github.com; run gh auth login)
     o/r#1                     awaiting you · fix the thing
     o/r#2                     awaiting you · add the other
@@ -153,7 +154,7 @@ The human view can change between releases. Scripts should read `--json`, whose 
   | `?` | Shows the key help. |
   | `q` `esc` `ctrl+c` | Quit. `esc` clears an active filter first. |
 
-- **Refresh.** Opening the cockpit runs one full collection. After that, only `git` refreshes itself, every 60s; it reads local clones and makes no network call. `prs` (which calls `gh`), `clean` and `bench` refresh only when you press `r` or `R`. A section refreshes at most once every 15s, and only one refresh per section runs at a time. A section whose source is still running after its `--timeout` shows as failed, but stays `refreshing…`, and refuses another refresh, until that source has actually returned.
+- **Refresh.** Opening the cockpit runs one full collection. After that, only `git` refreshes itself, every 60s; it reads local clones and makes no network call. `prs` (which calls `gh`), `clean` and `bench` refresh only when you press `r` or `R`. The first `prs` read can reuse a result up to a minute old, and `r` and `R` always ask GitHub. A section refreshes at most once every 15s, and only one refresh per section runs at a time. A section whose source is still running after its `--timeout` shows as failed, but stays `refreshing…`, and refuses another refresh, until that source has actually returned.
 
 `--tui` needs a terminal on both stdin and stdout. Without one, it exits 1 and points at `--json`. Under `TERM=dumb`, which cannot draw a full-screen view, it exits 1 and points at plain `status`. It can't be combined with `--json` or `--strict` (exit 2). `--timeout` still bounds each section. Every name, title, path, note and error is escaped for the terminal and capped.
 

@@ -175,9 +175,9 @@ func emitReviewJSON(out io.Writer, items []review.Item, store *pr.ReviewedStore,
 		if err != nil {
 			return err
 		}
-		return emitListJSON(out, projected, bound, w, reviewNarrowFlags, notes)
+		return emitListJSON(out, projected, bound, w, reviewNarrowFlags, notes, nil)
 	}
-	return emitListJSON(out, rows, bound, w, reviewNarrowFlags, notes)
+	return emitListJSON(out, rows, bound, w, reviewNarrowFlags, notes, nil)
 }
 
 // renderReviewTable writes the KIND/REPO/#/TITLE/LABELS/STATE table to out and

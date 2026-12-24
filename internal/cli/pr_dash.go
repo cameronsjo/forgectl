@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -9,10 +10,15 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/ghcache"
 	"github.com/cameronsjo/forgectl/internal/pr"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 	"github.com/cameronsjo/forgectl/internal/theme"
 )
+
+// errPRQueriesFailedShowingEarlier is pr dash's exit 1 when no gh query
+// answered but an earlier result was shown.
+var errPRQueriesFailedShowingEarlier = errors.New("every gh query failed, so the rows shown are from an earlier run; the notes say why")
 
 // newPrDashCmd builds `forgectl pr dash`.
 func newPrDashCmd(client *pr.Client, th theme.Theme) *cobra.Command {
@@ -23,7 +29,7 @@ func newPrDashCmd(client *pr.Client, th theme.Theme) *cobra.Command {
 
 // newPrDashCmdForClient is the test seam (mirrors newNetCmdForClient).
 func newPrDashCmdForClient(client *pr.Client, reviewedPath string, th theme.Theme) *cobra.Command {
-	var asJSON bool
+	var asJSON, refresh bool
 	cmd := &cobra.Command{
 		Use:   "dash",
 		Short: "Dashboard: active reviews, PRs awaiting you, and your open PRs",
@@ -33,10 +39,19 @@ Rows you've marked reviewed are dimmed (new activity auto-un-dims them).
 
 When both gh queries fail, dash still shows the active reviews (and --json
 still writes the document) and then exits 1, so empty PR sections never read
-as an empty inbox; the notes on stderr say why.`,
+as an empty inbox; the notes on stderr say why.
+
+A result up to a minute old is reused. Each heading says "as of HH:MM", and
+--refresh asks GitHub now. When a query fails and an earlier result exists,
+dash shows that one, marked stale, with a note naming the cause; when both
+fail it still exits 1.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			dash, notes, err := client.Dash(cmd.Context())
+			load := client.Dash
+			if refresh {
+				load = client.RefreshedDash
+			}
+			dash, notes, err := load(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -48,12 +63,16 @@ as an empty inbox; the notes on stderr say why.`,
 			// local active reviews are real), then the exit is 1, so empty
 			// PR sections never read as an empty inbox (forgectl#1150).
 			var verdict error
-			if failedQueries(notes, "awaiting-you", "your-open") == 2 {
+			// Earlier rows do not change that: GitHub answered nothing now.
+			if dash.AwaitingYouFresh.LastError != nil && dash.YourOpenFresh.LastError != nil {
 				verdict = errEveryPRQueryFailed
+				if failedQueries(notes, "awaiting-you", "your-open") < 2 {
+					verdict = errPRQueriesFailedShowingEarlier
+				}
 			}
 			store := pr.LoadReviewed(reviewedPath, pr.WithDefaultHost(client.GitHubHost()))
 			if asJSON {
-				if err := writePrDashJSON(cmd.OutOrStdout(), dash, store); err != nil {
+				if err := writePrDashJSON(cmd.OutOrStdout(), dash, store, client.GitHubHost()); err != nil {
 					return err
 				}
 				return jsonVerdict(verdict, true)
@@ -66,13 +85,20 @@ as an empty inbox; the notes on stderr say why.`,
 			renderSessions(out, dash.ActiveReviews)
 			_, _ = fmt.Fprintln(out)
 
-			_, _ = fmt.Fprintln(out, styles.Accent.Render("awaiting your review"))
+			heading := func(title string, f ghcache.Freshness) {
+				line := styles.Accent.Render(title)
+				if s := asOf(newGhFreshnessJSON(f, client.GitHubHost())); s != "" {
+					line += styles.Muted.Render(" (" + s + ")")
+				}
+				_, _ = fmt.Fprintln(out, line)
+			}
+			heading("awaiting your review", dash.AwaitingYouFresh)
 			if err := renderPRTable(out, errOut, dash.AwaitingYou, store, styles.Muted, failedQueries(notes, "awaiting-you"), 1); err != nil {
 				return err
 			}
 			_, _ = fmt.Fprintln(out)
 
-			_, _ = fmt.Fprintln(out, styles.Accent.Render("your open PRs"))
+			heading("your open PRs", dash.YourOpenFresh)
 			if err := renderPRTable(out, errOut, dash.YourOpen, store, styles.Muted, failedQueries(notes, "your-open"), 1); err != nil {
 				return err
 			}
@@ -80,7 +106,8 @@ as an empty inbox; the notes on stderr say why.`,
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false,
-		`emit {"active_reviews":[{"ref":...,"created_at":...,"path":...,"workspace":...,"phase":...,"repair_reason":...}],"awaiting_you":[...],"your_open":[...]} to stdout; PR rows match pr prs --json`)
+		`emit {"active_reviews":[{"ref":...,"created_at":...,"path":...,"workspace":...,"phase":...,"repair_reason":...}],"awaiting_you":[...],"your_open":[...],"freshness":{"awaiting_you":F,"your_open":F}} to stdout, each F {"fetched_at","stale","last_error"}; PR rows match pr prs --json`)
+	cmd.Flags().BoolVar(&refresh, "refresh", false, refreshFlagUsage)
 	return cmd
 }
 
@@ -91,6 +118,13 @@ type prDashJSON struct {
 	ActiveReviews []prDashReviewJSON `json:"active_reviews"`
 	AwaitingYou   []prRowJSON        `json:"awaiting_you"`
 	YourOpen      []prRowJSON        `json:"your_open"`
+	// Freshness says how old the two gh sections are (forgectl#1299).
+	Freshness prDashFreshnessJSON `json:"freshness"`
+}
+
+type prDashFreshnessJSON struct {
+	AwaitingYou ghFreshnessJSON `json:"awaiting_you"`
+	YourOpen    ghFreshnessJSON `json:"your_open"`
 }
 
 // prDashReviewJSON is one active-review row. Workspace names the same
@@ -110,15 +144,16 @@ type prDashReviewJSON struct {
 // Every section encodes [] when empty, never null. The repair reason carries
 // the same cap the human row applies, so a runaway reason cannot flood a
 // transcript through the machine path either.
-func writePrDashJSON(w io.Writer, dash pr.Dashboard, store *pr.ReviewedStore) error {
+func writePrDashJSON(w io.Writer, dash pr.Dashboard, store *pr.ReviewedStore, host string) error {
 	enc := termsafe.JSONEncoder(w)
 	enc.SetIndent("", "  ")
-	return enc.Encode(buildPrDashJSON(dash, store))
+	return enc.Encode(buildPrDashJSON(dash, store, host))
 }
 
 // buildPrDashJSON builds the `pr dash --json` document. `status --json`
-// embeds the same value as its prs section, so the two cannot drift.
-func buildPrDashJSON(dash pr.Dashboard, store *pr.ReviewedStore) prDashJSON {
+// embeds the same value as its prs section, so the two cannot drift. host is
+// the configured [github] host, which a last_error message names.
+func buildPrDashJSON(dash pr.Dashboard, store *pr.ReviewedStore, host string) prDashJSON {
 	reviews := make([]prDashReviewJSON, 0, len(dash.ActiveReviews))
 	for _, s := range dash.ActiveReviews {
 		reviews = append(reviews, prDashReviewJSON{
@@ -134,6 +169,10 @@ func buildPrDashJSON(dash pr.Dashboard, store *pr.ReviewedStore) prDashJSON {
 		ActiveReviews: reviews,
 		AwaitingYou:   prRowsJSON(dash.AwaitingYou, store),
 		YourOpen:      prRowsJSON(dash.YourOpen, store),
+		Freshness: prDashFreshnessJSON{
+			AwaitingYou: newGhFreshnessJSON(dash.AwaitingYouFresh, host),
+			YourOpen:    newGhFreshnessJSON(dash.YourOpenFresh, host),
+		},
 	}
 }
 

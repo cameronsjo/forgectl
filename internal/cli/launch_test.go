@@ -90,6 +90,14 @@ func TestMain(m *testing.M) {
 		panic("set CODEX_HOME: " + err.Error())
 	}
 
+	// A command built from the registry reads GitHub through the shared cache
+	// under $XDG_CACHE_HOME. Keep the developer's own out of the tests.
+	if err := os.Setenv("XDG_CACHE_HOME", filepath.Join(tmp, "cache")); err != nil {
+		_ = os.RemoveAll(dir)
+		_ = os.RemoveAll(tmp)
+		panic("set XDG_CACHE_HOME: " + err.Error())
+	}
+
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	// The settings dir is left 0500, which RemoveAll cannot empty unless

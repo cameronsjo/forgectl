@@ -162,7 +162,10 @@ type boundedJSON struct {
 	Limit     int      `json:"limit"`
 	Hint      string   `json:"hint,omitempty"`
 	Notes     []string `json:"notes"`
-	Items     any      `json:"items"`
+	// GitHub says how old the GitHub rows are, on a verb that reads them
+	// through the shared cache.
+	GitHub *ghFreshnessJSON `json:"github,omitempty"`
+	Items  any              `json:"items"`
 }
 
 func newBoundedJSON(items any, w listWindow, hint string, notes []string) boundedJSON {
@@ -231,12 +234,15 @@ func projectRows[T any](rows []T, fields []string) ([]orderedRow, error) {
 
 // emitListJSON writes a list verb's --json document: the bare array of rows
 // (unchanged from before --limit existed) unless --limit was given, then the
-// boundedJSON document. rows is already capped by the caller.
-func emitListJSON(out io.Writer, items any, b *listBound, w listWindow, narrow string, notes []string) error {
+// boundedJSON document. rows is already capped by the caller. github is nil for
+// a verb that always asks GitHub.
+func emitListJSON(out io.Writer, items any, b *listBound, w listWindow, narrow string, notes []string, github *ghFreshnessJSON) error {
 	enc := termsafe.JSONEncoder(out)
 	enc.SetIndent("", "  ")
 	if !b.set {
 		return enc.Encode(items)
 	}
-	return enc.Encode(newBoundedJSON(items, w, w.narrowHint(narrow), notes))
+	doc := newBoundedJSON(items, w, w.narrowHint(narrow), notes)
+	doc.GitHub = github
+	return enc.Encode(doc)
 }

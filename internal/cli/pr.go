@@ -13,6 +13,7 @@ import (
 
 	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/ghcache"
 	"github.com/cameronsjo/forgectl/internal/githubauth"
 	"github.com/cameronsjo/forgectl/internal/module"
 	netpkg "github.com/cameronsjo/forgectl/internal/net"
@@ -56,6 +57,7 @@ func newPrCmd(deps module.Deps) *cobra.Command {
 		// fails that call categorically, and githubauth.Runner fails closed,
 		// so verbs that never reach gh keep working.
 		prGitHubHostOption(deps.Runner, cfg.Github.Host),
+		pr.WithDashCache(ghcache.Default()),
 	)
 	netClient := netpkg.New(deps.Runner, netpkg.WithNetConfig(cfg.Net))
 	// err discarded: a failed config-dir lookup yields "", which LoadReviewed
