@@ -226,8 +226,8 @@ var contentLookups = map[string]map[string]string{
 	},
 	"svg-panzoom.js": {
 		`[data-fc="doc-main"] svg:not([aria-hidden="true"])`: "content: inline and rendered SVG in the doc pane",
-		".katex":     "content: KaTeX output inside the doc",
-		".dia-stage": "scoped to a viewport this script created",
+		".katex, summary.callout-title":                      "content: KaTeX output and foldable callout icons inside the doc",
+		".dia-stage":                                         "scoped to a viewport this script created",
 	},
 }
 
