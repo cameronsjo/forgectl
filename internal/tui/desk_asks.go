@@ -228,29 +228,6 @@ func askBody(a ask.Ask) []string {
 	return out
 }
 
-// askPagerLines is the whole ask for the v pager, inert.
-func askPagerLines(it ask.Item) []string {
-	a := it.Ask
-	meta := a.ID + " · " + a.Bucket.Label()
-	if a.From != "" {
-		meta += " · from " + a.From
-	}
-	if a.Notify != "" {
-		meta += " · notifies " + a.Notify
-	}
-	raw := append([]string{a.Title, meta, ""}, askBody(a)...)
-	for _, n := range it.Notified {
-		if !n.OK {
-			raw = append(raw, "notify to "+n.Address+" failed: "+n.Error)
-		}
-	}
-	out := make([]string, len(raw))
-	for i, l := range raw {
-		out[i] = termsafe.SafeLine(strings.ReplaceAll(l, "\t", "    "))
-	}
-	return out
-}
-
 // deskAskKinds is the answer each key gives when an ask is selected.
 var deskAskKinds = map[string]ask.Kind{"d": ask.KindDone, "r": ask.KindReply, "l": ask.KindLink, "s": ask.KindSnooze}
 

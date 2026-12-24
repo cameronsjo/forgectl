@@ -54,6 +54,12 @@ func (m deskModel) askKey(it ask.Item, key string) (deskModel, tea.Cmd, bool) {
 	case !it.Ask.Allows(kind):
 		m.message = m.styles().Warn.Render("this ask does not take " + string(kind))
 		return m, nil, true
+	case m.moved != (watched{}):
+		// As y and s do on a script (#1098): a scan, not a key, put this ask
+		// here, and an answer has no undo.
+		m.message = m.styles().Warn.Render(safeMessage("not answered: the selection moved from " + itemLabel(m.moved.name) + " to this ask · check it, then " + key))
+		m.moved = watched{}
+		return m, nil, true
 	}
 	p := &deskAskPrompt{kind: kind, item: it}
 	m.askPrompt = p
@@ -70,6 +76,13 @@ func (m deskModel) askKey(it ask.Item, key string) (deskModel, tea.Cmd, bool) {
 	}
 	m.sizeAskInput()
 	return m, p.input.Focus(), true
+}
+
+// closeAskPrompt closes the prompt. In a short window it covered the
+// dashboard, so the landing window starts again, as when a pager closes.
+func (m *deskModel) closeAskPrompt() {
+	m.askPrompt = nil
+	m.refreshLanding()
 }
 
 // sizeAskInput fits an open text prompt to the window.
@@ -91,7 +104,7 @@ func (m deskModel) askPromptKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		// so a d that also confirmed would run down the list.
 		return m, nil
 	}
-	m.askPrompt = nil
+	m.closeAskPrompt()
 	switch p.kind {
 	case ask.KindDone:
 		if key == "enter" {
@@ -111,7 +124,7 @@ func (m deskModel) askInputKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	p := m.askPrompt
 	switch k.String() {
 	case "esc":
-		m.askPrompt = nil
+		m.closeAskPrompt()
 		m.message = m.styles().Muted.Render("cancelled")
 		return m, nil
 	case "enter":
@@ -128,13 +141,32 @@ func (m deskModel) askInputKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 			r = ask.Response{Kind: ask.KindLink, URL: v}
 		}
-		m.askPrompt = nil
+		m.closeAskPrompt()
 		return m.respond(p.item, r)
 	}
 	var cmd tea.Cmd
 	p.input, cmd = p.input.Update(k)
 	p.err = ""
 	return m, cmd
+}
+
+// askPagerLines is the whole ask for the v pager, inert.
+func askPagerLines(it ask.Item) []string {
+	a := it.Ask
+	meta := a.ID + " · " + a.Bucket.Label()
+	if a.From != "" {
+		meta += " · from " + a.From
+	}
+	if a.Notify != "" {
+		meta += " · notifies " + a.Notify
+	}
+	raw := append([]string{a.Title, meta, ""}, askBody(a)...)
+	for _, n := range it.Notified {
+		if !n.OK {
+			raw = append(raw, "notify to "+n.Address+" failed: "+n.Error)
+		}
+	}
+	return pagerLines(strings.Join(raw, "\n"), false)
 }
 
 // respond records r against it, off the update loop: the notify runs hc,

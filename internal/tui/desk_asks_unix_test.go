@@ -381,6 +381,61 @@ func TestDeskAsks_YRefusesWhenAnAskLeavesByItself(t *testing.T) {
 	}
 }
 
+// A scan that puts another ask under the cursor makes the first answer key
+// refuse once: the operator was reading the one that left.
+func TestDeskAsks_AnswerRefusesWhenTheSelectionMoved(t *testing.T) {
+	h, s := newAskHarness(t, ask.Ask{Title: "one"}, ask.Ask{Title: "two"})
+	s.withdraw("ask-00000000")
+	h.scan()
+	h.press("d", "enter")
+	if len(s.responses) != 0 || h.at() != "ask-00000001" {
+		t.Fatalf("answered %+v with the cursor on %s", s.responses, h.at())
+	}
+	h.press("d", "enter")
+	if len(s.responses) != 1 || s.responses[0].Ask != "ask-00000001" {
+		t.Fatalf("responses %+v, want the second ask done", s.responses)
+	}
+}
+
+// Closing a prompt restarts the landing second: in a short window the prompt
+// hid the script the cursor landed on.
+func TestDeskAsks_ClosingAPromptRestartsTheLandingWindow(t *testing.T) {
+	h, _ := newAskHarness(t, ask.Ask{Title: "one"})
+	h.drop("01-alpha.sh", plainScript("alpha"))
+	h.scan()
+	h.press("d")
+	h.m.landFrom = "ask-00000000" // answered a moment ago, still listed
+	h.m.askLog = &deskAskLog{store: &deskAskStub{}}
+	h.scan()
+	if h.at() != "01-alpha" || h.m.askPrompt == nil {
+		t.Fatalf("fixture: cursor on %s", h.at())
+	}
+	h.clock.t = h.clock.t.Add(time.Minute)
+	h.press("esc", "y")
+	if len(h.backend.launched) != 0 {
+		t.Fatalf("y right after the prompt closed ran %v", h.backend.launched)
+	}
+}
+
+// The asks-log note never makes y refuse a script it would otherwise run.
+func TestDeskAsks_NoteNeverCostsAScriptItsRows(t *testing.T) {
+	h, _ := newAskHarness(t)
+	long := strings.Repeat("merge it now ", 30)
+	h.drop("01-alpha.sh", "#!/bin/bash\n# WHAT: "+long+"\n# WHY: "+long+"\necho a\n")
+	h.scan()
+	for _, w := range []int{60, 80, 100} {
+		for height := 8; height <= 40; height++ {
+			h.m.width, h.m.height = w, height
+			h.m.frame.AsksNote = ""
+			plain := h.m.dashboard().focusShown()
+			h.m.frame.AsksNote = "cannot read the asks log: x"
+			if noted := h.m.dashboard().focusShown(); noted != plain {
+				t.Errorf("%dx%d: focusShown %v with the note, %v without", w, height, noted, plain)
+			}
+		}
+	}
+}
+
 // The prompt answers the ask it opened on, not the one a rescan has put under
 // the cursor.
 func TestDeskAsks_PromptKeepsItsAsk(t *testing.T) {

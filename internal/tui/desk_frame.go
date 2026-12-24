@@ -315,6 +315,22 @@ func (f deskFrame) focusShownFor(name string) bool {
 // and the timeline (down to one line), then queue rows. Below that minimum
 // the frame says it is too small instead of drawing a focus panel with its hash cut off.
 func (f deskFrame) layout() ([]string, bool) {
+	if f.opts.AsksNote != "" {
+		// The note is about asks and can stay for good, so it never costs a
+		// waiting script the rows y needs: without them it is left out.
+		bare := f
+		bare.opts.AsksNote = ""
+		if lines, shown := bare.layout(); shown {
+			if _, still := f.layoutNoted(); !still {
+				return lines, true
+			}
+		}
+	}
+	return f.layoutNoted()
+}
+
+// layoutNoted is layout with every notice drawn.
+func (f deskFrame) layoutNoted() ([]string, bool) {
 	st, _ := f.styles()
 	width := max(f.width, deskMinWidth)
 	rows := f.rows()

@@ -618,7 +618,7 @@ The dashboard and `desk --frame` SHALL list every open ask on the local desk in 
 
 #### Scenario: Unreadable asks log
 - **WHEN** the asks log cannot be read
-- **THEN** a line under the header says so, and a waiting script can still be run
+- **THEN** a line under the header says so when the window has room for it, and a waiting script can still be run
 
 ### Requirement: Dashboard answers an ask
 With an ask selected, `d` (done), `r` (reply), `l` (link) and `s` (snooze) SHALL each open a prompt that names the ask, and record its answer in the asks log with origin `operator`. Only the kinds the ask allows SHALL be offered or accepted. Done MUST be confirmed with `enter`; a further `d` MUST NOT confirm it. The answer MUST go to the ask the prompt opened on, also after a rescan has moved the cursor.
@@ -626,6 +626,10 @@ With an ask selected, `d` (done), `r` (reply), `l` (link) and `s` (snooze) SHALL
 #### Scenario: Held d
 - **WHEN** the operator holds `d` on the first of several asks
 - **THEN** the prompt for that ask stays open and no ask is answered
+
+#### Scenario: Another ask takes the row
+- **WHEN** a rescan, not a key, puts a different ask under the cursor and the operator presses `d`
+- **THEN** that key is refused once, and a second `d` opens the prompt
 
 #### Scenario: Ask withdrawn under the prompt
 - **WHEN** the ask a prompt opened on is withdrawn and the operator then confirms
