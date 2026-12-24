@@ -205,19 +205,30 @@ func (s sessionSelect) chosen() []string {
 const (
 	browseHint = "enter resume · space select · / filter · esc cancel"
 	filterHint = "type to filter · esc cancels"
+	// narrowBrowseHint fits 40 columns. Space is still in the footer.
+	narrowBrowseHint = "enter resume · / filter · esc cancel"
 )
 
 // browsingHint is the header's first line outside the filter. With rows
-// selected Enter no longer means the row under the cursor, so it says so.
+// selected Enter no longer means the row under the cursor, so it says so. Each
+// has a shorter form for a terminal that would cut its end, the way out, off.
 func (s sessionSelect) browsingHint() string {
 	switch n := len(s.selected()); n {
 	case 0:
-		return browseHint
+		return s.fit(browseHint, narrowBrowseHint)
 	case 1:
-		return "enter resume the 1 selected · esc cancel"
+		return s.fit("enter resume the 1 selected · esc cancel", "enter resume 1 · esc cancel")
 	default:
-		return fmt.Sprintf("enter open %d in herdr-app tabs · esc cancel", n)
+		return s.fit(fmt.Sprintf("enter open %d in herdr-app tabs · esc cancel", n), fmt.Sprintf("enter open %d in tabs · esc cancel", n))
 	}
+}
+
+// fit is long, or short when long does not fit the header at this width.
+func (s sessionSelect) fit(long, short string) string {
+	if s.width > 0 && displayWidth(long) > s.width-headerChrome {
+		return short
+	}
+	return long
 }
 
 // headerLines is how many lines the header needs, which the placeholder
@@ -268,7 +279,7 @@ func (s sessionSelect) View() string {
 	case typing:
 		header = []string{filterHint}
 		if s.note != "" {
-			header = append(header, fmt.Sprintf("searches the newest %d only", s.shown))
+			header = append(header, fmt.Sprintf("searches the %d listed only", s.shown))
 		}
 	case s.note != "" && !filtered:
 		header = append(header, s.note)
@@ -282,7 +293,7 @@ func (s sessionSelect) View() string {
 	if _, ok := s.Hovered(); !ok {
 		msg := "No match."
 		if s.note != "" {
-			msg = fmt.Sprintf("No match in the newest %d.", s.shown)
+			msg = fmt.Sprintf("No match in the %d listed.", s.shown)
 		}
 		for i := 1 + s.headerLines(); i < len(lines); i++ {
 			// A blank row is the field's border and spaces only.
@@ -334,13 +345,17 @@ func borderPrefix(line string) string {
 // sessionPickerNote says what the picker is not showing: the list is the
 // newest `limit` sessions, and `/` filters only those rows. Without it a user
 // who types a filter for an older session sees no match and cannot tell the
-// list was cut.
-func sessionPickerNote(shown, limit int) string {
+// list was cut. The limit is per filter, so with several the total shown is not
+// how far back the list goes.
+func sessionPickerNote(shown, limit, filters int) string {
 	if limit <= 0 {
 		limit = resume.DefaultLimit
 	}
 	if shown < limit {
 		return ""
+	}
+	if filters > 1 {
+		return fmt.Sprintf("%d newest per filter · older: by id", limit)
 	}
 	return fmt.Sprintf("%d newest · older: resume <text>", shown)
 }

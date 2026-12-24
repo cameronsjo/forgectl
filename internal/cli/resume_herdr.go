@@ -9,11 +9,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/herdr"
+	"github.com/cameronsjo/forgectl/internal/launch"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/resume"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
@@ -40,10 +41,11 @@ func tabArgv(forgectl, id string, flags resumeFlags) []string {
 	return append(argv, id)
 }
 
-// tabEnv is the env(1) prefix that gives a tab this run's CLAUDE_CONFIG_DIR and
-// XDG_CONFIG_HOME, or nothing when neither is set. herdr-app starts a tab with
-// its own environment, so without it the tab could miss the session, or take
-// its launch posture from another config than the one checked here.
+// tabEnv is the env(1) prefix that gives a tab this run's CLAUDE_CONFIG_DIR,
+// XDG_CONFIG_HOME and FORGECTL_CLAUDE_BIN, or nothing when none is set.
+// herdr-app starts a tab with its own environment, so without it the tab could
+// miss the session, take its launch posture from another config than the one
+// checked here, or run another claude.
 func tabEnv() []string {
 	var set []string
 	for _, name := range []string{"CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME"} {
@@ -57,19 +59,30 @@ func tabEnv() []string {
 		}
 		set = append(set, name+"="+dir)
 	}
+	if bin := os.Getenv(envClaudeBin); bin != "" {
+		// Resolved as a resume resolves it, so ~ or a relative path names the
+		// same file from the tab's folder. One that does not resolve has already
+		// refused the session; a dry run still prints it.
+		if path, err := launch.ClaudePath(config.LaunchDefaults{}); err == nil {
+			bin = path
+		}
+		set = append(set, envClaudeBin+"="+bin)
+	}
 	if len(set) == 0 {
 		return nil
 	}
 	return append([]string{"/usr/bin/env"}, set...)
 }
 
-// tabLine renders a tab's argv for a line of output, each word quoted.
-func tabLine(argv []string) string {
-	words := make([]string, len(argv))
-	for i, w := range argv {
-		words[i] = safeColumnPath(w)
+// tabAllowsDanger reports whether allow_danger reaches claude in s's tab. The
+// tab is a terminal, so it applies there even when this run's stdout is piped.
+func tabAllowsDanger(deps module.Deps, s resume.Session, flags resumeFlags) bool {
+	if flags.noDanger {
+		return false
 	}
-	return strings.Join(words, " ")
+	lc, _ := resolveLaunchConfig(deps.LegacyBoundary, deps.Cfg, "")
+	profile, err := launch.Resolve(lc, s.Cwd)
+	return err == nil && profile.AllowDanger
 }
 
 // checkTabSession makes every check a real resume of s makes before it writes
@@ -119,7 +132,10 @@ func resumeInHerdr(cmd *cobra.Command, deps module.Deps, sessions []resume.Sessi
 			_, _ = fmt.Fprintf(out, "session %s\n", safeLabel(s.ID))
 			_, _ = fmt.Fprintf(out, "name    %s\n", safeName(s))
 			_, _ = fmt.Fprintf(out, "cwd     %s\n", safeColumnPath(s.Cwd))
-			_, _ = fmt.Fprintf(out, "tab     %s\n", tabLine(tabArgv(forgectl, s.ID, flags)))
+			_, _ = fmt.Fprintf(out, "tab     %s\n", termsafe.QuoteArgv(tabArgv(forgectl, s.ID, flags)))
+			if refusal == nil && tabAllowsDanger(deps, s, flags) {
+				_, _ = fmt.Fprintln(out, "danger  allow_danger applies: claude gets --allow-dangerously-skip-permissions; --no-danger withholds it")
+			}
 		}
 		if refusal == nil {
 			continue
@@ -162,7 +178,7 @@ func resumeInHerdr(cmd *cobra.Command, deps module.Deps, sessions []resume.Sessi
 		})
 		if err != nil {
 			_, _ = fmt.Fprintf(errOut, "forgectl: could not open a tab for %s: %s\n", safeName(s), safeText(termsafe.Error(err).Error()))
-			_, _ = fmt.Fprintf(errOut, "forgectl: check herdr-app for it, then run: %s\n", tabLine(argv))
+			_, _ = fmt.Fprintf(errOut, "forgectl: check herdr-app for it, then run: %s\n", termsafe.QuoteArgv(argv))
 			continue
 		}
 		opened++

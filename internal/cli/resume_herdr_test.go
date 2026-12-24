@@ -5,6 +5,8 @@ package cli
 import (
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -13,6 +15,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/resume"
+	"github.com/cameronsjo/forgectl/internal/termsafe"
 	"github.com/cameronsjo/forgectl/internal/theme"
 )
 
@@ -32,7 +35,10 @@ func fakeHerdrApp(t *testing.T, ls string, failTab int) (module.Deps, *[]tabCall
 	prev := tabForgectl
 	tabForgectl = func() (string, error) { return testForgectl, nil }
 	t.Cleanup(func() { tabForgectl = prev })
+	// On PATH rather than in FORGECTL_CLAUDE_BIN, which a tab would carry.
 	fakeClaudeBin(t)
+	t.Setenv("PATH", filepath.Dir(os.Getenv(envClaudeBin))+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv(envClaudeBin, "")
 	pinResumePaths(t)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("XDG_CONFIG_HOME", "")
@@ -307,5 +313,81 @@ func TestResumeBatch_CarriesTheConfigFolders(t *testing.T) {
 	want := []string{"/usr/bin/env", "CLAUDE_CONFIG_DIR=/alt/claude", "XDG_CONFIG_HOME=/alt/xdg", testForgectl, "resume", s.ID}
 	if len(*tabs) != 1 || !reflect.DeepEqual((*tabs)[0].Argv, want) {
 		t.Errorf("tabs = %+v, want argv %v", *tabs, want)
+	}
+}
+
+// TestResumeBatch_CarriesTheClaudeBinary: the tab must run the claude this run
+// checked, named so it resolves the same from the tab's folder.
+func TestResumeBatch_CarriesTheClaudeBinary(t *testing.T) {
+	deps, tabs := fakeHerdrApp(t, localLS, 0)
+	s := batchSessions(t)[0]
+	pinScan(t, s)
+	dir := t.TempDir()
+	writeFakeClaude(t, filepath.Join(dir, "claude"), "")
+	t.Chdir(dir)
+	want, err := filepath.Abs("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(envClaudeBin, "./claude")
+	cmd, _, _ := newTestCmd()
+	if err := runResume(cmd, deps, []string{"x"}, 0, resumeFlags{herdr: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(*tabs) != 1 || !reflect.DeepEqual((*tabs)[0].Argv, []string{"/usr/bin/env", envClaudeBin + "=" + want, testForgectl, "resume", s.ID}) {
+		t.Errorf("tabs = %+v, want %s=%s carried", *tabs, envClaudeBin, want)
+	}
+}
+
+// TestResumeBatch_PrintedCommandPastes: the by-hand command and the dry run's
+// tab line are shell words, whatever the paths hold, and a long path is whole.
+func TestResumeBatch_PrintedCommandPastes(t *testing.T) {
+	long := "/home/a b/$(touch x);c/" + strings.Repeat("d", 2*termsafe.PathEchoMaxRunes)
+	for _, dryRun := range []bool{false, true} {
+		deps, _ := fakeHerdrApp(t, localLS, 1)
+		tabForgectl = func() (string, error) { return "/opt/my bin/forgectl", nil }
+		s := batchSessions(t)[0]
+		pinScan(t, s)
+		t.Setenv("CLAUDE_CONFIG_DIR", long)
+		cmd, out, errOut := newTestCmd()
+		err := runResume(cmd, deps, []string{"x"}, 0, resumeFlags{herdr: true, dryRun: dryRun})
+		if (err == nil) != dryRun {
+			t.Fatalf("dryRun=%v: err = %v", dryRun, err)
+		}
+		want := "/usr/bin/env 'CLAUDE_CONFIG_DIR=" + long + "' '/opt/my bin/forgectl' resume " + s.ID + "\n"
+		if got := out.String() + errOut.String(); !strings.Contains(got, want) {
+			t.Errorf("dryRun=%v: output lacks %q:\n%s", dryRun, want, got)
+		}
+	}
+}
+
+// TestResumeBatch_DryRunNamesAllowDanger: a tab is a terminal, so allow_danger
+// applies there although a piped run in place withholds it. The dry run says so
+// only when it does.
+func TestResumeBatch_DryRunNamesAllowDanger(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		allow, noDanger bool
+		env             string
+		want            bool
+	}{
+		{name: "on", allow: true, want: true},
+		{name: "off", allow: false},
+		{name: "--no-danger", allow: true, noDanger: true},
+		{name: "variable", allow: true, env: "1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deps, _ := fakeHerdrApp(t, localLS, 0)
+			deps.Cfg.Launch.Defaults.AllowDanger = &tc.allow
+			t.Setenv(noDangerEnv, tc.env)
+			pinScan(t, batchSessions(t)[0])
+			cmd, out, _ := newTestCmd()
+			if err := runResume(cmd, deps, []string{"x"}, 0, resumeFlags{herdr: true, dryRun: true, noDanger: tc.noDanger}); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(out.String(), "allow_danger applies"); got != tc.want {
+				t.Errorf("names allow_danger = %v, want %v:\n%s", got, tc.want, out.String())
+			}
+		})
 	}
 }

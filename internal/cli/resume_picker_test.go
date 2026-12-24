@@ -96,14 +96,18 @@ func TestLayoutPicker_ColumnsAlign(t *testing.T) {
 
 // TestSessionPickerNote pins #1105 problem 3: a list cut at the limit says so.
 func TestSessionPickerNote(t *testing.T) {
-	if got := sessionPickerNote(25, 25); !strings.Contains(got, "25") || !strings.Contains(got, "resume <text>") {
+	if got := sessionPickerNote(25, 25, 1); !strings.Contains(got, "25") || !strings.Contains(got, "resume <text>") {
 		t.Errorf("a list cut at its limit must say so and name the way to older ones, got %q", got)
 	}
-	if got := sessionPickerNote(25, 0); got == "" {
+	if got := sessionPickerNote(25, 0, 1); got == "" {
 		t.Error("limit 0 means the default of 25; a full list must still say so")
 	}
-	if got := sessionPickerNote(7, 25); got != "" {
+	if got := sessionPickerNote(7, 25, 1); got != "" {
 		t.Errorf("a list under its limit needs no note, got %q", got)
+	}
+	// Two filters cut at 25 each can show 40 rows; 40 is not how far back it goes.
+	if got := sessionPickerNote(40, 25, 2); !strings.Contains(got, "25 newest per filter") || strings.Contains(got, "40") {
+		t.Errorf("with several filters the note must give the per-filter limit, got %q", got)
 	}
 }
 
@@ -164,9 +168,9 @@ func TestSessionSelect_EmptyFilterSaysSo(t *testing.T) {
 // TestSessionSelect_EmptyFilterOfACutListNamesTheCut: when the list was cut,
 // "no match" must not read as "no such session".
 func TestSessionSelect_EmptyFilterOfACutListNamesTheCut(t *testing.T) {
-	m, _ := newTestSessionSelect(sessionPickerNote(25, 25), 25, 60)
+	m, _ := newTestSessionSelect(sessionPickerNote(25, 25, 1), 25, 60)
 	m = typeKeys(m, "/", "z")
-	if v := view(m); !strings.Contains(v, "No match in the newest 25.") {
+	if v := view(m); !strings.Contains(v, "No match in the 25 listed.") {
 		t.Errorf("got:\n%s", v)
 	}
 }
@@ -175,7 +179,7 @@ func TestSessionSelect_EmptyFilterOfACutListNamesTheCut(t *testing.T) {
 // how to resume, filter and cancel; typing a filter says how to keep it and
 // that Esc cancels the picker (it does not just clear the filter).
 func TestSessionSelect_HeaderFollowsTheMode(t *testing.T) {
-	note := sessionPickerNote(25, 25)
+	note := sessionPickerNote(25, 25, 1)
 	m, _ := newTestSessionSelect(note, 25, 80)
 
 	v := view(m)
@@ -191,7 +195,7 @@ func TestSessionSelect_HeaderFollowsTheMode(t *testing.T) {
 	if got := bindingHelp(m.(sessionSelect).KeyBinds()); got != "↑/↓ move • enter keep filter • esc cancel" {
 		t.Errorf("the footer while typing a filter = %q", got)
 	}
-	if !strings.Contains(v, "searches the newest 25 only") {
+	if !strings.Contains(v, "searches the 25 listed only") {
 		t.Errorf("typing a filter on a cut list must say what it searches, got:\n%s", v)
 	}
 	if strings.Contains(v, note) {
@@ -201,10 +205,22 @@ func TestSessionSelect_HeaderFollowsTheMode(t *testing.T) {
 
 // TestSessionSelect_HeaderNeverWraps: an injected line is cut to the terminal.
 func TestSessionSelect_HeaderNeverWraps(t *testing.T) {
-	m, _ := newTestSessionSelect(sessionPickerNote(25, 25), 25, 40)
+	m, _ := newTestSessionSelect(sessionPickerNote(25, 25, 1), 25, 40)
 	for _, line := range strings.Split(view(m), "\n") {
 		if ansi.StringWidth(line) > 40 {
 			t.Errorf("line is %d cells at width 40: %q", ansi.StringWidth(line), line)
+		}
+	}
+}
+
+// TestSessionSelect_NarrowHintKeepsTheWayOut: at 40 columns every hint must
+// still end in how to leave, not be cut before it.
+func TestSessionSelect_NarrowHintKeepsTheWayOut(t *testing.T) {
+	m, _ := newTestSessionSelect("", 2, 40)
+	for _, step := range [][]string{nil, {"space"}, {"down", "space"}} {
+		m = typeKeys(m, step...)
+		if hint := strings.Split(view(m), "\n")[1]; !strings.Contains(hint, "enter") || !strings.Contains(hint, "esc cancel") {
+			t.Errorf("after %v the hint = %q", step, hint)
 		}
 	}
 }
@@ -238,7 +254,7 @@ func bindingHelp(bs []key.Binding) string {
 // height.
 func TestSessionSelect_RendersInsideTheRealForm(t *testing.T) {
 	const cols, rows = 60, 14
-	note := sessionPickerNote(25, 25)
+	note := sessionPickerNote(25, 25, 1)
 	ss := sessionSelect{shown: 25, note: note, width: cols}
 	opts := make([]huh.Option[string], 25)
 	for i := range opts {
@@ -368,7 +384,7 @@ func TestSessionSelect_ShowsEveryRowThatFits(t *testing.T) {
 		many[i] = resume.Session{ID: fmt.Sprintf("%08d", i), Name: fmt.Sprintf("session %02d", i), LastActive: time.Now()}
 	}
 	for _, tc := range []struct{ sessions, rows, min int }{{2, 24, 2}, {4, 24, 4}, {4, 10, 4}, {25, 24, 15}, {25, 10, 3}} {
-		for _, note := range []string{"", sessionPickerNote(25, 25)} {
+		for _, note := range []string{"", sessionPickerNote(25, 25, 1)} {
 			ss := newSessionSelect(many[:tc.sessions], 80, note, nil)
 			form := huh.NewForm(huh.NewGroup(ss)).WithKeyMap(sessionPickerKeys()).WithTheme(theme.Default().Huh()).WithHeight(tc.rows - 1)
 			form.Init()

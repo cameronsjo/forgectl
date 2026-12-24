@@ -239,14 +239,14 @@ Two or more sessions, or any number with `--herdr`, SHALL each open through `her
 - **THEN** the command refuses and opens nothing
 
 ### Requirement: A tab carries the resume flags
-Each tab's argv MUST be an array running this forgectl's `resume <id>`, carrying `--keep-permission-mode`, `--fork` and `--no-danger` when the caller's run had them. It SHALL also carry the caller's `CLAUDE_CONFIG_DIR` and `XDG_CONFIG_HOME` when set. Nothing MUST be typed into an existing terminal.
+Each tab's argv MUST be an array running this forgectl's `resume <id>`, carrying `--keep-permission-mode`, `--fork` and `--no-danger` when the caller's run had them. It SHALL also carry the caller's `CLAUDE_CONFIG_DIR`, `XDG_CONFIG_HOME` and `FORGECTL_CLAUDE_BIN` when set. Nothing MUST be typed into an existing terminal.
 
 #### Scenario: Permission mode
 - **WHEN** a batch runs with `--keep-permission-mode`
 - **THEN** every tab's argv carries `--keep-permission-mode`
 
 ### Requirement: A batch is checked before any tab opens
-Every check a single resume makes SHALL run for every session before the first tab opens. If any session is refused, no tab MUST open, each refusal SHALL be printed on stderr, and the exit code SHALL be 2 when any refusal carries 2, otherwise 1. A tab that herdr-app fails to open MUST NOT stop the others; the run then exits 1 and prints the command that resumes that session by hand.
+Every check a single resume makes SHALL run for every session before the first tab opens. If any session is refused, no tab MUST open, each refusal SHALL be printed on stderr, and the exit code SHALL be 2 when any refusal carries 2, otherwise 1. A tab that herdr-app fails to open MUST NOT stop the others; the run then exits 1 and prints the command that resumes that session by hand, shell-quoted and never cut.
 
 #### Scenario: One session still running
 - **WHEN** one of three chosen sessions is still running and `--fork` is not set
@@ -257,7 +257,7 @@ Every check a single resume makes SHALL run for every session before the first t
 - **THEN** the third still opens and the exit code is 1
 
 ### Requirement: Batch dry run
-With `--dry-run`, a resume that would open tabs SHALL print each session's id, name, folder and tab argv, open nothing, and exit with the code the real run's checks would give.
+With `--dry-run`, a resume that would open tabs SHALL print each session's id, name, folder and tab argv, say when `allow_danger` applies in the tab, open nothing, and exit with the code the real run's checks would give.
 
 #### Scenario: Plan two sessions
 - **WHEN** the operator runs `forgectl resume --dry-run <id-a> <id-b>`

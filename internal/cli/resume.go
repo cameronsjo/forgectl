@@ -44,7 +44,7 @@ func newResumeCmd(deps module.Deps) *cobra.Command {
 	var limit int
 
 	cmd := &cobra.Command{
-		Use:         "resume [filter] [-- prompt]",
+		Use:         "resume [filter...] [-- prompt]",
 		Annotations: map[string]string{rootHelpUseAnnotation: "resume"},
 		Short:       "Resume a recent Claude Code session in any repo",
 		Long: `resume lists every recent Claude Code session across every repo — name,
@@ -82,7 +82,8 @@ whatever stdout it was given.
 SEVERAL SESSIONS, OR --herdr, OPEN herdr-app TABS and return. Each session gets
 a tab in its own folder, in the space that is selected, running
 ` + "`forgectl resume <id>`" + ` with the --keep-permission-mode, --fork and --no-danger
-of this run, and its CLAUDE_CONFIG_DIR and XDG_CONFIG_HOME. Only the first tab takes focus. Every session is checked first,
+of this run, and its CLAUDE_CONFIG_DIR, XDG_CONFIG_HOME and
+FORGECTL_CLAUDE_BIN. Only the first tab takes focus. Every session is checked first,
 and if one is refused no tab opens. It needs herdr-app on PATH with its window
 open, and the space must be on this computer. A tab that fails to open does not
 stop the others: its by-hand command is printed and the run exits 1.
@@ -281,7 +282,7 @@ func matchSessions(filters []string, limit int) (resumeMatches, error) {
 			return resumeMatches{}, WithExitCode(fmt.Errorf("no session matched %q — try `forgectl resume ls` to see what's there%s", safeTitle(filter), hint), exitFailed)
 		}
 		m.ambiguous = m.ambiguous || len(found) > 1
-		m.cut = m.cut || sessionPickerNote(len(found), limit) != ""
+		m.cut = m.cut || sessionPickerNote(len(found), limit, 1) != ""
 		for _, s := range found {
 			if !seen[s.ID] {
 				seen[s.ID] = true
@@ -326,7 +327,7 @@ func runResume(cmd *cobra.Command, deps module.Deps, filters []string, limit int
 	default:
 		note := ""
 		if found.cut {
-			note = sessionPickerNote(len(picked), limit)
+			note = sessionPickerNote(len(picked), limit, len(filters))
 		}
 		if picked, err = pickSessionsFn(picked, deps.Theme, note); err != nil {
 			return WithExitCode(err, exitFailed)
