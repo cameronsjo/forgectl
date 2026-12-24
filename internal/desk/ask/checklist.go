@@ -28,7 +28,8 @@ type ChecklistItem struct {
 	Steps string
 	// Key identifies the item within its checklist. It is made from the text
 	// of the item's own line and nothing else, so items with the same text
-	// share a key wherever they sit, and a reworded item is a new one.
+	// share a key wherever they sit, and a reworded item is a new one. A
+	// change of letter case is a rewording.
 	Key string
 }
 
@@ -67,7 +68,9 @@ const stepsCut = "\n\n(cut: the rest is in the source issue)"
 // ParseChecklist reads the unchecked items of a markdown checklist. A
 // checkbox nested under an unchecked item is one of that item's steps; one
 // nested under a ticked item, or one with no text, stands alone. Text inside a
-// code fence or a multi-line HTML comment is never an item or a heading.
+// code fence or a multi-line HTML comment is never an item or a heading. Only
+// a comment that starts its line counts: one that opens after other text ends
+// with its paragraph in markdown, so the items after it stay visible.
 // Control and format characters are dropped, since an ask refuses them and
 // issue editors leave invisible ones behind.
 func ParseChecklist(src string) Checklist {
@@ -252,14 +255,15 @@ func headingBucket(h string) Bucket {
 }
 
 // itemKey is the key of an item whose own line is text: a hash of its plain
-// text and its link targets, so an item that links another page is another item.
+// text, letter case included, and its link targets, so an item that links
+// another page is another item.
 func itemKey(text string) string {
 	norm := plainText(text)
 	for _, at := range mdLinkRe.FindAllStringIndex(text, -1) {
 		m := mdLinkRe.FindStringSubmatch(text[at[0]:at[1]])
 		norm += "\x00" + m[2] + m[3]
 	}
-	sum := sha256.Sum256([]byte("forgectl desk checklist item\x00" + strings.ToLower(norm)))
+	sum := sha256.Sum256([]byte("forgectl desk checklist item\x00" + norm))
 	return hex.EncodeToString(sum[:8])
 }
 

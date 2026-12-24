@@ -128,6 +128,9 @@ func TestParseChecklist_KeyIsTheText(t *testing.T) {
 	if keys("## Now\n- [ ] Sign in now\n", "Sign in now")[0] == base {
 		t.Error("a reworded item kept its key")
 	}
+	if keys("- [ ] Sign In\n", "Sign In")[0] == base {
+		t.Error("an item whose letter case changed kept its key")
+	}
 	link := func(target string) string { return keys("- [ ] See [PR]("+target+")\n", "See PR")[0] }
 	if link("<https://x.test/1>") != link("https://x.test/1") {
 		t.Error("angle brackets around a link target changed the key")
@@ -187,6 +190,23 @@ func TestParseChecklist_Structure(t *testing.T) {
 		"unclosed under a ticked item":   {"- [x] P\n  <!--\n  x\n- [ ] A\n", "A"},
 		"comment on one line":            {"<!-- x -->\n- [ ] A\n", "A"},
 		"comment opener in an item":      {"- [ ] Explain <!-- here\n- [ ] B\n", "Explain <!-- here|B"},
+		"comment after an item's text":   {"- [ ] A <!-- old\n- [ ] B\n## Optional\n  - [ ] C\n-->\n- [ ] D\n", "A <!-- old|B|C|D"},
+		"comment after a ticked item":    {"- [x] P <!--\n  - [ ] A\n\n- [ ] B\n-->\n- [ ] C\n", "A|B|C"},
+		"comment after a nested line":    {"- [ ] A\n  - see <!--\n- [ ] B\n-->\n- [ ] C\n", "A|B|C"},
+		"comment after a paragraph":      {"Text <!--\n- [ ] A\n-->\n- [ ] B\n", "A|B"},
+		"comment after a heading":        {"## Now <!--\n- [ ] A\n-->\n- [ ] B\n", "A|B"},
+		"second comment on a line":       {"- [ ] A <!-- x --> <!--\n- [ ] B\n-->\n- [ ] C\n", "A <!-- x --> <!--|B|C"},
+		"second comment after a first":   {"<!-- x --> <!--\n- [ ] A\n-->\n- [ ] B\n", "A|B"},
+		"comment opened as one closes":   {"- [ ] A <!--\n--> <!--\n- [ ] B\n-->\n- [ ] C\n", "A <!--|B|C"},
+		"whole comment after an item":    {"- [ ] A <!-- x -->\n- [ ] B\n<!-- y -->\n", "A <!-- x -->|B"},
+		"comment opener in code":         {"- [ ] Explain `<!--` and ``a`<!--``\n- [ ] B\n<!-- y -->\n", "Explain <!-- and a<!--|B"},
+		"escaped comment opener":         {"- [ ] Explain \\<!-- here\n- [ ] B\n<!-- y -->\n", "Explain \\<!-- here|B"},
+		"comment after a lone backtick":  {"- [ ] A ` <!--\n- [ ] B\n-->\n- [ ] C\n", "A <!--|B|C"},
+		"stray opener before a comment":  {"- [ ] A <!-- x\n- [ ] B\n<!-- y -->\n- [ ] C\n", "A <!-- x|B|C"},
+		"stray opener before an arrow":   {"- [ ] Approve A <!-- x\n- [ ] Rotate key\n- [ ] Move A --> B\n", "Approve A <!-- x|Rotate key|Move A --> B"},
+		"stray opener before a diagram":  {"- [ ] A <!-- x\n- [ ] B\n\n```mermaid\nA --> B\n```\n\n- [ ] C\n", "A <!-- x|B|C"},
+		"fence after a late opener":      {"- [ ] A <!--\n```\nx --> y\n```\n- [ ] B\n-->\n- [ ] C\n", "A <!--|B|C"},
+		"code span over two lines":       {"- [ ] Use `a\n  b <!-- c` d\n- [ ] B\n- [ ] C <!-- n -->\n", "Use a|B|C <!-- n -->"},
 		"comment opener in a fence":      {"```\n<!--\n```\n- [ ] A\n", "A"},
 		"parentheses in a link target":   {"- [ ] Read [Go](https://x.test/Go_(language)) and [b](https://x.test/b)\n", "Read Go and b"},
 		"parentheses around a link":      {"- [ ] Read (see [Go](https://x.test/go)) now\n", "Read (see Go) now"},
