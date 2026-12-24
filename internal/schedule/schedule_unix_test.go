@@ -103,8 +103,10 @@ func TestTick_RecordsFailureAndGoesOn(t *testing.T) {
 	if st := f.state(t, "good"); st.Outcome != OutcomeOK || st.Exit != 0 {
 		t.Errorf("good: %+v", st)
 	}
-	if home, _ := filepath.EvalSymlinks(f.Home); !strings.Contains(f.log(t, "good"), home) {
-		t.Errorf("good did not run in the home directory: %q", f.log(t, "good"))
+	// pwd may print the directory unresolved, and macOS temp dirs are behind a symlink.
+	ranIn, err := filepath.EvalSymlinks(strings.Split(f.log(t, "good"), "\n")[1])
+	if home, homeErr := filepath.EvalSymlinks(f.Home); err != nil || homeErr != nil || ranIn != home {
+		t.Errorf("good did not run in the home directory: %v %v %q", err, homeErr, f.log(t, "good"))
 	}
 	if st := f.state(t, "absent"); st.Outcome != OutcomeFailed || st.Exit != -1 {
 		t.Errorf("absent: %+v", st)
