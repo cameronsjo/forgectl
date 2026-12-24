@@ -75,9 +75,9 @@ func (h HubHeader) Line() string {
 	return strings.Join(parts, " · ")
 }
 
-// deskPhrase says what waits on the desk and which command opens it (the
-// dashboard for scripts, `desk ui` once an ask is open, since only it answers
-// asks), or "" when nothing is known to wait.
+// deskPhrase says what waits on the desk and which command opens it (`desk`,
+// or its alias `desk ui` once an ask is open), or "" when nothing is known to
+// wait.
 func (h HubHeader) deskPhrase() string {
 	var counts []string
 	open := meta.AppName + " desk"

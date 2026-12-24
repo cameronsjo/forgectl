@@ -22,6 +22,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/cameronsjo/forgectl/internal/desk"
+	"github.com/cameronsjo/forgectl/internal/desk/ask"
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/herdr"
 	"github.com/cameronsjo/forgectl/internal/keymap"
@@ -76,6 +77,10 @@ type DeskOptions struct {
 	// runs every deskNewerEvery, off the frame. RunDesk sets the PATH check;
 	// nil checks nothing.
 	NewerInstalled func(ctx context.Context) string
+	// Asks is the asks log the queue lists open asks from and records their
+	// answers in. nil lists none, and AsksErr then says why on the frame.
+	Asks    DeskAsksStore
+	AsksErr error
 }
 
 const (
@@ -223,6 +228,13 @@ type deskModel struct {
 	advanceAt int
 	busy      bool // an action is in flight
 
+	// askLog is the asks log, nil without one. askPrompt is the open answer
+	// prompt, and askBusy the id of the ask whose answer is being recorded.
+	// That is not busy: a slow notify must not hold up a script.
+	askLog    *deskAskLog
+	askPrompt *deskAskPrompt
+	askBusy   string
+
 	pager *deskPager
 	// tl is the open timeline (t). tlSeen is when the operator last closed
 	// it: entries after it read as new, on the timeline and in the footer.
@@ -282,6 +294,12 @@ func newDeskModel(ctx context.Context, d deskBackend, opts DeskOptions) deskMode
 		Started: m.started,
 		ASCII:   opts.ASCII,
 	}
+	switch {
+	case opts.AsksErr != nil:
+		m.frame.AsksNote = safeMessage("cannot open the asks log: " + opts.AsksErr.Error())
+	case opts.Asks != nil:
+		m.askLog = &deskAskLog{store: opts.Asks}
+	}
 	return m
 }
 
@@ -293,7 +311,10 @@ type (
 		steps   map[string][]desk.StepStatus
 		records map[string][]byte
 		tails   map[string][]string
-		err     error
+		// asks are the open asks, and asksNote what is wrong with their log.
+		asks     []ask.Item
+		asksNote string
+		err      error
 	}
 	// deskResultMsg is an action's outcome; it always triggers a rescan.
 	deskResultMsg struct {
@@ -366,7 +387,7 @@ func (m deskModel) scanCmd() tea.Cmd {
 func (m deskModel) scanOnce() func() tea.Msg {
 	// The clock is read here, on the update loop, not in the goroutine that
 	// runs the scan: a test clock is not safe to read from both.
-	d, now := m.d, m.now()
+	d, now, asks, asksNote := m.d, m.now(), m.askLog, m.frame.AsksNote
 	return func() tea.Msg {
 		snap, err := d.Scan()
 		if err != nil {
@@ -386,7 +407,11 @@ func (m deskModel) scanOnce() func() tea.Msg {
 		}
 		tails, failSteps := LoadDeskFailures(d, snap, now)
 		maps.Copy(steps, failSteps)
-		return deskScanMsg{snap: snap, steps: steps, records: records, tails: tails}
+		msg := deskScanMsg{snap: snap, steps: steps, records: records, tails: tails, asksNote: asksNote}
+		if asks != nil {
+			msg.asks, msg.asksNote = asks.open(now)
+		}
+		return msg
 	}
 }
 
@@ -396,6 +421,7 @@ func (m deskModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = t.Width, t.Height
 		m.syncTimeline()
+		m.sizeAskInput()
 		return m, nil
 	case tea.BackgroundColorMsg:
 		if m.theme.Mode() == theme.ModeAuto {
@@ -485,8 +511,16 @@ func (m deskModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.applyRunLoad(t)
 	case deskRunPlayMsg:
 		return m.playStep(t)
+	case deskAskDoneMsg:
+		return m.askDone(t)
 	case tea.KeyPressMsg:
 		return m.updateKey(t)
+	}
+	if m.askPrompt != nil && m.askPrompt.typing() {
+		// A paste, or the text cursor's blink.
+		var cmd tea.Cmd
+		m.askPrompt.input, cmd = m.askPrompt.input.Update(msg)
+		return m, cmd
 	}
 	return m, nil
 }
@@ -512,9 +546,17 @@ func watchOf(r queueRow) watched { return watched{r.item.Name, r.item.Meta.SHA25
 // matched its hash, so moved arms the next y to refuse once (#1098). watch
 // survives rows of any other kind and an empty queue; only a successful y,
 // s or a on that item clears it (resolve), and j/k set it to the row chosen.
+//
+// An ask under the cursor is watched the same way: when it leaves the queue by
+// itself (withdrawn, or answered elsewhere), the script that takes its place
+// was not chosen either. One the operator just answered is landFrom's to guard.
 func (m *deskModel) watchSelection() {
 	r, ok := m.selected()
-	if !ok || r.kind != rowWaiting {
+	if !ok || (r.kind != rowWaiting && r.kind != rowAsk) {
+		return
+	}
+	if r.kind == rowAsk && r.item.Name == m.landFrom {
+		m.watch = watched{}
 		return
 	}
 	if cur := watchOf(r); m.watch != (watched{}) && m.watch != cur {
@@ -592,7 +634,7 @@ func (m *deskModel) refreshLanding() {
 func (m *deskModel) chooseSelection() {
 	m.moved, m.watch, m.advance = watched{}, watched{}, ""
 	m.landed, m.landFrom = "", ""
-	if r, ok := m.selected(); ok && r.kind == rowWaiting {
+	if r, ok := m.selected(); ok && (r.kind == rowWaiting || r.kind == rowAsk) {
 		m.watch = watchOf(r)
 	}
 }
@@ -611,16 +653,17 @@ func (m *deskModel) resolve(items ...watched) {
 // applyScan takes a new snapshot: keeps the cursor on the same item when it
 // is still listed, and rings for arrivals.
 func (m deskModel) applyScan(t deskScanMsg) (tea.Model, tea.Cmd) {
-	selected := ""
+	selected, onAsk := "", false
 	if m.cursor < len(m.rows) {
-		selected = m.rows[m.cursor].item.Name
+		selected, onAsk = m.rows[m.cursor].item.Name, m.rows[m.cursor].kind == rowAsk
 	}
 	now := m.now()
 	m.snap, m.frame.Steps, m.frame.Records, m.frame.FailTails = t.snap, t.steps, t.records, t.tails
-	m.rows = deskRows(t.snap, now)
+	m.frame.Asks, m.frame.AsksNote = t.asks, t.asksNote
+	m.rows = deskQueue(t.snap, t.asks, now)
 	m.cursor = min(m.cursor, max(len(m.rows)-1, 0))
 	for i, r := range m.rows {
-		if r.item.Name == selected {
+		if r.item.Name == selected && (r.kind == rowAsk) == onAsk {
 			m.cursor = i
 			break
 		}
@@ -728,6 +771,9 @@ func (m deskModel) updateKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if key == "ctrl+c" {
 		return m, tea.Quit
 	}
+	if m.askPrompt != nil && m.pager == nil {
+		return m.askPromptKey(k)
+	}
 	// y runs an item, or answers yes: a held y the terminal reports as a
 	// repeat is never a second press (#1570). Only terminals with the Kitty
 	// keyboard protocol report repeats (View asks them to); elsewhere a held
@@ -748,8 +794,17 @@ func (m deskModel) updateKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.confirm != confirmNone {
 		return m.confirmKey(key)
 	}
+	sel, ok := m.selected()
+	if ok && sel.ask != nil && key == "y" {
+		return m, nil // y approves a script; an ask never reacts to it
+	}
 	// A result stays until the next key, then the hints come back.
 	m.message = ""
+	if ok && sel.ask != nil {
+		if next, cmd, handled := m.askKey(*sel.ask, key); handled {
+			return next, cmd
+		}
+	}
 	switch key {
 	case "q":
 		return m, tea.Quit
@@ -1019,6 +1074,12 @@ func (m deskModel) viewOf(r queueRow, ok bool) tea.Cmd {
 	if !ok {
 		return nil
 	}
+	if r.ask != nil {
+		it := *r.ask
+		return func() tea.Msg {
+			return deskPagerMsg{pager: &deskPager{title: "ask · " + deskText(it.Ask.ID), lines: askPagerLines(it)}}
+		}
+	}
 	it, d := r.item, m.d
 	return func() tea.Msg {
 		data := it.Content
@@ -1211,7 +1272,11 @@ func (m deskModel) draw() tea.View {
 			n++
 		}
 	}
-	v.WindowTitle = asciiFrame(fmt.Sprintf("desk ◌ %d waiting", n), m.opts.ASCII)
+	title := fmt.Sprintf("desk ◌ %d waiting", n)
+	if a := len(m.frame.Asks); a > 0 {
+		title += " · " + plural(a, "ask", "asks")
+	}
+	v.WindowTitle = asciiFrame(title, m.opts.ASCII)
 	return v
 }
 
@@ -1223,7 +1288,7 @@ func (m deskModel) dashboard() deskFrame {
 	opts.Theme = &th
 	f := deskFrame{
 		snap: m.snap, width: m.screenWidth(), height: m.screenHeight(), now: m.now(), opts: opts,
-		cursor: m.cursor, footer: m.footer(), confirming: m.confirm != confirmNone, canUndo: len(m.skips) > 0,
+		cursor: m.cursor, footer: m.footer(), confirming: m.confirm != confirmNone || m.askPrompt != nil, canUndo: len(m.skips) > 0,
 		tlNew: m.tlNewCount(), history: m.history,
 	}
 	return f
@@ -1237,6 +1302,9 @@ func (m deskModel) footer() string {
 		// Only a lost run asks (a plain skip acts at once): it already ran,
 		// or part of it did, so "skip" is the wrong word.
 		return " " + st.Warn.Render("clear lost run "+itemLabel(m.targets[0].name)+"?") + st.Muted.Render("  y clear · any other key cancels")
+	}
+	if m.askPrompt != nil {
+		return m.askFooter()
 	}
 	if m.message != "" {
 		return " " + m.message

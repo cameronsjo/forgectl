@@ -30,8 +30,8 @@ forgectl desk watch --responses ask-1a2b3c4d --deadline 540  # block until the a
 forgectl desk asks                              # open asks by bucket
 forgectl desk respond ask-1a2b3c4d done         # answer one from a shell
 forgectl desk withdraw ask-1a2b3c4d --reason "merged in PR 12"  # the asker takes its own ask back
-forgectl desk ui                                # asks and scripts in one live TUI
-forgectl desk serve                             # the same as a local web page, for a phone
+forgectl desk ui                                # another name for the dashboard
+forgectl desk serve                             # the asks as a local web page, for a phone
 ```
 
 ## Requirements
@@ -85,8 +85,26 @@ The dashboard: a header with how many items wait and the desk directory, three s
 | `t` | open the timeline full screen (below); the footer's hint counts what is new since you last closed it |
 | `h` | show the finished runs in place of the timeline panel; `h` again goes back. Offered once something has finished |
 | `j` / `k` | move |
+| `d` `r` `l` `s` on an ask | answer it (below); `y` does nothing on an ask |
 | `?` | show every key and what it does (a narrow footer drops the least important hints first; `q` always stays, and `?` until the window is very narrow) |
 | `q` | quit; detached runs keep running |
+
+#### Asks on the dashboard
+
+The open [asks](#asks) are rows in the queue, after the waiting scripts and before what runs, most urgent first: `◇ ask      now · Approve the new deploy key`. The header counts them beside the waiting scripts (`desk ◌ 1 waiting · ◇ 2 asks`). With an ask selected, the focus panel shows its title, who asked and when, and its first steps and links; `v` shows all of it.
+
+| Key | Answer |
+|---|---|
+| `d` | done; `enter` confirms. A further `d` does not, so a held key never runs down the list |
+| `r` | a text reply; `enter` sends, `esc` cancels |
+| `l` | a link, `http` or `https` only |
+| `s` | snooze: `1` one hour, `2` four hours, `3` until 9:00 tomorrow, `4` one week |
+
+The footer lists only the answers the ask takes. The prompt names the ask it answers and stays with it when a rescan moves the cursor. The answer goes into the asks log and, when the ask names a terminal, is sent there. An answered or snoozed ask leaves the queue.
+
+`y` never does anything to an ask. When the cursor lands on a waiting script because you answered an ask, a `y` within a second refuses, as after a skip; when an ask leaves by itself (its agent withdrew it, or it was answered on the web page) and a script takes its place under the cursor, the next `y` refuses once.
+
+An asks log that cannot be read is said on a line under the header, and scripts still show and run. An arriving ask rings no bell. Asks held on another machine (`FORGECTL_DESK_ASKS_HOST`) are not listed.
 
 #### The timeline
 
@@ -127,7 +145,7 @@ desk timeline  ◌ 3 need you · ● 2 running · • 3 new                   19
 
 The dashboard rings the terminal bell when an item arrives, and again every 5 minutes while anything waits; inside a herdr pane it also sends a herdr notification. The window title reads `desk ◌ N waiting`.
 
-`--frame` prints one frame to stdout and exits, sized by `$COLUMNS` and `$LINES` (80x40 when unset). Colour follows `NO_COLOR` and is dropped on a pipe. It reads the queue the same way `status` does, read-only, and on a directory that is not a desk prints a `note:` on stderr and a `not found` line, exit 0. The interactive dashboard is the desk's runner, the pane `desk layout` starts before anything is queued, so it still creates a missing desk.
+`--frame` prints one frame to stdout and exits, sized by `$COLUMNS` and `$LINES` (80x40 when unset). Colour follows `NO_COLOR` and is dropped on a pipe. It reads the queue the same way `status` does, read-only, and on a directory that is not a desk (and holds no open asks) prints a `note:` on stderr and a `not found` line, exit 0. The interactive dashboard is the desk's runner, the pane `desk layout` starts before anything is queued, so it still creates a missing desk.
 
 `--no-icons`, or `no_icons = true` in the config (on the dashboard and `--frame`), draws every mark, border and bar in ASCII, one character for one, so the layout does not move; punctuation such as `·` stays, and the run view uses the legend `desk runs --no-icons` prints. Every state also carries a word, so neither mode depends on a glyph or on colour. `v` always shows a script's bytes unchanged.
 
@@ -494,7 +512,7 @@ Deletes the protocol files (`.sh`, `.manifest`, `.log`, `.events`, `.meta.json`,
 
 ## Asks
 
-Most of what an agent needs from a person is not a script: sign in somewhere, approve a key, check a page on a phone, paste a link back. An **ask** records that request. The operator answers it in `desk ui` or `desk serve` (or with `desk respond`), and the agent learns the answer from `desk watch --responses`, and, with `--notify`, from a line typed into its hc terminal. Design and the security decisions: `openspec/changes/desk-asks/`.
+Most of what an agent needs from a person is not a script: sign in somewhere, approve a key, check a page on a phone, paste a link back. An **ask** records that request. The operator answers it on the dashboard or in `desk serve` (or with `desk respond`), and the agent learns the answer from `desk watch --responses`, and, with `--notify`, from a line typed into its hc terminal. Design and the security decisions: `openspec/changes/desk-asks/`.
 
 ### `forgectl desk ask --title <text>`
 
@@ -528,7 +546,7 @@ The ask also stores an **asker token**: a sha256 of `$CLAUDE_CODE_SESSION_ID`, n
 | `link` | answers with an `http` or `https` URL |
 | `snooze` | hides the ask until a time at most 30 days out; then it is open again |
 
-An answered or withdrawn ask refuses every later response. `withdrawn` is not a response kind: `desk respond`, `--allow` and the operator front ends cannot give it; only `desk withdraw` records one. Each response records its `origin`, the kind of front end it came through: `operator` for `desk ui` and `desk serve`, `agent` for `desk respond`, which any local process can run. `operator` says which path an answer took, not who took it: a process running as you that drives the page or the TUI records `operator` too.
+An answered or withdrawn ask refuses every later response. `withdrawn` is not a response kind: `desk respond`, `--allow` and the operator front ends cannot give it; only `desk withdraw` records one. Each response records its `origin`, the kind of front end it came through: `operator` for the dashboard and `desk serve`, `agent` for `desk respond`, which any local process can run. `operator` says which path an answer took, not who took it: a process running as you that drives the page or the TUI records `operator` too.
 
 Limits: at most 200 open asks on the desk, and at most 20 under one `--from` name (the name is the caller's choice, so only the overall limit bounds a runaway caller). Answered and withdrawn asks do not count toward either limit. `desk ask` stops taking new asks once the log reaches 24 MiB; answers still fit up to the 32 MiB read limit.
 
@@ -557,7 +575,7 @@ The operator's shell answer. `DURATION` is a Go duration (`90m`, `4h`) or `Nd`. 
 The asker takes its own ask back: the work behind it finished another way, or the ask is no longer needed. This is how an agent closes an ask it made. It never answers it, because an answer means a person approved or did something, and a withdrawal means nobody did.
 
 - **Closed, not answered.** The ask moves to state `withdrawn`. Every later response is refused, nobody is notified, and `desk watch --responses ASK-ID` exits 79.
-- **Visible.** The reason (one line, at most 500 characters, required) shows in `desk asks --all`, `desk asks ASK-ID`, the `desk ui` closed list and the `desk serve` history ("withdrawn by the asker, not answered: …").
+- **Visible.** The reason (one line, at most 500 characters, required) shows in `desk asks --all`, `desk asks ASK-ID` and the `desk serve` history ("withdrawn by the asker, not answered: …").
 - **Only the asker.** withdraw computes the caller's asker token from `$CLAUDE_CODE_SESSION_ID` and must match the token the ask stored. A different session, a caller with no session id, or an ask with no stored token (made before withdraw existed) is refused with exit 4 unless `--from-other` is passed. `--from-other` is recorded on the withdrawal and shown with it. Like the rest of the desk, this stops a cooperative agent's mistake, not a same-user process that sets the variable.
 - **Exit codes.** 0 withdrawn; 1 no such ask, or already answered or withdrawn; 2 usage (no `--reason`, a bad id); 4 not the asking session.
 - `--json` prints `{"response","item"}`.
@@ -585,15 +603,15 @@ A value of another shape is refused with exit 2; nothing falls back to the local
 - **Arguments.** Flags travel as `--flag=value` and positionals after `--`, so a reply or a withdraw reason that starts with `-` stays text. Ask ids are checked here before the call. `--steps-file FILE` and `--steps-file -` are read here and sent on ssh's stdin as `--steps-file -`. `--from` is resolved here (`$FORGECTL_WORKER`, else the session) and sent, so the host records the real asker. `watch --responses` resolves its default deadline here, because the remote stdin is never a terminal.
 - **`--notify` is refused.** The hc terminal it would name is on this machine, not the host. Use `desk watch --responses`.
 - **Output and exit codes.** stdout and stderr stream unchanged (a `--responses` watch prints its JSON lines as they arrive), and the remote exit code is passed through. An ssh failure exits 255 with an error naming the host and saying the ask (or response) was not recorded; if the connection dropped after the request was sent, check `desk asks` before asking again. Exit 127 means the host could not find the binary: set `FORGECTL_DESK_ASKS_REMOTE_BIN`.
-- **What stays local.** `desk add`, the dashboard, `desk watch NAME` for scripts and every other script verb. Scripts run where they are staged. `desk ui` and `desk serve` read the local desk, so to answer asks held on the host, run `desk serve` (or `desk ui`) on the host itself and open it there or through `tailscale serve` on that host.
+- **What stays local.** `desk add`, the dashboard, `desk watch NAME` for scripts and every other script verb. Scripts run where they are staged. The dashboard (`desk ui` too) and `desk serve` read the local desk, so to answer asks held on the host, run `desk serve` (or `desk`) on the host itself and open it there or through `tailscale serve` on that host.
 
 ### `forgectl desk ui`
 
-A live TUI over the asks log and the queue. Asks are grouped Now, When you have 10 minutes, Optional, Coming, then Snoozed and recently answered or withdrawn; queued scripts are listed read-only with their sha256 (run them from the dashboard). When `desk ui` opens with open asks, the cursor starts on the first one; asks that arrive later do not move it. Keys: `j`/`k` move, `enter` details, `d` done, `r` reply, `l` link, `s` snooze, `?` help, `q` quit. The footer lists only the responses the selected ask takes, and none for a script. Nothing is clipped silently: a line too wide for the window ends in `…`, a script's sha256 wraps onto further lines and is never cut (a details pane too short for it ends its last shown line in `…`), and the snooze and confirm prompts wrap their choices onto a second line. `--frame` prints one frame sized by `$COLUMNS` and `$LINES`.
+Another name for the dashboard, `forgectl desk`, which lists the open asks and answers them (see [Asks on the dashboard](#asks-on-the-dashboard)). `--frame` prints the same frame as `desk --frame`. Snoozed, answered and withdrawn asks are not on the dashboard: `desk asks --all` and `desk serve` show them.
 
 ### `forgectl desk serve`
 
-The same view as a phone-first web page. It binds `127.0.0.1` (a random port unless `--addr` names one) and refuses any non-loopback address, and prints the URL to open:
+The asks (open, snoozed and closed) and the queued scripts, read-only, as a phone-first web page. It binds `127.0.0.1` (a random port unless `--addr` names one) and refuses any non-loopback address, and prints the URL to open:
 
 ```text
 http://127.0.0.1:PORT/#k=TOKEN

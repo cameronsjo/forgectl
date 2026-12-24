@@ -121,7 +121,8 @@ func newDeskCmd(deps module.Deps) *cobra.Command {
 with ` + "`desk add`" + `; you read it on the dashboard, check its short sha256
 against the one Claude reported, and press y to run it, or s to skip it. Each
 item's sha256 is fixed when it is queued, and an item whose bytes change
-afterwards is skipped as "changed" instead of run.
+afterwards is skipped as "changed" instead of run. The dashboard also lists the
+open asks agents left you and answers them (d done, r reply, l link, s snooze).
 
   forgectl desk                  the dashboard (needs a terminal)
   forgectl desk --frame          one frame to stdout, sized by $COLUMNS/$LINES
@@ -140,8 +141,8 @@ afterwards is skipped as "changed" instead of run.
   forgectl desk respond ID KIND  answer an ask: done, reply TEXT, link URL, snooze DUR
   forgectl desk watch --responses [ID]
                                  block until an ask is answered (JSON lines)
-  forgectl desk ui               asks and scripts in one live TUI; answer with d r l s
-  forgectl desk serve            the same as a local web page (phone via tailscale serve)
+  forgectl desk ui               another name for the dashboard
+  forgectl desk serve            asks as a local web page (phone via tailscale serve)
   forgectl desk layout           herdr split: Claude left, the desk right
   forgectl desk prune            delete done/ and skipped/ entries older than N days
 

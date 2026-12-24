@@ -23,6 +23,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/cameronsjo/forgectl/internal/desk"
+	"github.com/cameronsjo/forgectl/internal/desk/ask"
 	"github.com/cameronsjo/forgectl/internal/meta"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/progstatus"
@@ -167,6 +168,13 @@ func runDeskDashboard(cmd *cobra.Command, deps module.Deps, dirFlag string, fram
 	ascii := deskNoIcons(cmd, deps)
 	row := newDeskSignal(deps).statusRow(newProgramStatus(), home)
 	opts := tui.DeskOptions{Version: meta.Version, Home: home, Theme: deps.Theme, ASCII: ascii}
+	// An asks log that cannot be opened is said on the dashboard; the scripts
+	// still show and run.
+	if s, _, err := openAskStore(dirFlag); err != nil {
+		opts.AsksErr = err
+	} else {
+		opts.Asks = s
+	}
 	if row != nil {
 		opts.OnWaiting, opts.OnItemStart, opts.OnItemEnd = row.Waiting, row.ItemStarted, row.ItemEnded
 	}
@@ -190,13 +198,21 @@ func runDeskWithRow(row *deskRow, run func() error) (err error) {
 
 // runDeskFrame is `desk --frame`: one frame, read through a read-only open, so
 // it creates, chmods and writes nothing. A directory that is not a desk prints
-// a note on stderr and a not-found line, exit 0, as desk status does.
+// a note on stderr and a not-found line, exit 0, as desk status does, unless
+// asks are open there: desk ask makes only asks/, not a queue.
 func runDeskFrame(cmd *cobra.Command, deps module.Deps, dirFlag string) error {
+	dir, err := resolveDeskDir(dirFlag)
+	if err != nil {
+		return err
+	}
+	home, _ := deskUserHome() // display only: no home shows the full path
+	out := deps.Theme.Writer(cmd.OutOrStdout(), os.Environ())
+	opts := tui.DeskFrameOptions{Dir: tui.TildePath(dir, home), Theme: &deps.Theme, ASCII: deskNoIcons(cmd, deps)}
+	opts.Asks, opts.AsksNote = readOpenAsks(dir)
 	d, err := openReadDeskFor(dirFlag, "desk")
 	if errors.Is(err, errNoDesk) {
-		dir, derr := resolveDeskDir(dirFlag)
-		if derr != nil {
-			return derr
+		if len(opts.Asks) > 0 || opts.AsksNote != "" {
+			return writeDeskFrame(out, &desk.Snapshot{}, opts)
 		}
 		if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "note: desk not found at %s; nothing queued (desk add creates it; forgectl config shows desk.dir)\n", safePath(dir)); err != nil {
 			return err
@@ -207,9 +223,18 @@ func runDeskFrame(cmd *cobra.Command, deps module.Deps, dirFlag string) error {
 	if err != nil {
 		return err
 	}
-	defer d.Close()           //nolint:errcheck // read-only
-	home, _ := deskUserHome() // display only: no home shows the full path
-	return printDeskFrame(deps.Theme.Writer(cmd.OutOrStdout(), os.Environ()), d, deps, home, deskNoIcons(cmd, deps))
+	defer d.Close() //nolint:errcheck // read-only
+	return printDeskFrame(out, d, opts)
+}
+
+// readOpenAsks reads the asks log in dir through a read-only open, which
+// creates nothing: the open asks, and what is wrong with the log, or "".
+func readOpenAsks(dir string) ([]ask.Item, string) {
+	s, err := ask.OpenReadOnly(dir, ask.WithClock(deskNow))
+	if err != nil {
+		return nil, "cannot open the asks log: " + safeText(err.Error())
+	}
+	return tui.LoadDeskAsks(s, deskNow())
 }
 
 // deskNoIcons reports whether the desk draws in ASCII: the root's
@@ -219,22 +244,14 @@ func deskNoIcons(cmd *cobra.Command, deps module.Deps) bool {
 	return deps.Cfg.NoIcons || (err == nil && flag)
 }
 
-// printDeskFrame draws one frame the way the dashboard would, sized by
-// $COLUMNS and $LINES. out is the theme's writer, so NO_COLOR and a pipe
-// both drop the colour.
-func printDeskFrame(out io.Writer, d *desk.Desk, deps module.Deps, home string, ascii bool) error {
+// printDeskFrame draws one frame of d the way the dashboard would. out is
+// the theme's writer, so NO_COLOR and a pipe both drop the colour.
+func printDeskFrame(out io.Writer, d *desk.Desk, opts tui.DeskFrameOptions) error {
 	snap, err := d.Scan()
 	if err != nil {
 		return err
 	}
-	opts := tui.DeskFrameOptions{
-		Dir:     tui.TildePath(d.Path(), home),
-		Steps:   map[string][]desk.StepStatus{},
-		Records: map[string][]byte{},
-		ASCII:   ascii,
-	}
-	th := deps.Theme
-	opts.Theme = &th
+	opts.Steps, opts.Records = map[string][]desk.StepStatus{}, map[string][]byte{}
 	for _, it := range snap.Running {
 		if data, _, err := d.Record(it.Name); err == nil {
 			opts.Records[it.Name] = data
@@ -248,10 +265,15 @@ func printDeskFrame(out io.Writer, d *desk.Desk, deps module.Deps, home string, 
 	tails, failSteps := tui.LoadDeskFailures(d, snap, deskNow())
 	opts.FailTails = tails
 	maps.Copy(opts.Steps, failSteps)
+	return writeDeskFrame(out, snap, opts)
+}
+
+// writeDeskFrame prints one frame sized by $COLUMNS and $LINES.
+func writeDeskFrame(out io.Writer, snap *desk.Snapshot, opts tui.DeskFrameOptions) error {
 	width := envSize("COLUMNS", deskFrameWidth)
 	height := envSize("LINES", deskFrameHeight)
 	frame := tui.RenderDeskFrame(snap, width, height, deskNow(), opts)
-	_, err = io.WriteString(out, frame+"\n")
+	_, err := io.WriteString(out, frame+"\n")
 	return err
 }
 
