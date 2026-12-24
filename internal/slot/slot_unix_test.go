@@ -286,6 +286,47 @@ func TestAcquire_UnopenableTicketIsAnError(t *testing.T) {
 	}
 }
 
+// A lock that cannot be opened is a failure: running without it would break
+// the limit.
+func TestLocked_FailsWithoutItsDirectory(t *testing.T) {
+	never := func() error { t.Error("ran without the lock"); return nil }
+	open := func(t *testing.T, path string) int {
+		t.Helper()
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		dir, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = unix.Close(dir) })
+		return dir
+	}
+	t.Run("removed", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), leafName)
+		dir := open(t, path)
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := locked(t.Context(), dir, never); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("err = %v, want os.ErrNotExist", err)
+		}
+	})
+	t.Run("unwritable", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root ignores file modes")
+		}
+		path := filepath.Join(t.TempDir(), leafName)
+		dir := open(t, path)
+		if err := os.Chmod(path, 0o500); err != nil { //nolint:gosec // G302: a directory needs its execute bit
+			t.Fatal(err)
+		}
+		if err := locked(t.Context(), dir, never); err == nil {
+			t.Error("locked succeeded in an unwritable directory")
+		}
+	})
+}
+
 // A waiter suspended past its own wait cannot leave the line, so the others
 // pass it. Mutation: drop the overdue test in tryStart.
 func TestAcquire_PassesAWaiterPastItsDeadline(t *testing.T) {

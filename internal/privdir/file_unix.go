@@ -6,9 +6,15 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
+
+// createTries bounds the opens createat makes when a create reports ENOENT.
+// The waits between them add up to 45ms, which is all a directory that is
+// really gone costs.
+const createTries = 10
 
 // OpenFile opens name in the directory dirFD pins (a descriptor from Pin or
 // OpenChecked) and returns it only after proving it is safe to use: a
@@ -43,7 +49,7 @@ func OpenFile(dirFD int, name string, flags int, mode fs.FileMode) (*os.File, er
 		return nil, unsafeFile("%s: mode must be permission bits only", name)
 	}
 	want := uint32(mode.Perm())
-	fd, err := unix.Openat(dirFD, name, flags|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, want)
+	fd, err := createat(unix.Openat, dirFD, name, flags|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, want)
 	switch {
 	case errors.Is(err, unix.ENOENT):
 		return nil, fs.ErrNotExist
@@ -60,6 +66,21 @@ func OpenFile(dirFD int, name string, flags int, mode fs.FileMode) (*os.File, er
 		return nil, err
 	}
 	return f, nil
+}
+
+// createat is openat, tried again when an open that may create the file says
+// ENOENT. The directory is already open, so that should mean only that it was
+// removed. But macOS also reports it, now and then, to a caller that loses a
+// race to create the same name; the file is there on the next try. A removed
+// directory keeps failing, so it is still ENOENT after createTries.
+func createat(openat func(int, string, int, uint32) (int, error), dirFD int, name string, flags int, mode uint32) (int, error) {
+	for try := 1; ; try++ {
+		fd, err := openat(dirFD, name, flags, mode)
+		if flags&unix.O_CREAT == 0 || !errors.Is(err, unix.ENOENT) || try == createTries {
+			return fd, err
+		}
+		time.Sleep(time.Duration(try) * time.Millisecond)
+	}
 }
 
 // verifyFile is OpenFile's check of the open descriptor fd against name in
