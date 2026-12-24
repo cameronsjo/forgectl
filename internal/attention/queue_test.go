@@ -54,9 +54,6 @@ func TestBuildCostOrder(t *testing.T) {
 	}
 }
 
-// Ask text comes from any process that can append to the log, so it is
-// cleaned like sweep text, and an ask whose id or bucket is not the store's
-// shape gains nothing from it.
 // ResurfacedAt reaches the row in UTC and changes neither the order nor the
 // key; one before the ask was made is dropped.
 func TestBuildAskRowResurfacedAt(t *testing.T) {
@@ -81,6 +78,9 @@ func TestBuildAskRowResurfacedAt(t *testing.T) {
 	}
 }
 
+// Ask text comes from any process that can append to the log, so it is
+// cleaned like sweep text, and an ask whose id or bucket is not the store's
+// shape gains nothing from it.
 func TestBuildAskRowIsUntrusted(t *testing.T) {
 	long := strings.Repeat("x", 3*MaxText)
 	rows := Build(Input{Now: t0, WorkerPrefix: "cos-", Asks: []AskItem{
