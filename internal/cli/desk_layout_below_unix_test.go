@@ -422,7 +422,7 @@ func TestDeskLayoutBelow_SIGTERMRestores(t *testing.T) {
 	apply := first.apply
 	first.apply = func(f *fakeHerdrTab) {
 		apply(f)
-		if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		if err := raiseSIGTERM(); err != nil {
 			t.Errorf("kill: %v", err)
 		}
 		<-own
