@@ -39,7 +39,7 @@ A worker event carries `seq`, `at`, `kind` and `worker`, the name the launch gav
 
 - An event is a reason to look, not a result: read the worker's report and check it. A worker writes its own REPORT line.
 - One report makes one `worker.done`. A later turn that repeats it reads as `worker.idle`.
-- An event whose feed write failed is written by the worker's next hook event or its exit. In rare cases that repeats an event.
+- An event from a turn hook whose feed write failed is written by the worker's next hook event or its exit. In rare cases that repeats an event. The event for the program's own exit is best effort: nothing runs after it, so if its write fails or takes too long, the event is lost.
 - A terminal someone closed (SIGHUP or SIGTERM), and a program that ends while idle when its latest turn was the one that reported, write nothing new. Neither does one killed together with its wrapper.
 - Codex and pi workers do not report turns yet, so only their exits show.
 - A launch from outside a Claude session, or from one with no session id or inbox socket, records no owner, and its worker writes no events. After `/clear` the session has a new id: workers launched before it still write to the old feed.

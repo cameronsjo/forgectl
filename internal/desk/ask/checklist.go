@@ -28,7 +28,8 @@ type ChecklistItem struct {
 	Steps string
 	// Key identifies the item within its checklist. It is made from the text
 	// of the item's own line and nothing else, so items with the same text
-	// share a key wherever they sit, and a reworded item is a new one.
+	// share a key wherever they sit, and a reworded item is a new one. A
+	// change of letter case is a rewording.
 	Key string
 }
 
@@ -50,6 +51,7 @@ var (
 	// open after ("1. ```sh").
 	fenceRe = lazyregexp.New("^((?:\\s*(?:[-*+]|\\d{1,9}[.)])\\s+(?:\\[[ xX]\\]\\s+)?)*)\\s*(`{3,}|~{3,})(.*)$")
 	// commentRe is a line that starts an HTML comment, after any list markers.
+	// opensLateComment finds one that opens further along a line.
 	commentRe = lazyregexp.New(`^((?:\s*(?:[-*+]|\d{1,9}[.)])\s+)*)\s*<!--`)
 	strongRe  = lazyregexp.New(`(^|[^\pL\pN_])__([^_](?:.*?[^_])??)__($|[^\pL\pN_])`)
 	// emStarRe and emUnderRe are single emphasis. The marks must sit outside a
@@ -67,7 +69,9 @@ const stepsCut = "\n\n(cut: the rest is in the source issue)"
 // ParseChecklist reads the unchecked items of a markdown checklist. A
 // checkbox nested under an unchecked item is one of that item's steps; one
 // nested under a ticked item, or one with no text, stands alone. Text inside a
-// code fence or a multi-line HTML comment is never an item or a heading.
+// code fence or a multi-line HTML comment is never an item or a heading. A
+// comment that opens after other text on its line counts only when a later line
+// closes it, and runs to that line whatever list item it opened in.
 // Control and format characters are dropped, since an ask refuses them and
 // issue editors leave invisible ones behind.
 func ParseChecklist(src string) Checklist {
@@ -93,19 +97,32 @@ func ParseChecklist(src string) Checklist {
 		lazy    bool   // the last line can continue as a paragraph
 		top     = -1   // the indent of the outermost checkbox lines are under, ticked or not, or -1
 	)
-	for _, line := range strings.Split(cleanText(src), "\n") {
+	lines := strings.Split(cleanText(src), "\n")
+	lastEnd := -1 // the last line that can close a comment
+	for i, line := range lines {
+		if strings.Contains(line, commentEnd) {
+			lastEnd = i
+		}
+	}
+	late := false // the open comment began after other text on its line
+	for i, line := range lines {
 		line = strings.TrimRight(expandTabs(line), " ")
 		indent := len(line) - len(strings.TrimLeft(line, " "))
 		nested := cur != nil && indent > cur.indent
 		child := top >= 0 && indent > top
 		if fence != "" {
 			// Like any block, a fence or comment ends with the list item that holds it.
-			if line == "" || indent > fenceIn {
+			// A late comment is the exception.
+			if late || line == "" || indent > fenceIn {
 				if cur != nil {
 					cur.body = append(cur.body, line)
 				}
 				if closesFence(line, fence) {
-					fence = ""
+					_, rest, _ := strings.Cut(line, commentEnd)
+					late = fence == commentEnd && i < lastEnd && opensLateComment(rest)
+					if !late {
+						fence = ""
+					}
 				}
 				continue
 			}
@@ -136,6 +153,10 @@ func ParseChecklist(src string) Checklist {
 			}
 			continue
 		}
+		// The line itself is still read below: only what follows it is hidden.
+		if late = i < lastEnd && opensLateComment(line); late {
+			fence = commentEnd
+		}
 		if m := headingRe.FindStringSubmatch(line); m != nil && !nested {
 			cur, lazy = nil, child
 			if !child {
@@ -159,7 +180,7 @@ func ParseChecklist(src string) Checklist {
 			}
 			cur, lazy = nil, true
 			if m := openFence(text); m != nil {
-				fence, fenceIn = m[2], indent
+				fence, fenceIn, late = m[2], indent, false
 			}
 			if isItem[2] != " " {
 				out.Checked++
@@ -252,14 +273,15 @@ func headingBucket(h string) Bucket {
 }
 
 // itemKey is the key of an item whose own line is text: a hash of its plain
-// text and its link targets, so an item that links another page is another item.
+// text, letter case included, and its link targets, so an item that links
+// another page is another item.
 func itemKey(text string) string {
 	norm := plainText(text)
 	for _, at := range mdLinkRe.FindAllStringIndex(text, -1) {
 		m := mdLinkRe.FindStringSubmatch(text[at[0]:at[1]])
 		norm += "\x00" + m[2] + m[3]
 	}
-	sum := sha256.Sum256([]byte("forgectl desk checklist item\x00" + strings.ToLower(norm)))
+	sum := sha256.Sum256([]byte("forgectl desk checklist item\x00" + norm))
 	return hex.EncodeToString(sum[:8])
 }
 
@@ -283,6 +305,46 @@ func openComment(line string) []string {
 		return nil
 	}
 	return append(m, commentEnd)
+}
+
+// opensLateComment reports whether line opens an HTML comment that it does not
+// close, wherever in the line that is. An opener in a code span, or after a
+// backslash, is text.
+func opensLateComment(line string) bool {
+	for i := 0; i < len(line); {
+		switch {
+		case line[i] == '\\':
+			i += 2
+		case line[i] == '`':
+			run := backticks(line[i:])
+			i += run
+			// The span ends at the next run of the same length; with none, the
+			// backticks are text.
+			for j := i; j < len(line); j++ {
+				if n := backticks(line[j:]); n == run {
+					i = j + n
+					break
+				} else if n > 0 {
+					j += n - 1
+				}
+			}
+		case strings.HasPrefix(line[i:], "<!--"):
+			// "<!-->" is a whole comment, so the end may share the opener's dashes.
+			end := strings.Index(line[i+2:], commentEnd)
+			if end < 0 {
+				return true
+			}
+			i += 2 + end + len(commentEnd)
+		default:
+			i++
+		}
+	}
+	return false
+}
+
+// backticks is the length of the run of backticks s starts with.
+func backticks(s string) int {
+	return len(s) - len(strings.TrimLeft(s, "`"))
 }
 
 // closesFence reports whether line closes the fence or comment opened with fence.
