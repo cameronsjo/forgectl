@@ -63,10 +63,16 @@ const (
 	deskAsksMinCols      = 40
 )
 
+// deskFPS is how often bubbletea looks for a new frame to write, for the
+// dashboard and the asks view. Its default of 60 wakes an idle desk 60 times
+// a second, about 1% of a core by itself (#1803). At 20 a new frame is
+// written within 50ms.
+const deskFPS = 20
+
 // RunDeskAsks runs the asks view until the operator quits.
 func RunDeskAsks(ctx context.Context, opts DeskAsksOptions) error {
 	m := newDeskAsksModel(ctx, opts)
-	_, err := tea.NewProgram(m, keymap.ProgramOptions(ctx)...).Run()
+	_, err := tea.NewProgram(m, append(keymap.ProgramOptions(ctx), tea.WithFPS(deskFPS))...).Run()
 	return err
 }
 

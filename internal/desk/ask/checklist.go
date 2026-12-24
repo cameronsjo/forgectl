@@ -7,11 +7,12 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // ChecklistItem is one unchecked "- [ ]" item of a checklist.
@@ -43,14 +44,14 @@ type Checklist struct {
 }
 
 var (
-	checkItemRe = regexp.MustCompile(`^(\s*)(?:[-*+]|\d{1,9}[.)])\s+\[([ xX])\](?:\s+(.*))?$`)
-	listItemRe  = regexp.MustCompile(`^\s*(?:[-*+]|\d{1,9}[.)])\s`)
-	headingRe   = regexp.MustCompile(`^ {0,3}(#{1,6})(?:\s+(.*?))?(?:\s+#+)?\s*$`)
+	checkItemRe = lazyregexp.New(`^(\s*)(?:[-*+]|\d{1,9}[.)])\s+\[([ xX])\](?:\s+(.*))?$`)
+	listItemRe  = lazyregexp.New(`^\s*(?:[-*+]|\d{1,9}[.)])\s`)
+	headingRe   = lazyregexp.New(`^ {0,3}(#{1,6})(?:\s+(.*?))?(?:\s+#+)?\s*$`)
 	// fenceRe is a code fence's line. Group 1 is the list markers it may
 	// open after ("1. ```sh").
-	fenceRe  = regexp.MustCompile("^((?:\\s*(?:[-*+]|\\d{1,9}[.)])\\s+(?:\\[[ xX]\\]\\s+)?)*)\\s*(`{3,}|~{3,})(.*)$")
-	strongRe = regexp.MustCompile(`(^|[^\pL\pN_])__([^_](?:.*?[^_])?)__($|[^\pL\pN_])`)
-	mdLinkRe = regexp.MustCompile(`!?\[([^\]]*)\]\(\s*<?([^\s)>]+)>?(?:\s+"[^"]*")?\s*\)`)
+	fenceRe  = lazyregexp.New("^((?:\\s*(?:[-*+]|\\d{1,9}[.)])\\s+(?:\\[[ xX]\\]\\s+)?)*)\\s*(`{3,}|~{3,})(.*)$")
+	strongRe = lazyregexp.New(`(^|[^\pL\pN_])__([^_](?:.*?[^_])?)__($|[^\pL\pN_])`)
+	mdLinkRe = lazyregexp.New(`!?\[([^\]]*)\]\(\s*<?([^\s)>]+)>?(?:\s+"[^"]*")?\s*\)`)
 )
 
 // stepsCut ends steps that were too long to keep whole.
@@ -325,8 +326,8 @@ func clipSteps(s string) string {
 }
 
 var (
-	linearWorkspaceRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$`)
-	linearIssueRe     = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,15}-[1-9][0-9]{0,8}$`)
+	linearWorkspaceRe = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$`)
+	linearIssueRe     = lazyregexp.New(`^[A-Za-z][A-Za-z0-9]{0,15}-[1-9][0-9]{0,8}$`)
 )
 
 // LinearIssue is a Linear issue named by its web address.

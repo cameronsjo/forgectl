@@ -28,6 +28,13 @@ type HubHeader struct {
 	HasReviews     bool
 	ReviewsRunning int
 
+	// DeskWaiting counts the desk items that wait for the operator, AsksOpen
+	// the desk's open asks.
+	HasDesk     bool
+	DeskWaiting int
+	HasAsks     bool
+	AsksOpen    int
+
 	HasDoctor    bool
 	DoctorResult string
 	DoctorAge    time.Duration
@@ -42,6 +49,9 @@ const hubHeaderValueMax = 32
 // when nothing is available, and the caller then shows the plain title.
 func (h HubHeader) Line() string {
 	var parts []string
+	if phrase := h.deskPhrase(); phrase != "" {
+		parts = append(parts, phrase) // first: it is what needs the operator
+	}
 	if project := capSafe(h.Project, hubHeaderValueMax); project != "" {
 		if branch := capSafe(h.Branch, hubHeaderValueMax); branch != "" {
 			project += " @ " + branch
@@ -63,6 +73,29 @@ func (h HubHeader) Line() string {
 		}
 	}
 	return strings.Join(parts, " · ")
+}
+
+// deskPhrase says what waits on the desk and which command opens it (the
+// dashboard for scripts, `desk ui` once an ask is open, since only it answers
+// asks), or "" when nothing is known to wait.
+func (h HubHeader) deskPhrase() string {
+	var counts []string
+	open := meta.AppName + " desk"
+	if h.HasDesk && h.DeskWaiting > 0 {
+		counts = append(counts, fmt.Sprintf("%d waiting", h.DeskWaiting))
+	}
+	if h.HasAsks && h.AsksOpen > 0 {
+		noun := "asks"
+		if h.AsksOpen == 1 {
+			noun = "ask"
+		}
+		counts = append(counts, fmt.Sprintf("%d %s", h.AsksOpen, noun))
+		open += " ui"
+	}
+	if len(counts) == 0 {
+		return ""
+	}
+	return "desk: " + strings.Join(counts, ", ") + " → " + open
 }
 
 // reviewsPhrase renders the lifecycle store's running count in the mockup's

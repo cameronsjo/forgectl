@@ -167,16 +167,22 @@ func Save(dir string, r *Record) error {
 	if !validSessionID(r.ID) {
 		return fmt.Errorf("refusing to store record with invalid session id %q", r.ID)
 	}
+	return writeRecord(dir, r.ID, r)
+}
+
+// writeRecord atomically writes v as <dir>/<id>.json. The caller has
+// validated id.
+func writeRecord(dir, id string, v any) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create resume store %s: %w", termsafe.QuotePath(dir), termsafe.Error(err))
 	}
 	// termsafe:allow-raw-json persisted resume record, never command output
-	data, err := json.MarshalIndent(r, "", "  ")
+	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	final := filepath.Join(dir, r.ID+".json")
-	tmp, err := os.CreateTemp(dir, r.ID+".*.tmp")
+	final := filepath.Join(dir, id+".json")
+	tmp, err := os.CreateTemp(dir, id+".*.tmp")
 	if err != nil {
 		return fmt.Errorf("create temp record in %s: %w", termsafe.QuotePath(dir), termsafe.Error(err))
 	}

@@ -30,10 +30,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"regexp"
 	"strings"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/pr"
 )
 
@@ -59,7 +59,7 @@ const MaxHostBytes = 256
 //
 // The pattern is pr.HostnamePattern, so a Ref's host (validated in internal/pr,
 // which this package imports) and a configured host share one charset.
-var reHost = regexp.MustCompile(pr.HostnamePattern)
+var reHost = lazyregexp.New(pr.HostnamePattern)
 
 // ErrUnpinnableGhPath is returned when a `gh` command is routed through a
 // Runner method that cannot carry the host pin. exec.Runner's stdin and

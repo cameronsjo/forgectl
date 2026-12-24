@@ -6,13 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/pr"
 )
 
@@ -25,7 +25,7 @@ import (
 //
 // The charset has no length bound, so NewGitea caps the value at
 // MaxGiteaHostBytes first (#562).
-var reGiteaHost = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$`)
+var reGiteaHost = lazyregexp.New(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$`)
 
 // MaxGiteaHostBytes caps a configured Gitea host, port included. 253 is the
 // DNS name limit, the same ceiling githubauth.MaxHostSegmentBytes applies to

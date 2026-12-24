@@ -101,6 +101,17 @@ Every item, including TTY items and batch steps, SHALL start in the user's home 
 - **THEN** status shows it `held` with the reason
 - **AND** approving it is refused
 
+### Requirement: Item detail names the outcome
+`desk status NAME` SHALL print the item's shared status as `work_status`, with `work_on` and `work_reason` when set, matching `--json`'s `work`. When it prints an `events` path whose file does not exist, it MUST print `events_exists=false` after it.
+
+#### Scenario: Failed run
+- **WHEN** `desk status NAME` runs on a `done` item that exited 1
+- **THEN** it prints `state=done`, `work_status=blocked` and `work_reason=failed: exit 1`
+
+#### Scenario: Waiting item
+- **WHEN** `desk status NAME` runs on an item that has not started
+- **THEN** the `events=` line is followed by `events_exists=false`
+
 ### Requirement: Watch a run for agents
 `forgectl desk watch <name>` SHALL print the item's event lines as they arrive and exit 0 on `RUN-END rc=0`; 1 on another rc, `RUN-LOST`, a skipped item or no such item; 2 on usage; 75 when `--deadline` passes first; 130 on SIGINT or SIGTERM; and 141 when stdout closes. On 75 and 130 the last line MUST be `resume=forgectl desk watch NAME --skip N ...`. With no `--deadline` and no terminal on stdin it MUST stop after 540 seconds.
 
@@ -561,6 +572,17 @@ The `desk ui` footer SHALL list a response key only when the selected ask is ope
 #### Scenario: Replay of an item that never ran
 - **WHEN** `desk show NAME --json --at 0` names a waiting, held or skipped item with no events
 - **THEN** `state` is still the item's own, not `running`
+
+### Requirement: Watch verdict as JSON
+`forgectl desk watch <name> --json` SHALL print no event lines and, when the watch stops, one object `{"outcome","rc","resume","detail"}` on stdout in the shape of `desk run --json`, with `outcome` one of `finished`, `lost`, `skipped`, `not_found` or `running`. Exit codes MUST be the same as without `--json`. `resume` MUST be empty unless `outcome` is `running`. On 130 and 141 it SHALL write one failure object carrying `resume` to stderr. `--json` with `--responses` MUST exit 2.
+
+#### Scenario: Watched run fails
+- **WHEN** an agent runs `forgectl desk watch 17-fix --json` and the run ends with rc 3
+- **THEN** stdout is one object with `outcome` `finished` and `rc` 3, stderr is empty, and the exit code is 1
+
+#### Scenario: Deadline passes with --json
+- **WHEN** `forgectl desk watch 17-fix --json --deadline 60` runs and nobody approves the item within 60 seconds
+- **THEN** it exits 75 with `outcome` `running` and a `resume` command that keeps `--json`
 
 ### Requirement: Import asks from a checklist issue
 `desk import-linear ISSUE-URL` SHALL read a Linear issue's description as markdown, from stdin or `--file`, and record one ask for each unchecked checklist item. The item's line SHALL become the title and the lines nested under it the steps. A ticked item MUST NOT become an ask. It MUST NOT contact Linear, and MUST NOT read or store a Linear credential.

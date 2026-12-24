@@ -8,13 +8,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/attention"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 const (
@@ -33,8 +33,8 @@ const (
 )
 
 var (
-	workerNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
-	repoBulletRe = regexp.MustCompile("^- `([A-Za-z0-9][A-Za-z0-9_.-]{0,99})/([A-Za-z0-9][A-Za-z0-9_.-]{0,99})`")
+	workerNameRe = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+	repoBulletRe = lazyregexp.New("^- `([A-Za-z0-9][A-Za-z0-9_.-]{0,99})/([A-Za-z0-9][A-Za-z0-9_.-]{0,99})`")
 )
 
 // ReadBriefs reads the worker directories under dir whose names start with

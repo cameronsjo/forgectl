@@ -18,7 +18,7 @@ forgectl status --tui                    # the cockpit: the same sections on one
 | Section | Source | Same data as |
 | --- | --- | --- |
 | `git` | Working-tree state of every local project under the projects root (`$PROJECTS_DIR`, else `~/Projects`). Local only: it runs `git status` per project and never queries a forge. | the local clones in `projects list` |
-| `prs` | Your active clean-room reviews, the PRs awaiting your review, and your own open PRs. The last two are `gh search prs` calls on the configured `[github]` host, reused for up to a minute ([the shared GitHub cache](../github-cache.md)). | `pr dash --json` |
+| `prs` | Your active clean-room reviews, the PRs awaiting your review, and your own open PRs. The last two are `gh search prs` calls on the configured `[github]` host, reused for up to a minute by default ([the shared GitHub cache](../github-cache.md)). | `pr dash --json` |
 | `clean` | The dry-run reclaim total for dep/build directories under the `[clean]` root. | `clean --json`, totals only |
 | `bench` | The hearth and chronicle health card. | `bench status --json` |
 
@@ -154,7 +154,7 @@ The human view can change between releases. Scripts should read `--json`, whose 
   | `?` | Shows the key help. |
   | `q` `esc` `ctrl+c` | Quit. `esc` clears an active filter first. |
 
-- **Refresh.** Opening the cockpit runs one full collection. After that, only `git` refreshes itself, every 60s; it reads local clones and makes no network call. `prs` (which calls `gh`), `clean` and `bench` refresh only when you press `r` or `R`. The first `prs` read can reuse a result up to a minute old, and `r` and `R` always ask GitHub. A section refreshes at most once every 15s, and only one refresh per section runs at a time. A section whose source is still running after its `--timeout` shows as failed, but stays `refreshing…`, and refuses another refresh, until that source has actually returned.
+- **Refresh.** Opening the cockpit runs one full collection. After that, only `git` refreshes itself, every 60s; it reads local clones and makes no network call. `prs` (which calls `gh`), `clean` and `bench` refresh only when you press `r` or `R`. The first `prs` read can reuse a result up to a minute old (`[github_cache]` changes that), and `r` and `R` always ask GitHub. A section refreshes at most once every 15s, and only one refresh per section runs at a time. A section whose source is still running after its `--timeout` shows as failed, but stays `refreshing…`, and refuses another refresh, until that source has actually returned.
 
 `--tui` needs a terminal on both stdin and stdout. Without one, it exits 1 and points at `--json`. Under `TERM=dumb`, which cannot draw a full-screen view, it exits 1 and points at plain `status`. It can't be combined with `--json` or `--strict` (exit 2). `--timeout` still bounds each section. Every name, title, path, note and error is escaped for the terminal and capped.
 

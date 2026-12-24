@@ -12,7 +12,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +19,7 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -39,7 +39,7 @@ const neutralMarker = "(forgectl msg)"
 // space or underscore between the words, spaces inside the brackets. CleanBody
 // has already dropped invisible runes and applied NFKC, so zero-width joins,
 // soft hyphens and fullwidth brackets are gone before it runs.
-var markerLike = regexp.MustCompile(`(?i)\[\s*/?\s*forgectl[\p{Pd}\s_]*msg\s*\]`)
+var markerLike = lazyregexp.New(`(?i)\[\s*/?\s*forgectl[\p{Pd}\s_]*msg\s*\]`)
 
 // SystemSender is the name forgectl uses for its own notices (idle, expiry).
 // It is never a recipient.
@@ -81,7 +81,7 @@ type Message struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-var namePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
+var namePattern = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
 
 // ErrBadName marks a worker name ValidateName refused. Its text is the start
 // of every such error ("worker name \"x\": ...").

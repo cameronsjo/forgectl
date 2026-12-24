@@ -56,7 +56,7 @@ func menuFixtureDoc(t *testing.T) (menuJSON, tui.HubHeader) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	header := tui.HubHeader{Project: "forgectl", Branch: "main", HasReviews: true, ReviewsRunning: 1}
+	header := tui.HubHeader{Project: "forgectl", Branch: "main", HasReviews: true, ReviewsRunning: 1, HasDesk: true, DeskWaiting: 1, HasAsks: true}
 	return menuDocument(root, collectHubSections(root, true, []*cobra.Command{prs}), header), header
 }
 
@@ -123,7 +123,7 @@ func TestMenuHeader_NullsEscapesAndCaps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `{"project":null,"branch":null,"reviews":null}`; string(raw) != want {
+	if want := `{"project":null,"branch":null,"reviews":null,"desk":null,"asks":null}`; string(raw) != want {
 		t.Errorf("unavailable header = %s, want %s", raw, want)
 	}
 

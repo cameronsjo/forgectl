@@ -259,6 +259,8 @@ type workerSpec struct {
 	role string
 	// allowUnsafePluginDisable is --allow-guarded-plugin-disable for role.
 	allowUnsafePluginDisable bool
+	// credentials is what --env-file holds, or nil. It must never be printed.
+	credentials map[string]string
 }
 
 // surfaceName is the spec's worker surface, hc when unset.
@@ -288,6 +290,7 @@ func (spec workerSpec) request(cfg config.LaunchConfig, cwd string, injected map
 	req.ReadOnly = spec.readOnly
 	req.Role = spec.role
 	req.AllowUnsafePluginDisable = spec.allowUnsafePluginDisable
+	req.CredentialEnv = spec.credentials
 	return req
 }
 
@@ -546,6 +549,19 @@ func attemptWorker(ctx context.Context, led *worker.Ledger, name, branch string,
 	return attempt, err
 }
 
+// newWorkerSpec turns a worker launch's flags into its spec. It reads
+// --env-file, so a file forgectl refuses stops the launch before anything is
+// created.
+func newWorkerSpec(opts surfaceLaunchOptions, configDir string) (workerSpec, error) {
+	credentials, err := readCredentialEnv(opts.EnvFile)
+	if err != nil {
+		return workerSpec{}, err
+	}
+	return workerSpec{target: opts.Target, name: opts.DisplayName, branch: opts.Worktree, readOnly: opts.ReadOnly, harness: opts.Harness, allowPATH: opts.AllowPATH,
+		configDir: configDir, model: opts.Model, surface: opts.Backend, launcherMode: opts.InheritMode, herdrSpace: opts.HerdrSpace, parent: opts.Parent,
+		role: opts.Role, allowUnsafePluginDisable: opts.AllowUnsafePluginDisable, credentials: credentials}, nil
+}
+
 // runWorkerLaunch wires the real steps: hc only, a validated name, the repo
 // top as the ledger key, and the worker posture floor on the invocation.
 func runWorkerLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOptions) error {
@@ -557,6 +573,9 @@ func runWorkerLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOpt
 		}
 		if opts.Harness != "" && opts.Harness != "claude" {
 			return WithExitCode(errReadOnlyNotClaude, exitUsage)
+		}
+		if opts.EnvFile != "" {
+			return WithExitCode(errEnvFileNeedsWorktree, exitUsage)
 		}
 	}
 	if opts.Backend != workerSurfaceHc {
@@ -588,9 +607,10 @@ func runWorkerLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOpt
 	if configDir != "" && opts.Harness != "" && opts.Harness != "claude" {
 		return WithExitCode(errProfileNotClaude, exitUsage)
 	}
-	spec := workerSpec{target: opts.Target, name: opts.DisplayName, branch: opts.Worktree, readOnly: opts.ReadOnly, harness: opts.Harness, allowPATH: opts.AllowPATH,
-		configDir: configDir, model: opts.Model, surface: opts.Backend, launcherMode: opts.InheritMode, herdrSpace: opts.HerdrSpace, parent: opts.Parent,
-		role: opts.Role, allowUnsafePluginDisable: opts.AllowUnsafePluginDisable}
+	spec, err := newWorkerSpec(opts, configDir)
+	if err != nil {
+		return WithExitCode(err, exitUsage)
+	}
 	ctx, warn := cmd.Context(), cmd.ErrOrStderr()
 	setup, err := prepareWorker(ctx, warn, deps, spec)
 	if err != nil {
@@ -691,11 +711,13 @@ var errReadOnlyNotClaude = errors.New("--read-only runs claude only: forgectl ha
 
 // checkProfileHarness refuses a --profile for a worker whose harness, after
 // the --harness override or else the launch profile matched at its worktree,
-// is not claude, and a --read-only for the same. It runs before the worktree
+// is not claude, a --read-only for the same, and any worker whose harness is
+// declared in [launch.harnesses]. It runs before the worktree
 // or the ledger row exists; the build step would refuse the same launch only
 // after it.
 func checkProfileHarness(lc config.LaunchConfig, worktree string, spec workerSpec) error {
-	if spec.configDir == "" && !spec.readOnly {
+	claudeOnly := spec.configDir != "" || spec.readOnly
+	if !claudeOnly && len(lc.Harnesses) == 0 {
 		return nil
 	}
 	harness := spec.harness
@@ -706,8 +728,11 @@ func checkProfileHarness(lc config.LaunchConfig, worktree string, spec workerSpe
 		}
 		harness = p.Harness
 	}
+	if err := launch.CheckWorkerHarness(lc, harness); err != nil {
+		return err
+	}
 	switch {
-	case harness == "claude":
+	case harness == "claude" || !claudeOnly:
 		return nil
 	case spec.readOnly:
 		return errReadOnlyNotClaude

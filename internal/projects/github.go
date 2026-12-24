@@ -122,7 +122,7 @@ func cachedListOrg(ctx context.Context, run exec.Runner, cache *ghcache.Cache, r
 		return nil
 	}
 	out, fresh, err := cache.Read(ctx, githubauth.Runner(run, host), ghcache.Query{
-		Kind: "repos", Host: host,
+		Kind: ghcache.KindRepoList, Host: host,
 		Args: []string{"repo", "list", org, "--limit", "1000", "--json", "name,sshUrl,isPrivate"},
 		TTL:  ghcache.RepoListTTL, Refresh: refresh, Validate: parse,
 	})

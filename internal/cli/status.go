@@ -18,7 +18,6 @@ import (
 	"github.com/cameronsjo/forgectl/internal/bench"
 	cleanpkg "github.com/cameronsjo/forgectl/internal/clean"
 	"github.com/cameronsjo/forgectl/internal/config"
-	"github.com/cameronsjo/forgectl/internal/ghcache"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/pr"
 	"github.com/cameronsjo/forgectl/internal/projects"
@@ -207,7 +206,7 @@ func newStatusCmd(deps module.Deps) *cobra.Command {
 func defaultStatusSources(deps module.Deps) statusSources {
 	prs := func(load func(*pr.Client, context.Context) (pr.Dashboard, []string, error)) status.Source[prDashJSON] {
 		return func(ctx context.Context) (prDashJSON, []string, error) {
-			client := newPrClient(deps.Runner, prGitHubHostOption(deps.Runner, deps.Cfg.Github.Host), pr.WithDashCache(ghcache.Default()))
+			client := newPrClient(deps.Runner, prGitHubHostOption(deps.Runner, deps.Cfg.Github.Host), pr.WithDashCache(githubCache(deps.Cfg.GhCache)))
 			dash, notes, err := load(client, ctx)
 			if err != nil {
 				return prDashJSON{}, nil, err
@@ -283,7 +282,7 @@ the command. --strict exits 1 after the report when any section is not ok.
   forgectl status --json --limit 20  each list cut to 20 rows; "bound" says what was cut
   forgectl status --limit 30       the text view lists up to 30 rows per list, not 10 and 5
   forgectl status --timeout 5s     give each section five seconds
-  forgectl status --refresh        ask GitHub now, not a result up to a minute old
+  forgectl status --refresh        ask GitHub now, not a recent saved result
   forgectl status --tui            the cockpit: the same sections, refreshing in place
 
 --tui needs a terminal on stdin and stdout. git refreshes itself every

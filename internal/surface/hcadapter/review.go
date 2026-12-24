@@ -215,3 +215,6 @@ func (a *Adapter) LocateReview(ctx context.Context, ref backend.Ref, server back
 	}
 	return ReviewTerminal{Ref: ref, Address: t.Address, Finished: t.State == stateFinished}, nil
 }
+
+// LabelRole is the label that marks a terminal as a review's.
+const LabelRole = roleLabel

@@ -179,3 +179,13 @@ An `acceptEdits` worker stopped at a permission prompt each time it reported bac
 - **One recipient.** The rule names `coordinator`, the session that launched the worker. A send to any other name still prompts, and worker-to-worker messages stay off.
 - **Files.** `--file` and `@path` let the worker send a file it names to the coordinator, on the same machine. That adds no reach: the worker can already read the file, and the 2026-10-07 list already lets it run any command and push.
 - **What the coordinator receives** is marked as another agent's text, so it cannot approve anything.
+
+## Amendment 2026-12-24: a launch can give a worker task credentials
+
+The owner's decision (cameronsjo/forgectl#1239, 2026-10-14): loosen the worker environment for env-file credentials only. A settings overlay and a per-worker plugin set stay closed until a real task needs them.
+
+`surface launch --worktree` takes `--env-file <file>`: a private file whose variables are added to that one worker's environment, after the allowlist. An external scheduler uses it to give a worker a run id and a short-lived token to report back with.
+
+- **Credentials, not configuration.** Names that set how the harness, its hooks, its shell or its loader runs are refused, so a wrong file does not turn a guard off, switch the account or change the posture. The list covers known cases and stops no adversary. A cloud provider key is allowed as a task credential, although a harness that bills through that provider would use it.
+- **The file must be private** (regular, owned by the operator, no group or other access), and values never reach an argument, the ledger, output or an error.
+- **No containment is claimed.** A worker runs as the operator and can read and print what it is given. The boundary is the token's own scope and expiry.

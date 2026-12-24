@@ -567,7 +567,7 @@ Every worker launch SHALL set `FORGECTL_DRAIN_WORKER=1` in the worker's environm
 - **THEN** `surface status` exits 1
 
 ### Requirement: Worker usage
-`surface usage <name>` SHALL price that worker's session from the transcript its ledger row records, asking nothing of GitHub. Exit 0 priced, 1 not priced with the reason, 2 usage, including no name.
+`surface usage <name>` SHALL price the session of a worker whose ledger row records a transcript, from that transcript. A codex worker's row records none, and the "Codex worker usage" requirement covers it. The command MUST ask nothing of GitHub for any worker. Exit 0 priced, 1 not priced with the reason, 2 usage, including no name.
 
 #### Scenario: No name
 - **WHEN** `surface usage` runs with no worker name
@@ -747,3 +747,51 @@ A claude worker launched in `acceptEdits` SHALL carry an allow rule for `forgect
 #### Scenario: Worker in another mode
 - **WHEN** a claude worker is launched in `auto` or `plan`
 - **THEN** its `--settings` carry no allow rule for `surface send`
+
+### Requirement: Surface launch of a declared harness
+A plain `surface launch` SHALL accept a harness declared in `[launch.harnesses]`, from the profile or `--harness`. forgectl MUST NOT stamp an `agent.kind` label for it, and MUST NOT check folder trust for it. A binary found on `PATH` still needs `--allow-path-binary`.
+
+#### Scenario: Override names a declared harness
+- **WHEN** `agy` is declared with a `bin` and the operator runs `forgectl surface launch . --surface hc --harness agy`
+- **THEN** the terminal starts `agy` with its own mapped posture
+
+#### Scenario: Worker refused
+- **WHEN** the same command adds `--worktree feat/x`
+- **THEN** it is refused and no worktree or ledger row is created
+
+### Requirement: Codex worker usage
+`surface usage <name>` for a codex worker SHALL read the newest interactive codex session started in the worker's worktree since its launch, from `CODEX_HOME/sessions`, and report its tokens and its last turn as `working`, `done`, `failed` or `aborted`; `--turns` SHALL list every turn. Usage MUST read `priced: false`, naming the models. Sessions left out MUST be noted. Exit 0 read, 1 no session found or unreadable, 2 usage, including `--turns` for a worker that is not codex.
+
+#### Scenario: Turn ended
+- **WHEN** a codex worker has finished its second turn and `surface usage w1 --json` runs
+- **THEN** `last_turn.state` is `done`, with that turn's tokens, and `tokens` holds the session's
+
+#### Scenario: Turn running
+- **WHEN** the session file records a turn's start and no end
+- **THEN** `last_turn.state` is `working`
+
+#### Scenario: Codex run by the worker
+- **WHEN** the worker itself ran `codex exec` in its worktree
+- **THEN** that session is not read as the worker's
+
+### Requirement: Worker task credentials
+`surface launch --worktree` SHALL accept `--env-file <file>` and add its `KEY=value` variables to that worker's environment, over the launch profile's `env`. Any other launch MUST refuse the flag. No value may reach an argument, the ledger, output or an error.
+
+#### Scenario: Run token
+- **WHEN** a worker launches with `--env-file run.env`, mode 0600, holding `RUN_TOKEN=x`
+- **THEN** the harness's environment holds `RUN_TOKEN=x`, and the ledger row and `--json` output do not mention it
+
+#### Scenario: No worktree
+- **WHEN** `--env-file` is given with `--read-only`, with a handoff `--brief`, or on a plain launch
+- **THEN** the launch exits 2 and creates nothing
+
+### Requirement: Credential file checks
+The `--env-file` file MUST be a regular file, not a symlink, owned by the user, with no group or other access, and at most 64 KiB. A name that sets how the worker itself runs MUST be refused: the allowlist's names, `FORGECTL_*`, `CADENCE_*`, the harnesses' account and endpoint variables, proxies, and code loaders. A refusal SHALL exit 2 before anything is created.
+
+#### Scenario: File others can read
+- **WHEN** the file's mode is 0644
+- **THEN** the launch exits 2, saying to `chmod 600` it, and creates nothing
+
+#### Scenario: Guard switch
+- **WHEN** the file sets `CADENCE_BYPASS`
+- **THEN** the launch exits 2 and creates nothing

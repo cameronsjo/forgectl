@@ -5,7 +5,7 @@ Personal dev-experience CLI for a headless macOS workbench driven over SSH — f
 Built for two hands and one thumb:
 
 - **Power mode** — typed verbs (`forgectl pr list`, `forgectl projects pick`). Full keyboard, full control.
-- **Thumb mode** — bare `forgectl` opens a hub over every command group: a status line (project and branch, PR reviews), the pinned daily verbs, your most-used recent commands, then every other command in four areas (agents, repos, shell, setup) one key away. A command that needs an argument asks for it in place, with a picker where one exists, and shows the exact `$ forgectl …` line before it runs. Fixed number keys, `/` to search every command. Narrow-screen. Forgiving input. Works fine in Termius over mosh.
+- **Thumb mode** — bare `forgectl` opens a hub over every command group: a status line (what waits on your desk, project and branch, PR reviews), the pinned daily verbs, your most-used recent commands, then every other command in four areas (agents, repos, shell, setup) one key away. A command that needs an argument asks for it in place, with a picker where one exists, and shows the exact `$ forgectl …` line before it runs. Fixed number keys, `/` to search every command. Narrow-screen. Forgiving input. Works fine in Termius over mosh.
 
 ## Install
 
@@ -56,6 +56,7 @@ deep-dive get a link here.
 | `attention` | Per-machine attention queue: what the desk, its asks and the sweep are waiting on you for, by delay cost | [attention](docs/commands/attention.md) |
 | `events` | Event log of the PRs your sessions watch: pushes, checks, reviews, merges as typed events, read by c3 and cadence-hooks | [events](docs/commands/events.md) |
 | `slot` | Machine-wide limit on heavy runs: a test suite or build waits its turn behind other sessions' | [slot](docs/commands/slot.md) |
+| `schedule` | Recurring machine jobs declared in config and run by one agent, instead of a script and a LaunchAgent each | [schedule](docs/commands/schedule.md) |
 | `recipe` | Run small built-in workbench recipes (alias: `r`) | [recipe](docs/commands/recipe.md) |
 | `workflow` | Run declarative workflows composing forgectl's other verbs (alias: `flow`) | [workflow](docs/commands/workflow.md) |
 | `bench` | Discover, health-check, and wire the local dev bench (hearth, chronicle) | [bench](docs/commands/bench.md) |
@@ -108,12 +109,12 @@ forgectl init --dry-run     # list the sections init would add; write nothing
 forgectl status                          # a "what needs you" verdict, then one glyph-led line per section
 forgectl status --json                   # every section and row; a failed source is a per-section error
 forgectl status --json --strict          # same, but exit 1 when any section degraded or failed
-forgectl status --refresh                # ask GitHub for the prs section now, not a result up to a minute old
+forgectl status --refresh                # ask GitHub for the prs section now, not a recent saved result
 
 # projects — cross-host project inventory (alias: proj)
 forgectl projects list [query]           # list all projects: local clones + your GitHub repos + your Gitea repos
 forgectl projects list --json            # machine-readable JSON (safe to pipe; degradation notes go to stderr)
-forgectl projects list --refresh         # ask GitHub now, not a listing up to 5 minutes old (see docs/github-cache.md)
+forgectl projects list --refresh         # ask GitHub now, not a recent saved listing (see docs/github-cache.md)
 forgectl projects list --host github.com # filter to one hostname (or "local")
 forgectl projects list --host git.example.com forge  # host filter + name substring
 forgectl projects pick [query]           # print the chosen project's path, cloning it if needed; with no terminal, candidates on stderr + exit 1 (aliases: p, open)
@@ -130,7 +131,7 @@ forgectl pr <ref> --dry-run              # resolve + print the plan, create noth
 forgectl pr prs                          # cross-repo open PRs (authored, assigned, review-requested); reviewed rows dimmed
 forgectl pr prs --json                   # machine-readable JSON (safe to pipe; notes go to stderr)
 forgectl pr dash                         # dashboard: active reviews, PRs awaiting you, your open PRs
-forgectl pr dash --refresh               # same, asking GitHub now, not a result up to a minute old
+forgectl pr dash --refresh               # same, asking GitHub now, not a recent saved result
 forgectl pr pick                         # multiselect with both descriptors TTY; otherwise sanitized owner/repo#N rows on stdout + exit 1
 forgectl pr reviewed mark <ref>          # mark a PR reviewed (dims it until the PR sees new activity)
 forgectl pr reviewed unmark <ref>        # clear a PR's reviewed mark
@@ -170,6 +171,8 @@ forgectl launch doctor             # check harness availability + launch config 
 # resume — get back into a Claude Code session after a terminal restart
 forgectl resume                    # pick from recent sessions across every repo, then resume in place
 forgectl resume forgectl           # filter by repo, name, cwd, or id; one hit resumes it, several list the candidates
+forgectl resume <id> <id> <id>     # resume several at once, each in its own herdr-app tab
+forgectl resume --herdr forgectl   # open one session in a herdr-app tab instead of here
 forgectl resume --fork             # branch a new session off the transcript — the only way into a still-running one
 forgectl resume --dry-run forge    # resolve and print the cwd + claude argv, exec nothing (never prompts)
 forgectl resume ls                 # list without acting (every subcommand returns; only bare `resume` execs)
@@ -179,6 +182,8 @@ forgectl resume snapshot --quiet   # same, silent — the form a Stop hook uses
 forgectl resume outdated           # list live sessions running an older claude than the one installed (read-only)
 forgectl resume outdated --json    # stable JSON array for scripts; see `resume outdated --help` for the field table
 forgectl resume restart --outdated # stop + resume those sessions in their herdr panes once each is idle (--dry-run: plan only)
+forgectl resume park --idle 2h     # stop sessions idle that long and close their panes, to free memory (--dry-run: plan only)
+forgectl resume unpark --all       # bring parked sessions back in herdr-app tabs (or name one)
 forgectl resume hooks run          # fire the [[resume.on_update]] hooks if claude changed version (--dry-run: show what would fire)
 forgectl resume hooks install      # install the launchd watcher that runs the hooks when claude updates (macOS)
 forgectl resume hooks status       # watcher installed/loaded, recorded versions, last hook runs (--json)
@@ -186,7 +191,7 @@ forgectl resume hooks status       # watcher installed/loaded, recorded versions
 # surface — start a harness inside a terminal manager without exposing its invocation
 forgectl surface launch <target> --surface hc             # hc (herdr-core) is the only surface; always explicit, never a default
 forgectl surface launch . --surface hc --name review       # override the display name (defaults to the target dir's name)
-forgectl surface launch . --surface hc --harness codex     # run codex here instead of the profile's harness (claude, codex, or pi)
+forgectl surface launch . --surface hc --harness codex     # run codex here instead of the profile's harness (claude, codex, pi, or one declared in [launch.harnesses])
 forgectl surface launch . --surface hc --here              # start claude in the target, not at its repo root
 forgectl surface launch . --surface hc --worktree feat/x --name x   # coordinator worker: own worktree under .claude/worktrees/x, own hc terminal, ledger row
 forgectl surface launch . --surface hc --worktree feat/x --name x --brief @brief.md   # first brief as the harness's prompt argument, nothing typed; pass --surface hc to list/read/ready/wait/brief/close/forget
@@ -198,7 +203,7 @@ forgectl surface keys x esc        # close the question worker x is stopped at, 
 forgectl surface wait x --json     # wait until worker x's turn settles at its prompt
 forgectl surface read x --report   # the REPORT line for x's last brief (check it against git before trusting it)
 forgectl surface list --orphans    # this repo's workers: present, gone, or unreadable (--json adds session id, terminal id and transcript path)
-forgectl surface usage x --json    # price x's transcript, no GitHub call
+forgectl surface usage x --json    # price x's transcript (tokens and turns for codex), no GitHub call
 forgectl surface close x           # close x's workspace; remove its worktree only if no work is lost; never deletes the branch
 forgectl surface forget x --surface hc   # drop x's ledger row once hc proves its terminal gone (a wiped core), or once a closed x's kept worktree is gone; touches nothing else
 forgectl surface detect --json     # which surface can host a worker here, whether its server runs, and whether you are inside it; starts nothing
@@ -342,6 +347,14 @@ forgectl events state "owner/repo#12" --json  # the last snapshot the merge gate
 # slot — one limit on heavy runs, shared by every session on the machine (Unix only)
 forgectl slot run -- go test ./...       # wait for a slot, run, exit with the command's code; 75 when --wait (30m) runs out
 forgectl slot ls --json                  # who holds a slot and who waits
+
+# schedule — recurring machine jobs ([[schedule.job]]), run by one launchd agent or systemd user timer
+forgectl schedule list                   # each job: command, schedule, last run, exit code, next run (--json)
+forgectl schedule run NAME               # run one now (--dry-run: its dry_run command); exit 1 when the job fails
+forgectl schedule log NAME -n 50         # the end of what it printed
+forgectl schedule install                # install the agent (--dry-run prints it); uninstall removes it
+forgectl schedule import                 # LaunchAgents and crontab entries, with ids; import ID prints the config block to paste (changes nothing)
+forgectl schedule tick                   # run what is due; the agent does this every 5 minutes
 
 # sweep — the chief-of-staff ledger: workers, PRs, what waits on you; feeds `attention list` (Unix only)
 forgectl sweep --json                    # needs [sweep] owner, since, briefs, reviewers (or flags); exit 2 names a missing key
