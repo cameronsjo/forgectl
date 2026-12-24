@@ -50,10 +50,6 @@ func raiseSIGTERM() error {
 // raiseSIGTERM with no other handler from ending the binary: such a test must
 // notice for itself that its signal was not handled.
 func reportUnexpectedSIGTERM(w io.Writer) {
-	// Notify would re-enable a signal inherited as ignored.
-	if signal.Ignored(syscall.SIGTERM) {
-		return
-	}
 	ch := make(chan os.Signal, 8)
 	signal.Notify(ch, syscall.SIGTERM)
 	go func() {
