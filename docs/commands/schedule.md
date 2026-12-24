@@ -31,7 +31,7 @@ dry_run = ["prune-notes", "/abs/notes", "--older-than", "14d", "--dry-run"]
 | `name` | 1 to 40 of `a-z`, `0-9` and `-`. It names the log file too. |
 | `command` | The argv, run with no shell. The program is a name on the agent's `PATH`, an absolute path, or starts with `~/`. Nothing else in it is expanded. |
 | `every` | `30m`, `12h`, `7d`, `2w`: from 5 minutes to 366 days, counted from the last start. |
-| `at` | `03:00`, or weekdays and a time: `sun 03:00`, `mon,thu 09:30`. Local time. Set exactly one of `every` and `at`. |
+| `at` | `03:00`, or weekdays and a time: `sun 03:00`, `mon,thu 09:30`. Local time. If the clocks skip that time in spring, the job runs at the first time after the gap: `02:30` becomes 03:00 that day. Set exactly one of `every` and `at`. |
 | `dir` | Working directory, absolute or starting with `~/`. Default: your home directory. |
 | `timeout_seconds` | How long one run may take. Default 3600, at most a day. |
 | `destructive` | The job deletes things. Until `enabled = true`, its runs execute `dry_run` instead of `command`. |
@@ -42,7 +42,9 @@ A job with an unknown key or a bad value stops every job, not only that one, and
 
 `tick` and `run` refuse, with exit 2, to run jobs from a `config.toml` that someone else could have written: one that is not owned by you or root, or is writable by group or other. `doctor` fails on it. `forgectl init`, `launch init` and the `claunch.conf` migration will not rewrite such a file while it declares a job, because the rewrite makes it private and so trusted. Check that the jobs are yours, then run `chmod go-w` on the file.
 
-Do not put a secret in `command` or `dry_run`: other processes can read an argv. `list` withholds an argument that looks like a credential.
+Do not put a secret in `command` or `dry_run`: other processes can read an argv. `list` and `import` print an argument that looks like a credential as `[redacted-arg]`, but this is best effort: a password in a form forgectl does not know is printed as it is.
+
+A `command` or `dry_run` that still holds `[redacted-arg]` is refused, so a block pasted from `import` cannot run until the real argument is back.
 
 ## When jobs run
 
@@ -51,7 +53,7 @@ Do not put a secret in `command` or `dry_run`: other processes can read an argv.
 - A slot missed while the machine was asleep or off gives **one** run when it is back, however many were missed.
 - A job that is new to this machine, or whose schedule you changed, waits for its next slot. Use `schedule run` to try it sooner.
 - Config is read again before each job runs, so an edit or a removal holds at once.
-- `schedule run` counts as the last run, except a `--dry-run` of an enabled job. It waits if another job is running.
+- `schedule run` counts as the last run, except a `--dry-run` of an enabled job. It waits if another job is running. It prints the output as `schedule log` does: a line at a time, control sequences escaped, a long line cut, and a line that looks like it holds a credential withheld. After a line over 1 MiB, the rest is only in the log.
 - At `timeout_seconds`, or when forgectl is told to stop, the job's process group gets SIGTERM, and SIGKILL 10 seconds later. So does a background process the command leaves behind when it exits.
 - A run cut short by a crash or power loss is recorded as `interrupted` and is not repeated before its next slot.
 
@@ -67,7 +69,7 @@ On another Unix system, run `forgectl schedule tick` every few minutes from your
 
 Both live in `schedule/` in forgectl's config directory: `state.json`, and `logs/<name>.log` (mode 0600). A run's output is cut at 10 MiB, and a log past 1 MiB is moved to `<name>.log.1` before the next run. On macOS the agent's own output goes to `agent.log`; on Linux, `journalctl --user -u forgectl-schedule`.
 
-`forgectl doctor` has a `schedule` row: it fails when a job's last run failed, and warns when a job is more than 15 minutes late, no agent is loaded, or the loaded agent has never recorded a job although `config.toml` and the agent have not changed for 15 minutes.
+`forgectl doctor` has a `schedule` row: it fails when a job's last run failed, and warns when a job is more than 15 minutes late, no agent is loaded, or the loaded agent has never recorded a job although `config.toml` and the agent have not changed for 15 minutes. On a system where no agent can be installed, it does not ask for one: it warns of a late job, or of one no tick has recorded, and says to run `schedule tick` from your own scheduler.
 
 ## Importing existing jobs
 
@@ -81,7 +83,7 @@ The notes name the differences forgectl knows of. cron and launchd differ from i
 
 - On Linux, cron runs a job whether or not you are logged in, but forgectl's user timer stops at logout unless linger is on. Turn it on with `loginctl enable-linger`. The note says whether it is on now.
 - A process the command leaves in the background (`work &`) is ended when the command exits, and the run can still count as `ok`. Make the command wait for its work.
-- An argument that looks like a credential is printed as `[redacted-arg]`. Put the real one back after pasting.
+- An argument that looks like a credential is printed as `[redacted-arg]`. Put the real one back when you paste: until then the config is invalid and no job runs. Check the block for passwords before you share it, since hiding them is best effort.
 - An entry with something a job cannot express is refused, not trimmed: `EnvironmentVariables`, `KeepAlive`, `WatchPaths`, a day of the month, a `%` in a cron command, or a crontab line below a variable setting.
 - A cron command becomes `["/bin/sh", "-c", "<line>"]`.
 - The block sets `timeout_seconds = 86400`, the longest limit, since the original had none.

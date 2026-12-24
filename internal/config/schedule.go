@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cameronsjo/forgectl/internal/lazyregexp"
+	"github.com/cameronsjo/forgectl/internal/redact"
 )
 
 // ScheduleConfig is the [schedule] section: the recurring jobs
@@ -127,6 +128,10 @@ func validateScheduleArgv(key string, argv []string) error {
 		if badScheduleText(arg) {
 			return fmt.Errorf("%s element %d holds a control character or is not UTF-8", key, i+1)
 		}
+		// Run as it is, the program would get the marker for its argument.
+		if strings.Contains(arg, redact.ArgMarker) {
+			return fmt.Errorf("%s element %d holds %s, which `forgectl schedule import` prints in place of an argument it withheld; put the real one back, from the original entry", key, i+1, redact.ArgMarker)
+		}
 	}
 	// A relative path would depend on dir, which is easy to misread; a bare
 	// name is looked up on PATH.
@@ -234,19 +239,38 @@ func weekdayIndex(s string) int {
 	return -1
 }
 
-// Next is the first slot after t, in t's location.
+// Next is the first slot after t, in t's location. A slot the clocks skip is
+// the first time after the gap.
 func (w ScheduleWhen) Next(t time.Time) time.Time {
 	if w.every > 0 {
 		return t.Add(w.every)
 	}
 	// Eight days: today's slot may have passed on the only weekday set.
 	for i := 0; i <= 7; i++ {
-		slot := time.Date(t.Year(), t.Month(), t.Day()+i, w.hour, w.minute, 0, 0, t.Location())
-		if slot.After(t) && w.days[time.Date(t.Year(), t.Month(), t.Day()+i, 12, 0, 0, 0, t.Location()).Weekday()] {
+		// UTC skips no time, so it holds the date and time asked for.
+		want := time.Date(t.Year(), t.Month(), t.Day()+i, w.hour, w.minute, 0, 0, time.UTC)
+		if slot := localSlot(want, t.Location()); slot.After(t) && w.days[want.Weekday()] {
 			return slot
 		}
 	}
 	return time.Time{} // unreachable: a parsed at has at least one weekday
+}
+
+// localSlot is the time in loc whose clock reads as want's does or, when the
+// clocks skip that reading, the moment they changed. For a skipped reading
+// time.Date gives a time before or after the gap and does not say which: 02:30
+// can become 01:30, before the time the job names.
+func localSlot(want time.Time, loc *time.Location) time.Time {
+	slot := time.Date(want.Year(), want.Month(), want.Day(), want.Hour(), want.Minute(), 0, 0, loc)
+	reads := time.Date(slot.Year(), slot.Month(), slot.Day(), slot.Hour(), slot.Minute(), 0, 0, time.UTC)
+	before, after := slot.ZoneBounds()
+	switch {
+	case reads.Before(want) && !after.IsZero():
+		return after
+	case reads.After(want) && !before.IsZero():
+		return before
+	}
+	return slot
 }
 
 // dueSlack lets an interval job start a little early. The agent looks every
