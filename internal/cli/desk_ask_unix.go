@@ -455,9 +455,22 @@ func runDeskWithdraw(cmd *cobra.Command, _ module.Deps, dirFlag, id string, o de
 	return w.err
 }
 
-func runDeskRespond(cmd *cobra.Command, _ module.Deps, dirFlag string, args []string, asJSON bool) error {
+func runDeskRespond(cmd *cobra.Command, _ module.Deps, dirFlag string, args []string, o deskRespondOpts) error {
+	via := "cli"
+	switch o.via {
+	case "":
+	case ask.ViaApp:
+		// First, and before a remote call: the host would see only ssh's
+		// environment, never this one.
+		if err := deskRespondAppRefusal(cmd, o.asJSON); err != nil {
+			return err
+		}
+		via = ask.ViaApp
+	default:
+		return deskUsage("desk respond: --via takes only app, got %q", termsafe.SafeLineMax(o.via, deskQuoteMax))
+	}
 	id, kind := args[0], ask.Kind(strings.ToLower(args[1]))
-	r := ask.Response{Ask: id, Kind: kind, Via: "cli"}
+	r := ask.Response{Ask: id, Kind: kind, Via: via}
 	value := ""
 	if len(args) == 3 {
 		value = args[2]
@@ -492,7 +505,7 @@ func runDeskRespond(cmd *cobra.Command, _ module.Deps, dirFlag string, args []st
 		if !ask.ValidID(id) {
 			return deskUsage("desk respond: %q is not an ask id (ask-xxxxxxxx)", termsafe.SafeLineMax(id, deskQuoteMax))
 		}
-		return runDeskAsksRemote(cmd, remote, "desk respond", respondRemoteWords(args, asJSON), nil,
+		return runDeskAsksRemote(cmd, remote, "desk respond", respondRemoteWords(args, o), nil,
 			"the response was NOT recorded, unless the connection dropped after it was sent: check forgectl desk asks "+id)
 	}
 	s, _, err := openAskStore(dirFlag)
@@ -506,7 +519,7 @@ func runDeskRespond(cmd *cobra.Command, _ module.Deps, dirFlag string, args []st
 	case err != nil:
 		return fmt.Errorf("desk respond: %w", err)
 	}
-	if asJSON {
+	if o.asJSON {
 		v := struct {
 			Response    ask.Response `json:"response"`
 			Item        ask.Item     `json:"item"`

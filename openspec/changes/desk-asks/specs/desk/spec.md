@@ -58,7 +58,7 @@ When a response is recorded and the ask has a notify address, forgectl SHALL rea
 - **THEN** nothing is typed and the notify is recorded as refused
 
 ### Requirement: Response origin
-Each response SHALL record its origin: `operator` when made in `desk ui` or `desk serve`, `agent` otherwise, `desk respond` included. A caller MUST NOT be able to set it. The notify line for an `agent` response MUST say it did not come through an operator front end. Origin names the path an answer took, not who took it.
+Each response SHALL record its origin: `operator` when made in `desk ui` or `desk serve`, `agent` otherwise, a plain `desk respond` included. A caller MUST NOT be able to set it. The notify line for an `agent` response MUST say it did not come through an operator front end. Origin names the path an answer took, not who took it.
 
 #### Scenario: Shell answer
 - **WHEN** a process runs `desk respond ASK-ID done`
