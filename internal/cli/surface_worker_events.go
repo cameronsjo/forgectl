@@ -90,6 +90,10 @@ func noteWorkerExit(env []string, exitErr error) {
 	if !filepath.IsAbs(ledger) || name == "" {
 		return
 	}
+	code := 0
+	if exitErr != nil {
+		code = ExitCode(exitErr) // which reads nil as 1
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -97,7 +101,7 @@ func noteWorkerExit(env []string, exitErr error) {
 		if err != nil || w.Launch != envValue(env, mail.EnvLaunch) {
 			return
 		}
-		if kind := workerExitKind(w, ExitCode(exitErr)); kind != "" {
+		if kind := workerExitKind(w, code); kind != "" {
 			_ = recordWorkerEvent(ledger, w, kind)
 		}
 	}()

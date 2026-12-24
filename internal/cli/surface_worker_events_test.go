@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/events"
 	"github.com/cameronsjo/forgectl/internal/launch"
 	"github.com/cameronsjo/forgectl/internal/surface"
@@ -98,8 +99,40 @@ func TestWorkerTransitionsReachTheOwnersFeed(t *testing.T) {
 		t.Errorf("another launch wrote to the feed: %q", got)
 	}
 
+	// A session the worker launches is not the worker, so its end is not the
+	// worker's.
+	for _, kv := range inv.Env {
+		if k, v, ok := strings.Cut(kv, "="); ok && strings.HasPrefix(k, "FORGECTL_") {
+			t.Setenv(k, v)
+		}
+	}
+	nested := surfaceInvocationRequest(config.LaunchConfig{}, t.TempDir(), nil, nil, "claude")
+	if envValue(nested.BaseEnv, mail.EnvWorker) != "w1" {
+		t.Fatal("the nested launch does not carry the worker's name, so this proves nothing")
+	}
+	runTrampoline(t, nested.BaseEnv, "exit 1", 1)
+	if got := feedOf(t, stateHome, owner); !slices.Equal(got, want) {
+		t.Errorf("a session the worker launched wrote to the feed: %q", got)
+	}
+
 	// The program ends: the trampoline that reaps it writes the last event.
-	listener, trampolineSocket := listenerAt(t)
+	runTrampoline(t, inv.Env, "exit 42", 42)
+	want = append(want, events.KindWorkerBlocked+" w1")
+	if got := feedOf(t, stateHome, owner); !slices.Equal(got, want) {
+		t.Errorf("after a crash the feed is %q", got)
+	}
+	runTrampoline(t, inv.Env, "exit 0", 0)
+	want = append(want, events.KindWorkerDone+" w1")
+	if got := feedOf(t, stateHome, owner); !slices.Equal(got, want) {
+		t.Errorf("after a clean exit the feed is %q", got)
+	}
+}
+
+// runTrampoline runs script as a launched harness with env, through the real
+// trampoline, and checks its exit code is mirrored.
+func runTrampoline(t *testing.T, env []string, script string, wantCode int) {
+	t.Helper()
+	listener, socket := listenerAt(t)
 	nonce, err := surface.NewNonce()
 	if err != nil {
 		t.Fatal(err)
@@ -107,18 +140,19 @@ func TestWorkerTransitionsReachTheOwnersFeed(t *testing.T) {
 	committed := serviceOn(t, listener, nonce, launch.Invocation{
 		Harness: "test",
 		Binary:  launch.ResolvedBinary{Path: "/bin/sh", Source: launch.BinaryClaudeConfig},
-		Args:    []string{"-c", "exit 42"},
-		Env:     inv.Env,
+		Args:    []string{"-c", script},
+		Env:     env,
 		CWD:     "/",
 	})
-	if got := ExitCode((productionTrampoline{}).Run(t.Context(), bootstrapFor(t, trampolineSocket, nonce))); got != 42 {
-		t.Errorf("trampoline exit = %d, want 42", got)
+	code := 0
+	if err := (productionTrampoline{}).Run(t.Context(), bootstrapFor(t, socket, nonce)); err != nil {
+		code = ExitCode(err)
+	}
+	if code != wantCode {
+		t.Errorf("%s: trampoline exit = %d, want %d", script, code, wantCode)
 	}
 	if err := <-committed; err != nil {
 		t.Fatal(err)
-	}
-	if got := feedOf(t, stateHome, owner); !slices.Equal(got, append(want, "worker.blocked w1")) {
-		t.Errorf("after a crash the feed is %q", got)
 	}
 }
 

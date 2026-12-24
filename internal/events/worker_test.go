@@ -6,9 +6,14 @@ package events
 
 import (
 	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestWorkerEventValidate(t *testing.T) {
@@ -90,5 +95,64 @@ func TestRecordWorker(t *testing.T) {
 	}
 	if evs, _, skipped, _ := st.Feed("owner", 0); len(evs) != 2 || skipped != 0 {
 		t.Errorf("after refusals the feed holds %+v, skipped %d", evs, skipped)
+	}
+}
+
+// TestRecordWorkerGivesUpOnAHeldLock: the worker waits for this write, and
+// its queued mail waits behind it.
+func TestRecordWorkerGivesUpOnAHeldLock(t *testing.T) {
+	st := NewStore(t.TempDir())
+	if _, err := st.RecordWorker(t0, "owner", KindWorkerIdle, "w1"); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(filepath.Join(st.Dir(), lockName), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close() //nolint:errcheck // a lock file
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	prev := workerLockWait
+	workerLockWait = 50 * time.Millisecond
+	t.Cleanup(func() { workerLockWait = prev })
+	got := make(chan error, 1)
+	go func() {
+		_, err := st.RecordWorker(t0, "owner", KindWorkerDone, "w1")
+		got <- err
+	}()
+	select {
+	case err := <-got:
+		if !errors.Is(err, errLockBusy) {
+			t.Errorf("err = %v, want errLockBusy", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("RecordWorker still waits for the lock")
+	}
+}
+
+// TestRecordWorkerNeverReusesASeq: a write cut short after the seq moved
+// leaves a gap. A reused seq would hide the next event from a reader that
+// already read past it.
+func TestRecordWorkerNeverReusesASeq(t *testing.T) {
+	st := NewStore(t.TempDir())
+	feed := filepath.Join(st.Dir(), feedName("owner"))
+	if _, err := st.RecordWorker(t0, "owner", KindWorkerIdle, "w1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(feed, feed+".aside"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(feed, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RecordWorker(t0, "owner", KindWorkerBlocked, "w1"); err == nil {
+		t.Fatal("a feed that is a directory was written")
+	}
+	if err := os.Remove(feed); err != nil {
+		t.Fatal(err)
+	}
+	if e, err := st.RecordWorker(t0, "owner", KindWorkerDone, "w1"); err != nil || e.Seq != 3 {
+		t.Errorf("RecordWorker = %+v, %v; want seq 3", e, err)
 	}
 }

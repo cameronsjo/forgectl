@@ -27,7 +27,6 @@ forgectl events state "owner/repo#12" --json               # the last snapshot; 
 | `pr.ready` | draft to ready for review |
 | `pr.citl` | the `CITL` label went on |
 | `pr.merged`, `pr.closed` | the PR is done; it comes off every watch list |
-
 | `worker.done` | a worker's turn ended with its brief's REPORT line, or its program exited 0 or 130 |
 | `worker.blocked` | a worker stopped short: a permission or MCP dialog has waited about six seconds, an API error ended its turn, or its program exited any other way |
 | `worker.idle` | a worker's turn ended with no new REPORT line |
@@ -43,6 +42,7 @@ A worker event carries `seq`, `at`, `kind` and `worker`, the name the launch gav
 - A terminal someone closed (SIGHUP or SIGTERM), and a program that ends while idle after its report, write nothing. Neither does one killed together with its wrapper.
 - Codex and pi workers do not report turns yet, so only their exits show.
 - A launch from outside a Claude session, or from one with no session id or inbox socket, records no owner, and its worker writes no events. After `/clear` the session has a new id: workers launched before it still write to the old feed.
+- An older forgectl that rewrites the same mail ledger drops the recorded owner, and those workers then write no events. Upgrade every forgectl on the machine.
 
 ## Files
 

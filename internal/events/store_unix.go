@@ -43,6 +43,11 @@ func (s *Store) open(write bool) (fd int, absent bool, err error) {
 // (write false) of a store that does not exist yet runs nothing and
 // returns nil.
 func (s *Store) locked(write bool, fn func(dir int) error) error {
+	return s.lockedFor(0, write, fn)
+}
+
+// lockedFor is locked, giving up on the lock after wait when wait is not 0.
+func (s *Store) lockedFor(wait time.Duration, write bool, fn func(dir int) error) error {
 	dir, absent, err := s.open(write)
 	if err != nil {
 		return fmt.Errorf("events store: %w", err)
@@ -60,10 +65,40 @@ func (s *Store) locked(write bool, fn func(dir int) error) error {
 	if write {
 		how = unix.LOCK_EX
 	}
-	if err := unix.Flock(int(lock.Fd()), how); err != nil {
+	if err := flock(int(lock.Fd()), how, wait); err != nil {
 		return fmt.Errorf("events store: lock: %w", err)
 	}
 	return fn(dir)
+}
+
+// workerLockWait bounds RecordWorker's wait for the store lock. A harness
+// waits for the hook that calls it, and kills one that takes too long. A
+// variable so a test need not wait it out.
+var workerLockWait = 3 * time.Second
+
+// errLockBusy is a bounded wait that ended with the lock still held.
+var errLockBusy = errors.New("another process holds it")
+
+// flock takes the lock, waiting at most wait, or for as long as it takes when
+// wait is 0.
+func flock(fd, how int, wait time.Duration) error {
+	if wait == 0 {
+		return unix.Flock(fd, how)
+	}
+	deadline := time.Now().Add(wait)
+	for {
+		err := unix.Flock(fd, how|unix.LOCK_NB)
+		switch {
+		case err == nil:
+			return nil
+		case errors.Is(err, unix.EINTR):
+		case !errors.Is(err, unix.EWOULDBLOCK):
+			return err
+		case time.Now().After(deadline):
+			return errLockBusy
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 // serialPoll runs fn holding the poll lock, so two polls never overlap:
@@ -350,18 +385,26 @@ func (s *Store) RecordWorker(now time.Time, session, kind, worker string) (Event
 		return Event{}, errors.New("event: not a worker kind")
 	}
 	evs := []Event{{Kind: kind, Worker: worker}}
-	err := s.locked(true, func(dir int) error {
+	err := s.lockedFor(workerLockWait, true, func(dir int) error {
 		st := stateFile{PRs: map[string]PRState{}}
 		if err := readJSON(dir, stateName, &st); err != nil {
 			return err
 		}
 		st.Seq = stamp(evs, st.Seq, now)
+		if err := evs[0].Validate(); err != nil {
+			return err
+		}
+		// The seq first: a write cut short, by a hook's timeout say, then
+		// leaves a gap and never one seq on two events.
+		if err := writeJSON(dir, stateName, st); err != nil {
+			return err
+		}
 		for _, name := range []string{logName, feedName(session)} {
 			if err := appendEvents(dir, name, evs); err != nil {
 				return err
 			}
 		}
-		return writeJSON(dir, stateName, st)
+		return nil
 	})
 	if err != nil {
 		return Event{}, err

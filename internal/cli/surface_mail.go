@@ -616,8 +616,8 @@ func runSurfaceEvent(cmd *cobra.Command, deps module.Deps, getenv func(string) s
 		}
 	}
 	notified, err := sess.svc.ApplyEvent(cmd.Context(), ev)
-	// The mail has moved by now, so a feed that could not be written fails
-	// the event without holding any of it up.
+	// A feed that could not be written fails the event only now, once the
+	// mail has moved. RecordWorker waits a few seconds at most.
 	err = errors.Join(err, feedErr)
 	if errors.Is(err, mail.ErrNotTurnEvent) {
 		if asJSON {

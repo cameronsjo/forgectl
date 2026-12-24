@@ -25,7 +25,7 @@ forgectl SHALL record `worker.done` when a worker's turn ends with a REPORT line
 - **THEN** a `worker.blocked` event naming `w1` is recorded
 
 ### Requirement: Worker events go to the owning coordinator
-A worker event SHALL be written to the machine log and to the feed of the Claude session that launched the worker, and MUST NOT be written to any other feed. The worker's name and that session's id MUST come from the row the launch recorded. An event from another launch of the same name MUST record nothing. A worker whose launching session is unknown SHALL record nothing.
+A worker event SHALL be written to the machine log and to the feed of the Claude session that launched the worker, and MUST NOT be written to any other feed. The worker's name and that session's id MUST come from the row the launch recorded. An event from another launch of the same name, or from a session the worker itself launched, MUST record nothing. A worker whose launching session is unknown SHALL record nothing.
 
 #### Scenario: Two coordinators
 - **WHEN** sessions A and B each run a worker and A's worker finishes
