@@ -102,10 +102,22 @@ type menuHeaderJSON struct {
 	Project *string          `json:"project"`
 	Branch  *string          `json:"branch"`
 	Reviews *menuReviewsJSON `json:"reviews"`
+	Desk    *menuDeskJSON    `json:"desk"`
+	Asks    *menuAsksJSON    `json:"asks"`
 }
 
 type menuReviewsJSON struct {
 	Running int `json:"running"`
+}
+
+// menuDeskJSON counts the desk items waiting for the operator.
+type menuDeskJSON struct {
+	Waiting int `json:"waiting"`
+}
+
+// menuAsksJSON counts the desk's open asks: not answered, not snoozed.
+type menuAsksJSON struct {
+	Open int `json:"open"`
 }
 
 // menuRowJSON is one hub row or drill-down leaf. Argv is the command path
@@ -234,6 +246,12 @@ func menuHeader(h tui.HubHeader) menuHeaderJSON {
 	}
 	if h.HasReviews && h.ReviewsRunning >= 0 {
 		out.Reviews = &menuReviewsJSON{Running: h.ReviewsRunning}
+	}
+	if h.HasDesk {
+		out.Desk = &menuDeskJSON{Waiting: h.DeskWaiting}
+	}
+	if h.HasAsks {
+		out.Asks = &menuAsksJSON{Open: h.AsksOpen}
 	}
 	return out
 }

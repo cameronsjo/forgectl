@@ -12,7 +12,7 @@ forgectl menu --json repos # one area: every command in it
 
 Bare `forgectl` opens the hub on a TTY. `forgectl menu` prints what that hub holds, so an agent or a script can read it without a terminal ([ADR-0008](../adr/0008-agent-contract.md)). It reads the same sources the hub reads and it lays out the same rows:
 
-- **The status line.** The current project and branch come from reading the checkout's `.git` files. Running PR reviews come from the review store. Both are local reads under the hub's short time budget, and neither uses the network.
+- **The status line.** It opens with what waits on the desk and the command that opens it: `desk: 1 waiting → forgectl desk`, or `desk: 1 waiting, 2 asks → forgectl desk ui` when an ask is open. With nothing waiting, or when the desk could not be read, that part is left out. The current project and branch come from reading the checkout's `.git` files. Running PR reviews come from the review store. The desk counts come from the same read-only read `forgectl attention list` does, so nothing is created or changed. All are local reads under the hub's short time budget, and none uses the network. The [sweep](sweep.md) ledger is not counted, because it can be old: `forgectl attention list` shows it.
 - **The sections.** First the pinned commands (`pr`, `projects`, `sessions`). Then up to three recent commands, ranked by your shell history. Then every other command, sorted into four areas: `agents`, `repos`, `shell`, and `setup`.
 
 On a TTY the hub shows the pinned rows, the recent rows, and one row per area, so the whole first screen fits an 80×24 terminal. Enter on an area lists its commands. The keys:
@@ -39,7 +39,9 @@ The line under the list shows the exact `$ forgectl …` the selected row runs. 
   "header": {
     "project": "forgectl",
     "branch": "main",
-    "reviews": {"running": 1}
+    "reviews": {"running": 1},
+    "desk": {"waiting": 1},
+    "asks": {"open": 0}
   },
   "first_run": false,
   "pinned":   [row, …],
@@ -54,6 +56,8 @@ Every key is always present. Fields may be added later, but existing fields do n
   - **`project`** is the name of the checkout's directory. It is `null` outside a checkout. The value is escaped and capped at 200 characters.
   - **`branch`** is the checked-out branch, or `(detached)`. It is `null` when there is no project, and also when the name fails the ref-name check. That check is the one the hub header uses.
   - **`reviews`** is `{"running"}` from the PR review store.
+  - **`desk`** is `{"waiting"}`, the desk items waiting for the operator. It is `null` when there is no desk yet, and off Unix.
+  - **`asks`** is `{"open"}`, the desk asks that are neither answered nor snoozed. It is `null` when no ask was ever filed, and when the asks live on `FORGECTL_DESK_ASKS_HOST`.
   - The doctor result the hub header can show is not included. `forgectl doctor` does not record its result yet.
 - **`first_run`** is `true` when there is no `config.toml` yet. In that case the hub shows a `forgectl init` row first.
 - **`pinned`, `recent`, `commands`** are the hub's three sections, in the order the hub shows them. Each is an array and is never `null`. `commands` lists the areas' commands area by area; each row's `group` names its area.
@@ -94,7 +98,7 @@ Bare `menu` lists commands only, one line each. A command with subverbs ends wit
 The text is plain, with no colour and no escapes, so it is safe to grep. Its shape can change between releases; `--json` is the stable surface.
 
 ```text
-forgectl · forgectl @ main · 1 review running
+forgectl · desk: 1 waiting → forgectl desk · forgectl @ main · 1 review running
 
 pinned
   forgectl pr <ref>  Clean-room review of a pull request (16 subverbs)

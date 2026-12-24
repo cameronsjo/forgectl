@@ -1,4 +1,4 @@
-forgectl · forgectl @ main · 1 review running
+forgectl · desk: 1 waiting → forgectl desk · forgectl @ main · 1 review running
 
 pinned
   forgectl pr <ref>  review a pull request (3 subverbs)
