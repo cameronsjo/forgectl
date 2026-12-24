@@ -338,6 +338,37 @@ func (s *Store) Record(now time.Time, snaps []PRState) ([]Event, error) {
 	return out, err
 }
 
+// RecordWorker records one worker.* event about worker and returns it,
+// stamped. It goes to the machine log and to session's feed, and to no other
+// feed: session is the coordinator that launched the worker. The caller takes
+// both names from the launch record.
+func (s *Store) RecordWorker(now time.Time, session, kind, worker string) (Event, error) {
+	if !ValidSession(session) {
+		return Event{}, ErrBadSession
+	}
+	if !workerKinds[kind] {
+		return Event{}, errors.New("event: not a worker kind")
+	}
+	evs := []Event{{Kind: kind, Worker: worker}}
+	err := s.locked(true, func(dir int) error {
+		st := stateFile{PRs: map[string]PRState{}}
+		if err := readJSON(dir, stateName, &st); err != nil {
+			return err
+		}
+		st.Seq = stamp(evs, st.Seq, now)
+		for _, name := range []string{logName, feedName(session)} {
+			if err := appendEvents(dir, name, evs); err != nil {
+				return err
+			}
+		}
+		return writeJSON(dir, stateName, st)
+	})
+	if err != nil {
+		return Event{}, err
+	}
+	return evs[0], nil
+}
+
 // Feed is session's events with Seq above since, oldest first, and the
 // highest Seq in the feed (since when it is empty). A line that does not
 // parse or validate is skipped and counted.

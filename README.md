@@ -54,7 +54,7 @@ deep-dive get a link here.
 | `desk` | Operator queue: scripts Claude stages, you approve and run from a dashboard, each checked against the hash it was queued with | [desk](docs/commands/desk.md) |
 | `sweep` | Chief-of-staff ledger: workers, open PRs and what waits on you, written where `attention list` reads it | [sweep](docs/commands/sweep.md) |
 | `attention` | Per-machine attention queue: what the desk, its asks and the sweep are waiting on you for, by delay cost | [attention](docs/commands/attention.md) |
-| `events` | Event log of the PRs your sessions watch: pushes, checks, reviews, merges as typed events, read by c3 and cadence-hooks | [events](docs/commands/events.md) |
+| `events` | Event log of the PRs your sessions watch and the workers they launch: pushes, checks, reviews, merges, a worker done, blocked or idle, as typed events, read by c3 and cadence-hooks | [events](docs/commands/events.md) |
 | `slot` | Machine-wide limit on heavy runs: a test suite or build waits its turn behind other sessions' | [slot](docs/commands/slot.md) |
 | `schedule` | Recurring machine jobs declared in config and run by one agent, instead of a script and a LaunchAgent each | [schedule](docs/commands/schedule.md) |
 | `recipe` | Run small built-in workbench recipes (alias: `r`) | [recipe](docs/commands/recipe.md) |

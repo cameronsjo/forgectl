@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -11,11 +12,19 @@ import (
 // not a turn boundary. A hook fires for more than turns, so callers ignore it.
 var ErrNotTurnEvent = errors.New("not a turn event")
 
+// claudeDialogs are the Claude Code notification types that mean a dialog
+// waits for a person. Claude Code sends each once the dialog has gone about
+// six seconds with nobody typing.
+var claudeDialogs = map[string]bool{"permission_prompt": true, "elicitation_dialog": true, "elicitation_url_dialog": true}
+
 // ParseClaudeHook reads the JSON a Claude Code hook gets on stdin. Stop ends a
-// turn; UserPromptSubmit starts one. Anything else is not a turn event.
+// turn; UserPromptSubmit starts one. A Notification that a dialog is open, and
+// StopFailure (an API error ended the turn, and no Stop follows), both leave
+// the worker waiting for someone. Anything else is not a turn event.
 func ParseClaudeHook(data []byte) (WorkerState, error) {
 	var p struct {
-		Event string `json:"hook_event_name"`
+		Event        string `json:"hook_event_name"`
+		Notification string `json:"notification_type"`
 	}
 	if err := json.Unmarshal(data, &p); err != nil {
 		return "", fmt.Errorf("claude hook payload: %w", err)
@@ -25,8 +34,43 @@ func ParseClaudeHook(data []byte) (WorkerState, error) {
 		return StateIdle, nil
 	case "UserPromptSubmit":
 		return StateBusy, nil
+	case "StopFailure":
+		return StateWaiting, nil
+	case "Notification":
+		if claudeDialogs[p.Notification] {
+			return StateWaiting, nil
+		}
 	}
 	return "", fmt.Errorf("claude hook %s is %w", quoteTrunc(p.Event), ErrNotTurnEvent)
+}
+
+// reportLine matches the REPORT line a brief asks for, at the start of a line:
+// the word, the brief's 12-hex marker and a colon, with any markdown emphasis.
+// It is worker.FindReport's pattern without the screen's bullets, for a
+// message read whole; a cli test pins the two together.
+var reportLine = regexp.MustCompile("(?m)^[ \\t]*[*_`]*REPORT[ \\t]+([0-9a-f]{12})[*_`]*:")
+
+// ReportMarker is the brief marker of the last REPORT line in the final
+// message a turn-end payload carries (Claude Code's last_assistant_message,
+// Codex's last-assistant-message), or "". Only the marker leaves the message:
+// none of its words are kept.
+func ReportMarker(data []byte) string {
+	var p struct {
+		Claude string `json:"last_assistant_message"`
+		Codex  string `json:"last-assistant-message"`
+	}
+	if json.Unmarshal(data, &p) != nil {
+		return ""
+	}
+	text := p.Claude
+	if text == "" {
+		text = p.Codex
+	}
+	all := reportLine.FindAllStringSubmatch(text, -1)
+	if len(all) == 0 {
+		return ""
+	}
+	return all[len(all)-1][1]
 }
 
 // codexTitlePrompt opens the first input message of the internal thread

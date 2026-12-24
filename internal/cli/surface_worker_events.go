@@ -1,0 +1,108 @@
+package cli
+
+import (
+	"path/filepath"
+	"time"
+
+	"github.com/cameronsjo/forgectl/internal/events"
+	"github.com/cameronsjo/forgectl/internal/surface/mail"
+)
+
+// This file writes a worker's transitions to the event feed of the Claude
+// session that launched it, so that session hears of them without polling
+// (forgectl#1613). The worker's name and its owner both come from the roster
+// row the launch wrote. Nothing the worker printed reaches the feed: its
+// report only picks which of three fixed kinds is written.
+
+// claudeSessionIDEnv is the session id Claude Code gives its Bash commands.
+const claudeSessionIDEnv = "CLAUDE_CODE_SESSION_ID"
+
+// workerTransition is the event kind a turn event makes, or "" for none.
+//
+// A report counts once, by its brief's marker, so a later turn that repeats
+// it is not a second finish. Idle is news only when the worker was not idle:
+// a Stop hook that sends the worker on makes a second Stop with no prompt
+// between them. Every wait is news, because two dialogs can open in one turn
+// with no event in between.
+func workerTransition(before, after mail.Worker) string {
+	switch after.State {
+	case mail.StateWaiting:
+		return events.KindWorkerBlocked
+	case mail.StateIdle:
+		if after.Reported != before.Reported {
+			return events.KindWorkerDone
+		}
+		if before.State != mail.StateIdle {
+			return events.KindWorkerIdle
+		}
+	case mail.StateBusy, mail.StateUnknown, mail.StateAbsent:
+	}
+	return ""
+}
+
+// recordWorkerEvent writes one event to the feed of w's owner. A row with no
+// owner writes none.
+func recordWorkerEvent(ledger string, w mail.Worker, kind string) error {
+	if w.Coordinator || w.OwnerSession == "" {
+		return nil
+	}
+	// The ledger is <state>/mail/<key> under the coordinator's state
+	// directory. The worker's own XDG_STATE_HOME can name another one, whose
+	// feeds the coordinator never reads.
+	state := filepath.Dir(filepath.Dir(ledger))
+	_, err := events.NewStore(state).RecordWorker(time.Now(), w.OwnerSession, kind, w.Name)
+	return err
+}
+
+// Exit codes of a harness that someone ended from outside: SIGHUP (its
+// terminal was closed) and SIGTERM, in the shell's 128+n form.
+const (
+	exitHangup     = 129
+	exitTerminated = 143
+)
+
+// workerExitKind is the event kind a worker's program ending makes, or "" for
+// none. exit 0 and 130 are a clean finish, as `surface wait` reads them. A
+// terminal someone closed is not news to the coordinator, which is who closes
+// them, and neither is the end of a worker that sat idle after its report.
+func workerExitKind(w mail.Worker, code int) string {
+	switch {
+	case code == exitHangup, code == exitTerminated:
+		return ""
+	case w.State == mail.StateIdle && w.Reported != "":
+		return ""
+	case code == 0, code == ExitCancelled:
+		return events.KindWorkerDone
+	}
+	return events.KindWorkerBlocked
+}
+
+// workerExitWait bounds noteWorkerExit, so a held lock cannot keep a finished
+// worker's terminal open.
+const workerExitWait = 5 * time.Second
+
+// noteWorkerExit records that a worker's program ended. env is the environment
+// the launch built for it and exitErr is reap's result. A harness that is not
+// a worker with a coordinator records nothing. It is best effort and silent:
+// the trampoline's stderr is the terminal manager's pane.
+func noteWorkerExit(env []string, exitErr error) {
+	ledger, name := envValue(env, mail.EnvLedger), envValue(env, mail.EnvWorker)
+	if !filepath.IsAbs(ledger) || name == "" {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w, err := mail.FileRoster{Dir: ledger}.Get(name)
+		if err != nil || w.Launch != envValue(env, mail.EnvLaunch) {
+			return
+		}
+		if kind := workerExitKind(w, ExitCode(exitErr)); kind != "" {
+			_ = recordWorkerEvent(ledger, w, kind)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(workerExitWait):
+	}
+}

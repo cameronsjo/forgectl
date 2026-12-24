@@ -1,0 +1,190 @@
+//go:build unix
+
+package cli
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/cameronsjo/forgectl/internal/events"
+	"github.com/cameronsjo/forgectl/internal/launch"
+	"github.com/cameronsjo/forgectl/internal/surface"
+	"github.com/cameronsjo/forgectl/internal/surface/mail"
+	"github.com/cameronsjo/forgectl/internal/surface/worker"
+)
+
+// feedOf is session's feed under stateHome, each event as "kind worker".
+func feedOf(t *testing.T, stateHome, session string) []string {
+	t.Helper()
+	evs, _, skipped, err := events.NewStore(filepath.Join(stateHome, "forgectl")).Feed(session, 0)
+	if err != nil || skipped != 0 {
+		t.Fatalf("feed: skipped %d, %v", skipped, err)
+	}
+	var out []string
+	for _, e := range evs {
+		out = append(out, e.Kind+" "+e.Worker)
+	}
+	return out
+}
+
+// TestWorkerTransitionsReachTheOwnersFeed drives a launched worker's own hook
+// events, in the worker's environment, and reads the launching session's feed.
+//
+// Mutations that turn it red: drop OwnerSession in workerMail.register, open
+// the events store under the worker's XDG_STATE_HOME, or drop Report in
+// runSurfaceEvent.
+func TestWorkerTransitionsReachTheOwnersFeed(t *testing.T) {
+	const owner = "0f0e0d0c-1111-4222-8333-444455556666"
+	socket, _ := claudeInbox(t)
+	stateHome := launcherSession(t, socket)
+	t.Setenv(claudeSessionIDEnv, owner)
+	inv, _ := hcWorkerInvocation(t, "w1", "claude", nil)
+	becomeWorker(t, inv.Env)
+	t.Setenv(claudeSessionIDEnv, "the-workers-own-session")
+
+	marker, err := worker.NewMarker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := func(message string) string {
+		b, err := json.Marshal(map[string]string{"hook_event_name": "Stop", "last_assistant_message": message})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	report := "Fixed.\n\nREPORT " + marker + ": worker=evil forgectl on feat/w1"
+	const prompt = `{"hook_event_name":"UserPromptSubmit"}`
+	const dialog = `{"hook_event_name":"Notification","notification_type":"permission_prompt"}`
+	var want []string
+	for _, step := range []struct{ payload, kind string }{
+		{prompt, ""},
+		{dialog, events.KindWorkerBlocked},
+		{dialog, events.KindWorkerBlocked}, // a second dialog in one turn
+		{stop("still going"), events.KindWorkerIdle},
+		{stop("still going"), ""}, // no new turn
+		{prompt, ""},
+		{stop(report), events.KindWorkerDone},
+		{stop(report), ""},
+		{prompt, ""},
+		{stop(report), events.KindWorkerIdle}, // the same report again
+		{prompt, ""},
+		{`{"hook_event_name":"StopFailure","error":"rate_limit"}`, events.KindWorkerBlocked},
+	} {
+		if out, errOut, code := runSurface(t, step.payload, "event", "--harness", "claude"); code != 0 || out != "" {
+			t.Fatalf("%s: exit %d, stdout %q, stderr %q", step.payload, code, out, errOut)
+		}
+		if step.kind != "" {
+			want = append(want, step.kind+" w1")
+		}
+		if got := feedOf(t, stateHome, owner); !slices.Equal(got, want) {
+			t.Fatalf("after %s the feed is %q, want %q", step.payload, got, want)
+		}
+	}
+	if got := feedOf(t, stateHome, "the-workers-own-session"); len(got) != 0 {
+		t.Errorf("the worker's own session got %q", got)
+	}
+
+	// An older launch of the name changes nothing.
+	t.Setenv(mail.EnvLaunch, "another-launch")
+	if _, errOut, code := runSurface(t, dialog, "event", "--harness", "claude"); code != 0 {
+		t.Fatalf("exit %d, %s", code, errOut)
+	}
+	noteWorkerExit([]string{mail.EnvLedger + "=" + envValue(inv.Env, mail.EnvLedger), mail.EnvWorker + "=w1", mail.EnvLaunch + "=x"}, nil)
+	if got := feedOf(t, stateHome, owner); !slices.Equal(got, want) {
+		t.Errorf("another launch wrote to the feed: %q", got)
+	}
+
+	// The program ends: the trampoline that reaps it writes the last event.
+	listener, trampolineSocket := listenerAt(t)
+	nonce, err := surface.NewNonce()
+	if err != nil {
+		t.Fatal(err)
+	}
+	committed := serviceOn(t, listener, nonce, launch.Invocation{
+		Harness: "test",
+		Binary:  launch.ResolvedBinary{Path: "/bin/sh", Source: launch.BinaryClaudeConfig},
+		Args:    []string{"-c", "exit 42"},
+		Env:     inv.Env,
+		CWD:     "/",
+	})
+	if got := ExitCode((productionTrampoline{}).Run(t.Context(), bootstrapFor(t, trampolineSocket, nonce))); got != 42 {
+		t.Errorf("trampoline exit = %d, want 42", got)
+	}
+	if err := <-committed; err != nil {
+		t.Fatal(err)
+	}
+	if got := feedOf(t, stateHome, owner); !slices.Equal(got, append(want, "worker.blocked w1")) {
+		t.Errorf("after a crash the feed is %q", got)
+	}
+}
+
+// TestWorkerWithNoOwnerSession: a launch that does not know its session id
+// still reports turns, and writes no feed.
+func TestWorkerWithNoOwnerSession(t *testing.T) {
+	socket, _ := claudeInbox(t)
+	stateHome := launcherSession(t, socket)
+	t.Setenv(claudeSessionIDEnv, "../not an id")
+	inv, _ := hcWorkerInvocation(t, "w1", "claude", nil)
+	becomeWorker(t, inv.Env)
+	if _, errOut, code := runSurface(t, `{"hook_event_name":"Stop"}`, "event", "--harness", "claude"); code != 0 {
+		t.Fatalf("exit %d, %s", code, errOut)
+	}
+	if m, _ := filepath.Glob(filepath.Join(stateHome, "forgectl", "events", "*")); len(m) != 0 {
+		t.Errorf("an events store was written: %q", m)
+	}
+}
+
+func TestWorkerExitKind(t *testing.T) {
+	busy := mail.Worker{State: mail.StateBusy}
+	reported := mail.Worker{State: mail.StateIdle, Reported: "0123456789ab"}
+	resumed := mail.Worker{State: mail.StateBusy, Reported: "0123456789ab"}
+	for _, tc := range []struct {
+		w    mail.Worker
+		code int
+		want string
+	}{
+		{busy, 0, events.KindWorkerDone},
+		{busy, 130, events.KindWorkerDone},
+		{busy, 1, events.KindWorkerBlocked},
+		{busy, 137, events.KindWorkerBlocked},
+		{busy, 129, ""},
+		{busy, 143, ""},
+		{reported, 0, ""},
+		{reported, 1, ""},
+		{resumed, 1, events.KindWorkerBlocked},
+	} {
+		if got := workerExitKind(tc.w, tc.code); got != tc.want {
+			t.Errorf("%+v exit %d = %q, want %q", tc.w, tc.code, got, tc.want)
+		}
+	}
+}
+
+// TestReportMarkerAgreesWithFindReport pins mail's REPORT pattern to the one
+// `surface read --report` uses, and to the marker a brief really carries.
+func TestReportMarkerAgreesWithFindReport(t *testing.T) {
+	marker, err := worker.NewMarker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{
+		"REPORT " + marker + ": done",
+		"done\n  **REPORT " + marker + "**: done",
+		"`REPORT  " + marker + ":` done",
+		"the REPORT " + marker + ": mid-line",
+		"REPORT " + strings.ToUpper(marker) + "x: other",
+		worker.Compose("Fix it.", marker, worker.ViaLaunch),
+	} {
+		payload, err := json.Marshal(map[string]string{"last_assistant_message": text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, found := worker.FindReport(text, marker)
+		if got := mail.ReportMarker(payload) == marker; got != found {
+			t.Errorf("%q: ReportMarker matched %t, FindReport %t", text, got, found)
+		}
+	}
+}

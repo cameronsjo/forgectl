@@ -51,14 +51,14 @@ A `pr.review` event SHALL be made when more cadence-review markers from the view
 - **THEN** no review event is recorded
 
 ### Requirement: Events carry typed fields only
-An event SHALL carry only a seq, a time, a kind, the repository, the PR number, a full head SHA, a check rollup and review counts. Every field MUST be validated before a line is written and again after it is read; a line that fails is skipped and counted. No PR title, body, label text other than the CITL flag, comment or reviewer name SHALL be stored.
+A `pr.*` event SHALL carry only a seq, a time, a kind, the repository, the PR number, a full head SHA, a check rollup and review counts. Every field MUST be validated before a line is written and again after it is read; a line that fails is skipped and counted. No PR title, body, label text other than the CITL flag, comment or reviewer name SHALL be stored.
 
 #### Scenario: Damaged line
 - **WHEN** a feed line holds an unknown kind
 - **THEN** `events feed --json` leaves it out and counts it in `skipped`
 
 ### Requirement: Feeds per session
-Each event SHALL be appended to the machine log and to the feed of every session watching its PR, with the same seq. `events feed --session ID --since N` SHALL print the session's events with a seq above N, oldest first; `--json` SHALL print `{"events", "last", "skipped"}`.
+Each `pr.*` event SHALL be appended to the machine log and to the feed of every session watching its PR, with the same seq. `events feed --session ID --since N` SHALL print the session's events with a seq above N, oldest first; `--json` SHALL print `{"events", "last", "skipped"}`.
 
 #### Scenario: Two sessions watch one PR
 - **WHEN** two sessions watch a PR whose checks finish

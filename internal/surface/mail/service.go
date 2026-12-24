@@ -18,6 +18,10 @@ type Service struct {
 	Policy   Policy
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
+	// Recorded, when set, is called once ApplyEvent has written a worker's new
+	// row, with the row before and after, and before any mail moves: a flush
+	// can use up the time a harness gives its hook.
+	Recorded func(before, after Worker)
 }
 
 // EventFlushBudget bounds the flush an idle event runs. A harness waits for
@@ -314,6 +318,9 @@ type Event struct {
 	// "". Recorded on a claude worker, it is how a message reaches a worker
 	// whose session registry is under another config dir (forgectl#1193).
 	Socket string
+	// Report is the brief marker of the REPORT line the turn's final message
+	// ended with (ReportMarker), or "".
+	Report string
 }
 
 // ApplyEvent records a worker's new state (and a codex thread id or claude
@@ -339,6 +346,7 @@ func (s *Service) ApplyEvent(ctx context.Context, ev Event) ([]string, error) {
 	now := s.now()
 	var watchers []string
 	var otherThread error
+	var before, after Worker
 	eager := ""
 	err := s.Roster.Update(ev.Worker, func(w *Worker) error {
 		if w.Launch != "" && ev.Launch != w.Launch {
@@ -355,7 +363,11 @@ func (s *Service) ApplyEvent(ctx context.Context, ev Event) ([]string, error) {
 			otherThread = fmt.Errorf("codex notify for thread %s, not this worker's (now marked detached): %w", quoteTrunc(ev.ThreadID), ErrNotTurnEvent)
 			return nil
 		}
+		before = *w
 		w.State = ev.State
+		if ev.Report != "" {
+			w.Reported = ev.Report
+		}
 		w.StateAt = now
 		if w.Harness == HarnessClaude && !w.Coordinator && filepath.IsAbs(ev.Socket) {
 			w.Socket = ev.Socket
@@ -378,6 +390,7 @@ func (s *Service) ApplyEvent(ctx context.Context, ev Event) ([]string, error) {
 			watchers = w.Watchers
 			w.Watchers = nil
 		}
+		after = *w
 		return nil
 	})
 	if err != nil {
@@ -385,6 +398,9 @@ func (s *Service) ApplyEvent(ctx context.Context, ev Event) ([]string, error) {
 	}
 	if otherThread != nil {
 		return nil, otherThread
+	}
+	if s.Recorded != nil {
+		s.Recorded(before, after)
 	}
 	if ev.State != StateIdle {
 		return nil, nil

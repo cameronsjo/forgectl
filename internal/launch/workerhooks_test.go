@@ -47,7 +47,7 @@ func turnHookCommands(t *testing.T, settings string) map[string]string {
 }
 
 // TestWorkerTurnHook: a claude worker given a turn hook runs it when a prompt
-// is submitted and when a turn stops, in every mode, and the document stays
+// is submitted, when a turn stops or fails and when a dialog opens, in every mode, and the document stays
 // one Claude Code's settings schema accepts. A launch that is not a claude
 // worker, or has no hook, sets none.
 func TestWorkerTurnHook(t *testing.T) {
@@ -73,7 +73,7 @@ func TestWorkerTurnHook(t *testing.T) {
 	for _, mode := range []string{"", "acceptEdits", "plan"} {
 		settings := workerSettingsOf(build(t, "claude", mode, hook, true).Invocation.Args)
 		got := turnHookCommands(t, settings)
-		if len(got) != 2 || got["Stop"] != hook || got["UserPromptSubmit"] != hook {
+		if len(got) != 4 || got["Stop"] != hook || got["UserPromptSubmit"] != hook || got["StopFailure"] != hook || got["Notification"] != hook {
 			t.Errorf("mode %q: hooks = %q", mode, got)
 		}
 		var doc any

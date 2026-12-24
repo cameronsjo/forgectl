@@ -18,7 +18,7 @@ import (
 )
 
 // eventsModule declares `events`: the event log of the PRs Claude Code
-// sessions watch. The poller turns GitHub changes into typed events; the c3
+// sessions watch and the workers they launch. The poller turns GitHub changes into typed events; the c3
 // mod reads a session's feed, and cadence-hooks reads a PR's last snapshot.
 // See docs/commands/events.md.
 var eventsModule = module.Manifest{
@@ -46,7 +46,8 @@ func newEventsCmd(deps module.Deps) *cobra.Command {
 		Use:   "events",
 		Short: "Event log of the PRs your sessions watch",
 		Long: `events turns changes on watched pull requests into typed events, so a
-Claude Code session hears about them without polling.
+Claude Code session hears about them without polling. A session that launched
+workers also gets worker.done, worker.blocked and worker.idle for them.
 
   forgectl events watch --session ID <pr>...    a session watches PRs
   forgectl events unwatch --session ID [<pr>...] stop (every PR when none named)
@@ -55,7 +56,7 @@ Claude Code session hears about them without polling.
   forgectl events state <pr>                    a PR's last snapshot
 
 A <pr> is owner/repo#N or a github.com pull request URL. Events carry ids,
-states, SHAs and counts only, never a title, body or comment. A merged or
+states, SHAs, counts and worker names only, never a title, body or comment. A merged or
 closed PR comes off every watch list once its event is written.`,
 		Args:          safeRootArgs,
 		RunE:          showRootHelp,

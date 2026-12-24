@@ -41,6 +41,14 @@ type Worker struct {
 	// Launch identifies the launch that wrote this row (EnvLaunch). Turn
 	// events from any other launch are ignored.
 	Launch string `json:"launch,omitempty"`
+	// OwnerSession is the Claude session id of the coordinator that launched
+	// this worker, whose event feed gets the worker's transitions. Empty on
+	// the coordinator's own row, for a launcher whose id is unknown, and on a
+	// row from before the field.
+	OwnerSession string `json:"owner_session,omitempty"`
+	// Reported is the brief marker of the last REPORT line this worker ended
+	// a turn with (ReportMarker), so one report counts once.
+	Reported string `json:"reported,omitempty"`
 	// Socket is the claude inbox socket when known directly (the coordinator's
 	// own CLAUDE_CODE_MESSAGING_SOCKET, or a worker's, which its turn hook
 	// reports), or the pi extension's socket.
