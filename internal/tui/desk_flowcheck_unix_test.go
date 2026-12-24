@@ -95,9 +95,38 @@ func TestFlowchartDrawsTheRetryCheck(t *testing.T) {
 
 func TestFlowchartRetryLimit(t *testing.T) {
 	start := `{"event":"go","step":"test","action":"start"}` + "\n"
-	for n, want := range map[int]string{0: "up to 2 retries", 1: "up to 2 retries", 3: "retry 2 of 2", 4: "3 retries, limit 2"} {
+	for n, want := range map[int]string{0: "up to 2 retries", 1: "up to 2 retries", 3: "retry 2 of 2", 4: "retry 3, limit 2"} {
 		if view := flowCheckView(t, strings.Repeat(start, n), 120, RunWatchOptions{LensLayout: true}); !strings.Contains(view, want) {
 			t.Errorf("%d starts: missing %q:\n%s", n, want, view)
+		}
+	}
+}
+
+// At the narrowest side-by-side width the longest check still shows its
+// limit, and a running step's marker its place.
+func TestFlowCheckFitsBesideTheTimeline(t *testing.T) {
+	s := runview.StepState{ID: "a", Label: strings.Repeat("l", 40), Check: strings.Repeat("c", 40), Retry: 2, Tries: 4, Status: runview.StepRunning, Start: time.Unix(0, 0)}
+	lines, _ := flowchart(theme.Default().Styles(), runview.IconGlyphs, runview.RunState{Steps: []runview.StepState{s}}, nil, runview.Mark{}, time.Unix(754, 0), false)
+	chart := make([]string, len(lines))
+	for i, l := range lines {
+		chart[i] = ansi.Strip(cut(l, flowSideBySide*3/5))
+	}
+	view := strings.Join(chart, "\n")
+	for _, want := range []string{"retry 3, limit 2", "running 12m34s ← now"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("missing %q:\n%s", want, view)
+		}
+	}
+}
+
+func TestCounterLinesWrapAndRates(t *testing.T) {
+	got := wrapParts([]string{"aaaa 1", "bbbb 2", "cccc 3"}, 15)
+	if strings.Join(got, "|") != "aaaa 1 · bbbb 2|cccc 3" {
+		t.Errorf("wrapParts = %q", got)
+	}
+	for r, want := range map[float64]string{0.02: "<0.1", 0.5: "0.5", 9.94: "9.9", 60.4: "60"} {
+		if s := rateText(r); s != want {
+			t.Errorf("rateText(%v) = %q, want %q", r, s, want)
 		}
 	}
 }

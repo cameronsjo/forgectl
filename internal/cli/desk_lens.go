@@ -70,11 +70,12 @@ Listing the steps lets it draw the ones that have not started:
     retry = 2                       # how many times it may (1 to 99)
 
     [[counter]]                     # up to 8, totalled above the timeline
-    field = "requests"              # adds up this field's whole numbers
+    field = "requests"              # adds up its whole numbers (zero or more)
     label = "requests"              # the field's name when absent
     rate  = true                    # also per minute, when the log has times
 
 A step that starts again is a retry; the view counts them and enforces nothing.
+A start after the run's end is a new run, and both counts begin again.
 A counter adds the values up, so point it at a per-event amount, not a running
 total.
 

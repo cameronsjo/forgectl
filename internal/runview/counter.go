@@ -35,14 +35,28 @@ type Total struct {
 // CountTotals adds up each counter over events, in the counters' order. A
 // value that is not a whole number of zero or more is left out, and a sum past
 // the largest int64 stops there. The time counted runs from the first event
-// with a time to the last, or to now when now is later.
+// with a time to the last, or to now when now is later. A start after an end
+// is the app running again in the same log, so the count begins again there,
+// as the fold's does.
 func CountTotals(counters []Counter, events []Event, now time.Time) []Total {
 	out := make([]Total, len(counters))
 	for i, c := range counters {
 		out[i].Counter = c
 	}
 	var first, last time.Time
+	ended := false
 	for _, e := range events {
+		switch a, _ := e.field(LensActionField); Action(a) {
+		case ActionEnd:
+			ended = true
+		case ActionStart:
+			if ended {
+				ended, first, last = false, time.Time{}, time.Time{}
+				for i, c := range counters {
+					out[i] = Total{Counter: c}
+				}
+			}
+		}
 		if !e.Time.IsZero() {
 			if first.IsZero() || e.Time.Before(first) {
 				first = e.Time

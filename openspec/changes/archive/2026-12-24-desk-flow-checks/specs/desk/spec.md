@@ -12,7 +12,7 @@ A lens's `[[step]]` MAY set `retry` (1 to 99), a question in `check`, and a `lab
 - **THEN** the start is not counted as a retry
 
 ### Requirement: Flowchart shows a lens's counters
-A lens MAY list up to 8 `[[counter]]` fields. The flowchart SHALL show the sum of each field's whole numbers over the events shown, and with `rate = true` the sum per minute. A counter whose field no event carries SHALL be left out.
+A lens MAY list up to 8 `[[counter]]` fields. The flowchart SHALL show the sum of each field's whole numbers of zero or more over the run's events shown, and with `rate = true` the sum per minute. A start after the run's end begins a new sum. A window too short for the timeline MAY leave the counters out. A counter whose field no event carries SHALL be left out.
 
 #### Scenario: Totals
 - **WHEN** two events carry `requests` 10 and 20 in a finished run that lasted two minutes, and the counter has `rate = true`

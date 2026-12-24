@@ -60,13 +60,18 @@ func (v *deskRunView) flowchartBody(st theme.Styles, g runview.Glyphs, s runview
 		rule += " · " + safeMessage(v.err.Error())
 	}
 	above := []string{st.Muted.Render(" " + rule)}
-	if c := v.counterLine(now); c != "" {
-		above = append(above, st.Fg.Render(" "+c))
+	counters := func(w int) {
+		lines := wrapParts(v.counterParts(now), w-1)
+		// In a short window the events matter more.
+		for _, l := range lines[:min(len(lines), max(rows-6, 0)/3)] {
+			above = append(above, st.Fg.Render(" "+l))
+		}
 	}
 
 	if width >= flowSideBySide {
 		chartW := min(flowChartMax, width*3/5)
 		eventsW := width - chartW - 3
+		counters(eventsW)
 		left := flowWindow(chart, focus, rows)
 		var right []string
 		for _, l := range above {
@@ -86,6 +91,7 @@ func (v *deskRunView) flowchartBody(st theme.Styles, g runview.Glyphs, s runview
 		}
 		return out
 	}
+	counters(width)
 	// The timeline below takes what it needs, up to a third of the rows (at
 	// least two); the chart gets the rest, and the timeline any it leaves.
 	events := 1
@@ -111,12 +117,12 @@ func (v *deskRunView) flowEvents(st theme.Styles, width, rows int) []string {
 	return runEvents(st, v.folder, v.at, width, rows, v.eventText)
 }
 
-// counterLine is the lens's counters over the events shown, or "" when the
-// lens declares none or the log carries none of them. now, when set, is when
+// counterParts is the lens's counters over the events shown, one string each,
+// without those the log never carries. now, when set, is when
 // a running run's rates are measured to.
-func (v *deskRunView) counterLine(now time.Time) string {
+func (v *deskRunView) counterParts(now time.Time) []string {
 	if v.folder == nil || len(v.delta.Counters) == 0 {
-		return ""
+		return nil
 	}
 	if runEnded(v.sourceLive()) || v.sourceLive() == runview.LiveUnknown {
 		now = time.Time{} // over, or an old log: the last event ends the count
@@ -128,19 +134,37 @@ func (v *deskRunView) counterLine(now time.Time) string {
 		}
 		p := t.Label + " " + strconv.FormatInt(t.Total, 10)
 		if t.Rate && t.PerMinute > 0 {
-			p += " (" + strconv.FormatFloat(t.PerMinute, 'f', rateDigits(t.PerMinute), 64) + "/min)"
+			p += " (" + rateText(t.PerMinute) + "/min)"
 		}
 		parts = append(parts, p)
 	}
-	return strings.Join(parts, " · ")
+	return parts
 }
 
-// rateDigits keeps one decimal on a rate under ten.
-func rateDigits(r float64) int {
-	if r < 10 {
-		return 1
+// rateText is a rate with one decimal under ten, and never a zero for one
+// that is not.
+func rateText(r float64) string {
+	switch {
+	case r < 0.1:
+		return "<0.1"
+	case r < 10:
+		return strconv.FormatFloat(r, 'f', 1, 64)
 	}
-	return 0
+	return strconv.FormatFloat(r, 'f', 0, 64)
+}
+
+// wrapParts joins parts with " · " over as many lines of w cells as they need.
+// A part wider than w gets a line of its own.
+func wrapParts(parts []string, w int) []string {
+	var lines []string
+	for _, p := range parts {
+		if n := len(lines); n > 0 && ansi.StringWidth(lines[n-1])+3+ansi.StringWidth(p) <= w {
+			lines[n-1] += " · " + p
+			continue
+		}
+		lines = append(lines, p)
+	}
+	return lines
 }
 
 // flowWindow is rows lines of chart that keep line focus in view, a third
@@ -215,15 +239,15 @@ func flowchart(st theme.Styles, g runview.Glyphs, s runview.RunState, timing []r
 		if d > 0 {
 			state += " " + d.Round(time.Second).String()
 		}
-		if x.Tries > 1 {
-			state += " · try " + strconv.Itoa(x.Tries)
-		}
 		side := "  " + tone.Render(state)
 		if x.Status == runview.StepRunning {
 			side += st.Accent.Render(" ← now")
 			if focus < 0 {
 				focus = len(lines) + 1
 			}
+		}
+		if x.Tries > 1 {
+			side += tone.Render(" · try " + strconv.Itoa(x.Tries))
 		}
 		if x.Status != runview.StepPending {
 			lastActive = len(lines) + 1
@@ -266,7 +290,7 @@ func flowchart(st theme.Styles, g runview.Glyphs, s runview.RunState, timing []r
 }
 
 // flowCheckMax bounds a check's question; a longer one is cut.
-const flowCheckMax = 20
+const flowCheckMax = 16
 
 // flowCheck is the decision under step x's box: the question, its "no" branch
 // looping back to the step with the retries used so far, and its "yes" branch
@@ -277,7 +301,7 @@ func flowCheck(st theme.Styles, x runview.StepState, inner int) []string {
 	retries, tone := "up to "+plural(x.Retry, "retry", "retries"), st.Muted
 	switch {
 	case used > x.Retry:
-		retries, tone = plural(used, "retry", "retries")+", limit "+strconv.Itoa(x.Retry), st.Danger
+		retries, tone = "retry "+strconv.Itoa(used)+", limit "+strconv.Itoa(x.Retry), st.Danger
 	case used > 0:
 		retries, tone = "retry "+strconv.Itoa(used)+" of "+strconv.Itoa(x.Retry), st.Warn
 	}

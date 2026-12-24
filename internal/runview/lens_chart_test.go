@@ -45,6 +45,10 @@ func TestLens_ChartKeys(t *testing.T) {
 	if got := l.Counters(); len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
 		t.Errorf("counters = %+v, want %+v", got, want)
 	}
+	blank, err := ParseLens("app", []byte("format = \"json\"\n[[step]]\nid = \"a\"\nlabel = \"  \"\ncheck = \"  \"\nretry = 1\n"))
+	if err != nil || blank.Steps()[0].Label != "" || blank.Steps()[0].Check != "ok?" {
+		t.Errorf("blank label and check: %+v, %v", blank, err)
+	}
 	for body, wantErr := range map[string]string{
 		"layout = \"grid\"":                                  `layout "grid"`,
 		"[[step]]\nid = \"a\"\nretry = 0":                    "retry 0",
@@ -95,6 +99,15 @@ func TestCountTotals(t *testing.T) {
 	}
 	if got := CountTotals(cs, events, at.Add(2*time.Minute)); got[0].PerMinute != 4 {
 		t.Errorf("rate up to now = %v, want 4", got[0].PerMinute)
+	}
+	// A second run in the same log is counted on its own.
+	mark := func(e Event, a Action) Event {
+		e.Fields = append(e.Fields, Field{Key: LensActionField, Value: string(a)})
+		return e
+	}
+	two := append(events, mark(ev(60, "x"), ActionEnd), mark(ev(90000, "1"), ActionStart), ev(90060, "9"))
+	if got := CountTotals(cs, two, time.Time{}); got[0].Total != 10 || got[0].PerMinute != 10 {
+		t.Errorf("a second run's totals = %+v", got[0])
 	}
 	big := strconv.FormatInt(math.MaxInt64, 10)
 	if got := CountTotals(cs, []Event{ev(0, big), ev(0, big)}, time.Time{}); got[0].Total != math.MaxInt64 || got[0].PerMinute != 0 {

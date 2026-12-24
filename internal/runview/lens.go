@@ -254,9 +254,9 @@ func (l *Lens) setSteps(f *lensFile) error {
 		for k, a := range s.After {
 			after[k] = clean(a)
 		}
-		def := StepDef{ID: id, Note: clean(s.Note), After: after, Label: clean(s.Label), Check: clean(s.Check)}
+		def := StepDef{ID: id, Note: clean(s.Note), After: after, Label: strings.TrimSpace(clean(s.Label)), Check: strings.TrimSpace(clean(s.Check))}
 		switch {
-		case s.Retry == nil && def.Check != "":
+		case s.Retry == nil && s.Check != "":
 			return fmt.Errorf("[[step]] %d (%s): check needs retry = N: how many times a failed check may send the run back", i+1, id)
 		case s.Retry != nil && (*s.Retry < 1 || *s.Retry > maxLensRetry):
 			return fmt.Errorf("[[step]] %d (%s): retry %d: want 1 to %d", i+1, id, *s.Retry, maxLensRetry)
@@ -339,7 +339,7 @@ func (l *Lens) setCounters(f *lensFile) error {
 		case slices.ContainsFunc(l.counters, func(o Counter) bool { return o.Field == field }):
 			return fmt.Errorf("[[counter]] %d: field %q is listed twice", i+1, field)
 		}
-		label := clean(c.Label)
+		label := strings.TrimSpace(clean(c.Label))
 		if label == "" {
 			label = field
 		}
