@@ -134,6 +134,11 @@ type InvocationRequest struct {
 	// profile's env, so neither can drop or change it, and it cannot replace
 	// DrainWorkerEnv. Ignored unless Worker is set.
 	WorkerEnv map[string]string
+	// CredentialEnv is the task credentials of `surface launch --env-file`.
+	// They land over the allowlist, the profile's env and ConfigDir, and under
+	// what forgectl sets itself. Only a worker that is not ReadOnly takes any,
+	// and only names CheckCredentialEnvName accepts.
+	CredentialEnv map[string]string
 	// TurnHook, when set, is the shell command a claude worker runs at each
 	// end of a turn (its Stop and UserPromptSubmit hooks), so forgectl learns
 	// when the worker is busy or idle. The caller quotes it. Ignored unless
@@ -454,7 +459,8 @@ func withWorkerSettings(args []string, file *workerSettingsFile, mcpOff []string
 // sockets, a computer-use token file). Dropping them keeps a nested `claude`
 // from inheriting the launcher's identity; it is hygiene, not containment,
 // since a full-harness worker has SendMessage and herdr-bridge directly. The profile's own env and forgectl's injected
-// values still apply on top, so a variable a worker needs goes in config.
+// values still apply on top, so a variable a worker needs goes in config, and
+// a credential for one task goes in --env-file (CredentialEnv).
 //
 // SSH_AUTH_SOCK is a deliberate grant: the operator's remotes push over SSH,
 // so without the agent a worker cannot push its branch. It signs for every
@@ -670,6 +676,9 @@ func BuildInvocation(req InvocationRequest) (BuiltInvocation, error) {
 	if req.Worker && req.Handoff {
 		return BuiltInvocation{}, errors.New("launch: a launch is a worker or a handoff, not both")
 	}
+	if err := checkCredentialEnv(req); err != nil {
+		return BuiltInvocation{}, err
+	}
 	if req.Prompt != "" && !req.Worker && !req.Handoff {
 		return BuiltInvocation{}, errors.New("launch: only a worker or handoff launch takes a prompt")
 	}
@@ -843,6 +852,7 @@ func buildEnv(req InvocationRequest, profile Profile) []string {
 		env = MergeEnv(env, map[string]string{"CLAUDE_CONFIG_DIR": req.ConfigDir})
 	}
 	if req.Worker {
+		env = MergeEnv(env, req.CredentialEnv)
 		// Set last, so neither the inherited snapshot nor a profile's env
 		// can remove or change it.
 		workerEnv := map[string]string{DrainWorkerEnv: "1"}
