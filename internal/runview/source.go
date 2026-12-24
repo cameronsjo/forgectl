@@ -102,6 +102,10 @@ type Delta struct {
 	// Live is the run's state as its source sees it: the desk's own word for
 	// a desk run, LiveUnknown for a log.
 	Live LiveState
+	// ItemKind and ItemState are a desk item's kind (script or batch) and
+	// state as `desk status` names them, read with Live. Both are empty for
+	// a log. Live can be newer than ItemState, except while the item waits.
+	ItemKind, ItemState string
 	// Timing is a desk batch's per-step state and times from its status
 	// file, or a script's one step from its item. Desk events carry no time
 	// of their own, so this is where a desk run's durations come from.
