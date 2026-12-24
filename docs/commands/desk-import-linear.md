@@ -23,7 +23,7 @@ The heading above an item picks the bucket: `Now`, `When you have 10 minutes` (s
 
 ## Running it again
 
-An ask's first link is `ISSUE-URL#ask-KEY`. It opens the issue, and `KEY` identifies the item. The key is made from the item's own line, so moving an item to another section or editing its nested lines keeps it. Rewording the line makes a new ask, and the old one stays until it is answered or withdrawn. Two items with the same text are two asks.
+An ask's first link is `ISSUE-URL#ask-KEY`. It opens the issue, and `KEY` identifies the item. The key is made from the item's own line, so moving an item to another section or editing its nested lines keeps it. Rewording the line, or changing a link in it, makes a new ask, and the old one stays until it is answered or withdrawn. Two items with the same text are two asks.
 
 An item counts as imported whether its ask is open, answered or withdrawn. Ticking an item in Linear does not close its ask, and answering the ask does not tick the item.
 
@@ -37,7 +37,7 @@ The [open-ask limits](desk.md) hold. Items past them are reported as `left`, and
 | `--bucket BUCKET` | the bucket for items under no bucket heading |
 | `--from NAME` | who is asking, as for `desk ask` |
 | `--dry-run` | print what would be imported; records and creates nothing |
-| `--json` | one object: `{issue, dry_run, added: [{id, bucket, title}], known, left: [{bucket, title}], skipped: [{heading, title}]}` |
+| `--json` | one object: `{issue, dry_run, added: [{id, bucket, title}], known, left: [{bucket, title}], skipped: [{heading, title}], empty}`; `empty` counts unchecked items with no text |
 
 With `FORGECTL_DESK_ASKS_HOST` set, the import runs on that host, as `desk ask` does. That host needs a forgectl with this verb.
 

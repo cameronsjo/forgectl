@@ -118,6 +118,13 @@ func TestParseChecklist_KeysSurviveEdits(t *testing.T) {
 	if key(two, "Sign in", 0) == second {
 		t.Error("two like items share a key")
 	}
+	// So does ticking a parent whose nested box has the same text.
+	if key("- [ ] P\n  - [ ] Sign in\n- [ ] Sign in\n", "Sign in", 0) != key("- [x] P\n  - [ ] Sign in\n- [ ] Sign in\n", "Sign in", 1) {
+		t.Error("ticking a parent changed a later like item's key")
+	}
+	if key("- [ ] See [PR](https://x.test/1)\n", "See PR", 0) == key("- [ ] See [PR](https://x.test/2)\n", "See PR", 0) {
+		t.Error("an item that links another page kept its key")
+	}
 	if key("- [x] Sign in\n- [ ] Sign in\n", "Sign in", 0) != second {
 		t.Error("ticking the first like item changed the second's key")
 	}
@@ -150,11 +157,31 @@ func TestParseChecklist_ItemsAreValidAsks(t *testing.T) {
 	}
 }
 
+func TestParseChecklist_Structure(t *testing.T) {
+	for name, tc := range map[string]struct{ doc, want string }{
+		"fence after a list marker":      {"- [ ] A\n  1. ```sh\n     cmd\n     ```\n- [ ] B\n", "A|B"},
+		"fence in a plain bullet":        {"- ```sh\n  - [ ] no\n  ```\n- [ ] A\n", "A"},
+		"fence as the item's own text":   {"- [ ] ```\n  - [ ] no\n  ```\n- [ ] A\n", "A"},
+		"unclosed fence ends with item":  {"- [ ] A\n  ```\n  x\n\n- [ ] B\n", "A|B"},
+		"unclosed fence at the top":      {"- [ ] A\n\n```\n- [ ] no\n", "A"},
+		"children of an empty item":      {"- [ ]\n  - [ ] child\n- [ ] ok\n", "child|ok"},
+		"underscores in code and a name": {"- [ ] run `__init__.py` and a__b__c then __stop__\n", "run __init__.py and a__b__c then stop"},
+	} {
+		var titles []string
+		for _, it := range ParseChecklist(tc.doc).Items {
+			titles = append(titles, it.Title)
+		}
+		if got := strings.Join(titles, "|"); got != tc.want {
+			t.Errorf("%s: items %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
 func TestHeadingBucket(t *testing.T) {
 	for h, want := range map[string]Bucket{
 		"Now": BucketNow, "NOW:": BucketNow, "🔥 Now (blocking)": BucketNow, "Now - today": BucketNow,
 		"When you have 10 minutes": BucketSoon, "Soon": BucketSoon, "Coming": BucketComing, "Coming soon": BucketComing,
-		"Nowhere": "", "Now what": "", "Optional extras": "", "": "", "Done": "",
+		"Nowhere": "", "Soon-to-be-removed": "", "Now what": "", "Optional extras": "", "": "", "Done": "",
 	} {
 		if got := headingBucket(h); got != want {
 			t.Errorf("headingBucket(%q) = %q, want %q", h, got, want)

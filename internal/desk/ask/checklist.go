@@ -46,8 +46,11 @@ var (
 	checkItemRe = regexp.MustCompile(`^(\s*)(?:[-*+]|\d{1,9}[.)])\s+\[([ xX])\](?:\s+(.*))?$`)
 	listItemRe  = regexp.MustCompile(`^\s*(?:[-*+]|\d{1,9}[.)])\s`)
 	headingRe   = regexp.MustCompile(`^ {0,3}(#{1,6})(?:\s+(.*?))?(?:\s+#+)?\s*$`)
-	fenceRe     = regexp.MustCompile("^\\s*(`{3,}|~{3,})(.*)$")
-	mdLinkRe    = regexp.MustCompile(`!?\[([^\]]*)\]\(\s*<?[^\s)>]+>?(?:\s+"[^"]*")?\s*\)`)
+	// fenceRe is a code fence's line. Group 1 is the list markers it may
+	// open after ("1. ```sh").
+	fenceRe  = regexp.MustCompile("^((?:\\s*(?:[-*+]|\\d{1,9}[.)])\\s+(?:\\[[ xX]\\]\\s+)?)*)\\s*(`{3,}|~{3,})(.*)$")
+	strongRe = regexp.MustCompile(`(^|[^\pL\pN_])__([^_](?:.*?[^_])?)__($|[^\pL\pN_])`)
+	mdLinkRe = regexp.MustCompile(`!?\[([^\]]*)\]\(\s*<?([^\s)>]+)>?(?:\s+"[^"]*")?\s*\)`)
 )
 
 // stepsCut ends steps that were too long to keep whole.
@@ -55,7 +58,7 @@ const stepsCut = "\n\n(cut: the rest is in the source issue)"
 
 // ParseChecklist reads the unchecked items of a markdown checklist. A
 // checkbox nested under an unchecked item is one of that item's steps; one
-// nested under a ticked item stands alone. Text inside a code fence is never
+// nested under a ticked item, or one with no text, stands alone. Text inside a code fence is never
 // an item or a heading. Control and format characters are dropped, since an
 // ask refuses them and issue editors leave invisible ones behind.
 func ParseChecklist(src string) Checklist {
@@ -77,6 +80,7 @@ func ParseChecklist(src string) Checklist {
 		stack   []section
 		cur     *raw   // the unchecked item lines are being added to
 		fence   string // the open code fence's marker, or ""
+		fenceIn int    // the indent of the list item holding the fence, or -1
 		lazy    bool   // the last line can continue as a paragraph
 		ordinal = map[string]int{}
 		keys    []string
@@ -86,16 +90,27 @@ func ParseChecklist(src string) Checklist {
 		indent := len(line) - len(strings.TrimLeft(line, " "))
 		nested := cur != nil && indent > cur.indent
 		if fence != "" {
-			if cur != nil {
-				cur.body = append(cur.body, line)
+			// Like any block, a fence ends with the list item that holds it.
+			if line == "" || indent > fenceIn {
+				if cur != nil {
+					cur.body = append(cur.body, line)
+				}
+				if m := fenceRe.FindStringSubmatch(line); m != nil && m[1] == "" && strings.HasPrefix(m[2], fence) && strings.TrimSpace(m[3]) == "" {
+					fence = ""
+				}
+				continue
 			}
-			if m := fenceRe.FindStringSubmatch(line); m != nil && strings.HasPrefix(m[1], fence) && strings.TrimSpace(m[2]) == "" {
-				fence = ""
-			}
-			continue
+			fence = ""
 		}
-		if m := fenceRe.FindStringSubmatch(line); m != nil && (m[1][0] == '~' || !strings.Contains(m[2], "`")) {
-			fence, lazy = m[1], false
+		isItem := checkItemRe.FindStringSubmatch(line)
+		if m := openFence(line); m != nil && (nested || isItem == nil) {
+			fence, fenceIn, lazy = m[2], -1, false
+			switch {
+			case m[1] != "":
+				fenceIn = indent
+			case nested:
+				fenceIn = cur.indent
+			}
 			if nested {
 				cur.body = append(cur.body, line)
 			} else {
@@ -112,15 +127,27 @@ func ParseChecklist(src string) Checklist {
 			stack = append(stack, section{level, text, headingBucket(text)})
 			continue
 		}
-		if m := checkItemRe.FindStringSubmatch(line); m != nil && !nested {
-			cur, lazy = nil, true
-			text := strings.TrimSpace(m[3])
-			// Every item counts toward its text's ordinal, ticked ones too,
-			// so ticking the first of two like items keeps the second's key.
-			norm := strings.ToLower(strings.Join(strings.Fields(plainText(text)), " "))
+		if isItem != nil {
+			// Every checkbox counts toward its text's ordinal, ticked and
+			// nested ones too, so ticking an item or its parent leaves the
+			// key of a later item with the same text alone.
+			text := strings.TrimSpace(isItem[3])
+			norm := keyText(text)
 			ordinal[norm]++
-			if m[2] != " " {
+			if nested {
+				cur.body, lazy = append(cur.body, line), true
+				continue
+			}
+			cur, lazy = nil, true
+			if m := openFence(text); m != nil {
+				fence, fenceIn = m[2], indent
+			}
+			if isItem[2] != " " {
 				out.Checked++
+				continue
+			}
+			if plainText(text) == "" {
+				out.Empty++
 				continue
 			}
 			it := &raw{text: text, indent: indent}
@@ -134,10 +161,6 @@ func ParseChecklist(src string) Checklist {
 				}
 			}
 			cur = it
-			if norm == "" {
-				out.Empty++
-				continue
-			}
 			items = append(items, it)
 			keys = append(keys, itemKey(norm, ordinal[norm]))
 			continue
@@ -196,6 +219,10 @@ func headingBucket(h string) Bucket {
 		}
 		r, _ := utf8.DecodeRuneInString(rest)
 		next, _ := utf8.DecodeRuneInString(strings.TrimSpace(rest))
+		after, _ := utf8.DecodeRuneInString(rest[utf8.RuneLen(r):])
+		if strings.ContainsRune("-_/'’", r) && unicode.IsLetter(after) {
+			continue // one longer word: "Soon-to-be-removed"
+		}
 		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsLetter(next) {
 			return n.b
 		}
@@ -208,11 +235,33 @@ func itemKey(norm string, n int) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// plainText is one markdown line without its link targets and emphasis.
+// openFence is fenceRe's match when line opens a code fence, else nil.
+func openFence(line string) []string {
+	m := fenceRe.FindStringSubmatch(line)
+	if m == nil || m[2][0] == '`' && strings.Contains(m[3], "`") {
+		return nil // a backtick fence's info string holds no backtick
+	}
+	return m
+}
+
+// keyText is the text an item's key is made from: its plain text with its
+// link targets, so an item that links another page is another item.
+func keyText(s string) string {
+	return strings.ToLower(plainText(mdLinkRe.ReplaceAllString(s, "$1 $2")))
+}
+
+// plainText is one markdown line without its link targets and emphasis. Text
+// in a code span keeps its characters.
 func plainText(s string) string {
-	s = mdLinkRe.ReplaceAllString(s, "$1")
-	s = strings.NewReplacer("**", "", "__", "", "`", "", "~~", "").Replace(s)
-	return strings.Join(strings.Fields(s), " ")
+	parts := strings.Split(mdLinkRe.ReplaceAllString(s, "$1"), "`")
+	for i, p := range parts {
+		if i%2 == 1 && i < len(parts)-1 {
+			continue
+		}
+		p = strings.NewReplacer("**", "", "~~", "").Replace(p)
+		parts[i] = strongRe.ReplaceAllString(p, "$1$2$3")
+	}
+	return strings.Join(strings.Fields(strings.Join(parts, "")), " ")
 }
 
 // cleanText is s with \n line ends and no other control or format

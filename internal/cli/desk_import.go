@@ -58,7 +58,7 @@ included, become the steps. A ticked item is left out.
 Run it again whenever the issue changes: an item already imported is not added
 twice, whether its ask is open, answered or withdrawn. The ask's first link
 records its item (ISSUE-URL#ask-KEY) and opens the issue. The key comes from
-the item's own line, so a reworded item is a new ask. Ticking an item in Linear
+the item's own line, so a reworded item, or one that links another page, is a new ask. Ticking an item in Linear
 does not close its ask.
 
 The open-ask limits hold (20 for one asker, 200 for the desk). Items past them
@@ -84,6 +84,6 @@ item, or items were left by a limit or a failed write; 2 usage.`,
 	f.StringVar(&o.bucket, "bucket", "", "bucket for items under no bucket heading: now, soon, optional or coming (default: leave them out)")
 	f.StringVar(&o.from, "from", "", "who is asking (default: $FORGECTL_WORKER, else the session)")
 	f.BoolVar(&o.dryRun, "dry-run", false, "print what would be imported and record nothing")
-	f.BoolVar(&o.asJSON, "json", false, `print {"issue","dry_run","added":[{"id","bucket","title"}],"known","left","skipped":[{"heading","title"}]} as one JSON object`)
+	f.BoolVar(&o.asJSON, "json", false, `print {"issue","dry_run","added":[{"id","bucket","title"}],"known","left","skipped":[{"heading","title"}],"empty"} as one JSON object`)
 	return cmd
 }

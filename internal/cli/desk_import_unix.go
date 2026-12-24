@@ -32,6 +32,8 @@ type deskImportJSON struct {
 	Left []deskImportItem `json:"left"`
 	// Skipped are the items under no bucket heading.
 	Skipped []deskImportSkip `json:"skipped"`
+	// Empty counts the unchecked items with no text.
+	Empty int `json:"empty"`
 }
 
 type deskImportItem struct {
@@ -81,7 +83,7 @@ func runDeskImportLinear(cmd *cobra.Command, dirFlag, rawIssue string, o deskImp
 	if len(list.Items)+list.Checked+list.Empty == 0 {
 		return errors.New(`desk import-linear: the text holds no checklist item ("- [ ] …"); pass the issue's description as markdown`)
 	}
-	out := deskImportJSON{Issue: issue.URL, DryRun: o.dryRun, Added: []deskImportItem{}, Left: []deskImportItem{}, Skipped: []deskImportSkip{}}
+	out := deskImportJSON{Issue: issue.URL, DryRun: o.dryRun, Empty: list.Empty, Added: []deskImportItem{}, Left: []deskImportItem{}, Skipped: []deskImportSkip{}}
 	var asks []ask.Ask
 	for _, it := range list.Items {
 		bucket := it.Bucket
@@ -125,7 +127,7 @@ func runDeskImportLinear(cmd *cobra.Command, dirFlag, rawIssue string, o deskImp
 		}
 		return jsonVerdict(importErr, limited)
 	}
-	if err := writeDeskImport(cmd, out, list.Empty); err != nil {
+	if err := writeDeskImport(cmd, out); err != nil {
 		return err
 	}
 	return importErr
@@ -152,7 +154,7 @@ func importAsks(dirFlag string, asks []ask.Ask, dryRun bool) (ask.ImportResult, 
 	return s.Import(asks, true)
 }
 
-func writeDeskImport(cmd *cobra.Command, out deskImportJSON, empty int) error {
+func writeDeskImport(cmd *cobra.Command, out deskImportJSON) error {
 	w := &stickyWriter{w: cmd.OutOrStdout()}
 	for _, a := range out.Added {
 		id := a.ID
@@ -177,8 +179,8 @@ func writeDeskImport(cmd *cobra.Command, out deskImportJSON, empty int) error {
 			e.printf("  %s: %s\n", heading, safeText(s.Title))
 		}
 	}
-	if empty > 0 {
-		e.printf("note: %s no text and cannot be an ask\n", plural(empty, "unchecked item has", "unchecked items have"))
+	if out.Empty > 0 {
+		e.printf("note: %s no text and cannot be an ask\n", plural(out.Empty, "unchecked item has", "unchecked items have"))
 	}
 	return errors.Join(w.err, e.err)
 }
