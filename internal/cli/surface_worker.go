@@ -689,13 +689,19 @@ var errProfileNotClaude = errors.New("--profile sets CLAUDE_CONFIG_DIR and appli
 // errReadOnlyNotClaude refuses --read-only for a worker that is not claude.
 var errReadOnlyNotClaude = errors.New("--read-only runs claude only: forgectl has no way to take every tool that writes from codex or pi")
 
+// errDeclaredHarnessWorker refuses a worker on a [launch.harnesses] harness:
+// forgectl has no floor for one (launch.applyWorkerFloor).
+var errDeclaredHarnessWorker = errors.New("workers run claude, codex, or pi, not a harness declared in [launch.harnesses]; pass --harness to pick one")
+
 // checkProfileHarness refuses a --profile for a worker whose harness, after
 // the --harness override or else the launch profile matched at its worktree,
-// is not claude, and a --read-only for the same. It runs before the worktree
+// is not claude, a --read-only for the same, and any worker whose harness is
+// declared in [launch.harnesses]. It runs before the worktree
 // or the ledger row exists; the build step would refuse the same launch only
 // after it.
 func checkProfileHarness(lc config.LaunchConfig, worktree string, spec workerSpec) error {
-	if spec.configDir == "" && !spec.readOnly {
+	claudeOnly := spec.configDir != "" || spec.readOnly
+	if !claudeOnly && len(lc.Harnesses) == 0 {
 		return nil
 	}
 	harness := spec.harness
@@ -707,7 +713,9 @@ func checkProfileHarness(lc config.LaunchConfig, worktree string, spec workerSpe
 		harness = p.Harness
 	}
 	switch {
-	case harness == "claude":
+	case launch.IsDeclaredHarness(lc, harness):
+		return errDeclaredHarnessWorker
+	case harness == "claude" || !claudeOnly:
 		return nil
 	case spec.readOnly:
 		return errReadOnlyNotClaude

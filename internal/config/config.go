@@ -232,6 +232,9 @@ type LaunchConfig struct {
 	// `--role <name>` on `forgectl launch`, `forgectl launch which`, and
 	// `forgectl surface launch` (#1515).
 	Roles map[string]LaunchRole `toml:"roles,omitempty"`
+	// Harnesses is [launch.harnesses.<name>]: agent CLIs beyond the built-in
+	// claude, codex and pi, selected by `harness = "<name>"` (#1543).
+	Harnesses map[string]LaunchHarness `toml:"harnesses,omitempty"`
 
 	// UsageStats is the informed opt-in for local launch statistics (#240).
 	// Absent and explicit false are both disabled, and nothing but an operator
@@ -384,6 +387,7 @@ func (lc LaunchConfig) WithBinaryTrustFrom(base LaunchConfig) LaunchConfig {
 	carry(d.BinaryPath, b.BinaryPath, &d.binaryTrust.claude, &b.binaryTrust.claude)
 	carry(d.CodexBinaryPath, b.CodexBinaryPath, &d.binaryTrust.codex, &b.binaryTrust.codex)
 	carry(d.PiBinaryPath, b.PiBinaryPath, &d.binaryTrust.pi, &b.binaryTrust.pi)
+	lc.Harnesses = harnessesWithTrustFrom(lc.Harnesses, base.Harnesses)
 	return lc
 }
 
@@ -440,7 +444,7 @@ type LaunchProject struct {
 // either route — the difference is which code path carries it, and that is
 // worth stating here because the opt-in reads like it should be inert.
 func (lc LaunchConfig) IsZero() bool {
-	return len(lc.Projects) == 0 && lc.Defaults.isZero() && lc.Worker.isZero() && len(lc.Roles) == 0 && !lc.UsageStats
+	return len(lc.Projects) == 0 && lc.Defaults.isZero() && lc.Worker.isZero() && len(lc.Roles) == 0 && len(lc.Harnesses) == 0 && !lc.UsageStats
 }
 
 // WorkflowConfig is the [workflow] section: extra strip-list entries the
@@ -1263,7 +1267,7 @@ func LoadPath(path string) Config {
 		return Config{}
 	}
 	cfg, decodeErr := DecodeStrict(data)
-	cfg.Launch.Defaults.binaryTrust = binaryTrust{trust, trust, trust}
+	cfg.Launch.setFileTrust(trust)
 	if err == nil {
 		err = decodeErr
 	}

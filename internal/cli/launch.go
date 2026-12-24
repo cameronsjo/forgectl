@@ -131,7 +131,8 @@ sessions across repos, flags the live ones, and restores their tasks.
 
 Run "forgectl launch which" to see the profile resolved for the current
 directory. Profiles live in the [launch] section of config.toml — scaffold one
-with "forgectl launch init".`,
+with "forgectl launch init". Another agent CLI can be declared there under
+[launch.harnesses.<name>] and selected with harness = "<name>".`,
 		// Bare `forgectl launch` is handled by the Execute intercept, so this
 		// RunE only fires if Cobra reaches it directly; keep it correct.
 		RunE: func(_ *cobra.Command, args []string) error {
@@ -226,7 +227,7 @@ func launchExec(boundary *config.LegacyMigrationBoundary, cfg config.Config, arg
 		BaseEnv:     withoutClaudeInbox(os.Environ()),
 		InjectedEnv: injected,
 		UnsetEnv:    unset,
-		Resolve:     launch.ResolveBinary,
+		Resolve:     launch.ResolverFor(lc),
 		// The harness inherits this stdout through the exec, so whether it
 		// is a terminal is what claude itself will see (forgectl#795).
 		StdoutTerminal:           launchStdoutIsTerminal(),

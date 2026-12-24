@@ -123,7 +123,7 @@ A unit test pins the argv, the settings JSON and the environment allowlist. What
 
 ## Worker harnesses
 
-A worker runs claude, codex, or pi: the harness the matched launch profile names, or `--harness` on `surface launch`. Each is an ordinary session of that harness (ADR-0010, 2026-10-08 amendment); forgectl adds no isolation and no deny rules for any of them. All three take the environment allowlist above, no harness args, and the brief after `--`.
+A worker runs claude, codex, or pi: the harness the matched launch profile names, or `--harness` on `surface launch`. A harness declared in [`[launch.harnesses]`](commands/launch.md#other-agent-clis-launchharnessesname) is refused for a worker and for a handoff, before anything is created, because forgectl cannot rank its posture; a plain `surface launch` takes one, with no folder-trust check and no `agent.kind` label. Each is an ordinary session of that harness (ADR-0010, 2026-10-08 amendment); forgectl adds no isolation and no deny rules for any of them. All three take the environment allowlist above, no harness args, and the brief after `--`.
 
 - **claude:** the section above.
 - **codex:** `--sandbox` and `--ask-for-approval` from the worker profile, capped at `workspace-write` and `on-request`; `--model` when one is set.

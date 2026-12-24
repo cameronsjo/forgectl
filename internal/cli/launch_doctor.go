@@ -62,7 +62,12 @@ func newLaunchDoctorCmd(boundary *config.LegacyMigrationBoundary, cfg config.Con
 				rec.add("profile", doctor.StateFail, "[[launch.project]] match "+termsafe.QuotePath(m)+
 					" is relative and never matches; write it absolute or starting with ~/")
 			}
-			if err := profile.Validate(); err != nil {
+			for _, err := range launch.CheckHarnesses(lc) {
+				healthy = false
+				rec.add("profile", doctor.StateFail, safeText(err.Error()))
+			}
+			// An invalid table is already reported above.
+			if err := profile.Validate(); err != nil && !errors.Is(err, launch.ErrHarnessTable) {
 				healthy = false
 				rec.add("profile", doctor.StateFail, "launch profile invalid: "+safeText(err.Error()))
 			}
@@ -79,7 +84,7 @@ func newLaunchDoctorCmd(boundary *config.LegacyMigrationBoundary, cfg config.Con
 					rec.add("pr_config", doctor.StateFail, "[pr] config invalid: "+safeText(err.Error()))
 				}
 			}
-			resolvedBinary, binaryErr := launch.ResolveBinary(profile.Harness, lc.Defaults)
+			resolvedBinary, binaryErr := launch.ResolverFor(lc)(profile.Harness, lc.Defaults)
 			binaryPath := resolvedBinary.Path
 			if binaryErr == nil {
 				rec.add("harness", doctor.StateOK, safeLabel(profile.Harness)+" found: "+termsafe.QuotePath(binaryPath))

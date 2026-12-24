@@ -42,6 +42,7 @@ func TestPolicy_ProvenanceGate(t *testing.T) {
 		launch.BinaryCodexConfig,
 		launch.BinaryPiEnv,
 		launch.BinaryPiConfig,
+		launch.BinaryHarnessConfig,
 	}
 	for _, source := range sources {
 		t.Run(string(source)+" is accepted by default", func(t *testing.T) {

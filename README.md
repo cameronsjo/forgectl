@@ -186,7 +186,7 @@ forgectl resume hooks status       # watcher installed/loaded, recorded versions
 # surface — start a harness inside a terminal manager without exposing its invocation
 forgectl surface launch <target> --surface hc             # hc (herdr-core) is the only surface; always explicit, never a default
 forgectl surface launch . --surface hc --name review       # override the display name (defaults to the target dir's name)
-forgectl surface launch . --surface hc --harness codex     # run codex here instead of the profile's harness (claude, codex, or pi)
+forgectl surface launch . --surface hc --harness codex     # run codex here instead of the profile's harness (claude, codex, pi, or one declared in [launch.harnesses])
 forgectl surface launch . --surface hc --here              # start claude in the target, not at its repo root
 forgectl surface launch . --surface hc --worktree feat/x --name x   # coordinator worker: own worktree under .claude/worktrees/x, own hc terminal, ledger row
 forgectl surface launch . --surface hc --worktree feat/x --name x --brief @brief.md   # first brief as the harness's prompt argument, nothing typed; pass --surface hc to list/read/ready/wait/brief/close/forget

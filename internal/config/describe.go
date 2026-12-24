@@ -112,7 +112,7 @@ func describeFile(path string) (Config, Report) {
 		return cfg, rep
 	}
 	meta, err := toml.Decode(string(data), &cfg)
-	cfg.Launch.Defaults.binaryTrust = binaryTrust{trust, trust, trust}
+	cfg.Launch.setFileTrust(trust)
 	// As the loader records it, so an empty [launch] table still counts as
 	// the section (HasLaunchSection).
 	cfg.launchSet = meta.IsDefined("launch")
