@@ -119,6 +119,10 @@ const logKeepDays = 7
 //	since = "2026-10-14"             # first day (UTC) whose merges and worker briefs count
 //	briefs = "/abs/path/to/briefs"   # one subdirectory per worker
 //	reviewers = ["pr-reviewer"]      # cadence-review marker names that count (a claim filter)
+//	[[schedule.job]]     # forgectl schedule — a recurring job; repeat per job
+//	name = "prune-notes"
+//	command = ["prune-notes", "/abs/notes"]  # argv, no shell
+//	at = "sun 03:00"                 # or every = "7d"
 type Config struct {
 	NoIcons   bool            `toml:"no_icons"`
 	LogLevel  string          `toml:"log_level"`
@@ -143,11 +147,17 @@ type Config struct {
 	Attention AttentionConfig `toml:"attention"`
 	Sweep     SweepConfig     `toml:"sweep"`
 	Surface   SurfaceConfig   `toml:"surface"`
+	Schedule  ScheduleConfig  `toml:"schedule"`
 	launchSet bool
 	// resumeUnknown lists the undecoded keys under [resume], so
 	// ResumeConfig.Validate can name a misspelled hook key instead of
 	// running a hook that silently lost it.
 	resumeUnknown []string
+	// scheduleUnknown is the same for [schedule] (ScheduleConfig.Validate).
+	scheduleUnknown []string
+	// fileTrust is why someone else could have written the file LoadPath
+	// read (ScheduleFileError); nil when nobody could.
+	fileTrust error
 	// launchUnknown lists the undecoded keys under [launch], so `launch`,
 	// `launch which` and `launch doctor` can name a misspelled key
 	// (allow_dangr, macth) instead of silently applying the built-in value
@@ -1272,6 +1282,7 @@ func LoadPath(path string) Config {
 	}
 	cfg, decodeErr := DecodeStrict(data)
 	cfg.Launch.setFileTrust(trust)
+	cfg.fileTrust = trust
 	if err == nil {
 		err = decodeErr
 	}
@@ -1356,6 +1367,10 @@ func DecodeStrict(data []byte) (Config, error) {
 		if len(k) > 0 && (k[0] == "resume" || k[0] == "on_update") {
 			cfg.resumeUnknown = append(cfg.resumeUnknown, k.String())
 		}
+		// The decoder matches table names in any case, so this must too.
+		if len(k) > 1 && strings.EqualFold(k[0], "schedule") {
+			cfg.scheduleUnknown = append(cfg.scheduleUnknown, k.String())
+		}
 		if len(k) > 1 && k[0] == "launch" {
 			cfg.launchUnknown = append(cfg.launchUnknown, k.String())
 		}
@@ -1420,7 +1435,7 @@ func Validate() error {
 
 // ValidatePath strictly decodes the already-resolved config path, then asks
 // each section that owns a semantic rule to check itself — [docs], [proxy],
-// [herdr.organize], [surface.identity], [resume], and [theme]. log_level and
+// [herdr.organize], [surface.identity], [resume], [schedule], and [theme]. log_level and
 // [github_cache] are checked by the decode itself. A missing file remains valid and selects built-in defaults.
 //
 // The semantic half is the point for `launch doctor`: a config can decode
@@ -1451,6 +1466,9 @@ func ValidatePath(path string) error {
 		return err
 	}
 	if err := cfg.Resume.Validate(cfg.resumeUnknown); err != nil {
+		return err
+	}
+	if err := cfg.Schedule.Validate(cfg.scheduleUnknown); err != nil {
 		return err
 	}
 	return cfg.Theme.Validate()

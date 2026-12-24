@@ -69,6 +69,10 @@ var uncappedAllowlist = map[string]struct {
 	"internal/cli/resume.go:resumeSessionWith":       {1, "resume --dry-run's exec line is the review of what resume would run (#782's rule): the binary and argv print whole, each item shell-quoted (QuoteArgv)"},
 	"internal/cli/resume_herdr.go:resumeInHerdr":     {2, "the tab dry run and the by-hand command after a failed tab (#782's rule): a cut or unquoted argv would not run as printed; each item is shell-quoted (QuoteArgv)"},
 	"internal/cli/resume_hooks.go:printHooksPreview": {1, "the hooks preview names the hook commands that would fire (#782's rule): each prints whole"},
+	"internal/cli/schedule.go:scheduleCommandLine":   {1, "schedule list and import show the argv a job runs unattended (#782's rule): it prints whole, each item shell-quoted (QuoteArgv)"},
+	"internal/cli/schedule.go:printSafeLines":        {1, "the lines around that argv, the config block import prints to paste, and the agent files install --dry-run would write (#782's rule): each prints whole"},
+
+	"internal/schedule/import.go:Importer.SwitchOff": {1, "the launchctl command import gives to run by hand prints whole, shell-quoted (QuoteArgv): a cut would unload something else or nothing"},
 
 	// Whole paths (#832): QuotePathIfUnsafe leaves an ordinary path verbatim
 	// and escapes the rest uncut. pr list, findings and queue print columns a

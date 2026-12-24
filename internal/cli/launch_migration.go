@@ -482,6 +482,9 @@ func readLockedConfig(path string, readFile func(string) ([]byte, error)) ([]byt
 	if err == nil {
 		err = config.CheckHarnessFile(path, cfg.Launch)
 	}
+	if err == nil {
+		err = config.CheckScheduleFile(path, cfg.Schedule)
+	}
 	return raw, cfg, err
 }
 
