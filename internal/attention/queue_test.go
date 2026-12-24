@@ -57,6 +57,30 @@ func TestBuildCostOrder(t *testing.T) {
 // Ask text comes from any process that can append to the log, so it is
 // cleaned like sweep text, and an ask whose id or bucket is not the store's
 // shape gains nothing from it.
+// ResurfacedAt reaches the row in UTC and changes neither the order nor the
+// key; one before the ask was made is dropped.
+func TestBuildAskRowResurfacedAt(t *testing.T) {
+	back := t0.Add(time.Hour).In(time.FixedZone("x", 3600))
+	asks := []AskItem{
+		{ID: "ask-00000001", Title: "a", Bucket: "now", At: t0, ResurfacedAt: back},
+		{ID: "ask-00000002", Title: "b", Bucket: "now", At: t0.Add(time.Minute), ResurfacedAt: t0},
+	}
+	rows := Build(Input{Now: t0, Asks: asks})
+	if len(rows) != 2 || rows[0].Tag != "ask-00000001" {
+		t.Fatalf("rows = %+v, want the first asked first", rows)
+	}
+	if !rows[0].ResurfacedAt.Equal(back) || rows[0].ResurfacedAt.Location() != time.UTC || !rows[0].At.Equal(t0) {
+		t.Errorf("row = %+v, want resurfaced %v in UTC and at %v", rows[0], back, t0)
+	}
+	if !rows[1].ResurfacedAt.IsZero() {
+		t.Errorf("resurfaced = %v, want none for a time before the ask", rows[1].ResurfacedAt)
+	}
+	asks[0].ResurfacedAt = time.Time{}
+	if k := Build(Input{Now: t0, Asks: asks})[0].Key; k != rows[0].Key {
+		t.Errorf("key changed from %s to %s with the snooze", k, rows[0].Key)
+	}
+}
+
 func TestBuildAskRowIsUntrusted(t *testing.T) {
 	long := strings.Repeat("x", 3*MaxText)
 	rows := Build(Input{Now: t0, WorkerPrefix: "cos-", Asks: []AskItem{
