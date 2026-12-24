@@ -5,6 +5,7 @@ package schedule
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -76,8 +77,10 @@ func ShownArgv(argv []string) []string {
 		out[i] = arg
 		before := line
 		line += " " + arg
-		if withheld(arg) || !withheld(prev) && withheld(prev+" "+arg) ||
-			toolPasswordRe.MatchString(line) && !toolPasswordRe.MatchString(before) {
+		if withheld(arg) || !withheld(prev) && withheld(prev+" "+arg) || slackWebhookRe.MatchString(arg) ||
+			slices.ContainsFunc(toolPasswordRes, func(re *regexp.Regexp) bool {
+				return re.MatchString(line) && !re.MatchString(before)
+			}) {
 			out[i] = redact.ArgMarker
 		}
 		prev = arg
@@ -85,9 +88,19 @@ func ShownArgv(argv []string) []string {
 	return out
 }
 
-// toolPasswordRe finds the two password spellings redact cannot judge without
-// knowing the program: curl's -u user:password and mysql's -ppassword.
-var toolPasswordRe = regexp.MustCompile(`\bcurl\b.*\s(-\w*u|--user)[ =]?\S+:\S|\b(mysql|mariadb)\S*\s(.*\s)?-p\S`)
+// toolPasswordRes find the password spellings redact cannot judge without
+// knowing the program. Each is matched on its own, so one tool's password does
+// not hide that another's follows it.
+var toolPasswordRes = []*regexp.Regexp{
+	regexp.MustCompile(`\bcurl\b.*\s(-\w*u|--user)[ =]?\S+:\S`),
+	regexp.MustCompile(`\b(mysql|mariadb)\S*\s(.*\s)?-p\S`),
+	// Only sshpass's own options may come before its -p: ssh's -p is a port.
+	regexp.MustCompile(`\bsshpass\s+(-v+\s+|-P.*\s)*-v*p\s*\S`),
+	regexp.MustCompile(`\bredis-cli\s(.*\s)?-a\s+\S`),
+}
+
+// slackWebhookRe finds a Slack webhook URL, whose path is the credential.
+var slackWebhookRe = regexp.MustCompile(`(?i)\bhooks\.slack(-gov)?\.com/\w+/\w`)
 
 func withheld(s string) bool { return redact.Stdout(s) != s }
 

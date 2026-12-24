@@ -80,7 +80,7 @@ The `forgectl version` check SHALL be `skip` for a source build, and otherwise S
 - **THEN** the `forgectl version` check is `warn` with a hint naming `forgectl upgrade`
 
 ### Requirement: Schedule check
-`doctor` SHALL carry a `schedule` check. It MUST be `skip` when no job is declared, `fail` naming each job whose last run did not succeed, `warn` when the agent is not installed and loaded or a job is overdue, and `ok` otherwise. A `[schedule]` section that does not validate MUST be `fail`.
+`doctor` SHALL carry a `schedule` check. It MUST be `skip` when no job is declared, `fail` naming each job whose last run did not succeed, `warn` when the agent is not installed and loaded or a job is overdue, and `ok` otherwise. A `[schedule]` section that does not validate, or jobs in a `config.toml` others can write, MUST be `fail`.
 
 #### Scenario: Last run failed
 - **WHEN** the job `prune-notes` last exited 3

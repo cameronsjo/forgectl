@@ -151,6 +151,9 @@ type Config struct {
 	resumeUnknown []string
 	// scheduleUnknown is the same for [schedule] (ScheduleConfig.Validate).
 	scheduleUnknown []string
+	// fileTrust is why someone else could have written the file LoadPath
+	// read (ScheduleFileError); nil when nobody could.
+	fileTrust error
 	// launchUnknown lists the undecoded keys under [launch], so `launch`,
 	// `launch which` and `launch doctor` can name a misspelled key
 	// (allow_dangr, macth) instead of silently applying the built-in value
@@ -1271,6 +1274,7 @@ func LoadPath(path string) Config {
 	}
 	cfg, decodeErr := DecodeStrict(data)
 	cfg.Launch.Defaults.binaryTrust = binaryTrust{trust, trust, trust}
+	cfg.fileTrust = trust
 	if err == nil {
 		err = decodeErr
 	}
@@ -1355,7 +1359,8 @@ func DecodeStrict(data []byte) (Config, error) {
 		if len(k) > 0 && (k[0] == "resume" || k[0] == "on_update") {
 			cfg.resumeUnknown = append(cfg.resumeUnknown, k.String())
 		}
-		if len(k) > 1 && k[0] == "schedule" {
+		// The decoder matches table names in any case, so this must too.
+		if len(k) > 1 && strings.EqualFold(k[0], "schedule") {
 			cfg.scheduleUnknown = append(cfg.scheduleUnknown, k.String())
 		}
 		if len(k) > 1 && k[0] == "launch" {

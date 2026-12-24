@@ -201,6 +201,45 @@ func TestScheduleInvalidConfigExits2(t *testing.T) {
 	}
 }
 
+// TestScheduleRefusesConfigOthersCanWrite: a job is a command, so a file
+// another account could have written must start none.
+func TestScheduleRefusesConfigOthersCanWrite(t *testing.T) {
+	f := newScheduleFixture(t)
+	ran := filepath.Join(f.home, "ran")
+	f.writeConfig(t, "[[schedule.job]]\nname = \"a\"\ncommand = [\"/usr/bin/touch\", \""+ran+"\"]\nevery = \"1h\"\n")
+	f.install(t)
+	const label = "com.example.prune"
+	f.plist(t, label, `{"Label":"com.example.prune","ProgramArguments":["/usr/bin/prune"],"StartInterval":604800}`)
+	for _, mode := range []os.FileMode{0o620, 0o666} {
+		if err := os.Chmod(f.configPath, mode); err != nil { //nolint:gosec // G302: the test needs loose modes to prove they are refused
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{{"tick"}, {"run", "a"}, {"import", label, "--apply"}} {
+			if _, err := f.run(args...); ExitCode(err) != 2 || !strings.Contains(err.Error(), "writable by group or other") {
+				t.Errorf("%04o %v: %v", mode, args, err)
+			}
+		}
+		if _, err := f.run("list"); err != nil {
+			t.Errorf("%04o list must still show the jobs: %v", mode, err)
+		}
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Error("the job ran")
+	}
+	if len(f.jobs(t)) != 1 || !f.loaded[label] {
+		t.Error("a refused import changed something")
+	}
+	if err := os.Chmod(f.configPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.run("run", "a"); err != nil {
+		t.Errorf("mode 0600: %v", err)
+	}
+	if _, err := os.Stat(ran); err != nil {
+		t.Errorf("mode 0600: the job did not run: %v", err)
+	}
+}
+
 func TestScheduleImportLaunchAgent(t *testing.T) {
 	f := newScheduleFixture(t)
 	f.writeConfig(t, "# keep me")

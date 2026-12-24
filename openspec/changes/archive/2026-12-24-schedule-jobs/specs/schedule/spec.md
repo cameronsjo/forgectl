@@ -18,6 +18,13 @@ A `[schedule]` section that does not validate, or that holds an unknown key, MUS
 - **WHEN** a job sets `evry = "7d"` and `forgectl schedule tick` runs
 - **THEN** it exits 2 naming the unknown key and starts no job
 
+### Requirement: A config others can write runs nothing
+`schedule tick`, `schedule run` and `schedule import --apply` MUST exit 2, running and changing nothing, when `config.toml` is not owned by the user or root, or is writable by group or other. `tick` and `run` MUST judge the file again just before each job.
+
+#### Scenario: World-writable config
+- **WHEN** `config.toml` declares a due job and has mode 0666
+- **THEN** `schedule tick` exits 2 naming the file and its mode, and starts no job
+
 ### Requirement: Destructive jobs run dry until enabled
 A job with `destructive = true` SHALL run with its `dry_run_flag` appended to its command until it also sets `enabled = true`. A destructive job with neither MUST be refused, as MUST `enabled` or `dry_run_flag` on a job that is not destructive, and a `dry_run_flag` on a command it could not reach (a shell's `-c` string, or arguments after `--`).
 
@@ -39,6 +46,10 @@ A job with `destructive = true` SHALL run with its `dry_run_flag` appended to it
 #### Scenario: Switched back to dry runs during a tick
 - **WHEN** `enabled` is removed from a destructive job while the tick runs an earlier job
 - **THEN** that same tick runs the job with its `dry_run_flag`
+
+#### Scenario: Clock was ahead
+- **WHEN** a daily job ran while the clock was a year ahead, and the clock is then put right
+- **THEN** the next tick counts its next slot from now, not from the recorded time
 
 #### Scenario: Newly declared
 - **WHEN** a job is added and the next tick runs

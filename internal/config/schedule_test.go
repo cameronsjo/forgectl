@@ -58,6 +58,16 @@ func TestScheduleValidate(t *testing.T) {
 	}
 }
 
+func TestScheduleUnknownKey_TableNameInAnyCase(t *testing.T) {
+	cfg, err := DecodeStrict([]byte("[[Schedule.job]]\nname = \"a\"\ncommand = [\"x\"]\nevery = \"1h\"\ndestrutive = true\n"))
+	if err != nil || len(cfg.Schedule.Jobs) != 1 {
+		t.Fatalf("jobs = %+v, %v", cfg.Schedule.Jobs, err)
+	}
+	if _, err := cfg.ScheduleJobs(); err == nil || !strings.Contains(err.Error(), "destrutive") {
+		t.Errorf("err = %v, want the unknown key named", err)
+	}
+}
+
 func TestScheduleNext(t *testing.T) {
 	ny, err := time.LoadLocation("America/New_York")
 	if err != nil {

@@ -108,7 +108,8 @@ func scheduleRunner(agent schedule.Agent, out io.Writer) (schedule.Runner, error
 	return schedule.Runner{Store: agent.Store, Jobs: readScheduleJobs, Guard: scheduleSignals, Home: agent.Home, Now: scheduleNow, Out: out}, nil
 }
 
-// readScheduleJobs reads the jobs from config.toml as it is now.
+// readScheduleJobs reads the jobs to run from config.toml as it is now. It
+// refuses a file someone else could have written: a job is a command.
 func readScheduleJobs() ([]config.ScheduleJob, error) {
 	path, err := config.ConfigPath()
 	if err != nil {
@@ -120,6 +121,9 @@ func readScheduleJobs() ([]config.ScheduleJob, error) {
 	}
 	jobs, err := cfg.ScheduleJobs()
 	if err != nil {
+		return nil, scheduleUsage(err)
+	}
+	if err := cfg.ScheduleFileError(); err != nil && len(jobs) > 0 {
 		return nil, scheduleUsage(err)
 	}
 	return jobs, nil

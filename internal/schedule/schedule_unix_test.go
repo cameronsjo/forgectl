@@ -232,6 +232,30 @@ func TestTick_NewScheduleMissesNoSlot(t *testing.T) {
 	}
 }
 
+func TestTick_ClockWasAhead(t *testing.T) {
+	const year = 365 * 24 * time.Hour
+	f := newFixture(t, shJob("a", "printf x >> ran"))
+	start := f.now
+	f.tickAfter(t, year) // first seen while the clock is ahead
+	f.now = start
+	f.tickAfter(t, 0)
+	f.tickAfter(t, 24*time.Hour)
+	if n := f.count(t); n != 1 {
+		t.Errorf("first seen ahead: ran %d times, want 1", n)
+	}
+	start = f.now
+	f.tickAfter(t, year) // last run while the clock is ahead
+	f.now = start
+	st := f.tickAfter(t, 0)
+	if n := f.count(t); n != 2 || st.LastStart.After(f.now) || st.LastEnd.After(f.now) {
+		t.Errorf("clock put right: ran %d times, state %+v; want 2 and no time to come", n, st)
+	}
+	f.tickAfter(t, 24*time.Hour)
+	if n := f.count(t); n != 3 {
+		t.Errorf("last run ahead: ran %d times, want 3", n)
+	}
+}
+
 func TestRunNow_DryRunOfLiveJobIsNotItsLastRun(t *testing.T) {
 	f := newFixture(t, config.ScheduleJob{Name: "a", Command: []string{"/bin/echo", "go"}, Every: "24h", Destructive: true, Enabled: true, DryRunFlag: "-n"})
 	f.tickAfter(t, 0)

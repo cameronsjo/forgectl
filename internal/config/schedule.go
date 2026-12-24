@@ -286,6 +286,16 @@ func (c Config) ScheduleJobs() ([]ScheduleJob, error) {
 	return c.Schedule.Jobs, nil
 }
 
+// ScheduleFileError says why the jobs in the file LoadPath read must not run:
+// the same verdict BinaryFileError gives, since a job is a command to run. It
+// was decided from the descriptor LoadPath read.
+func (c Config) ScheduleFileError() error {
+	if c.fileTrust == nil {
+		return nil
+	}
+	return fmt.Errorf("[[schedule.job]] is not trusted, so no job runs: %w; make the file yours and run `chmod go-w` on it", c.fileTrust)
+}
+
 // ScheduleDir is where forgectl keeps the jobs' state and logs.
 func ScheduleDir() (string, error) {
 	dir, err := configDir()

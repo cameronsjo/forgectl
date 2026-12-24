@@ -278,6 +278,9 @@ func checkSchedule(ctx context.Context, d Deps) Check {
 	if len(jobs) == 0 {
 		return Check{Name: name, State: StateSkip, Detail: "no [[schedule.job]] declared"}
 	}
+	if err := d.Cfg.ScheduleFileError(); err != nil {
+		return Check{Name: name, State: StateFail, Detail: err.Error(), Hint: "check the jobs in config.toml are yours before you change its mode"}
+	}
 	locate := d.ScheduleAgent
 	if locate == nil {
 		locate = schedule.DefaultAgent

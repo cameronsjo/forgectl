@@ -873,3 +873,17 @@ func writeTempConfig(t *testing.T, body string) string {
 	}
 	return p
 }
+
+func TestCheckSchedule_ConfigOthersCanWrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte("[[schedule.job]]\nname = \"a\"\ncommand = [\"x\"]\nevery = \"1h\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o666); err != nil { //nolint:gosec // G302: the test needs a loose mode to prove it is reported
+		t.Fatal(err)
+	}
+	check := checkSchedule(t.Context(), Deps{Cfg: config.LoadPath(path)})
+	if check.State != StateFail || !strings.Contains(check.Detail, "writable by group or other") {
+		t.Errorf("%+v, want fail naming the mode", check)
+	}
+}

@@ -65,8 +65,10 @@ forgectl's config directory. If the original cannot be removed after the job
 is declared, it says so and exits 1; run the same command again.
 
 An entry with a setting a job has no equivalent for is refused, and a smaller
-difference is a note. An imported job runs for real: if it deletes things, consider setting destructive
-and dry_run_flag on it.
+difference is a note. An imported job runs for real: if it deletes things,
+consider setting destructive and dry_run_flag on it. A cron command is imported
+as /bin/sh -c, where a dry_run_flag is refused and stops every job: first move
+the command into a script file and make that file the job's command.
 
 --json prints {"entries": [{"id", "source", "importable", "reason", "name",
 "schedule", "command", "notes"}], "notes", "applied", "backup"}.`,
@@ -150,6 +152,9 @@ func pickScheduleCandidate(found []schedule.Candidate, id, name string) (schedul
 func applyScheduleImport(cmd *cobra.Command, deps module.Deps, im schedule.Importer, c schedule.Candidate) (backup string, err error) {
 	if !im.Agent.Status(cmd.Context()).Working() {
 		return "", scheduleUsage(errors.New("the schedule agent is not running, so the imported job would stop; run `forgectl schedule install` first"))
+	}
+	if err := deps.Cfg.ScheduleFileError(); err != nil {
+		return "", scheduleUsage(err)
 	}
 	if err := refuseConfigMutationForLegacyBoundary(deps.LegacyBoundary); err != nil {
 		return "", err

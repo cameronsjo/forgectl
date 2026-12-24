@@ -272,6 +272,13 @@ func (r Runner) reconcile(jobs []config.ScheduleJob, states map[string]JobState)
 		if when := When(job); st.Schedule != when {
 			st.Schedule, st.FirstSeen = when, r.Now().UTC()
 		}
+		// A time still to come was recorded while the clock was ahead. Kept,
+		// it would hold the job back until then.
+		for _, at := range []*time.Time{&st.FirstSeen, &st.LastStart, &st.LastEnd} {
+			if now := r.Now().UTC(); at.After(now) {
+				*at = now
+			}
+		}
 		if st.Outcome == OutcomeRunning {
 			st.Outcome, st.Exit = OutcomeInterrupted, -1
 		}

@@ -40,11 +40,14 @@ dry_run_flag = "--dry-run"
 
 A job with an unknown key or a bad value stops every job, not only that one, and `forgectl doctor` fails on it: a misspelled `destructive` must not turn a dry run into a real one. A `dry_run_flag` is refused where it would not reach the program: after a `--`, or behind a shell's `-c` or `env -S`. Put such a script in a file.
 
+`tick` and `run` refuse, with exit 2, to run jobs from a `config.toml` that someone else could have written: one that is not owned by you or root, or is writable by group or other. `import --apply` refuses it too, and `doctor` fails on it. Check that the jobs are yours, then run `chmod go-w` on the file.
+
 Do not put a secret in `command`: other processes can read an argv. `list` withholds an argument that looks like a credential.
 
 ## When jobs run
 
 - The agent looks every five minutes and runs the due jobs one at a time, in config order. A slow job delays the others, by at most its timeout.
+- A run recorded while the clock was wrongly ahead counts as a run at the first tick after the clock is put right, so the next slot is counted from there.
 - A slot missed while the machine was asleep or off gives **one** run when it is back, however many were missed.
 - A job that is new to this machine, or whose schedule you changed, waits for its next slot. Use `schedule run` to try it sooner.
 - Config is read again before each job runs, so an edit or a removal holds at once.
@@ -76,7 +79,7 @@ Both live in `schedule/` in forgectl's config directory: `state.json`, and `logs
 - The block sets `timeout_seconds = 86400`, the longest limit, since the original had none.
 - An hourly or stepped entry becomes `every`, which counts from the last start and does not keep the clock times. `import` notes this and other differences, such as a LaunchAgent that is not loaded today.
 - Symlinked plists are refused, since another tool manages them.
-- An imported job runs for real. If it deletes things, consider `destructive` and `dry_run_flag`.
+- An imported job runs for real. If it deletes things, consider `destructive` and `dry_run_flag`. A cron import cannot take a `dry_run_flag` as it is: behind `/bin/sh -c` the flag is refused, and that stops every job. First move the command into a script file and make that file the job's `command`.
 
 To undo an import, remove the job's block, copy the plist back and load it with `launchctl bootstrap gui/$(id -u) <plist>`, or run `crontab <copy>`.
 
@@ -92,4 +95,4 @@ To undo an import, remove the job's block, copy the plist back and load it with 
 | --- | --- |
 | 0 | It worked. For `tick`, also when a job failed: the failure is recorded. |
 | 1 | `run`: the job failed. `import --apply`: the job was declared but the original is still there. Otherwise, the work could not be done. |
-| 2 | Nothing was done: a bad call, an unknown job, an invalid `[schedule]`, no agent for `--apply`, or no agent support on this system. |
+| 2 | Nothing was done: a bad call, an unknown job, an invalid `[schedule]`, a `config.toml` others can write, no agent for `--apply`, or no agent support on this system. |
