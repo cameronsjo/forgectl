@@ -14,6 +14,7 @@ package notify
 //   [x] A real child: exit codes, herdr-app's reason, no item text in the error
 //   [x] Off darwin nothing spawns
 //   [x] Remove asks both senders; each failing leaves the other asked
+//   [x] Remove stops asking a sender that hung, and only that one
 
 import (
 	"context"
@@ -365,5 +366,51 @@ func TestRemove_AsksBothSenders(t *testing.T) {
 	fake := newApp(`{"ok":true}`, nil, nil)
 	if err := appClient(fake, map[string]string{herdrAppBinary: appPath}).Remove(context.Background(), "g"); err != nil || names(fake) != "herdr-app herdr-app" {
 		t.Errorf("Remove = %v after %q; want herdr-app alone", err, names(fake))
+	}
+}
+
+// One hung sender is asked once, and the other for every banner. A sender
+// that only fails is asked every time.
+func TestRemove_StopsAskingOnlyTheHungSender(t *testing.T) {
+	hung, down := context.DeadlineExceeded, errors.New("down")
+	for _, tc := range []struct {
+		name          string
+		appErr, tnErr error
+		want          string
+	}{
+		{"herdr-app hangs", hung, nil, "herdr-app herdr-app terminal-notifier terminal-notifier terminal-notifier"},
+		{"terminal-notifier hangs", nil, hung, "herdr-app herdr-app terminal-notifier herdr-app herdr-app herdr-app herdr-app"},
+		{"herdr-app fails", down, nil, strings.TrimSpace(strings.Repeat("herdr-app herdr-app terminal-notifier ", 3))},
+		{"terminal-notifier fails", nil, down, strings.TrimSpace(strings.Repeat("herdr-app herdr-app terminal-notifier ", 3))},
+	} {
+		fake := newApp(`{"ok":true}`, tc.appErr, func(string) error { return tc.tnErr })
+		c := appClient(fake, both())
+		for range 3 {
+			_ = c.Remove(context.Background(), "g")
+		}
+		if got := names(fake); got != tc.want {
+			t.Errorf("%s: called %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// herdr-app using up the caller's time does not count against
+// terminal-notifier, which was never asked.
+func TestRemove_SpentDeadlineDoesNotBlameTheNextSender(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	fake := newApp(`{"ok":true}`, nil, nil)
+	answer := fake.RunFunc
+	fake.RunFunc = func(name string, args []string) (string, error) {
+		if name == appPath {
+			<-ctx.Done()
+			return "", ctx.Err()
+		}
+		return answer(name, args)
+	}
+	c := appClient(fake, both())
+	_ = c.Remove(ctx, "g")
+	if err := c.Remove(t.Context(), "g"); err != nil || names(fake) != "herdr-app terminal-notifier" {
+		t.Errorf("second Remove = %v after %q; want terminal-notifier asked then", err, names(fake))
 	}
 }

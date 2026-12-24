@@ -6,7 +6,6 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync/atomic"
 	"time"
@@ -46,9 +45,10 @@ var deskMacNotify = func(ctx context.Context, deps module.Deps, m notify.Message
 }
 
 // deskMacRemove clears an item's banner once it has run or been skipped; a
-// seam like deskMacNotify.
-var deskMacRemove = func(ctx context.Context, deps module.Deps, group string) error {
-	return notify.New(deps.Runner).Remove(ctx, group)
+// seam like deskMacNotify. The caller keeps the client: it remembers which
+// sender hung.
+var deskMacRemove = func(ctx context.Context, c *notify.Client, group string) error {
+	return c.Remove(ctx, group)
 }
 
 // deskBannerGroup is the banner group of an item, keyed by the hash it was
@@ -250,8 +250,9 @@ func (s deskSignal) attach(d *desk.Desk) {
 	// claim path, so a "run all" must not wait on a dead herdr N times. Any
 	// other error (a pane that closed since it queued) says nothing about the
 	// next pane, so it does not trip.
-	// The banner senders have their own switch, for the same reason.
-	var gaveUp, bannerGaveUp atomic.Bool
+	// The banner client does the same for each of its senders.
+	var gaveUp atomic.Bool
+	banners := notify.New(s.deps.Runner)
 	refresh := func(m desk.Meta, releaseWhenNone bool) {
 		if m.SignalPane == "" || gaveUp.Load() {
 			return
@@ -277,9 +278,7 @@ func (s deskSignal) attach(d *desk.Desk) {
 	}
 	d.OnLeavePending(func(m desk.Meta) {
 		refresh(m, true)
-		if !bannerGaveUp.Load() && errors.Is(s.clearBanner(m), context.DeadlineExceeded) {
-			bannerGaveUp.Store(true)
-		}
+		s.clearBanner(banners, m)
 	})
 	// Re-raising is a new signal, so the setting gates it; clearing is not.
 	d.OnReturnPending(func(m desk.Meta) {
@@ -291,17 +290,16 @@ func (s deskSignal) attach(d *desk.Desk) {
 
 // clearBanner removes the macOS banner raised for an item that has left
 // pending/. Like the pane release it ignores the settings (turning
-// notify_macos off must not strand a banner from before). Its failure is only
-// for attach to stop calling a sender that hangs: the banner is a courtesy,
-// and the sender may be gone.
-func (s deskSignal) clearBanner(m desk.Meta) error {
+// notify_macos off must not strand a banner from before). Its failure is
+// dropped: the banner is a courtesy, and the sender may be gone.
+func (s deskSignal) clearBanner(c *notify.Client, m desk.Meta) {
 	group := deskBannerGroup(m.SHA256)
 	if group == "" || !deskMacSupported(s.deps) {
-		return nil
+		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), deskSignalTimeout)
 	defer cancel()
-	return deskMacRemove(ctx, s.deps, group)
+	_ = deskMacRemove(ctx, c, group)
 }
 
 // deskStatusID is the dashboard's OSC 7501 record id. It is a sibling of the

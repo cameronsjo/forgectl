@@ -36,3 +36,8 @@ A desk banner posted through herdr-app SHALL carry the item's banner group as it
 #### Scenario: herdr-app opened after the item was queued
 - **WHEN** `terminal-notifier` posted an item's banner and herdr-app is open when the item is skipped
 - **THEN** the banner is still removed
+
+#### Scenario: herdr-app hangs while items leave the queue
+- **WHEN** one process skips three items, `terminal-notifier` posted their banners and herdr-app does not answer the first removal in time
+- **THEN** all three banners are removed
+- **AND** herdr-app is not asked for the second and third

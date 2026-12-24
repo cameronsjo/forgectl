@@ -7,7 +7,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,7 +47,7 @@ func newSignalRig(t *testing.T, cfg config.DeskConfig) *signalRig {
 		r.msgs = append(r.msgs, m)
 		return notify.Sent{Sender: notify.SenderTerminalNotifier}, nil
 	}
-	deskMacRemove = func(_ context.Context, _ module.Deps, group string) error {
+	deskMacRemove = func(_ context.Context, _ *notify.Client, group string) error {
 		r.removed = append(r.removed, group)
 		return nil
 	}
@@ -626,40 +625,36 @@ func TestDeskAdd_TerminalNotifierAfterHerdrAppIsQuiet(t *testing.T) {
 }
 
 // A banner sender that hangs is asked once per process, so it does not add a
-// timeout to every claim of a "run all"; one that only fails is still asked.
-func TestOpenDeskDirFor_StopsClearingBannersAfterATimeout(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		err  error
-		want int
-	}{
-		{"hung", fmt.Errorf("herdr-app withdraw: %w", context.DeadlineExceeded), 1},
-		{"failed", errors.New("exit status 2"), 2},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := newDeskDir(t)
-			stubLayout(t, map[string]string{})
-			rig := newSignalRig(t, config.DeskConfig{})
-			for _, n := range []string{"one", "two"} {
-				if _, err := addItem(t, rig, n); err != nil {
-					t.Fatal(err)
-				}
-			}
-			d, err := openDeskDirFor(&cobra.Command{}, rig.deps, dir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer d.Close() //nolint:errcheck // test
-			calls := 0
-			deskMacRemove = func(context.Context, module.Deps, string) error { calls++; return tc.err }
-			for _, n := range []string{"01-one", "02-two"} {
-				if err := d.Skip(n, desk.SkipOperator); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if calls != tc.want {
-				t.Errorf("%d removals asked for, want %d", calls, tc.want)
-			}
-		})
+// timeout to every claim of a "run all"; the other one still removes every
+// item's banner (forgectl#1799).
+func TestOpenDeskDirFor_AHungBannerSenderIsAskedOnce(t *testing.T) {
+	dir := newDeskDir(t)
+	stubLayout(t, map[string]string{})
+	rig := newSignalRig(t, config.DeskConfig{})
+	items := []string{"01-one", "02-two", "03-three"}
+	for _, n := range items {
+		if _, err := addItem(t, rig, n[3:]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d, err := openDeskDirFor(&cobra.Command{}, rig.deps, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close() //nolint:errcheck // test
+	clients := map[*notify.Client]bool{}
+	removed := 0
+	deskMacRemove = func(_ context.Context, c *notify.Client, _ string) error {
+		clients[c] = true
+		removed++
+		return context.DeadlineExceeded
+	}
+	for _, n := range items {
+		if err := d.Skip(n, desk.SkipOperator); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if removed != len(items) || len(clients) != 1 {
+		t.Errorf("%d removals through %d clients, want %d through one, which remembers the hung sender", removed, len(clients), len(items))
 	}
 }

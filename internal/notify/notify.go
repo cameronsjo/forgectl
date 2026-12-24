@@ -48,6 +48,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
@@ -134,6 +135,10 @@ type Client struct {
 
 	// timeout bounds each sender call.
 	timeout time.Duration
+
+	// appHung and tnHung are set once that sender runs out of time in Remove,
+	// which then no longer asks it.
+	appHung, tnHung atomic.Bool
 }
 
 // Option configures a Client at construction.
@@ -382,27 +387,38 @@ func shellQuote(s string) string {
 // each one that has groups: herdr-app, when it has the command, and
 // terminal-notifier. It does nothing off darwin, for a group idPattern
 // rejects, or for an osascript banner, which has no group. Best effort: the
-// caller drops the error or reports it, never fails on it. An error that is
-// context.DeadlineExceeded means a sender hung, so a caller with many banners
-// to clear can stop asking.
+// caller drops the error or reports it, never fails on it.
+//
+// A sender that runs out of time is not asked again by this Client, so a
+// caller with many banners to clear waits for a hung one once if it keeps the
+// Client. The other sender is still asked for each.
 func (c *Client) Remove(ctx context.Context, group string) error {
 	if !c.Supported() || !idPattern.MatchString(group) {
 		return nil
 	}
 	tn, hasTN := c.terminalNotifier()
+	hasTN = hasTN && !c.tnHung.Load()
 	var failed error
-	if app, ok := c.herdrApp(); ok {
+	if app, ok := c.herdrApp(); ok && !c.appHung.Load() {
 		left := 1
 		if hasTN {
 			left = 2
 		}
 		err := runBounded(ctx, c.share(ctx, left), func(ctx context.Context) error { return c.appWithdraw(ctx, app, group) })
+		if errors.Is(err, context.DeadlineExceeded) {
+			c.appHung.Store(true)
+		}
 		if err != nil && !errors.Is(err, errNoAppCommand) {
 			failed = fmt.Errorf("herdr-app withdraw: %w", termsafe.Error(err))
 		}
 	}
-	if hasTN {
+	// With the caller's time already spent, terminal-notifier would start
+	// cancelled and count as hung without having been asked.
+	if hasTN && ctx.Err() == nil {
 		err := runBounded(ctx, c.timeout, func(ctx context.Context) error { return c.runSender(ctx, tn, []string{"-remove", group}) })
+		if errors.Is(err, context.DeadlineExceeded) {
+			c.tnHung.Store(true)
+		}
 		if err != nil {
 			failed = addFailure(failed, fmt.Errorf("terminal-notifier remove: %w", termsafe.Error(err)))
 		}
