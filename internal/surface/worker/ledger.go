@@ -98,6 +98,11 @@ type Row struct {
 	// repository's own checkout, so it has no branch and no worktree, and
 	// one found under its name is not its own. Begin writes it.
 	ReadOnly bool `json:"read_only,omitempty"`
+	// HcSocket is the socket the worker's hc core listened on when the launch
+	// finished (hcadapter.ListeningSocket). The worker verbs check it before
+	// they run hc, which would start a core when none runs. Empty when no
+	// socket was found and for a row from before the field.
+	HcSocket string `json:"hc_socket,omitempty"`
 }
 
 // PostureSetting is one resolved worker posture field and its source.

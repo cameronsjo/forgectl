@@ -102,7 +102,9 @@ func newSurfaceListCmd(deps module.Deps) *cobra.Command {
 		Short: "List a repo's workers, checked against hc and git",
 		Long: `list shows every worker in the repo's ledger for the current hc session
 (hc:<session>), each checked against hc: present, gone, or unreadable. An hc
-error is unreadable, never gone, and close refuses an unreadable worker.
+error is unreadable, never gone, and close refuses an unreadable worker. list
+never starts an hc core: with the worker's core not running, the row is
+unreadable and its reason says so.
 
 Workers are herdr-core (hc) terminals: present means the terminal is live
 and carries forgectl's forgectl.surface label at the recorded creation time,
@@ -255,7 +257,7 @@ func runSurfaceList(cmd *cobra.Command, deps module.Deps, opts listOptions) erro
 	res := listResult{Repo: w.top, Session: w.surface.Session(), Workers: []listRow{}}
 	var kept []worker.Row
 	for _, r := range rows {
-		row := reconcileRow(ctx, w.surface, r, w.top, listed, now)
+		row := reconcileRow(ctx, w.hc.ForWorker(r.HcSocket, r.HcSelection), r, w.top, listed, now)
 		if opts.Orphans && !row.Orphan {
 			continue
 		}
@@ -265,7 +267,7 @@ func runSurfaceList(cmd *cobra.Command, deps module.Deps, opts listOptions) erro
 	if opts.JSON {
 		// After every probe, so a slow terminal read cannot starve a later
 		// row's probe into unreadable.
-		fillTerminalIDs(ctx, w.surface, kept, res.Workers)
+		fillTerminalIDs(ctx, func(r worker.Row) terminalReader { return w.hc.ForWorker(r.HcSocket, r.HcSelection) }, kept, res.Workers)
 	}
 	return reportList(cmd, res, opts.JSON)
 }
@@ -304,12 +306,12 @@ const terminalReadTimeoutPerRow = 5 * time.Second
 // timeout, and the first failed read ends the pass: a herdr that is slow or
 // failing for one pane is likely so for the next, and the ids are a
 // convenience, so the rest are left out rather than waited on.
-func fillTerminalIDs(ctx context.Context, tr terminalReader, rows []worker.Row, out []listRow) {
+func fillTerminalIDs(ctx context.Context, readerFor func(worker.Row) terminalReader, rows []worker.Row, out []listRow) {
 	for i := range out {
 		if out[i].State != workerPresent {
 			continue
 		}
-		id, err := rowTerminalID(ctx, tr, rows[i])
+		id, err := rowTerminalID(ctx, readerFor(rows[i]), rows[i])
 		if err != nil {
 			return
 		}
@@ -370,8 +372,24 @@ func probeWorkspace(ctx context.Context, probe backend.Prober, r worker.Row, row
 	case backend.ProbeIdentityMismatch:
 		return workerUnreadable, "the workspace cannot be proven to be forgectl's (" + causeText(res) + ")"
 	default:
+		if down := coreDownCause(res); down != "" {
+			return workerUnreadable, down
+		}
 		return workerUnreadable, ref.Kind().String() + " could not be read (" + causeText(res) + ")"
 	}
+}
+
+// coreDownCause is the reason for a result whose cause is an hc core that is
+// not running, and "" for any other.
+func coreDownCause(r interface {
+	Cause() (backend.StartCause, bool)
+}) string {
+	if c, ok := r.Cause(); ok {
+		if down := hcadapter.CoreDown(c); down != nil {
+			return down.Error()
+		}
+	}
+	return ""
 }
 
 func causeText(r interface {

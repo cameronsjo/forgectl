@@ -305,6 +305,17 @@ Under the switch, a launch MUST be refused before any harness starts when the pr
 - **WHEN** the operator runs `forgectl launch --no-danger -- --dangerously-skip-permissions "task"`
 - **THEN** the launch is refused and no harness starts
 
+### Requirement: Claude workers turn off prompt suggestions
+A claude worker launch MUST set `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false` in the harness environment, overriding the profile's env, because a suggestion in the input box reads as typed text and `surface brief` refuses the worker. A launch that is not a worker, and a codex or pi worker, MUST NOT add the variable.
+
+#### Scenario: Claude worker
+- **WHEN** a claude worker launches with `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=true` in the profile's env
+- **THEN** its environment carries exactly `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false`
+
+#### Scenario: Person-facing launch
+- **WHEN** `forgectl launch` starts claude for a person
+- **THEN** forgectl adds no `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION`
+
 ### Requirement: launch which shows refused matches
 `forgectl launch which` SHALL show each `[[launch.project]]` block that would have applied in the current directory but was refused for a symlink inside a git worktree, and each refused block whose followed path cannot be resolved. `--json` SHALL list them as `refused_matches`, each with the configured `match`, the `symlink`, and the `worktree`, or an `error` when the worktree check failed. The key MUST be absent when no block was refused.
 

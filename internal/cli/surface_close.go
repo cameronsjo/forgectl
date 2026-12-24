@@ -113,7 +113,9 @@ never from the ledger. close works on a worker at any stage, so it cleans up
 after a launch that died partway. It refuses, touching nothing, when hc
 cannot be read, when the terminal cannot be proven to be forgectl's, or
 when the row is a launch at pending or worktree less than ten minutes old,
-which may still be running. A row at stage closed skips hc.
+which may still be running. A row at stage closed skips hc. close never starts
+an hc core: when the one the worker was launched on is not running it refuses,
+saying so; start it with hc server status, then close again.
 
 close runs hc kill (while the program still runs) and then
 hc rm, only on a terminal whose forgectl.surface label, creation time and hc
@@ -183,7 +185,7 @@ func runSurfaceClose(cmd *cobra.Command, deps module.Deps, opts closeOptions) er
 			return inspectForClose(ctx, deps.Runner, w.top, row)
 		}), opts.JSON)
 	}
-	res := closeWorker(ctx, row, opts.KeepWorktree, time.Now(), realCloseSteps(deps.Runner, w.surface, w.led, w.top, row))
+	res := closeWorker(ctx, row, opts.KeepWorktree, time.Now(), realCloseSteps(deps.Runner, w.hc.ForWorker(row.HcSocket, row.HcSelection), w.led, w.top, row))
 	return reportClose(cmd, res, opts.JSON)
 }
 
@@ -384,6 +386,9 @@ func closeWorker(ctx context.Context, row worker.Row, keepWorktree bool, now tim
 		case backend.CloseIdentityMismatch:
 			return refuse("the workspace cannot be proven to be forgectl's (" + causeText(cr) + ")")
 		case backend.CloseUnreadable:
+			if down := coreDownCause(cr); down != "" {
+				return refuse(down)
+			}
 			return refuse(ws.ref.Kind().String() + " could not be read (" + causeText(cr) + ")")
 		default:
 			if hint := hcRelabeledHint(ws.ref, cr); hint != "" {

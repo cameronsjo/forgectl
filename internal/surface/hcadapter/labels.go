@@ -3,15 +3,10 @@
 package hcadapter
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"io/fs"
-	"net"
-	"os"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 // Canonical agent identity label keys stamped on herdr-core (hc) terminals at
@@ -186,6 +181,8 @@ func SocketCandidates(getenv func(string) string) []string {
 		add(sock)
 	}
 	if dir := getenv("XDG_RUNTIME_DIR"); dir != "" {
+		// Not measured: hc 0.1.23's own-directory layout, were it used here too.
+		add(filepath.Join(dir, inOwnDir))
 		add(filepath.Join(dir, "herdr-core", name))
 	}
 	if dir := getenv("XDG_STATE_HOME"); dir != "" {
@@ -200,42 +197,3 @@ func SocketCandidates(getenv func(string) string) []string {
 	}
 	return out
 }
-
-// CoreAnswers reports whether an hc core is listening for the selection getenv
-// makes, without running hc: every hc command starts a core when none runs, so
-// a read-only caller asks this first. It connects, so the socket a crashed core
-// left behind is not a core. It takes HC_TERMINAL_SOCKET only when that socket
-// is the selected session's, because forgectl drops the variable from its own
-// hc calls and another session's core answering there says nothing about this
-// one.
-//
-// False means "no core was found", which is not proof that no terminal runs.
-func CoreAnswers(ctx context.Context, getenv func(string) string) bool {
-	session := defaultSession
-	if s := getenv("HC_SESSION"); s != "" {
-		session = s
-	}
-	selected := func(key string) string {
-		v := getenv(key)
-		if key == "HC_TERMINAL_SOCKET" && filepath.Base(v) != session+".sock" {
-			return ""
-		}
-		return v
-	}
-	dialer := net.Dialer{Timeout: coreDialTimeout}
-	for _, p := range SocketCandidates(selected) {
-		if fi, err := os.Stat(p); err != nil || fi.Mode().Type() != fs.ModeSocket {
-			continue
-		}
-		conn, err := dialer.DialContext(ctx, "unix", p)
-		if err != nil {
-			continue
-		}
-		_ = conn.Close()
-		return true
-	}
-	return false
-}
-
-// coreDialTimeout bounds one connect to a local socket.
-const coreDialTimeout = 500 * time.Millisecond

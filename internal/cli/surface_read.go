@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/cameronsjo/forgectl/internal/module"
+	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
 	"github.com/cameronsjo/forgectl/internal/surface/worker"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
@@ -66,7 +67,8 @@ worker's own claim; check it against git (git -C <worktree> status, git log)
 before trusting it.
 
 Exit 0: printed (with --report, a report was found). Exit 1: no report yet,
-or the pane could not be read. Exit 2: a usage or setup error, including
+or the pane could not be read (the reason says so when the worker's hc core is
+not running; read never starts one). Exit 2: a usage or setup error, including
 --report for a worker with no recorded brief.
 
   forgectl surface read fix-login
@@ -102,6 +104,9 @@ func runSurfaceRead(cmd *cobra.Command, deps module.Deps, opts readOptions) erro
 	defer cancel()
 	s, complete, err := w.readLast(ctx)
 	if err != nil {
+		if down := hcadapter.CoreDown(err); down != nil {
+			return WithExitCode(down, exitFailed)
+		}
 		reason := "the worker's pane could not be read"
 		if workerIsGone(err) {
 			reason = goneReason(err)
