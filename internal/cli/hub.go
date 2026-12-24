@@ -39,7 +39,7 @@ var hubGroups = []struct {
 }{
 	{"agents", []string{"launch", "resume", "desk", "attention", "events", "sweep", "surface", "workflow"}},
 	{"repos", []string{"status", "review", "branch", "clean", "audit"}},
-	{"shell", []string{"env"}},
+	{"shell", []string{"env", "slot"}},
 	{"setup", []string{"doctor", "config", "init", "upgrade"}},
 }
 
