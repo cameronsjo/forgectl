@@ -125,6 +125,7 @@ func newSurfaceLaunchCmd(deps module.Deps) *cobra.Command {
 		role                      string
 		allowGuardedPluginDisable bool
 		noDanger                  bool
+		readOnly                  bool
 	)
 
 	cmd := &cobra.Command{
@@ -158,6 +159,21 @@ workers never get --allow-dangerously-skip-permissions. A pi worker has no
 posture flag to cap, so it runs with pi's own config and extensions (ADR-0010,
 2026-10-08 amendment). Any other harness is refused, because forgectl has no
 worker posture for it.
+
+With --read-only (--surface hc, --name required, no --worktree) the launch
+starts a watch agent: a claude worker in the repository root, with a ledger
+row but no worktree and no branch, and nothing checked out or created in the
+repository. It gets a worker's posture cap, environment and folder-trust
+check, and then less: its only tools are Read, Grep and Glob, it has no MCP
+tool, and its permission mode is at most default. [launch.worker] tools can
+take one of the three away and never add one. It has no shell and no web
+tool, so it cannot fetch what it watches or run surface send: give it the
+text with --brief or surface brief, or as a file to read, and take its answer
+with surface read --report. codex and pi are refused, because forgectl cannot
+take every tool that writes from them. forgectl resume refuses its session,
+also after close, because a resume would bring every tool back. list, read,
+ready, wait, brief, usage, close and forget work on it; status exits 2, since
+it has no pull request.
 
 --brief gives a worker its first brief as the harness's prompt argument, so
 the harness starts its first turn with it and nothing is typed into the pane.
@@ -209,10 +225,11 @@ has checked out, but git can still refuse the real worktree add for a reason
 only it sees, so a clean preview is not a promise. --json prints the preview as one object:
 {"dry_run","surface","name","target","harness","worker"}, where worker is
 {"repo","worktree","branch","branch_from","ledger_row","brief","posture","session_name","parent"} for --worktree
-and absent otherwise. session_name is the --name a claude worker gets (absent
+and --read-only, and absent otherwise. A --read-only worker adds "read_only": true, and its
+worktree, branch and branch_from are empty. session_name is the --name a claude worker gets (absent
 for other harnesses); parent is --parent (absent without it). posture maps each field the harness takes (claude
 permission_mode; codex sandbox, approval_policy) to {"value","source"}, where
-source is default, launch.worker, repo-profile, or launcher; the text preview prints
+source is default, launch.worker, repo-profile, launcher, or read-only; the text preview prints
 <field>= and <field>_source= lines, then session_name= and parent= when set.
 The preview checks --parent's shape only; a launch whose parent hc has no
 terminal for is refused by hc before anything is created in hc.
@@ -223,7 +240,8 @@ Without --dry-run, --json prints what the launch created as one object:
 --json. terminal_id is the hc terminal's address; workspace_id, tab_id and pane_id
 are left out of an hc launch. worker is
 {"repo","worktree","branch","session_id","transcript","marker"} for
---worktree and absent otherwise; marker is the first brief's REPORT marker.
+--worktree and --read-only (which adds "read_only": true and leaves worktree
+and branch empty) and absent otherwise; marker is the first brief's REPORT marker.
 If a worker starts but its ledger row cannot be read back or completed, the
 object is still printed, with the ids and the worktree, and the launch then
 exits 1: check the exit code before trusting the empty fields.
@@ -249,6 +267,7 @@ row whose terminal hc proves gone, such as one on a core whose state was wiped.
   forgectl surface launch . --surface hc --worktree fix/login --name fix-login --brief @brief.md
   forgectl surface launch . --surface hc --worktree fix/y --name y --profile work --model sonnet
   forgectl surface launch . --surface hc --worktree feat/x --name x --dry-run --json
+  forgectl surface launch . --surface hc --read-only --name watch --brief @watch.md
   forgectl surface launch ~/Projects/notes --surface hc --name notes --brief @handoff.md`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -272,6 +291,7 @@ row whose terminal hc proves gone, such as one on a core whose state was wiped.
 				Role:                     role,
 				AllowUnsafePluginDisable: allowGuardedPluginDisable,
 				NoDanger:                 noDanger,
+				ReadOnly:                 readOnly,
 			})
 		},
 	}
@@ -295,17 +315,17 @@ row whose terminal hc proves gone, such as one on a core whose state was wiped.
 	cmd.Flags().BoolVar(&here, "here", false,
 		"start claude in the target itself, not at its repository root when the .claude settings live there (claude only; no effect on workers or codex)")
 	cmd.Flags().StringVar(&brief, "brief", "",
-		"a worker's first brief, text or @file, passed as the harness's prompt argument; without --worktree, @file only, a handoff launch's first prompt (--surface hc, --name required)")
+		"a worker's first brief, text or @file, passed as the harness's prompt argument; without --worktree or --read-only, @file only, a handoff launch's first prompt (--surface hc, --name required)")
 	cmd.Flags().StringVar(&profile, "profile", "",
-		"run the worker under this [surface.profiles] entry's config_dir as CLAUDE_CONFIG_DIR; main is the launcher's own (--worktree only, claude)")
+		"run the worker under this [surface.profiles] entry's config_dir as CLAUDE_CONFIG_DIR; main is the launcher's own (--worktree or --read-only, claude)")
 	cmd.Flags().StringVar(&model, "model", "",
-		"run the worker on this model instead of the launch profile's (--worktree only)")
+		"run the worker on this model instead of the launch profile's (--worktree or --read-only)")
 	cmd.Flags().StringVar(&inheritMode, "inherit-mode", "",
-		"the launching Claude Code session's permission mode: a ceiling on a claude worker's mode, and with [launch.worker] inherit_launcher_mode the worker's mode, capped at auto (--worktree only)")
+		"the launching Claude Code session's permission mode: a ceiling on a claude worker's mode, and with [launch.worker] inherit_launcher_mode the worker's mode, capped at auto (--worktree or --read-only)")
 	cmd.Flags().StringVar(&herdrSpace, "herdr-space", "",
-		"show the hc worker in this herdr-app space (an id from herdr-app ls) by labeling its terminal herdr.space=<id>; without it the worker stays out of the window (--surface hc, with --worktree or a handoff --brief)")
+		"show the hc worker in this herdr-app space (an id from herdr-app ls) by labeling its terminal herdr.space=<id>; without it the worker stays out of the window (--surface hc, with --worktree, --read-only or a handoff --brief)")
 	cmd.Flags().StringVar(&parent, "parent", "",
-		"nest the hc worker under this hc terminal (an address such as t7; pass $HC_TERMINAL_ID for the launcher's own), shown as its child in herdr-app; the worker still outlives it; an empty value is refused (--surface hc, with --worktree or a handoff --brief)")
+		"nest the hc worker under this hc terminal (an address such as t7; pass $HC_TERMINAL_ID for the launcher's own), shown as its child in herdr-app; the worker still outlives it; an empty value is refused (--surface hc, with --worktree, --read-only or a handoff --brief)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false,
 		"run the launch's checks and print what it would create, creating nothing")
 	cmd.Flags().BoolVar(&asJSON, "json", false,
@@ -316,6 +336,8 @@ row whose terminal hc proves gone, such as one on a core whose state was wiped.
 		"bypass the fail-closed guard-hook safety check for --role disable_plugins")
 	cmd.Flags().BoolVar(&noDanger, "no-danger", false,
 		"turn allow_danger off for this launch, and refuse one that would still reach bypassPermissions (also "+noDangerEnv+")")
+	cmd.Flags().BoolVar(&readOnly, "read-only", false,
+		"start a claude worker with no worktree, in the repository root, that can read files and nothing else: no write, shell, web or MCP tool (--surface hc; --name required; not with --worktree)")
 
 	return cmd
 }
@@ -347,6 +369,8 @@ type surfaceLaunchOptions struct {
 	Role                     string
 	AllowUnsafePluginDisable bool
 	NoDanger                 bool
+	// ReadOnly starts a read-only worker in the repository's own checkout.
+	ReadOnly bool
 }
 
 func firstArg(args []string) string {
@@ -365,20 +389,20 @@ func firstArg(args []string) string {
 func runSurfaceLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOptions) error {
 	// A handoff runs these same checks inside its wrapper, so every refusal
 	// of one names its brief.
-	if opts.Worktree == "" && opts.Brief != "" {
+	if opts.Worktree == "" && !opts.ReadOnly && opts.Brief != "" {
 		return runHandoffLaunch(cmd, deps, opts)
 	}
 	if err := checkSurfaceLaunchCommon(opts); err != nil {
 		return err
 	}
-	if opts.Worktree != "" {
+	if opts.Worktree != "" || opts.ReadOnly {
 		return runWorkerLaunch(cmd, deps, opts)
 	}
 	if err := refuseWorkerOnlyFlags(opts); err != nil {
 		return err
 	}
 	if opts.HerdrSpace != "" || opts.Parent != "" {
-		return WithExitCode(errors.New("--herdr-space and --parent need --worktree or a handoff --brief; a plain launch takes neither"), exitUsage)
+		return WithExitCode(errors.New("--herdr-space and --parent need --worktree, --read-only or a handoff --brief; a plain launch takes neither"), exitUsage)
 	}
 	return runInteractiveLaunch(cmd, deps, opts, nil)
 }
@@ -399,11 +423,11 @@ func checkSurfaceLaunchCommon(opts surfaceLaunchOptions) error {
 	return nil
 }
 
-// refuseWorkerOnlyFlags refuses, on a launch without --worktree, the flags
+// refuseWorkerOnlyFlags refuses, on a launch that is not a worker's, the flags
 // only a worker takes.
 func refuseWorkerOnlyFlags(opts surfaceLaunchOptions) error {
 	if opts.Profile != "" || opts.Model != "" || opts.InheritMode != "" {
-		return WithExitCode(errors.New("--profile, --model and --inherit-mode need --worktree; only a worker launch takes them"), exitUsage)
+		return WithExitCode(errors.New("--profile, --model and --inherit-mode need --worktree or --read-only; only a worker launch takes them"), exitUsage)
 	}
 	return nil
 }

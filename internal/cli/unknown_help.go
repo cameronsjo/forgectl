@@ -4,11 +4,11 @@ package cli
 
 import (
 	"context"
-	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/cameronsjo/forgectl/internal/fangsafe"
 	"github.com/cameronsjo/forgectl/internal/theme"
 )
 
@@ -81,7 +81,7 @@ func unknownSubcommand(root *cobra.Command, args []string) error {
 // refuses the first positional as an unknown command. Any other flag that does
 // not parse stays cobra's to report.
 func unknownCommandJSON(root *cobra.Command, args []string) error {
-	if !argvAsksJSON(args) {
+	if !fangsafe.ArgvAsksJSON(args) {
 		return nil
 	}
 	if first, _ := firstNonFlag(args); builtinVerbs[first] && first != "completion" {
@@ -108,25 +108,6 @@ func unknownCommandJSON(root *cobra.Command, args []string) error {
 		return nil
 	}
 	return jsonFailure(found, asUsageError(found, verr), true, jsonCodeUnknownCommand)
-}
-
-// argvAsksJSON reports whether args ask for --json before any `--`: a bare
-// --json, or --json=<bool>, the last one winning.
-func argvAsksJSON(args []string) bool {
-	want := false
-	for _, a := range args {
-		switch {
-		case a == "--":
-			return want
-		case a == "--json":
-			want = true
-		case strings.HasPrefix(a, "--json="):
-			if v, err := strconv.ParseBool(strings.TrimPrefix(a, "--json=")); err == nil {
-				want = v
-			}
-		}
-	}
-	return want
 }
 
 // withoutJSONFlag returns args with every --json and --json=<v> before any

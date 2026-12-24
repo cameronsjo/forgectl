@@ -66,8 +66,22 @@ func Execute(ctx context.Context) error {
 
 	// The forgectl palette, and no background query where the policy refuses
 	// one (#1152, #546).
-	th := fangsafe.ThemeFromConfig(cfg.Theme, os.Stderr, "forgectl-docs")
+	th := fangsafe.ThemeFromConfig(cfg.Theme, themeWarnWriter(root, os.Args[1:]), "forgectl-docs")
 	return runRoot(ctx, root, th)
+}
+
+// themeWarnWriter is where a bad [theme] is named: stderr, or nowhere under
+// --json, whose stderr holds only the one failure object (#1567). A verb that
+// declares --json decides by its own flags; any other argv is scanned plainly.
+func themeWarnWriter(root *cobra.Command, args []string) io.Writer {
+	asks := fangsafe.ArgvAsksJSON(args)
+	if sub, _, err := root.Find(args); err == nil && sub.Flags().Lookup("json") != nil {
+		asks = argvWantsJSONIn(sub, args)
+	}
+	if asks {
+		return io.Discard
+	}
+	return os.Stderr
 }
 
 // docsProbeUnsafe reports whether fang's terminal-background query would go

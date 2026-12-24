@@ -30,6 +30,8 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/fang"
@@ -103,7 +105,9 @@ const warnMaxRunes = 1280
 // plugins: an explicit mode picks light or dark, auto resolves dark without
 // a probe.
 // A bad [theme] is named once on warn, prefixed with the binary's name, and
-// the default theme is used.
+// the default theme is used. A caller asked for --json passes io.Discard: its
+// stderr holds only the JSON failure object, and colors change nothing it
+// prints (#1567). doctor and launch doctor still report the bad section.
 func ThemeFromConfig(c config.ThemeConfig, warn io.Writer, binary string) theme.Theme {
 	opts, err := theme.FromConfig(c)
 	if err != nil {
@@ -111,6 +115,27 @@ func ThemeFromConfig(c config.ThemeConfig, warn io.Writer, binary string) theme.
 		return theme.Default()
 	}
 	return theme.New(opts, theme.Detect(opts.Mode, theme.Env{}, nil))
+}
+
+// ArgvAsksJSON reports whether args ask for --json before any `--`: a bare
+// --json, or --json=<bool>, the last one winning. It knows no flag table, so
+// a --json that is another flag's value counts too; a caller with the target
+// command at hand asks that command first.
+func ArgvAsksJSON(args []string) bool {
+	want := false
+	for _, a := range args {
+		switch {
+		case a == "--":
+			return want
+		case a == "--json":
+			want = true
+		case strings.HasPrefix(a, "--json="):
+			if v, err := strconv.ParseBool(strings.TrimPrefix(a, "--json=")); err == nil {
+				want = v
+			}
+		}
+	}
+	return want
 }
 
 // Execute is fang.Execute when unsafe is false, and the probe-free run when

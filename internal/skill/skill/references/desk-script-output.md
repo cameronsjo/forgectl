@@ -15,13 +15,17 @@ if _c 1; then B=$'\033[1m' C=$'\033[36m' G=$'\033[32m' Y=$'\033[33m' R=$'\033[31
 if _c 2; then EY=$Y ER=$R EX=$X; else EY='' ER='' EX=''; fi
 case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in *UTF-8*|*utf-8*|*utf8*|*UTF8*) OK='✓' NO='✗' BAR='━━' DOT='·' VB='│';; *) OK='+' NO='x' BAR='==' DOT='-' VB='|';; esac
 _u()      { printf 'usage: %s\n' "$1" >&2; return 2; }
-step()    { [ $# -ge 3 ] || { _u 'step N TOTAL "title"'; return; }; printf '\n%s%s Step %s of %s %s %s%s\n' "$B$C" "$BAR" "$1" "$2" "$DOT" "$3" "$X"; }
+# a misused helper returns 2; where set -e would then end the run, it ends with a verdict instead
+_m()      { _u "$1" || :
+  (trap 'exit 0' EXIT; false; trap - EXIT; exit 1) # exits 0 only where set -e is live; its own statement: || and if turn set -e off
+  if [ $? = 0 ] && [ "$BASH_SUBSHELL" = 0 ]; then verdict FAIL "stopped early: ${1%% *} was called with too few arguments"; fi; return 2; }
+step()    { [ $# -ge 3 ] || { _m 'step N TOTAL "title"'; return; }; printf '\n%s%s Step %s of %s %s %s%s\n' "$B$C" "$BAR" "$1" "$2" "$DOT" "$3" "$X"; }
 ok()      { printf '  %s%s ok%s    %s\n' "$G" "$OK" "$X" "$*"; }
 info()    { printf '  %s%s %s%s\n' "$D" "$DOT" "$*" "$X"; }
 warn()    { printf '  %s! WARN%s  %s\n' "$EY" "$EX" "$*" >&2; }
 fail()    { printf '  %s%s FAIL%s  %s\n' "$ER" "$NO" "$EX" "$*" >&2; }
-kv()      { [ $# -ge 1 ] || { _u 'kv KEY [VALUE]'; return; }; printf '  %-22s %s\n' "$1" "${2:-}"; }
-quote()   { [ $# -ge 1 ] || { _u 'quote CMD [ARG...]'; return; }; local out rc; out="$("$@" 2>&1)" && rc=0 || rc=$?
+kv()      { [ $# -ge 1 ] || { _m 'kv KEY [VALUE]'; return; }; printf '  %-22s %s\n' "$1" "${2:-}"; }
+quote()   { [ $# -ge 1 ] || { _m 'quote CMD [ARG...]'; return; }; local out rc; out="$("$@" 2>&1)" && rc=0 || rc=$?
   [ -n "$out" ] && printf '%s\n' "$out" | LC_ALL=C awk '{sub(/\r+$/,""); gsub(/\r/,"\n"); print}' | LC_ALL=C tr -d '\000-\010\013-\037\177' | sed "s/^/      $VB /"; return $rc; }
 verdict() { # verdict PASS|FAIL "one line" (any case): prints the last line, then exits 0 or 1
   case "${1:-}" in [Pp][Aa][Ss][Ss]) printf '\n%sPASS%s  %s\n' "$B$G" "$X" "${2:-}"; exit 0;; [Ff][Aa][Ii][Ll]) ;; *) _u 'verdict PASS|FAIL "one line"' || :;; esac
@@ -34,7 +38,7 @@ die()     { fail "${1:-failed}"; verdict FAIL "${2:-${1:-failed}}"; }
 - Color is on when the stream is a TTY, `NO_COLOR` is unset and `TERM` is not `dumb`; stdout and stderr are checked separately. `NO_COLOR` always wins. `DESK_COLOR=1` forces color where output is piped but a person still reads it, such as a remote step whose output is captured: `ssh host "DESK_COLOR=1 bash /tmp/x.sh"` (`ssh -t` gives the remote a TTY already).
 - `quote` indents in normal color, not dim: faint text can vanish in some terminals. It keeps the command's exit code, and prints the evidence even under `set -e`. A failing `quote` then ends the script with no verdict line, so write `quote cmd || die "what failed"`. It drops control characters other than tab and newline, so a quoted escape sequence (an OSC 52 clipboard write, a title change) prints as inert text. Carriage returns that end a line are dropped; any other one starts a new line, so a progress bar that redraws with `\r` prints one line per redraw instead of one joined line. That suits short output; for a long-running command with a progress bar, quote a summary instead, such as its last lines through `tail -n 5`.
 - `verdict` takes `PASS` or `FAIL` in any case; anything else prints a usage line and exits 1.
-- A helper called without its arguments prints a usage line to stderr and returns 2 instead of tripping `set -u`.
+- `step`, `kv` or `quote` called with too few arguments prints a usage line to stderr and returns 2 instead of tripping `set -u`. Where `set -e` would then end the run with no verdict, it ends with `FAIL  stopped early: ...` and exit 1 instead. A call whose failure is handled (`||`, `if`), or one in a subshell or pipeline, only returns 2.
 - `verdict` always exits (0 for PASS, 1 for FAIL), so there is exactly one verdict line. `die` is `fail` plus `verdict FAIL`.
 
 ## Rules

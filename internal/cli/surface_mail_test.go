@@ -412,3 +412,23 @@ func TestDefaultMailSessionLedger(t *testing.T) {
 		t.Fatalf("codex adapter %#v", sess.svc.Adapters[mail.HarnessCodex])
 	}
 }
+
+// TestSurfaceMailHelpSaysWhatSentMeans pins forgectl#1194: sent is the
+// harness taking the message, and the verbs that print it say so.
+func TestSurfaceMailHelpSaysWhatSentMeans(t *testing.T) {
+	for verb, wants := range map[string][]string{
+		"send":  {"It does not mean the\nagent read it", "crossSessionInbound", "when the thread is resumed", "0 sent (taken by the harness, not proof it was read)"},
+		"inbox": {"Not proof the agent read it", "hold or drop a message"},
+		"flush": {"not\nmessages read"},
+	} {
+		out, _, code := runSurface(t, "", verb, "--help")
+		if code != 0 {
+			t.Fatalf("%s --help: exit %d", verb, code)
+		}
+		for _, want := range wants {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s --help lacks %q:\n%s", verb, want, out)
+			}
+		}
+	}
+}

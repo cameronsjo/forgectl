@@ -48,6 +48,7 @@ const (
 	closeWorktreeRemoved   = "removed"
 	closeWorktreeKept      = "kept"
 	closeWorktreeGone      = "gone"
+	closeWorktreeNone      = "none"
 	closeWorktreeUntouched = "untouched"
 
 	// Preview values (--dry-run): what close would do, not what it did.
@@ -104,12 +105,17 @@ The pull request is read with gh, and only when unpushed commits are the one
 thing keeping the worktree: a squash merge that deleted the remote branch
 leaves it that way. A gh failure keeps the worktree.
 
+A worker launched with --read-only has no worktree or branch: close closes its
+terminal, reads no worktree, and reports the worktree as "none".
+
 The branch is never deleted. The worktree path comes from git worktree list,
 never from the ledger. close works on a worker at any stage, so it cleans up
 after a launch that died partway. It refuses, touching nothing, when hc
 cannot be read, when the terminal cannot be proven to be forgectl's, or
 when the row is a launch at pending or worktree less than ten minutes old,
-which may still be running. A row at stage closed skips hc.
+which may still be running. A row at stage closed skips hc. close never starts
+an hc core: when the one the worker was launched on is not running it refuses,
+saying so; start it with hc server status, then close again.
 
 close runs hc kill (while the program still runs) and then
 hc rm, only on a terminal whose forgectl.surface label, creation time and hc
@@ -179,7 +185,7 @@ func runSurfaceClose(cmd *cobra.Command, deps module.Deps, opts closeOptions) er
 			return inspectForClose(ctx, deps.Runner, w.top, row)
 		}), opts.JSON)
 	}
-	res := closeWorker(ctx, row, opts.KeepWorktree, time.Now(), realCloseSteps(deps.Runner, w.surface, w.led, w.top, row))
+	res := closeWorker(ctx, row, opts.KeepWorktree, time.Now(), realCloseSteps(deps.Runner, w.hc.ForWorker(row.HcSocket, row.HcSelection), w.led, w.top, row))
 	return reportClose(cmd, res, opts.JSON)
 }
 
@@ -319,7 +325,8 @@ func decideWorkspace(row worker.Row, now time.Time) workspaceDecision {
 // worktreeDecision is what the inspected worktree decides: keep it (and why),
 // find it gone, or remove it at path.
 type worktreeDecision struct {
-	// outcome is closeWorktreeKept, closeWorktreeGone or closeWorktreeRemoved;
+	// outcome is closeWorktreeKept, closeWorktreeGone, closeWorktreeNone (a
+	// read-only worker) or closeWorktreeRemoved;
 	// closeWorktreeRemoved here means "remove it", and closeWorker turns a
 	// failed removal into kept.
 	outcome string
@@ -328,8 +335,13 @@ type worktreeDecision struct {
 }
 
 // decideWorktree decides the worktree step. inspect is called only when the
-// worktree is not being kept anyway, so --keep-worktree never reads git.
-func decideWorktree(ctx context.Context, keep bool, inspect func(context.Context) (worker.WorktreeFacts, error)) worktreeDecision {
+// worktree is not being kept anyway, so --keep-worktree never reads git. A
+// read-only worker has no worktree, and one found under its name is somebody
+// else's, so git is not read for it at all.
+func decideWorktree(ctx context.Context, row worker.Row, keep bool, inspect func(context.Context) (worker.WorktreeFacts, error)) worktreeDecision {
+	if row.ReadOnly {
+		return worktreeDecision{outcome: closeWorktreeNone}
+	}
 	if keep {
 		return worktreeDecision{outcome: closeWorktreeKept, because: []string{"--keep-worktree"}}
 	}
@@ -374,6 +386,9 @@ func closeWorker(ctx context.Context, row worker.Row, keepWorktree bool, now tim
 		case backend.CloseIdentityMismatch:
 			return refuse("the workspace cannot be proven to be forgectl's (" + causeText(cr) + ")")
 		case backend.CloseUnreadable:
+			if down := coreDownCause(cr); down != "" {
+				return refuse(down)
+			}
 			return refuse(ws.ref.Kind().String() + " could not be read (" + causeText(cr) + ")")
 		default:
 			if hint := hcRelabeledHint(ws.ref, cr); hint != "" {
@@ -386,7 +401,7 @@ func closeWorker(ctx context.Context, row worker.Row, keepWorktree bool, now tim
 	}
 	res.Closed = true
 
-	wt := decideWorktree(ctx, keepWorktree, s.inspect)
+	wt := decideWorktree(ctx, row, keepWorktree, s.inspect)
 	res.Worktree, res.KeptBecause = wt.outcome, wt.because
 	if wt.outcome == closeWorktreeRemoved {
 		if err := s.remove(ctx, wt.path); err != nil {
@@ -426,7 +441,7 @@ func planClose(ctx context.Context, row worker.Row, keepWorktree bool, now time.
 		plan.Workspace = ws.state
 	}
 
-	wt := decideWorktree(ctx, keepWorktree, inspect)
+	wt := decideWorktree(ctx, row, keepWorktree, inspect)
 	plan.KeptBecause = wt.because
 	switch wt.outcome {
 	case closeWorktreeRemoved:
@@ -476,7 +491,10 @@ func reportClose(cmd *cobra.Command, r closeResult, asJSON bool) error {
 	if r.Forgotten {
 		b.WriteString(", ledger row removed")
 	}
-	fmt.Fprintf(&b, "; branch %s left as is\n", termsafe.SafeLineMax(r.Branch, 120))
+	if r.Branch != "" {
+		fmt.Fprintf(&b, "; branch %s left as is", termsafe.SafeLineMax(r.Branch, 120))
+	}
+	b.WriteString("\n")
 	for _, k := range r.KeptBecause {
 		fmt.Fprintf(&b, "  kept: %s\n", termsafe.SafeLineMax(k, 300))
 	}

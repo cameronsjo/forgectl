@@ -124,6 +124,11 @@ type InvocationRequest struct {
 	// Worker marks a coordinator's worker launch. It applies a floor under
 	// the resolved posture; see applyWorkerFloor.
 	Worker bool
+	// ReadOnly makes a claude worker one that can only read local files
+	// (readonly.go): readOnlyTools, no MCP tool, and a permission mode no
+	// looser than default. It is how a worker may run in the repository's own
+	// checkout. Refused for a non-worker and for any other harness.
+	ReadOnly bool
 	// WorkerEnv is what the launcher tells a worker about itself (its mail
 	// name and ledger). It is set after the worker allowlist and the
 	// profile's env, so neither can drop or change it, and it cannot replace
@@ -471,6 +476,19 @@ const DrainWorkerEnv = "FORGECTL_DRAIN_WORKER"
 // it alone. Asking on demand (`/familiar ask`) still works in a worker.
 const QuestionAutoOpenEnv = "FAMILIAR_QUESTION_AUTO_OPEN"
 
+// PromptSuggestionEnv turns off Claude Code's prompt suggestions: after a turn
+// it draws a predicted next prompt, dim, in the empty input box.
+// BuildInvocation sets it to "false" on every claude worker launch, alongside
+// QuestionAutoOpenEnv. `hc read` returns text with no attributes, so a
+// suggestion there reads as a draft someone is typing, and `surface brief`
+// refuses the worker (forgectl#1471). Nobody is at a worker's prompt to take a
+// suggestion. Measured on Claude Code 2.1.357: with "true" the box read
+// "❯ yes, make the fix and add the test" after a second turn, with "false" it
+// stayed empty, and one Escape clears neither a suggestion nor a draft, so
+// brief's own Escape cannot tell them apart. The variable is used rather than
+// the promptSuggestionEnabled setting because it takes precedence over it.
+const PromptSuggestionEnv = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION"
+
 // workerBaseEnv keeps the entries of env named in workerEnvKeys, and the
 // LC_* locale variables.
 func workerBaseEnv(env []string) []string {
@@ -561,6 +579,9 @@ type BuiltInvocation struct {
 	// floor, the worker settings and the environment allowlist applied.
 	// Only BuildInvocation sets it.
 	Worker bool
+	// ReadOnly reports that the argv was built read-only (readonly.go). Only
+	// BuildInvocation sets it.
+	ReadOnly bool
 	// Notes are posture notices for the operator, one per line: today, an
 	// explicit [launch.defaults] value a worker no longer reads.
 	Notes []string
@@ -631,6 +652,11 @@ func BuildInvocation(req InvocationRequest) (BuiltInvocation, error) {
 			notes = append(notes, note)
 		}
 	}
+	if req.ReadOnly {
+		if err := checkReadOnlyRequest(req.Worker, profile.Harness); err != nil {
+			return BuiltInvocation{}, err
+		}
+	}
 	if req.Worker && req.Handoff {
 		return BuiltInvocation{}, errors.New("launch: a launch is a worker or a handoff, not both")
 	}
@@ -659,6 +685,11 @@ func BuildInvocation(req InvocationRequest) (BuiltInvocation, error) {
 		}
 		if profile, err = applyWorkerFloor(profile); err != nil {
 			return BuiltInvocation{}, err
+		}
+		if req.ReadOnly {
+			if profile, workerPosture, err = capReadOnly(profile, workerPosture); err != nil {
+				return BuiltInvocation{}, err
+			}
 		}
 	}
 
@@ -690,6 +721,9 @@ func BuildInvocation(req InvocationRequest) (BuiltInvocation, error) {
 		if file, err = readWorkerSettingsFor(req.Config.Worker.Settings, os.UserHomeDir); err != nil {
 			return BuiltInvocation{}, err
 		}
+		if req.ReadOnly {
+			file = denyMCP(file)
+		}
 		// A worker runs in req.CWD (runDirectory), which is where Claude Code
 		// starts looking for .mcp.json files and project settings.
 		mcpOff, mcpLeft := pendingProjectMCPServers(projectMCPServerNames(req.CWD), projectMCPApproval(req.CWD, workerClaudeConfigDir(env)))
@@ -708,7 +742,13 @@ func BuildInvocation(req InvocationRequest) (BuiltInvocation, error) {
 		if err != nil {
 			return BuiltInvocation{}, err
 		}
-		if tools != "" {
+		if req.ReadOnly {
+			readOnly, err := readOnlyArgs(req.Config.Worker.Tools)
+			if err != nil {
+				return BuiltInvocation{}, err
+			}
+			harnessArgs = append(harnessArgs, readOnly...)
+		} else if tools != "" {
 			harnessArgs = append(harnessArgs, "--tools", tools)
 		}
 	} else if resolvedRole != nil && profile.Harness == "claude" {
@@ -763,6 +803,7 @@ func BuildInvocation(req InvocationRequest) (BuiltInvocation, error) {
 		Posture:       posture,
 		SessionID:     req.SessionID,
 		Worker:        req.Worker,
+		ReadOnly:      req.ReadOnly,
 		Notes:         notes,
 		WorkerPosture: workerPosture,
 		Role:          resolvedRole,
@@ -797,6 +838,10 @@ func buildEnv(req InvocationRequest, profile Profile) []string {
 		workerEnv := map[string]string{DrainWorkerEnv: "1"}
 		if profile.Harness == "claude" {
 			workerEnv[QuestionAutoOpenEnv] = "0"
+			workerEnv[PromptSuggestionEnv] = "false"
+		}
+		if req.ReadOnly {
+			workerEnv[IDEAutoConnectEnv] = "false"
 		}
 		env = MergeEnv(env, MergeMaps(req.WorkerEnv, workerEnv))
 	}

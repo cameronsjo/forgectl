@@ -207,24 +207,11 @@ func surfaceNoun(ref backend.Ref) string {
 	return "workspace"
 }
 
-// hcScreenReader reads an hc worker as a ready.Screen. Status and agent come
-// from hc's OSC 7501 report, text from `hc read`. With live set, a worker
-// whose program has exited reads as gone, which ends ready, wait and brief at
-// once; read itself still shows a finished worker's last screen.
-func hcScreenReader(hc *hcadapter.Adapter, ref backend.Ref, live bool) func(context.Context) (ready.Screen, error) {
-	return func(ctx context.Context) (ready.Screen, error) {
-		w, err := hc.WorkerScreen(ctx, ref)
-		if err != nil {
-			return ready.Screen{}, err
-		}
-		return screenOfWorker(w, live)
-	}
-}
-
-// screenOfWorker is hcScreenReader's decision, apart from its hc read. With
-// live set, a worker whose program has exited is an error: a
+// screenOfWorker reads an hc worker as a ready.Screen. Status and agent come
+// from hc's OSC 7501 report, text from `hc read`. With live set, a worker whose
+// program has exited is an error, which ends ready and wait at once: a
 // hcadapter.FinishedError (also gone) after a clean exit, plain gone after any
-// other ending.
+// other ending. read itself still shows a finished worker's last screen.
 func screenOfWorker(w hcadapter.Worker, live bool) (ready.Screen, error) {
 	if live && !w.Live {
 		if w.Finished {
@@ -457,7 +444,7 @@ func sendBriefHC(ctx context.Context, s hcBriefSteps, text, marker string) brief
 	}
 	before, err := s.status(ctx)
 	if err != nil {
-		return refuse("check", "the worker's terminal could not be read: "+termsafe.SafeLineMax(err.Error(), maxLedgerFailureLen), ready.Verdict{})
+		return refuse("check", "the worker's terminal could not be read: "+unreadableReason(err), ready.Verdict{})
 	}
 	if !before.Live {
 		return refuse("check", "the worker's program has exited", ready.Verdict{})

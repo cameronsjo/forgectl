@@ -71,7 +71,7 @@ listed); 2 usage.`,
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false,
-		`print [{"source","name","kind","live","exit","steps","done","failed","events","updated","partial"}]`)
+		`print [{"source","name","kind","live","exit","steps","done","failed","events","updated","partial","state","item_kind"}]`)
 	log.bind(cmd)
 	return cmd
 }
@@ -166,7 +166,7 @@ Exit codes: 0 shown; 1 no such run, or it could not be read; 2 usage.`,
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false,
-		`print {"source","name","kind","live","exit","at","events_total","steps","edges","events","counts","partial","held","note"}`)
+		`print {"source","name","kind","live","exit","at","events_total","steps","edges","events","counts","partial","held","note","state","item_kind"}`)
 	cmd.Flags().BoolVar(&events, "events", false, "also print the event timeline (always in --json)")
 	cmd.Flags().IntVar(&at, "at", 0, "replay: show the state after the run's first N events")
 	cmd.Flags().BoolVar(&live, "live", false, "open the live run view on this run, full screen, and follow it (needs a terminal)")

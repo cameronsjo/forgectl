@@ -218,3 +218,22 @@ func TestPlanPruneNotesAnUnreadableLedger(t *testing.T) {
 		t.Fatalf("%+v", p)
 	}
 }
+
+// A read-only row never had a worktree, so one under its name, which belongs
+// to someone else, does not keep the row and is not looked at.
+func TestPlanPruneSkipsTheWorktreeOfAReadOnlyRow(t *testing.T) {
+	now := pruneT0.Add(60 * 24 * time.Hour)
+	old := now.Add(-pruneAge - time.Hour)
+	row := closedRow(ledgerRow("watch", "", StageClosed, old, false), old)
+	row.ReadOnly = true
+	p := PlanPrune(PruneInput{Now: now, OlderThan: pruneAge, TerminalGone: terminalGone,
+		Ledgers: []PruneLedger{{ID: pruneID, Rows: []Row{row}}},
+		WorktreeHeld: func(LedgerID, string, string) (string, error) {
+			t.Error("the worktree under a read-only worker's name was checked")
+			return "still exists", nil
+		},
+	})
+	if got := pruneNames(p.Remove); got != "ledger:watch" {
+		t.Fatalf("remove %q, keep %q", got, pruneNames(p.Keep))
+	}
+}

@@ -69,6 +69,29 @@ func (r *loadedRun) isLive() bool {
 	return r.live == runview.LiveLive || r.live == runview.LiveRunning
 }
 
+// itemState is the run's live state in the words `desk status` uses for an
+// item, so state means one thing in every desk verb. A log is running, done
+// or unknown. A desk item with no events has nothing to replay, so its state
+// is its own even when the fold's is live.
+func (r *loadedRun) itemState() string {
+	if r.folder.Len() == 0 && r.delta.ItemState != "" {
+		return r.delta.ItemState
+	}
+	switch r.live {
+	case runview.LiveLive, runview.LiveRunning:
+		return string(desk.StateRunning)
+	case runview.LiveEnded:
+		return string(desk.StateDone)
+	case runview.LiveLost:
+		return string(desk.StateLost)
+	case runview.LiveSkipped, runview.LiveChanged:
+		return string(desk.StateSkipped)
+	case runview.LiveWaiting:
+		return r.delta.ItemState // waiting, held, refused, or just claimed
+	}
+	return string(runview.LiveUnknown)
+}
+
 // activity is when the run last did anything: its last event, else the time
 // its source last saw it change.
 func (r *loadedRun) activity() time.Time {
@@ -301,6 +324,11 @@ type deskRunJSON struct {
 	Events  int        `json:"events"`
 	Updated *time.Time `json:"updated"`
 	Partial bool       `json:"partial"`
+
+	// State and ItemKind are `desk status`'s state and kind, beside live and
+	// kind, which mean something else here (forgectl#1095).
+	State    string `json:"state"`
+	ItemKind string `json:"item_kind"`
 }
 
 func runsJSON(runs []*loadedRun) []deskRunJSON {
@@ -311,6 +339,7 @@ func runsJSON(runs []*loadedRun) []deskRunJSON {
 			Source: r.ref.Source, Name: r.ref.Name, Kind: string(r.ref.Kind), Live: string(r.live),
 			Exit: r.state.Exit, Steps: total, Done: done, Failed: failed, Events: r.folder.Len(),
 			Updated: utcPtr(r.activity()), Partial: r.delta.Partial,
+			State: r.itemState(), ItemKind: r.delta.ItemKind,
 		})
 	}
 	return rows
@@ -474,6 +503,9 @@ type deskShowJSON struct {
 	Partial     bool             `json:"partial"`
 	Held        bool             `json:"held"`
 	Note        string           `json:"note"` // "" when the log read cleanly; always present, as --help lists it
+
+	State    string `json:"state"`     // as deskRunJSON's
+	ItemKind string `json:"item_kind"` // as deskRunJSON's
 }
 
 type runStepJSON struct {
@@ -514,8 +546,10 @@ func showJSON(r *loadedRun, replay bool) deskShowJSON {
 			Dropped: r.delta.Dropped, Ignored: r.delta.Ignored, DroppedFields: r.delta.DroppedFields,
 			UnknownSteps: s.UnknownSteps, BadExits: s.BadExits,
 		},
-		Partial: r.delta.Partial,
-		Held:    r.delta.Held,
+		Partial:  r.delta.Partial,
+		Held:     r.delta.Held,
+		State:    r.itemState(),
+		ItemKind: r.delta.ItemKind,
 	}
 	if replay {
 		at := r.at

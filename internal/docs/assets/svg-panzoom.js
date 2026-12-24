@@ -152,9 +152,10 @@
     // pan/zoom viewport renders it as a giant bordered capsule. KaTeX output is
     // excluded too: it draws radicals, stretchy arrows and wide accents as
     // small inline SVGs sized to the formula, and a viewport around one
-    // crops the glyph.
+    // crops the glyph. A foldable callout's icon passes through the sanitizer,
+    // which drops its aria-hidden, so it is excluded by where it sits.
     document.querySelectorAll('[data-fc="doc-main"] svg:not([aria-hidden="true"])').forEach(function (svg) {
-      if (!svg.closest(".katex")) { enhance(svg); }
+      if (!svg.closest(".katex, summary.callout-title")) { enhance(svg); }
     });
   }
 

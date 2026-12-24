@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/ghcache"
 	"github.com/cameronsjo/forgectl/internal/gitenv"
 	"github.com/cameronsjo/forgectl/internal/githubauth"
 	"github.com/cameronsjo/forgectl/internal/pr"
@@ -140,6 +141,10 @@ type Client struct {
 	// wings is the resolved [[projects.wings]] placement table. The zero value
 	// is a valid empty table — every repo falls to the host tree.
 	wings WingTable
+
+	// listCache is what CachedInventory reads GitHub through; nil asks
+	// GitHub every time (WithListCache).
+	listCache *ghcache.Cache
 }
 
 // Option configures a Client at construction. Options exist so the GitHub
@@ -169,6 +174,11 @@ func WithGitHubHost(host string) Option {
 			c.gitHubHost = host
 		}
 	}
+}
+
+// WithListCache gives CachedInventory its cache. Nothing else reads through it.
+func WithListCache(cache *ghcache.Cache) Option {
+	return func(c *Client) { c.listCache = cache }
 }
 
 // WithWings sets the resolved [[projects.wings]] placement table. The table
@@ -624,7 +634,28 @@ var ErrNoSourceReadable = errors.New("no project source could be read (local, Gi
 // answered, and otherwise non-nil only for a catastrophic local failure that
 // isn't a missing projects dir; notes carries per-host degradation messages
 // for the caller to surface on stderr, and is returned with the error too.
+//
+// It always asks GitHub, because pick, clone and worktree act on its rows.
 func (c *Client) Inventory(ctx context.Context) ([]Repo, []string, error) {
+	repos, notes, _, err := c.inventory(ctx, nil, false)
+	return repos, notes, err
+}
+
+// CachedInventory is Inventory for a caller that only displays the rows: the
+// GitHub listing is read through WithListCache's cache, and the Freshness says
+// how old it is. Local and Gitea rows are always read now. refresh asks GitHub
+// even when the cached listing is fresh. wait is for a caller that cannot show
+// the Freshness: a stale listing another process is refetching is waited for,
+// and is returned only with a note.
+func (c *Client) CachedInventory(ctx context.Context, refresh, wait bool) ([]Repo, []string, ghcache.Freshness, error) {
+	cache := c.listCache
+	if wait {
+		cache = cache.WaitForRefetch()
+	}
+	return c.inventory(ctx, cache, refresh)
+}
+
+func (c *Client) inventory(ctx context.Context, cache *ghcache.Cache, refresh bool) ([]Repo, []string, ghcache.Freshness, error) {
 	slog.Debug("Preparing to build inventory.", "projectsDir", c.Dir)
 	start := time.Now()
 	var notes []string
@@ -639,6 +670,7 @@ func (c *Client) Inventory(ctx context.Context) ([]Repo, []string, error) {
 		host  string
 		repos []Repo
 		notes []string
+		fresh ghcache.Freshness
 		err   error
 	}
 	const remoteHosts = 2
@@ -653,12 +685,12 @@ func (c *Client) Inventory(ctx context.Context) ([]Repo, []string, error) {
 		sourceGitea  = "gitea"
 	)
 	go func() {
-		r, n, e := githubList(ctx, c.run, c.githubOwners, c.effectiveGitHubHost())
-		ch <- hostResult{sourceGitHub, r, n, e}
+		r, n, f, e := githubList(ctx, c.run, cache, refresh, c.githubOwners, c.effectiveGitHubHost())
+		ch <- hostResult{sourceGitHub, r, n, f, e}
 	}()
 	go func() {
 		r, e := giteaList(ctx, c.run, c.effectiveGitHubHost())
-		ch <- hostResult{sourceGitea, r, nil, e}
+		ch <- hostResult{host: sourceGitea, repos: r, err: e}
 	}()
 
 	// readable counts the sources that answered. An empty inventory from
@@ -687,6 +719,7 @@ func (c *Client) Inventory(ctx context.Context) ([]Repo, []string, error) {
 		res := <-ch
 		fetched[res.host] = res
 	}
+	fresh := fetched[sourceGitHub].fresh
 	var remote []Repo
 	for _, host := range []string{sourceGitHub, sourceGitea} {
 		res := fetched[host]
@@ -717,9 +750,9 @@ func (c *Client) Inventory(ctx context.Context) ([]Repo, []string, error) {
 		slog.Warn("Every project source failed.", "notes", len(notes))
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			// Keep the cancel or deadline visible to errors.Is.
-			return nil, notes, errors.Join(ErrNoSourceReadable, ctxErr)
+			return nil, notes, fresh, errors.Join(ErrNoSourceReadable, ctxErr)
 		}
-		return nil, notes, ErrNoSourceReadable
+		return nil, notes, fresh, ErrNoSourceReadable
 	}
 
 	seen := make(map[string]bool, len(local))
@@ -746,7 +779,7 @@ func (c *Client) Inventory(ctx context.Context) ([]Repo, []string, error) {
 		return out[i].Owner < out[j].Owner
 	})
 	slog.Info("Successfully built inventory.", "total", len(out), "local", len(local), "duration", time.Since(start).Round(time.Millisecond))
-	return out, notes, nil
+	return out, notes, fresh, nil
 }
 
 // ListOrg returns every GitHub repo owned by org (a user or org login), for

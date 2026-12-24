@@ -168,9 +168,13 @@ func waitSettled(ctx context.Context, l waitLoop) waitResult {
 			last.Reason = fmt.Sprintf("not settled after %s: %s", l.timeout, last.Reason)
 			return finishWait(last, start, l.now())
 		case err != nil:
-			last.State, last.Blocking = readyStateUnreadable, ""
-			last.Reason = termsafe.SafeLineMax(err.Error(), maxLedgerFailureLen)
+			state, ends := unreadableState(err, last.State == "")
+			last.State, last.Blocking = state, ""
+			last.Reason = unreadableReason(err)
 			readySince = time.Time{}
+			if ends {
+				return finishWait(last, start, l.now())
+			}
 		default:
 			if s.Status == "working" {
 				last.TurnSeen = true

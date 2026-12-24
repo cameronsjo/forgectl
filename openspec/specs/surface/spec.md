@@ -206,6 +206,17 @@ A claude, codex or pi launch MUST be refused before anything is created when its
 - **WHEN** listing the skip-worktree and assume-unchanged files fails
 - **THEN** the worktree is kept
 
+### Requirement: Close keeps git to the worktree's repositories
+The `git worktree remove` that `surface close` runs MUST NOT let git run in a repository whose git dir is neither the main repository's nor the worktree's own, submodules included. When git would, the remove SHALL fail and the worktree is kept. The config that enforces this MUST NOT be written to the temporary directory. A process that can write inside the main repository's `.git` is not covered.
+
+#### Scenario: Submodule populated during the remove
+- **WHEN** a process puts a repository at a gitlink's path after git has checked the worktree for submodules
+- **THEN** no filter driver of that repository runs, and the worktree is kept with the reason named
+
+#### Scenario: Worktree's .git replaced during the remove
+- **WHEN** a process points the worktree's `.git` at another repository after git has validated it
+- **THEN** no filter driver of that repository runs, and the worktree is kept with the reason named
+
 ### Requirement: Merged pull request proof
 `surface close` SHALL count the commits of a branch with no upstream as saved when a merged pull request from that branch, in the repository recorded at launch and not a fork, has the worktree's HEAD as its head commit. It SHALL read GitHub only when those commits are the one failed check, in `--dry-run` too. A failed read, or a row with no recorded repository, MUST keep the worktree.
 
@@ -591,3 +602,36 @@ A worktree is proven gone only when the ledger's repository directory exists, no
 #### Scenario: Worktree not proven gone
 - **WHEN** a closed row past the cutoff has a worktree that git still lists or that exists on disk, or its repository directory is missing
 - **THEN** the row stays, with the reason
+
+### Requirement: Prompt checks do not need the history
+Under hc, when `hc read` cannot return a live worker's history whole, `surface ready` and `surface brief` SHALL judge the screen alone, and MUST treat the worker as unreadable when hc cannot return the screen whole either. `surface wait` and `surface read`, which look for a REPORT line, MUST treat an incomplete history of a live worker as unreadable.
+
+#### Scenario: History cut off, screen whole
+- **WHEN** hc reports a live worker's history incomplete and its screen complete, and the screen shows the empty input prompt
+- **THEN** `surface ready` reports ready and `surface brief` proceeds
+
+#### Scenario: Report read on a cut-off history
+- **WHEN** hc reports a live worker's history incomplete
+- **THEN** `surface read --report` exits 1 as unreadable, never as "no report yet"
+
+### Requirement: Worker verbs never start a core
+A worker launch SHALL record the socket its hc core listens on in the worker's ledger row. `surface list`, `read`, `ready`, `wait`, `brief` and `close` MUST NOT run any hc command for a worker unless a core listens for the current environment, because hc starts one otherwise.
+
+#### Scenario: Old row
+- **WHEN** a row records no socket and no core listens at the paths the environment selects
+- **THEN** the verb runs no hc command and says the worker's core is not running
+
+### Requirement: Worker verbs name a core that is down
+When the worker's hc core is not running, each worker verb MUST say so rather than report the worker gone or unproven, and change nothing: `read`, `brief` and `close` exit 1, `ready` and `wait` exit 1 with state `core-not-running`, and `list` shows the row `unreadable` with that reason.
+
+#### Scenario: Core down
+- **WHEN** a worker's hc core is not running and `surface close` runs
+- **THEN** it exits 1 saying the core is not running, runs no hc command, and keeps the ledger row
+
+#### Scenario: Another core answers
+- **WHEN** the recorded socket does not answer, this environment is not the launch's, and the core that answers it has another id
+- **THEN** the verb reports the worker's core as not running, not an identity mismatch
+
+#### Scenario: Core restarts during a wait
+- **WHEN** the core is up at the first read of `surface wait` and stops answering later
+- **THEN** the wait goes on until the core answers or `--timeout` passes

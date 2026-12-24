@@ -70,6 +70,11 @@ type claudeFrame struct {
 	Priority string        `json:"priority,omitempty"`
 }
 
+// claudeSentLimit is what a posted frame leaves open. A bypass-mode session
+// without crossSessionInbound "accept" held one for 27 minutes with nothing
+// written back (forgectl#1194).
+const claudeSentLimit = "; claude does not report whether it shows, holds or drops it"
+
 const claudeProbeTimeout = 250 * time.Millisecond
 
 // Deliver posts text as a user frame. The frame carries no session_id: on
@@ -96,9 +101,9 @@ func (a ClaudeAdapter) Deliver(ctx context.Context, w Worker, m Message, text st
 		return "", err
 	}
 	if s.PID > 0 {
-		return fmt.Sprintf("posted to claude pid %d", s.PID), nil
+		return fmt.Sprintf("posted to claude pid %d%s", s.PID, claudeSentLimit), nil
 	}
-	return "posted to claude inbox", nil
+	return "posted to claude inbox" + claudeSentLimit, nil
 }
 
 // State maps the registry's status: busy and shell are busy, waiting means the

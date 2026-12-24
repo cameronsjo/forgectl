@@ -118,6 +118,11 @@ type Adapter struct {
 	labels []string
 	// wantCore, when valid, is the only core Start will create on (RequireCore).
 	wantCore backend.ServerID
+	// getenv is the environment New read; CoreAnswers reads the selection from it.
+	getenv func(string) string
+	// guard, when set, keeps every call that locates a worker from starting a
+	// core (ForWorker).
+	guard *coreGuard
 }
 
 // selectionKeys are the variables that can choose which hc core a call
@@ -242,7 +247,7 @@ func New(run exec.SensitiveRunner, hcPath string, getenv func(string) string) (*
 		}
 		session, source = s, backend.HcNamedSessionServer()
 	}
-	return &Adapter{run: run, hcPath: hcPath, session: session, source: source, selection: selectionDigest(session, getenv)}, nil
+	return &Adapter{run: run, hcPath: hcPath, session: session, source: source, selection: selectionDigest(session, getenv), getenv: getenv}, nil
 }
 
 // Selection is the digest of the hc core the environment selects, the same

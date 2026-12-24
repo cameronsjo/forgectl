@@ -165,7 +165,7 @@ func execute(ctx context.Context) error {
 	// (#738). The hook then runs on built-in defaults with no legacy boundary;
 	// every other verb stops here, as before.
 	var legacyBoundary *config.LegacyMigrationBoundary
-	defaultRoot := func() *cobra.Command { return buildRoot(productionDeps(config.Config{}, nil)) }
+	defaultRoot := func() *cobra.Command { return buildRoot(productionDeps(config.Config{}, nil, io.Discard)) }
 	env, err := captureEnvSnapshot()
 	if err != nil {
 		if args := normalizeArgs(processArgs()); !invokesHookVerb(args) {
@@ -187,11 +187,13 @@ func execute(ctx context.Context) error {
 	defer closer.Close()
 
 	slog.Debug("Starting forgectl.", "version", meta.Version)
-	deps := productionDeps(cfg, legacyBoundary)
+	var themeWarning strings.Builder
+	deps := productionDeps(cfg, legacyBoundary, &themeWarning)
 	args := normalizeArgs(processArgs())
 	buildRootArgs = args
 	root := buildRoot(deps)
 	buildRootArgs = nil
+	printThemeWarning(os.Stderr, themeWarning.String(), root, args)
 	// The gate's exempt-verb lookup gets the built root. Only
 	// preFangFailure's --json lookup uses the default-config tree: a module
 	// built over a config that failed to decode can stand in a stub without
@@ -305,14 +307,15 @@ func canonicalVerb(root *cobra.Command, args []string) string {
 // productionDeps assembles the dependency set every module constructor
 // receives. It is a named function rather than an inline literal so the
 // wiring is assertable: a seam that production forgets to fill is a nil
-// interface a module would have to discover at its own call site.
-func productionDeps(cfg config.Config, boundary *config.LegacyMigrationBoundary) module.Deps {
+// interface a module would have to discover at its own call site. A bad [theme]
+// is named on themeWarn.
+func productionDeps(cfg config.Config, boundary *config.LegacyMigrationBoundary, themeWarn io.Writer) module.Deps {
 	return module.Deps{
 		Cfg:             cfg,
 		Runner:          exec.OSRunner{},
 		LegacyBoundary:  boundary,
 		SensitiveRunner: exec.NewOSSensitiveRunner(),
-		Theme:           resolveTheme(cfg),
+		Theme:           resolveTheme(cfg, themeWarn),
 	}
 }
 

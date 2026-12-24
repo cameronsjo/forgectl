@@ -34,5 +34,6 @@ func allModules() []module.Manifest {
 		attentionModule,
 		sweepModule,
 		eventsModule,
+		slotModule,
 	}
 }
