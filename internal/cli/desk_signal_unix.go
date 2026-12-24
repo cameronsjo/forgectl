@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"sync/atomic"
+	"time"
 
 	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/desk"
@@ -25,9 +26,10 @@ import (
 // notify_macos turn each off. The pane state is cleared when the item runs or
 // is skipped (attach), and stays while other items from that pane still wait.
 
-// deskSignalTimeout bounds each signal call. A signal is a courtesy: a hung
-// herdr or osascript must not hold up a queue operation.
-const deskSignalTimeout = signalTimeout
+// deskSignalTimeout bounds each herdr call and each banner removal. A signal
+// is a courtesy: a hung herdr must not hold up a queue operation. Posting the
+// macOS notification has its own bound, signalTimeout.
+const deskSignalTimeout = 2 * time.Second
 
 // deskSignalBodyMax caps the notification body, matching herdr.NotificationMaxRunes.
 const deskSignalBodyMax = 200
@@ -168,7 +170,7 @@ func (s deskSignal) queued(ctx context.Context, d *desk.Desk, a desk.Added, what
 		switch {
 		case err != nil:
 			failed = append(failed, signalFailure("macOS notification", "notify_macos", err))
-		case sent.Fallback != nil:
+		case sent.Fallback != nil && sent.Sender == notify.SenderOsascript:
 			failed = append(failed, fallbackNotice(sent.Fallback))
 		}
 	}
@@ -202,12 +204,14 @@ func signalFailure(what, setting string, err error) string {
 	return fmt.Sprintf("%s failed (%s); the item is queued. Turn it off with [desk] %s = false", what, failureHint(setting, err), setting)
 }
 
-// fallbackNotice words a banner osascript posted because terminal-notifier
-// failed: the operator was told, but a click opens Script Editor. Its usual
-// cause is terminal-notifier's notification permission being off (exit 3).
+// fallbackNotice words a banner osascript posted because every better sender
+// failed: the operator was told, but a click opens Script Editor. The usual
+// cause is a notification permission that is off (terminal-notifier exits 3).
+// herdr-app failing and terminal-notifier posting is not reported: the app
+// being closed is ordinary, and that banner's click still works.
 func fallbackNotice(cause error) string {
-	return "terminal-notifier did not post the macOS notification (" + termsafe.SafeLineMax(cause.Error(), deskSignalErrMax) +
-		"); osascript posted it instead, so a click opens Script Editor. Allow terminal-notifier in System Settings > Notifications"
+	return "no sender with a working click posted the macOS notification (" + termsafe.SafeLineMax(cause.Error(), deskSignalErrMax) +
+		"); osascript posted it instead, so a click opens Script Editor. Allow terminal-notifier (or herdr-app) in System Settings > Notifications"
 }
 
 // failureHint says what to try. For macOS the runner's error is only an exit
@@ -215,7 +219,7 @@ func fallbackNotice(cause error) string {
 // carries herdr's refusal or its own stderr (forgectl#1181).
 func failureHint(setting string, err error) string {
 	if setting == "notify_macos" {
-		return "no sender posted it; check System Settings > Notifications for terminal-notifier and Script Editor"
+		return "no sender posted it; check System Settings > Notifications for herdr-app, terminal-notifier and Script Editor"
 	}
 	return termsafe.SafeLineMax(err.Error(), deskSignalErrMax)
 }

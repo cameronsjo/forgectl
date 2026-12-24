@@ -13,9 +13,9 @@ import (
 
 // signalTimeout bounds each macOS notification. A signal is a courtesy: a
 // hung sender must not hold up the desk operation that raised it. notify
-// gives terminal-notifier at most half, so the osascript fallback keeps about
-// a second, the whole budget it had before terminal-notifier existed.
-const signalTimeout = 2 * time.Second
+// splits it evenly over the senders it may still need (herdr-app,
+// terminal-notifier, osascript), so each keeps about a second.
+const signalTimeout = 3 * time.Second
 
 // sendMacSignal posts one macOS notification through post, bounded by
 // signalTimeout. post is internal/notify's Notify or a test seam over it:

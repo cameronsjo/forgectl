@@ -5,20 +5,28 @@
 // # Senders
 //
 // macOS credits a notification to the app that posted it, and a click opens
-// that app. osascript's banners belong to Script Editor, so a click on one
-// opens Script Editor's file panel. When terminal-notifier is on PATH it posts
-// instead: its banner's click can run a command (forgectl herdr
-// _focus-terminal, which shows the herdr-app tab of the terminal that raised
-// it) and bring herdr-app forward, and a group lets a later call replace or
-// remove the banner. When
-// terminal-notifier is missing, or fails (its notification permission is
-// off: it exits 3), osascript posts the same title and body, so the signal
-// is not lost; only the click target is.
+// that app. Notify tries up to three senders in this order and stops at the
+// first that posts, so a missing or failing one never loses the signal:
+//
+//  1. herdr-app, when it is on PATH and its command list has app.notify
+//     (herdrapp.go). The banner is the app's own, and the app handles the
+//     click: it shows the terminal that raised the banner. No shell string
+//     is involved.
+//  2. terminal-notifier, when it is on PATH. A click runs a command (forgectl
+//     herdr _focus-terminal, which shows the herdr-app tab of that terminal)
+//     and brings herdr-app forward. It exits 3 when its notification
+//     permission is off.
+//  3. osascript. Its banners belong to Script Editor, so a click opens Script
+//     Editor's file panel: the signal arrives, only the click target is lost.
+//
+// The first two take a group, which lets a later call replace or remove the
+// banner.
 //
 // # ARGV-PASSING IS LOAD-BEARING
 //
-// The title and body reach both senders as argv elements, never spliced into
-// a script or a shell string. For osascript the AppleScript source is the
+// The title and body reach every sender as argv elements, never spliced into
+// a script or a shell string. herdr-app gets them inside one element, a JSON
+// object encoding/json built. For osascript the AppleScript source is the
 // constant notifyScript and the strings arrive as `on run argv` arguments,
 // so a body carrying quotes, `& do shell script "…"`, or `$(...)` stays a
 // string. internal/clip's file_darwin.go follows the same rule.
@@ -43,11 +51,13 @@ import (
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/herdr"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
-// Sender names, as Sent.Sender and Client.Sender report them.
+// Sender names, as Sent.Sender reports them.
 const (
+	SenderHerdrApp         = herdrAppBinary
 	SenderTerminalNotifier = "terminal-notifier"
 	SenderOsascript        = "osascript"
 )
@@ -55,8 +65,9 @@ const (
 // herdrAppBundle is herdr-app's bundle id: a click brings it forward.
 const herdrAppBundle = "dev.herdr.app"
 
-// herdrAppBinary is the herdr-app CLI the click command drives.
-const herdrAppBinary = "herdr-app"
+// herdrAppBinary is the herdr-app CLI: the first sender, and what the click
+// command drives. Its name is set in one place, internal/herdr.
+const herdrAppBinary = herdr.AppBinary
 
 // notifyScript shows argv[1] as the notification body under argv[0] as its
 // title. Both arrive as positional arguments; see the package doc.
@@ -73,8 +84,9 @@ const (
 // maxIDLen caps a group or terminal id; idPattern enforces it.
 const maxIDLen = 64
 
-// idPattern is every id that may reach terminal-notifier's -group or the
-// click command: a group, and a herdr-app terminal address.
+// idPattern is every id that may reach a sender or the click command: a
+// group, and a herdr-app terminal address. herdr-app takes the same set as a
+// tag.
 var idPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // defaultTimeout bounds one sender invocation. A notification is a courtesy:
@@ -96,11 +108,13 @@ type Message struct {
 
 // Sent says how a notification went out.
 type Sent struct {
-	// Sender is the sender that posted it: SenderTerminalNotifier or
-	// SenderOsascript. Empty when nothing was posted (off darwin).
+	// Sender is the sender that posted it: SenderHerdrApp,
+	// SenderTerminalNotifier or SenderOsascript. Empty when nothing was
+	// posted (off darwin).
 	Sender string
-	// Fallback is terminal-notifier's failure when osascript posted in its
-	// place, nil otherwise.
+	// Fallback is the failure of every sender tried before Sender, nil when
+	// none failed. A sender that is not installed, or a herdr-app without
+	// app.notify, was not tried and is no failure.
 	Fallback error
 }
 
@@ -161,8 +175,9 @@ func New(run exec.Runner, opts ...Option) *Client {
 // wants to know whether anyone was told asks this first.
 func (c *Client) Supported() bool { return c.goos == "darwin" }
 
-// Sender names the sender Notify tries first here: terminal-notifier when it
-// is on PATH, else osascript. Empty off darwin.
+// Sender names the sender Notify uses here when herdr-app does not post:
+// terminal-notifier when it is on PATH, else osascript. Empty off darwin. It
+// spawns nothing, so it cannot say whether herdr-app has app.notify.
 func (c *Client) Sender() string {
 	if !c.Supported() {
 		return ""
@@ -186,14 +201,20 @@ func (c *Client) terminalNotifier() (string, bool) {
 	return p, err == nil && p != ""
 }
 
+// attempt is one sender Notify may use.
+type attempt struct {
+	sender string
+	post   func(context.Context) error
+}
+
 // Notify posts one desktop notification. Off darwin it returns a zero Sent
 // and nil without spawning anything. Title and body are rendered inert and
 // capped with termsafe.SafeLineMax first, and a returned error is sanitized,
 // because *exec.CommandError echoes its argv verbatim.
 //
-// terminal-notifier posts when it is on PATH. If it fails, osascript posts
-// the same text and Sent.Fallback carries terminal-notifier's error; the
-// returned error is non-nil only when no sender posted.
+// It tries the senders in the package doc's order. When one fails the next
+// posts the same text, and Sent.Fallback carries the failures; the returned
+// error is non-nil only when no sender posted.
 func (c *Client) Notify(ctx context.Context, m Message) (Sent, error) {
 	if !c.Supported() {
 		return Sent{}, nil
@@ -201,45 +222,68 @@ func (c *Client) Notify(ctx context.Context, m Message) (Sent, error) {
 	title := termsafe.SafeLineMax(m.Title, maxTitleRunes)
 	body := termsafe.SafeLineMax(m.Body, maxBodyRunes)
 
-	var fallback error
+	var attempts []attempt
+	if app, ok := c.herdrApp(); ok {
+		attempts = append(attempts, attempt{SenderHerdrApp, func(ctx context.Context) error {
+			return c.appNotify(ctx, app, title, body, m)
+		}})
+	}
 	if tn, ok := c.terminalNotifier(); ok {
-		err := c.runBounded(ctx, c.firstSenderBudget(ctx), tn, c.terminalNotifierArgs(title, body, m))
+		attempts = append(attempts, attempt{SenderTerminalNotifier, func(ctx context.Context) error {
+			return c.runSender(ctx, tn, c.terminalNotifierArgs(title, body, m))
+		}})
+	}
+	attempts = append(attempts, attempt{SenderOsascript, func(ctx context.Context) error {
+		return c.runSender(ctx, SenderOsascript, []string{"-e", notifyScript, "--", title, body})
+	}})
+
+	var failed error
+	for i, a := range attempts {
+		err := runBounded(ctx, c.share(ctx, len(attempts)-i), a.post)
 		if err == nil {
-			return Sent{Sender: SenderTerminalNotifier}, nil
+			return Sent{Sender: a.sender, Fallback: failed}, nil
 		}
-		fallback = fmt.Errorf("terminal-notifier notification: %w", termsafe.Error(err))
+		if errors.Is(err, errNoAppCommand) {
+			continue
+		}
+		failed = addFailure(failed, fmt.Errorf("%s notification: %w", a.sender, termsafe.Error(err)))
 		if ctx.Err() != nil {
-			// The caller's own deadline is spent: osascript would start
-			// already cancelled.
-			return Sent{}, fallback
+			// The caller's own deadline is spent: the next sender would
+			// start already cancelled.
+			break
 		}
 	}
-	if err := c.runBounded(ctx, c.timeout, SenderOsascript, []string{"-e", notifyScript, "--", title, body}); err != nil {
-		err = fmt.Errorf("osascript notification: %w", termsafe.Error(err))
-		return Sent{}, errors.Join(fallback, err)
-	}
-	return Sent{Sender: SenderOsascript, Fallback: fallback}, nil
+	return Sent{}, failed
 }
 
-// firstSenderBudget bounds terminal-notifier when osascript may still have
-// to follow it: at most half of what the caller's deadline leaves, so a slow
-// or hung terminal-notifier (a cold start, a value it mis-parses) cannot use
-// the whole budget and leave the fallback none.
-func (c *Client) firstSenderBudget(ctx context.Context) time.Duration {
+// addFailure appends err to failed on one line (errors.Join would put a
+// newline into a one-line warning).
+func addFailure(failed, err error) error {
+	if failed == nil {
+		return err
+	}
+	return fmt.Errorf("%w; %w", failed, err)
+}
+
+// share bounds one sender when left senders, itself included, may still have
+// to run: an equal part of what the caller's deadline leaves, so a slow or
+// hung one (a cold start, a value it mis-parses) cannot use the whole budget
+// and leave the ones after it none.
+func (c *Client) share(ctx context.Context, left int) time.Duration {
 	d := c.timeout
 	if dl, ok := ctx.Deadline(); ok {
-		if half := time.Until(dl) / 2; half < d {
-			d = half
+		if part := time.Until(dl) / time.Duration(left); part < d {
+			d = part
 		}
 	}
 	return d
 }
 
-// runBounded runs one sender under its own timeout, inside the caller's ctx.
-func (c *Client) runBounded(ctx context.Context, d time.Duration, name string, args []string) error {
+// runBounded runs fn under its own timeout, inside the caller's ctx.
+func runBounded(ctx context.Context, d time.Duration, fn func(context.Context) error) error {
 	ctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
-	return c.runSender(ctx, name, args)
+	return fn(ctx)
 }
 
 func (c *Client) runSender(ctx context.Context, name string, args []string) error {
@@ -323,24 +367,35 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// Remove clears the banner of a group terminal-notifier posted. It does
-// nothing off darwin, without terminal-notifier (osascript banners have no
-// group), or for a group idPattern rejects. Best effort: the caller drops the
-// error or reports it, never fails on it.
+// Remove clears the banner of a group. A banner does not record which sender
+// posted it (herdr-app may have been closed then and open now), so it asks
+// each one that has groups: herdr-app, when it has the command, and
+// terminal-notifier. It does nothing off darwin, for a group idPattern
+// rejects, or for an osascript banner, which has no group. Best effort: the
+// caller drops the error or reports it, never fails on it.
 func (c *Client) Remove(ctx context.Context, group string) error {
-	if !idPattern.MatchString(group) {
+	if !c.Supported() || !idPattern.MatchString(group) {
 		return nil
 	}
-	tn, ok := c.SenderPath()
-	if !ok {
-		return nil
+	tn, hasTN := c.terminalNotifier()
+	var failed error
+	if app, ok := c.herdrApp(); ok {
+		left := 1
+		if hasTN {
+			left = 2
+		}
+		err := runBounded(ctx, c.share(ctx, left), func(ctx context.Context) error { return c.appWithdraw(ctx, app, group) })
+		if err != nil && !errors.Is(err, errNoAppCommand) {
+			failed = fmt.Errorf("herdr-app withdraw: %w", termsafe.Error(err))
+		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
-	defer cancel()
-	if err := c.runSender(ctx, tn, []string{"-remove", group}); err != nil {
-		return fmt.Errorf("terminal-notifier remove: %w", termsafe.Error(err))
+	if hasTN {
+		err := runBounded(ctx, c.timeout, func(ctx context.Context) error { return c.runSender(ctx, tn, []string{"-remove", group}) })
+		if err != nil {
+			failed = addFailure(failed, fmt.Errorf("terminal-notifier remove: %w", termsafe.Error(err)))
+		}
 	}
-	return nil
+	return failed
 }
 
 // GroupID builds a group id from a kind ("desk") and any key: the

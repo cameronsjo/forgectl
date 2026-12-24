@@ -606,3 +606,20 @@ func TestDeskAdd_SenderFallbackIsAWarning(t *testing.T) {
 		t.Errorf("stderr = %q, want the fallback and its cause named", errOut)
 	}
 }
+
+// herdr-app failing and terminal-notifier posting is no warning: the app being
+// closed is ordinary, and that banner's click works.
+func TestDeskAdd_TerminalNotifierAfterHerdrAppIsQuiet(t *testing.T) {
+	newDeskDir(t)
+	stubLayout(t, map[string]string{})
+	rig := newSignalRig(t, config.DeskConfig{})
+	deskMacNotify = func(context.Context, module.Deps, notify.Message) (notify.Sent, error) {
+		rig.mac++
+		return notify.Sent{Sender: notify.SenderTerminalNotifier, Fallback: errors.New("exit status 2")}, nil
+	}
+	errOut, err := addItem(t, rig, "merge")
+	wantExit(t, err, 0)
+	if rig.mac != 1 || strings.Contains(errOut, "operator signal") {
+		t.Errorf("%d notifications, stderr = %q; want one and no signal warning", rig.mac, errOut)
+	}
+}
