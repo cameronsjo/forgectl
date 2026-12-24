@@ -102,9 +102,14 @@ func mailUsage(err error) error {
 func newSurfaceSendCmd(deps module.Deps) *cobra.Command {
 	var (
 		priority string
+		text     string
+		file     string
 		watch    bool
 		asJSON   bool
 	)
+	hasFlagBody := func(cmd *cobra.Command) bool {
+		return cmd.Flags().Changed("text") || cmd.Flags().Changed("file")
+	}
 	cmd := &cobra.Command{
 		Use:   "send <to> <text|@file|->",
 		Short: "Send a message to the coordinator or a worker, whatever harness it runs",
@@ -113,6 +118,10 @@ a Claude Code worker through its inbox socket, a Codex worker through
 codex queue, a pi worker through the forgectl extension.
 
 The text is the second argument, @path to read a file, or - for stdin.
+--text sends its value exactly as written, so use it for text that may start
+with @ or a dash. --file reads a file, or - for stdin. Each replaces the
+second argument.
+
 The sender is $FORGECTL_WORKER in a worker forgectl launched, else the
 coordinator. Workers message the coordinator and the coordinator messages
 any worker.
@@ -141,6 +150,10 @@ for a Codex worker that may have moved to another thread, as /new does,
 until a turn ends on the thread forgectl knows. If the worker did move,
 relaunch it and resend: a relaunch fails what was queued for the old one.
 
+Delivery is at least once. If forgectl hands a message over and then cannot
+record that (a full disk, a kill), the message is still queued and a later
+verb delivers it again, with the same id in its header.
+
 Exit codes: 0 sent (taken by the harness, not proof it was read),
 75 queued (not delivered yet; a later verb retries it), 1 failed (a delivery
 that failed for good, a rate limit, a duplicate), 2 usage (a bad
@@ -148,9 +161,18 @@ call, an unknown or malformed name, no ledger here, an empty or oversized
 body), 4 refused (worker-to-worker messages are off).
 A --watch that does not register is a warning on stderr, not a new code.`,
 		Example: `  forgectl surface send coordinator "tests pass on the branch"
-  forgectl surface send pi-2 @notes.md --priority later
+  forgectl surface send coordinator --text '@alice asked for a rebase'
+  forgectl surface send pi-2 --file notes.md --priority later
   git diff | forgectl surface send codex-1 - --watch`,
-		Args: cobra.ExactArgs(2),
+		Args: func(cmd *cobra.Command, args []string) error {
+			if !hasFlagBody(cmd) {
+				return cobra.ExactArgs(2)(cmd, args)
+			}
+			if len(args) == 2 || (cmd.Flags().Changed("text") && cmd.Flags().Changed("file")) {
+				return errors.New("give the message once: as the second argument, --text or --file")
+			}
+			return cobra.ExactArgs(1)(cmd, args)
+		},
 		// A refusal or a queued exit is an outcome, not a usage mistake, and
 		// --json must stay the only thing on stdout.
 		SilenceUsage: true,
@@ -159,10 +181,24 @@ A --watch that does not register is a warning on stderr, not a new code.`,
 			if err != nil {
 				return mailUsage(err)
 			}
-			return runSurfaceSend(cmd, deps, os.Getenv, args[0], args[1], pri, watch, asJSON)
+			var body string
+			switch {
+			case cmd.Flags().Changed("text"):
+				body = text
+			case cmd.Flags().Changed("file"):
+				body, err = readMailFile(file, cmd.InOrStdin())
+			default:
+				body, err = readMailBody(args[1], cmd.InOrStdin())
+			}
+			if err != nil {
+				return mailUsage(err)
+			}
+			return runSurfaceSend(cmd, deps, os.Getenv, args[0], body, pri, watch, asJSON)
 		},
 	}
 	cmd.Flags().StringVar(&priority, "priority", "next", "where it lands in the recipient's queue: now, next or later")
+	cmd.Flags().StringVar(&text, "text", "", "the message, sent exactly as written (a leading @ or - is text)")
+	cmd.Flags().StringVar(&file, "file", "", "read the message from this file, or - for stdin")
 	cmd.Flags().BoolVar(&watch, "watch", false, "also get one notice from forgectl when the recipient next goes idle")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the result as JSON")
 	return cmd
@@ -177,11 +213,7 @@ type sendResult struct {
 	Watching bool   `json:"watching,omitempty"`
 }
 
-func runSurfaceSend(cmd *cobra.Command, deps module.Deps, getenv func(string) string, to, source string, pri mail.Priority, watch, asJSON bool) error {
-	body, err := readMailBody(source, cmd.InOrStdin())
-	if err != nil {
-		return mailUsage(err)
-	}
+func runSurfaceSend(cmd *cobra.Command, deps module.Deps, getenv func(string) string, to, body string, pri mail.Priority, watch, asJSON bool) error {
 	sess, err := openMailSession(deps, getenv)
 	if err != nil {
 		return mailError(err)
@@ -238,21 +270,28 @@ func runSurfaceSend(cmd *cobra.Command, deps module.Deps, getenv func(string) st
 }
 
 // readMailBody resolves send's second argument: literal text, @path, or - for
-// stdin. Reads stop at maxBodyInput; the policy cap does the refusing.
+// stdin.
 func readMailBody(source string, stdin io.Reader) (string, error) {
-	var r io.Reader
 	switch {
 	case source == "-":
-		r = stdin
+		return readMailFile("-", stdin)
 	case strings.HasPrefix(source, "@") && len(source) > 1:
-		f, err := os.Open(source[1:])
+		return readMailFile(source[1:], stdin)
+	}
+	return source, nil
+}
+
+// readMailFile reads a message from path, or from stdin for -. Reads stop at
+// maxBodyInput; the policy cap does the refusing.
+func readMailFile(path string, stdin io.Reader) (string, error) {
+	r := stdin
+	if path != "-" {
+		f, err := os.Open(path) //nolint:gosec // G304: the caller names the file to send
 		if err != nil {
 			return "", err
 		}
 		defer func() { _ = f.Close() }()
 		r = f
-	default:
-		return source, nil
 	}
 	data, err := io.ReadAll(io.LimitReader(r, maxBodyInput+1))
 	if err != nil {
@@ -456,8 +495,12 @@ func newSurfaceEventCmd(deps module.Deps) *cobra.Command {
 		Short: "Record a worker's turn boundary (called by harness hooks)",
 		Long: `event is what each harness's own turn hook runs: Claude Code's Stop and
 UserPromptSubmit hooks, Codex's notify program, and the forgectl pi
-extension. It records the worker's state, a Codex thread id, sends the
-one-shot --watch notices, and flushes the queue when the worker goes idle.
+extension. surface launch sets the Claude Code hooks on a worker it starts
+from a Claude session; nothing sets the other two yet. It records the
+worker's state, a Codex thread id or a Claude worker's inbox socket, sends
+the one-shot --watch notices, and flushes the queue when the worker goes
+idle. The harness waits for it, so that flush starts no delivery after 5
+seconds; the rest stays queued.
 
   claude  reads the hook's JSON from stdin (or the payload argument)
   codex   reads the notify JSON codex passes as the last argument
@@ -552,7 +595,11 @@ func runSurfaceEvent(cmd *cobra.Command, deps module.Deps, getenv func(string) s
 	if err != nil {
 		return termsafe.Error(err)
 	}
-	notified, err := sess.svc.ApplyEvent(cmd.Context(), mail.Event{Worker: self, State: st, ThreadID: threadID})
+	ev := mail.Event{Worker: self, State: st, ThreadID: threadID}
+	if mail.Harness(harness) == mail.HarnessClaude {
+		ev.Socket = mail.ClaudeSocket(getenv)
+	}
+	notified, err := sess.svc.ApplyEvent(cmd.Context(), ev)
 	if errors.Is(err, mail.ErrNotTurnEvent) {
 		if asJSON {
 			return writeJSON(cmd.OutOrStdout(), eventResult{Ignored: err.Error()})

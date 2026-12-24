@@ -389,7 +389,7 @@ func prepareWorker(ctx context.Context, warn io.Writer, deps module.Deps, spec w
 		return workerSetup{}, err
 	}
 	return workerSetup{adapter: adapter, top: top, led: led, self: self, injected: injected, unset: unset,
-		mail: resolveWorkerMail(spec.name, warn)}, nil
+		mail: resolveWorkerMail(spec.name, self, warn)}, nil
 }
 
 // steps wires the real launch steps. The build step always goes through
@@ -429,6 +429,7 @@ func (s workerSetup) steps(deps module.Deps, spec workerSpec, prompt string, bri
 		build: func(cwd string) (launch.BuiltInvocation, error) {
 			req := spec.request(deps.Cfg.Launch, cwd, s.injected, s.unset)
 			req.WorkerEnv = s.mail.env()
+			req.TurnHook = s.mail.turnHook(warn)
 			built, err := buildWorkerInvocation(req, prompt, worker.NewSessionID, warn)
 			if err == nil {
 				builtSessionID = built.SessionID
@@ -444,6 +445,9 @@ func (s workerSetup) steps(deps module.Deps, spec workerSpec, prompt string, bri
 				}); err != nil {
 					return backend.Ref{}, err
 				}
+			}
+			if !spec.readOnly { // a read-only worker has no shell to send from
+				s.mail.noteForgectlOnPath(inv.Env, warn)
 			}
 			// Before the start, so the worker's first command can already send.
 			s.mail.register(inv, warn)

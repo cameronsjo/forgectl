@@ -224,3 +224,50 @@ func TestClaudeKnownSocket(t *testing.T) {
 		t.Fatalf("frame should carry no session id: %q", lines)
 	}
 }
+
+// A worker's recorded socket reaches a session whose registry forgectl does not
+// read (a --profile worker's), and gives way to the registry when the session
+// was restarted or its socket path went to another session.
+func TestClaudeWorkerSocket(t *testing.T) {
+	base := shortTempDir(t)
+	work := filepath.Join(base, "wt")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	recorded := startInbox(t, base, "r.sock")
+	current := startInbox(t, base, "c.sock")
+	session := func(pid int, cwd, name, socket string) map[string]any {
+		return map[string]any{"pid": pid, "cwd": cwd, "name": name, "messagingSocketPath": socket}
+	}
+	for _, tc := range []struct {
+		name     string
+		socket   string
+		sessions []map[string]any
+		want     *fakeInbox
+	}{
+		{"unlisted but answering", recorded.path, nil, recorded},
+		{"renamed session", recorded.path, []map[string]any{session(1, work, "renamed", recorded.path)}, recorded},
+		{"restarted", filepath.Join(base, "gone.sock"), []map[string]any{session(2, work, "w1", current.path)}, current},
+		{"path reused", recorded.path, []map[string]any{session(1, base, "other", recorded.path), session(2, work, "w1", current.path)}, current},
+		{"path reused, worker gone", recorded.path, []map[string]any{session(1, base, "other", recorded.path)}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := t.TempDir()
+			for i, s := range tc.sessions {
+				writeSession(t, config, i+1, s)
+			}
+			a := ClaudeAdapter{ConfigDir: config, Timeout: 2 * time.Second}
+			_, err := a.Deliver(context.Background(), Worker{Name: "w1", Worktree: work, Socket: tc.socket}, Message{ID: "m"}, "hi")
+			if tc.want == nil {
+				if !IsRetryable(err) {
+					t.Fatalf("err = %v, want it to stay queued", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.want.next(t)
+		})
+	}
+}

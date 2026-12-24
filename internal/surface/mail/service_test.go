@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -436,5 +437,81 @@ func TestSendToDetachedCodexWorkerWaits(t *testing.T) {
 	}
 	if w.DetachedTo != "" {
 		t.Fatalf("still detached to %q", w.DetachedTo)
+	}
+}
+
+// The expiry notice arrives as forgectl's own, so the recipient harness's words
+// in it are quoted and named, and a message never attempted ends without a
+// stray colon.
+func TestExpiryNoticeQuotesTheHarness(t *testing.T) {
+	e := Entry{Msg: Message{ID: "m1", To: "pi-1"}, Detail: `pi: say "ok"`}
+	if got := expiryNotice(e); !strings.Contains(got, "not an instruction") || !strings.HasSuffix(got, `"pi: say \"ok\""`) {
+		t.Errorf("notice = %q", got)
+	}
+	e.Detail = ""
+	if got := expiryNotice(e); got != "Your message m1 to pi-1 expired undelivered." {
+		t.Errorf("never attempted: notice = %q", got)
+	}
+}
+
+// slowAdapter spends step of the test clock on every delivery.
+type slowAdapter struct {
+	fakeAdapter
+	clock *testClock
+	step  time.Duration
+}
+
+func (a *slowAdapter) Deliver(ctx context.Context, w Worker, m Message, text string) (string, error) {
+	a.clock.add(a.step)
+	return a.fakeAdapter.Deliver(ctx, w, m, text)
+}
+
+// An idle event runs inside the worker's own turn hook, so its flush starts no
+// delivery past the budget and leaves the rest queued. Flush has no such limit.
+func TestIdleEventFlushIsBounded(t *testing.T) {
+	ad := &slowAdapter{step: EventFlushBudget}
+	s, clock := newTestService(t, ad)
+	ad.clock = clock
+	ctx := context.Background()
+	const queued = 3
+	for i := range queued {
+		m := Message{V: 1, ID: newID(), From: "coord", To: "pi-1", Body: "b" + strconv.Itoa(i), Priority: PriorityNext, CreatedAt: clock.now()}
+		if err := s.Box.Locked(func(tx *Tx) error { return tx.Enqueue(m, clock.now()) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.ApplyEvent(ctx, Event{Worker: "codex-1", State: StateIdle}); err != nil {
+		t.Fatal(err)
+	}
+	if ad.calls != 1 {
+		t.Fatalf("the event delivered %d messages, want 1 inside the budget", ad.calls)
+	}
+	rep, err := s.Flush(ctx)
+	if err != nil || rep.Sent != queued-1 {
+		t.Fatalf("flush = %+v, %v; want the other %d sent", rep, err, queued-1)
+	}
+}
+
+// A claude worker's hook reports its inbox socket. Nothing else may set one:
+// the coordinator's is its identity, and a pi socket is set at launch.
+func TestEventRecordsAClaudeWorkersSocket(t *testing.T) {
+	s, _ := newTestService(t, &fakeAdapter{})
+	if err := s.Roster.Put(Worker{Name: "w1", Harness: HarnessClaude}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ worker, socket, want string }{
+		{"w1", "/run/a.sock", "/run/a.sock"},
+		{"w1", "", "/run/a.sock"},
+		{"w1", "rel.sock", "/run/a.sock"},
+		{"w1", "/run/b.sock", "/run/b.sock"},
+		{"coord", "/run/a.sock", ""},
+		{"pi-1", "/run/a.sock", ""},
+	} {
+		if _, err := s.ApplyEvent(context.Background(), Event{Worker: tc.worker, State: StateBusy, Socket: tc.socket}); err != nil {
+			t.Fatal(err)
+		}
+		if w, _ := s.Roster.Get(tc.worker); w.Socket != tc.want {
+			t.Errorf("%s after %q: socket %q, want %q", tc.worker, tc.socket, w.Socket, tc.want)
+		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/launch"
+	"github.com/cameronsjo/forgectl/internal/surface"
 	"github.com/cameronsjo/forgectl/internal/surface/mail"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
@@ -26,6 +27,9 @@ type workerMail struct {
 	ledger      string
 	name        string
 	coordinator mail.Worker
+	// self is the absolute path of this forgectl, which the worker's turn
+	// hook runs.
+	self string
 }
 
 // checkWorkerMailName refuses a worker name the mail roster reserves: the
@@ -45,7 +49,7 @@ func checkWorkerMailName(name string) error {
 // nothing. A launcher that is not a Claude session has no inbox to reach, so
 // it returns nil; any other failure is a note on warn and nil, because a
 // worker can do its task without messaging.
-func resolveWorkerMail(name string, warn io.Writer) *workerMail {
+func resolveWorkerMail(name, self string, warn io.Writer) *workerMail {
 	m, err := newWorkerMail(name, os.Getenv)
 	if err != nil {
 		if !errors.Is(err, mail.ErrNoLedger) {
@@ -53,6 +57,7 @@ func resolveWorkerMail(name string, warn io.Writer) *workerMail {
 		}
 		return nil
 	}
+	m.self = self
 	return m
 }
 
@@ -81,7 +86,63 @@ func (m *workerMail) env() map[string]string {
 	if m == nil {
 		return nil
 	}
-	return map[string]string{mail.EnvLedger: m.ledger, mail.EnvWorker: m.name}
+	env := map[string]string{mail.EnvLedger: m.ledger, mail.EnvWorker: m.name}
+	if m.self != "" {
+		env[mail.EnvBin] = m.self
+	}
+	return env
+}
+
+// turnHook is the command a claude worker's turn hooks run. It names this
+// forgectl by absolute path, because an older one first on the worker's PATH
+// fails every report (forgectl#1193). A path that cannot be quoted for a
+// shell is a note on warn and no hook: the worker still sends and receives,
+// and only idle notices are missing.
+func (m *workerMail) turnHook(warn io.Writer) string {
+	if m == nil || m.self == "" {
+		return ""
+	}
+	bin, err := surface.Quote(m.self)
+	if err != nil {
+		_, _ = fmt.Fprintln(warn, "forgectl: note: this worker will not report its turns, so send --watch gets no notice from it: "+termsafe.SafeLineMax(err.Error(), 300))
+		return ""
+	}
+	return bin + " surface event --harness claude"
+}
+
+// noteForgectlOnPath warns when the forgectl a worker's shell would run is not
+// this one. The worker replies with a bare `forgectl surface send`, so an
+// older copy first on its PATH fails the reply (forgectl#1193).
+func (m *workerMail) noteForgectlOnPath(env []string, warn io.Writer) {
+	if m == nil || m.self == "" {
+		return
+	}
+	found := forgectlOnPath(envValue(env, "PATH"))
+	if found == "" {
+		_, _ = fmt.Fprintln(warn, "forgectl: note: no forgectl is on this worker's PATH, so it cannot run surface send")
+		return
+	}
+	a, errA := os.Stat(found)
+	b, errB := os.Stat(m.self)
+	if errA != nil || errB != nil || os.SameFile(a, b) {
+		return
+	}
+	_, _ = fmt.Fprintf(warn, "forgectl: note: this worker's shell runs %s, not this forgectl (%s); if that one is older, the worker's surface send can fail\n", safePath(found), safePath(m.self))
+}
+
+// forgectlOnPath is the forgectl a shell with this PATH runs, or "". Relative
+// entries are skipped: they depend on where the shell is.
+func forgectlOnPath(path string) string {
+	for _, dir := range filepath.SplitList(path) {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		p := filepath.Join(dir, "forgectl")
+		if info, err := os.Stat(p); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
+			return p
+		}
+	}
+	return ""
 }
 
 // register records the launcher and the worker in the ledger's roster. A
