@@ -358,3 +358,45 @@ func TestSessionSelect_HintFollowsTheSelection(t *testing.T) {
 		t.Errorf("got:\n%s", v)
 	}
 }
+
+// TestSessionSelect_ShowsEveryRowThatFits: huh takes the header's lines out of
+// a MultiSelect's own row count, so a short list showed one row and scrolled.
+// A list taller than the terminal must still fit it.
+func TestSessionSelect_ShowsEveryRowThatFits(t *testing.T) {
+	many := make([]resume.Session, 25)
+	for i := range many {
+		many[i] = resume.Session{ID: fmt.Sprintf("%08d", i), Name: fmt.Sprintf("session %02d", i), LastActive: time.Now()}
+	}
+	for _, tc := range []struct{ sessions, rows, min int }{{2, 24, 2}, {4, 24, 4}, {4, 10, 4}, {25, 24, 15}, {25, 10, 3}} {
+		for _, note := range []string{"", sessionPickerNote(25, 25)} {
+			ss := newSessionSelect(many[:tc.sessions], 80, note, nil)
+			form := huh.NewForm(huh.NewGroup(ss)).WithKeyMap(sessionPickerKeys()).WithTheme(theme.Default().Huh()).WithHeight(tc.rows - 1)
+			form.Init()
+			m, _ := form.Update(tea.WindowSizeMsg{Width: 80, Height: tc.rows})
+			frame := ansi.Strip(m.(*huh.Form).View())
+			if got := strings.Count(frame, "session "); got < tc.min {
+				t.Errorf("%d sessions in %d lines (note %q) shows %d, want at least %d:\n%s", tc.sessions, tc.rows, note, got, tc.min, frame)
+			}
+			if got := len(strings.Split(frame, "\n")); got > tc.rows {
+				t.Errorf("%d sessions in %d lines: the form is %d lines", tc.sessions, tc.rows, got)
+			}
+		}
+	}
+}
+
+// TestSessionSelect_NarrowTwinsToggleOne: at a width that cuts the title to
+// nothing the ids do not fit either, and one Space must still toggle one row.
+func TestSessionSelect_NarrowTwinsToggleOne(t *testing.T) {
+	then := time.Now().Add(-3 * time.Hour)
+	s := []resume.Session{
+		{ID: "11111111-0000-4000-8000-000000000000", Name: "deploy fix", LastActive: then, Live: true},
+		{ID: "22222222-0000-4000-8000-000000000000", Name: "api review", LastActive: then, Live: true},
+	}
+	for _, width := range []int{20, 24, 28, 30, 40} {
+		var m huh.Model = newSessionSelect(s, width, "", nil)
+		m.(sessionSelect).WithKeyMap(sessionPickerKeys()).WithWidth(width).WithHeight(8)
+		if got := typeKeys(m, "space").(sessionSelect).chosen(); !slices.Equal(got, []string{s[0].ID}) {
+			t.Errorf("width %d: one Space chose %v", width, got)
+		}
+	}
+}

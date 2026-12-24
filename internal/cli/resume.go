@@ -82,7 +82,7 @@ whatever stdout it was given.
 SEVERAL SESSIONS, OR --herdr, OPEN herdr-app TABS and return. Each session gets
 a tab in its own folder, in the space that is selected, running
 ` + "`forgectl resume <id>`" + ` with the --keep-permission-mode, --fork and --no-danger
-of this run. Only the first tab takes focus. Every session is checked first,
+of this run, and its CLAUDE_CONFIG_DIR and XDG_CONFIG_HOME. Only the first tab takes focus. Every session is checked first,
 and if one is refused no tab opens. It needs herdr-app on PATH with its window
 open, and the space must be on this computer. A tab that fails to open does not
 stop the others: its by-hand command is printed and the run exits 1.
@@ -265,6 +265,11 @@ func matchSessions(filters []string, limit int) (resumeMatches, error) {
 		if err != nil {
 			return resumeMatches{}, err
 		}
+		// A filter also matches names and folders, and a folder can hold another
+		// session's id. A whole id means that session alone.
+		if i := slices.IndexFunc(found, func(s resume.Session) bool { return s.ID == filter }); i >= 0 {
+			found = found[i : i+1]
+		}
 		if len(found) == 0 && filter == "" {
 			return resumeMatches{}, WithExitCode(errors.New("no recent sessions found"), exitFailed)
 		}
@@ -424,14 +429,22 @@ func newSessionSelect(sessions []resume.Session, width int, note string, muted f
 	// colour, so no dimming is needed.
 	opts := make([]huh.Option[string], len(sessions))
 	layout := layoutPicker(sessions, width)
+	seen := map[string]int{}
 	for i, s := range distinctRows(sessions, layout) {
-		opts[i] = huh.NewOption(sessionPickerLabel(s, layout), s.ID)
+		row := layout
+		text := sessionPickerLabel(s, layout)
+		row.twin = seen[text]
+		seen[text]++
+		opts[i] = huh.NewOption(sessionPickerLabel(s, row), s.ID)
 	}
 	sel := sessionSelect{shown: len(sessions), note: note, width: width, muted: muted}
 	sel.MultiSelect = huh.NewMultiSelect[string]().
 		Title("Recent sessions").
 		Description(sel.placeholderDescription()).
-		Options(opts...)
+		Options(opts...).
+		// Without a height, huh takes the title and header out of the row
+		// count and shows too few rows. The form shrinks one that is too tall.
+		Height(1 + sel.headerLines() + len(opts))
 	return sel
 }
 

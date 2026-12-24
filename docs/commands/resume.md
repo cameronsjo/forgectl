@@ -56,11 +56,12 @@ Snapshots live one JSON file per session in forgectl's config directory — `~/L
 
 Toggle rows in the picker with Space and press Enter, or name each session: `forgectl resume <id> <id>`. Two or more sessions each open in a new herdr-app tab, and the command returns. `--herdr` does the same for one session. One session without `--herdr` still replaces the process.
 
-- **Each tab runs `forgectl resume <id>` in the session's folder**, with the `--keep-permission-mode`, `--fork` and `--no-danger` of your run (`FORGECTL_LAUNCH_NO_DANGER` travels as `--no-danger`). forgectl passes herdr-app an argv array through `herdr-app do tab.new`; it types nothing into a terminal you have open.
+- **Each tab runs `forgectl resume <id>` in the session's folder**, with the `--keep-permission-mode`, `--fork` and `--no-danger` of your run (`FORGECTL_LAUNCH_NO_DANGER` travels as `--no-danger`). forgectl passes herdr-app an argv array through `herdr-app do tab.new`; it types nothing into a terminal you have open. `CLAUDE_CONFIG_DIR` and `XDG_CONFIG_HOME` are carried when set; every other variable is herdr-app's own.
+- **A tab is a terminal, so it gets the full posture there**, even when you run the command with stdout piped: the piped-run rule that withholds `--allow-dangerously-skip-permissions` does not apply in the tab. Pass `--no-danger` to withhold it.
 - **Only the first tab takes focus.** All of them open in the space that was selected when the run began. A selected space on another machine is refused.
 - **Every session is checked before the first tab opens.** If one is refused (still running without `--fork`, its folder is gone, a read-only worker), each refusal is printed and no tab opens. The exit code is 2 when any refusal is an exit-2 one, otherwise 1.
 - **A tab that fails to open does not stop the others.** The run prints the command that resumes that session and exits 1.
-- **Each filter must match a session.** One that matches nothing exits 1 and resumes nothing. When one matches several, the matches of all the filters go to the picker, or to the candidate list without a terminal.
+- **Each filter must match a session.** A whole session id matches only that session. One that matches nothing exits 1 and resumes nothing. When one matches several, the matches of all the filters go to the picker, or to the candidate list without a terminal.
 - **It needs herdr-app** on `PATH`, with its window open. `--dry-run` prints each session and the argv of its tab, and opens nothing.
 
 **Notes:**

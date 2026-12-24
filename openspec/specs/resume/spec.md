@@ -208,6 +208,10 @@ A snapshot SHALL drop a captured task when the claude process last seen with it 
 - **WHEN** the operator runs `forgectl resume <id-a> <id-b>`
 - **THEN** both sessions open in herdr-app tabs and no picker is shown
 
+#### Scenario: Another session's folder holds the id
+- **WHEN** a filter is one session's whole id and another session's folder contains that id
+- **THEN** only the session with that id matches
+
 #### Scenario: One filter matches nothing
 - **WHEN** one of three filters matches no session
 - **THEN** the command exits 1 naming that filter and opens nothing
@@ -235,7 +239,7 @@ Two or more sessions, or any number with `--herdr`, SHALL each open through `her
 - **THEN** the command refuses and opens nothing
 
 ### Requirement: A tab carries the resume flags
-Each tab's argv MUST be an array running this forgectl's `resume <id>`, carrying `--keep-permission-mode`, `--fork` and `--no-danger` when the caller's run had them. Nothing MUST be typed into an existing terminal.
+Each tab's argv MUST be an array running this forgectl's `resume <id>`, carrying `--keep-permission-mode`, `--fork` and `--no-danger` when the caller's run had them. It SHALL also carry the caller's `CLAUDE_CONFIG_DIR` and `XDG_CONFIG_HOME` when set. Nothing MUST be typed into an existing terminal.
 
 #### Scenario: Permission mode
 - **WHEN** a batch runs with `--keep-permission-mode`

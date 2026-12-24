@@ -34,6 +34,8 @@ func fakeHerdrApp(t *testing.T, ls string, failTab int) (module.Deps, *[]tabCall
 	t.Cleanup(func() { tabForgectl = prev })
 	fakeClaudeBin(t)
 	pinResumePaths(t)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
 
 	var tabs []tabCall
 	run := &exec.FakeRunner{RunFunc: func(name string, args []string) (string, error) {
@@ -261,5 +263,49 @@ func TestResumeBatch_PromptRefused(t *testing.T) {
 		if err := runResume(cmd, deps, []string{"cc"}, 0, flags); ExitCode(err) != 2 || len(*tabs) != 0 {
 			t.Errorf("%s: err = %v, %d tabs; want exit 2 and none", name, err, len(*tabs))
 		}
+	}
+}
+
+// TestResumeBatch_WholeIDIsExact: a filter also matches folders, and another
+// session's folder can hold this one's id.
+func TestResumeBatch_WholeIDIsExact(t *testing.T) {
+	s := batchSessions(t)
+	s[1].Name = "in " + s[0].ID
+	pinScanByID(t, s)
+	m, err := matchSessions([]string{s[0].ID}, 0)
+	if err != nil || m.ambiguous || len(m.sessions) != 1 || m.sessions[0].ID != s[0].ID {
+		t.Errorf("matches = %+v, %v; want only the session with that id", m, err)
+	}
+}
+
+// TestResumeBatch_RelativeFolderRefusedUpFront: a relative folder can exist
+// under this directory, but no tab can open in it.
+func TestResumeBatch_RelativeFolderRefusedUpFront(t *testing.T) {
+	deps, tabs := fakeHerdrApp(t, localLS, 0)
+	s := batchSessions(t)
+	s[1].Cwd = "."
+	pinScanByID(t, s)
+	cmd, _, _ := newTestCmd()
+	err := runResume(cmd, deps, []string{"work-a", "work-b"}, 0, resumeFlags{})
+	if ExitCode(err) != 1 || len(*tabs) != 0 {
+		t.Errorf("err = %v, %d tabs; want exit 1 and none", err, len(*tabs))
+	}
+}
+
+// TestResumeBatch_CarriesTheConfigFolders: a tab must read the sessions and the
+// launch posture this run checked.
+func TestResumeBatch_CarriesTheConfigFolders(t *testing.T) {
+	deps, tabs := fakeHerdrApp(t, localLS, 0)
+	s := batchSessions(t)[0]
+	pinScan(t, s)
+	t.Setenv("CLAUDE_CONFIG_DIR", "/alt/claude")
+	t.Setenv("XDG_CONFIG_HOME", "/alt/xdg")
+	cmd, _, _ := newTestCmd()
+	if err := runResume(cmd, deps, []string{"x"}, 0, resumeFlags{herdr: true}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"/usr/bin/env", "CLAUDE_CONFIG_DIR=/alt/claude", "XDG_CONFIG_HOME=/alt/xdg", testForgectl, "resume", s.ID}
+	if len(*tabs) != 1 || !reflect.DeepEqual((*tabs)[0].Argv, want) {
+		t.Errorf("tabs = %+v, want argv %v", *tabs, want)
 	}
 }

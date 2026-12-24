@@ -391,11 +391,19 @@ type NewTab struct {
 	Focus bool
 }
 
+// CheckTabFolder reports a folder [AppClient.OpenTab] refuses. JSON would
+// replace bytes that are not UTF-8, and so name another folder.
+func CheckTabFolder(folder string) error {
+	if !filepath.IsAbs(folder) || !utf8.ValidString(folder) {
+		return errors.New("herdr-app: a new tab needs an absolute UTF-8 folder")
+	}
+	return nil
+}
+
 // OpenTab opens a tab running t.Argv.
 func (a *AppClient) OpenTab(ctx context.Context, t NewTab) error {
-	// JSON would replace bytes that are not UTF-8, and name another folder.
-	if !filepath.IsAbs(t.Folder) || !utf8.ValidString(t.Folder) {
-		return errors.New("herdr-app: a new tab needs an absolute UTF-8 folder")
+	if err := CheckTabFolder(t.Folder); err != nil {
+		return err
 	}
 	if len(t.Argv) == 0 || !filepath.IsAbs(t.Argv[0]) {
 		return errors.New("herdr-app: a new tab needs an argv that starts with an absolute path")

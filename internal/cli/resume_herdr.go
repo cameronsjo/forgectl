@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -26,7 +27,7 @@ var tabForgectl = resume.RelaunchBinary
 // rather than claude directly, so the tab gets the folder's launch posture, its
 // tasks and Code Mode from the same code as a resume typed by hand.
 func tabArgv(forgectl, id string, flags resumeFlags) []string {
-	argv := []string{forgectl, "resume"}
+	argv := append(tabEnv(), forgectl, "resume")
 	if flags.keepMode {
 		argv = append(argv, resume.KeepPermissionModeFlag)
 	}
@@ -39,15 +40,48 @@ func tabArgv(forgectl, id string, flags resumeFlags) []string {
 	return append(argv, id)
 }
 
-// tabWords is a tab argv after its program, for a line of output. They are
-// fixed flags and a checked session id, so they need no quoting.
-func tabWords(argv []string) string { return safeText(strings.Join(argv[1:], " ")) }
+// tabEnv is the env(1) prefix that gives a tab this run's CLAUDE_CONFIG_DIR and
+// XDG_CONFIG_HOME, or nothing when neither is set. herdr-app starts a tab with
+// its own environment, so without it the tab could miss the session, or take
+// its launch posture from another config than the one checked here.
+func tabEnv() []string {
+	var set []string
+	for _, name := range []string{"CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME"} {
+		dir := os.Getenv(name)
+		if dir == "" {
+			continue
+		}
+		// A relative one names a folder under this directory, not the tab's.
+		if abs, err := filepath.Abs(dir); err == nil {
+			dir = abs
+		}
+		set = append(set, name+"="+dir)
+	}
+	if len(set) == 0 {
+		return nil
+	}
+	return append([]string{"/usr/bin/env"}, set...)
+}
+
+// tabLine renders a tab's argv for a line of output, each word quoted.
+func tabLine(argv []string) string {
+	words := make([]string, len(argv))
+	for i, w := range argv {
+		words[i] = safeColumnPath(w)
+	}
+	return strings.Join(words, " ")
+}
 
 // checkTabSession makes every check a real resume of s makes before it writes
 // or execs, by running its dry run with the output dropped.
 func checkTabSession(deps module.Deps, s resume.Session, flags resumeFlags) error {
 	if !resume.ValidSessionID(s.ID) {
 		return WithExitCode(fmt.Errorf("%s is not a session id", safeLabel(s.ID)), exitFailed)
+	}
+	if s.Cwd != "" {
+		if err := herdr.CheckTabFolder(s.Cwd); err != nil {
+			return WithExitCode(err, exitFailed)
+		}
 	}
 	quiet := &cobra.Command{}
 	quiet.SetOut(io.Discard)
@@ -85,7 +119,7 @@ func resumeInHerdr(cmd *cobra.Command, deps module.Deps, sessions []resume.Sessi
 			_, _ = fmt.Fprintf(out, "session %s\n", safeLabel(s.ID))
 			_, _ = fmt.Fprintf(out, "name    %s\n", safeName(s))
 			_, _ = fmt.Fprintf(out, "cwd     %s\n", safeColumnPath(s.Cwd))
-			_, _ = fmt.Fprintf(out, "tab     %s %s\n", safeColumnPath(forgectl), tabWords(tabArgv(forgectl, s.ID, flags)))
+			_, _ = fmt.Fprintf(out, "tab     %s\n", tabLine(tabArgv(forgectl, s.ID, flags)))
 		}
 		if refusal == nil {
 			continue
@@ -128,7 +162,7 @@ func resumeInHerdr(cmd *cobra.Command, deps module.Deps, sessions []resume.Sessi
 		})
 		if err != nil {
 			_, _ = fmt.Fprintf(errOut, "forgectl: could not open a tab for %s: %s\n", safeName(s), safeText(termsafe.Error(err).Error()))
-			_, _ = fmt.Fprintf(errOut, "forgectl: check herdr-app for it, then run: forgectl %s\n", tabWords(argv))
+			_, _ = fmt.Fprintf(errOut, "forgectl: check herdr-app for it, then run: %s\n", tabLine(argv))
 			continue
 		}
 		opened++

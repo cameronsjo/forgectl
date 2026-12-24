@@ -64,7 +64,13 @@ func firstLine(s string) string {
 
 // pickerLayout is one picker render's column widths. They are computed once
 // over every row, so the repo, branch, and age columns line up.
-type pickerLayout struct{ title, repo, branch int }
+type pickerLayout struct {
+	title, repo, branch int
+	// twin counts the earlier rows with the same text: a narrow terminal can
+	// cut the id distinctRows adds. That many zero-width spaces end the row, so
+	// huh, which toggles rows by text, never toggles two at once.
+	twin int
+}
 
 // layoutPicker sizes the columns to the content and then to the terminal
 // (width 0 means unknown). The row is `title  repo  branch  age`; at a width
@@ -122,7 +128,7 @@ func sessionPickerLabel(s resume.Session, l pickerLayout) string {
 		parts = append(parts, cell(safeLabel(s.Branch), l.branch))
 	}
 	parts = append(parts, pickerAge(s))
-	return strings.Join(parts, "  ")
+	return strings.Join(parts, "  ") + strings.Repeat("\u200b", l.twin)
 }
 
 // distinctRows returns sessions with the short id put ahead of the title in
