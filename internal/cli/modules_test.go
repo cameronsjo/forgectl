@@ -242,6 +242,7 @@ func TestModules_ConfigClaimsBijection(t *testing.T) {
 	// sharedSections are struct-kind config sections deliberately owned by no
 	// single in-process CLI module:
 	//   - [github] spans projects and review (forgectl#412).
+	//   - [github_cache] spans pr, projects and status (forgectl#1299).
 	//   - [docs] is owned by the standalone forgectl-docs plugin binary.
 	//   - [herdr] is owned by the standalone forgectl-herdr plugin binary (#1518).
 	//   - [net] backs pr's offline fast-fail reachability check.
@@ -249,13 +250,14 @@ func TestModules_ConfigClaimsBijection(t *testing.T) {
 	//   - [bench] backs launch telemetry, status, and doctor checks.
 	//   - [theme] backs TUI and fang colour resolution.
 	sharedSections := map[string]bool{
-		"github": true,
-		"docs":   true,
-		"herdr":  true,
-		"net":    true,
-		"proxy":  true,
-		"bench":  true,
-		"theme":  true,
+		"github":       true,
+		"github_cache": true,
+		"docs":         true,
+		"herdr":        true,
+		"net":          true,
+		"proxy":        true,
+		"bench":        true,
+		"theme":        true,
 	}
 	for s := range sections {
 		if !claimed[s] && !sharedSections[s] {

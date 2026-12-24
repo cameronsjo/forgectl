@@ -47,6 +47,7 @@ Several command groups own their own config section, documented alongside that c
 - [`pr`](commands/pr.md) — `[pr]`, the clean-room reviewer's own posture
 - [`proxy`](commands/proxy.md) — `[proxy.profiles]`, named profiles; `launch_profile` applies one to every launch
 - [`projects` and `review`](commands/projects-and-review.md) — `[projects]`, `[[projects.wings]]`, `[review]`, `[github]`, whose repos get enumerated and where clones land
+- [`github_cache`](github-cache.md#what-reads-through-it) — `[github_cache]`, `pr_ttl_seconds` (default 60) and `repo_ttl_seconds` (default 300): how long `pr dash`, `status` and `projects list` reuse a saved GitHub result. A value outside 1 to 86400 makes the file invalid
 - [`bench`](commands/bench.md) — `[bench]`, interop with the local dev services
 - [`k8s`](commands/k8s.md) — bounded, terminal-safe log streaming
 - [`docs`](commands/docs.md) — `[docs]`, local markdown reader

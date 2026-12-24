@@ -3,6 +3,7 @@ package cli
 import (
 	"time"
 
+	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/ghcache"
 	"github.com/cameronsjo/forgectl/internal/ghfail"
 )
@@ -10,6 +11,13 @@ import (
 // refreshFlagUsage is --refresh on the verbs that read GitHub through the
 // shared cache (docs/github-cache.md).
 const refreshFlagUsage = "ask GitHub now instead of using a recent saved result"
+
+// githubCache is the user's shared GitHub cache with the configured lifetimes.
+func githubCache(cfg config.GhCacheConfig) *ghcache.Cache {
+	return ghcache.Default().
+		WithTTL(ghcache.KindPullRequests, cfg.PrTTL()).
+		WithTTL(ghcache.KindRepoList, cfg.RepoTTL())
+}
 
 // ghFreshnessJSON says how old a GitHub-backed list is. All three keys are
 // always present: fetched_at is null when there is no result at all, and

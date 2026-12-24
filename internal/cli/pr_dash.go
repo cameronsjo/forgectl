@@ -41,10 +41,10 @@ When both gh queries fail, dash still shows the active reviews (and --json
 still writes the document) and then exits 1, so empty PR sections never read
 as an empty inbox; the notes on stderr say why.
 
-A result up to a minute old is reused. Each heading says "as of HH:MM", and
---refresh asks GitHub now. When a query fails and an earlier result exists,
-dash shows that one, marked stale, with a note naming the cause; when both
-fail it still exits 1.`,
+A result up to a minute old is reused ([github_cache] in config.toml changes
+that). Each heading says "as of HH:MM", and --refresh asks GitHub now. When a
+query fails and an earlier result exists, dash shows that one, marked stale,
+with a note naming the cause; when both fail it still exits 1.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			load := client.Dash

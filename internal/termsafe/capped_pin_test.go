@@ -67,6 +67,7 @@ var uncappedAllowlist = map[string]struct {
 	"internal/cli/workflow.go:printField":            {1, "workflow run --dry-run is the review before blessing (#782): cmd, repo, ref and every other step field print whole"},
 	"internal/cli/workflow.go:quoteEach":             {1, "workflow run --dry-run is the review before blessing (#782, #816): args and globs print whole, each quoted"},
 	"internal/cli/resume.go:resumeSessionWith":       {1, "resume --dry-run's exec line is the review of what resume would run (#782's rule): the binary and argv print whole, each item shell-quoted (QuoteArgv)"},
+	"internal/cli/resume_herdr.go:resumeInHerdr":     {2, "the tab dry run and the by-hand command after a failed tab (#782's rule): a cut or unquoted argv would not run as printed; each item is shell-quoted (QuoteArgv)"},
 	"internal/cli/resume_hooks.go:printHooksPreview": {1, "the hooks preview names the hook commands that would fire (#782's rule): each prints whole"},
 	"internal/cli/schedule.go:scheduleCommandLine":   {1, "schedule list and import show the argv a job runs unattended (#782's rule): it prints whole, each item shell-quoted (QuoteArgv)"},
 	"internal/cli/schedule.go:printSafeLines":        {1, "the lines around that argv, the config block import prints to paste, and the agent files install --dry-run would write (#782's rule): each prints whole"},

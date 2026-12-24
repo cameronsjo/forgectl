@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/resume"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 	"github.com/cameronsjo/forgectl/internal/theme"
@@ -391,12 +392,13 @@ func pinScan(t *testing.T, sessions ...resume.Session) {
 func pinPick(t *testing.T, choose func([]resume.Session) (resume.Session, error)) *int {
 	t.Helper()
 	calls := 0
-	prev := pickSessionFn
-	pickSessionFn = func(sessions []resume.Session, _ theme.Theme, _ string) (resume.Session, error) {
+	prev := pickSessionsFn
+	pickSessionsFn = func(sessions []resume.Session, _ theme.Theme, _ string) ([]resume.Session, error) {
 		calls++
-		return choose(sessions)
+		s, err := choose(sessions)
+		return []resume.Session{s}, err
 	}
-	t.Cleanup(func() { pickSessionFn = prev })
+	t.Cleanup(func() { pickSessionsFn = prev })
 	return &calls
 }
 
@@ -465,7 +467,7 @@ func TestRunResume_AmbiguousDryRunPrintsCandidatesNotPicker(t *testing.T) {
 	pinTTY(t, true)
 
 	cmd, out, _ := newTestCmd()
-	err := runResume(cmd, config.Config{}, nil, "cc", 0, resumeFlags{fork: false, dryRun: true}, theme.Theme{})
+	err := runResume(cmd, module.Deps{}, []string{"cc"}, 0, resumeFlags{fork: false, dryRun: true})
 
 	if *calls != 0 {
 		t.Errorf("the picker was reached %d time(s) under --dry-run", *calls)
@@ -483,7 +485,7 @@ func TestRunResume_AmbiguousWithoutTTYPrintsCandidates(t *testing.T) {
 	pinTTY(t, false)
 
 	cmd, out, _ := newTestCmd()
-	err := runResume(cmd, config.Config{}, nil, "cc", 0, resumeFlags{fork: false, dryRun: false}, theme.Theme{})
+	err := runResume(cmd, module.Deps{}, []string{"cc"}, 0, resumeFlags{fork: false, dryRun: false})
 
 	if *calls != 0 {
 		t.Errorf("the picker was reached %d time(s) with no terminal to draw on", *calls)
@@ -506,7 +508,7 @@ func TestRunResume_AmbiguousSanitizesCandidates(t *testing.T) {
 	pinTTY(t, false)
 
 	cmd, out, _ := newTestCmd()
-	if err := runResume(cmd, config.Config{}, nil, "cc", 0, resumeFlags{fork: false, dryRun: true}, theme.Theme{}); err == nil {
+	if err := runResume(cmd, module.Deps{}, []string{"cc"}, 0, resumeFlags{fork: false, dryRun: true}); err == nil {
 		t.Fatal("an ambiguous filter returned nil")
 	}
 	// Both assertions are load-bearing. assertInert on an empty string passes
@@ -534,7 +536,7 @@ func TestRunResume_AmbiguousOnTTYStillPicks(t *testing.T) {
 	pinTTY(t, true)
 
 	cmd, out, _ := newTestCmd()
-	err := runResume(cmd, config.Config{}, nil, "cc", 0, resumeFlags{fork: false, dryRun: false}, theme.Theme{})
+	err := runResume(cmd, module.Deps{}, []string{"cc"}, 0, resumeFlags{fork: false, dryRun: false})
 
 	if *calls != 1 {
 		t.Fatalf("the picker ran %d time(s), want exactly 1 — an interactive ambiguous resume still prompts", *calls)
@@ -560,7 +562,7 @@ func TestRunResume_ForkDryRunAmbiguousSkipsPicker(t *testing.T) {
 	pinTTY(t, true)
 
 	cmd, out, _ := newTestCmd()
-	err := runResume(cmd, config.Config{}, nil, "cc", 0, resumeFlags{fork: true, dryRun: true}, theme.Theme{})
+	err := runResume(cmd, module.Deps{}, []string{"cc"}, 0, resumeFlags{fork: true, dryRun: true})
 
 	if *calls != 0 {
 		t.Errorf("--fork --dry-run reached the picker %d time(s)", *calls)
@@ -582,7 +584,7 @@ func TestRunResume_SingleMatchDryRunUnchanged(t *testing.T) {
 	pinTTY(t, false)
 
 	cmd, out, errOut := newTestCmd()
-	if err := runResume(cmd, config.Config{}, nil, "cc", 0, resumeFlags{fork: false, dryRun: true}, theme.Theme{}); err != nil {
+	if err := runResume(cmd, module.Deps{}, []string{"cc"}, 0, resumeFlags{fork: false, dryRun: true}); err != nil {
 		t.Fatalf("single-match --dry-run returned %v, want nil", err)
 	}
 	if *calls != 0 {
