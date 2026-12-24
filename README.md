@@ -5,7 +5,7 @@ Personal dev-experience CLI for a headless macOS workbench driven over SSH — f
 Built for two hands and one thumb:
 
 - **Power mode** — typed verbs (`forgectl pr list`, `forgectl projects pick`). Full keyboard, full control.
-- **Thumb mode** — bare `forgectl` opens a hub over every command group: a status line (project and branch, PR reviews), the pinned daily verbs, your most-used recent commands, then every other command in four areas (agents, repos, shell, setup) one key away. A command that needs an argument asks for it in place, with a picker where one exists, and shows the exact `$ forgectl …` line before it runs. Fixed number keys, `/` to search every command. Narrow-screen. Forgiving input. Works fine in Termius over mosh.
+- **Thumb mode** — bare `forgectl` opens a hub over every command group: a status line (what waits on your desk, project and branch, PR reviews), the pinned daily verbs, your most-used recent commands, then every other command in four areas (agents, repos, shell, setup) one key away. A command that needs an argument asks for it in place, with a picker where one exists, and shows the exact `$ forgectl …` line before it runs. Fixed number keys, `/` to search every command. Narrow-screen. Forgiving input. Works fine in Termius over mosh.
 
 ## Install
 
@@ -187,7 +187,7 @@ forgectl resume hooks status       # watcher installed/loaded, recorded versions
 # surface — start a harness inside a terminal manager without exposing its invocation
 forgectl surface launch <target> --surface hc             # hc (herdr-core) is the only surface; always explicit, never a default
 forgectl surface launch . --surface hc --name review       # override the display name (defaults to the target dir's name)
-forgectl surface launch . --surface hc --harness codex     # run codex here instead of the profile's harness (claude, codex, or pi)
+forgectl surface launch . --surface hc --harness codex     # run codex here instead of the profile's harness (claude, codex, pi, or one declared in [launch.harnesses])
 forgectl surface launch . --surface hc --here              # start claude in the target, not at its repo root
 forgectl surface launch . --surface hc --worktree feat/x --name x   # coordinator worker: own worktree under .claude/worktrees/x, own hc terminal, ledger row
 forgectl surface launch . --surface hc --worktree feat/x --name x --brief @brief.md   # first brief as the harness's prompt argument, nothing typed; pass --surface hc to list/read/ready/wait/brief/close/forget
@@ -199,7 +199,7 @@ forgectl surface keys x esc        # close the question worker x is stopped at, 
 forgectl surface wait x --json     # wait until worker x's turn settles at its prompt
 forgectl surface read x --report   # the REPORT line for x's last brief (check it against git before trusting it)
 forgectl surface list --orphans    # this repo's workers: present, gone, or unreadable (--json adds session id, terminal id and transcript path)
-forgectl surface usage x --json    # price x's transcript, no GitHub call
+forgectl surface usage x --json    # price x's transcript (tokens and turns for codex), no GitHub call
 forgectl surface close x           # close x's workspace; remove its worktree only if no work is lost; never deletes the branch
 forgectl surface forget x --surface hc   # drop x's ledger row once hc proves its terminal gone (a wiped core), or once a closed x's kept worktree is gone; touches nothing else
 forgectl surface detect --json     # which surface can host a worker here, whether its server runs, and whether you are inside it; starts nothing
