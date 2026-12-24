@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // Row kinds.
@@ -52,11 +53,11 @@ const (
 const maxSweepList = 200
 
 var (
-	workerRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
-	repoPartRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
-	sha256Re   = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	deskNameRe = regexp.MustCompile(`^[0-9]{2,}-[A-Za-z0-9._-]{1,64}$`)
-	askIDRe    = regexp.MustCompile(`^ask-[0-9a-f]{8}$`)
+	workerRe   = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+	repoPartRe = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
+	sha256Re   = lazyregexp.New(`^[0-9a-f]{64}$`)
+	deskNameRe = lazyregexp.New(`^[0-9]{2,}-[A-Za-z0-9._-]{1,64}$`)
+	askIDRe    = lazyregexp.New(`^ask-[0-9a-f]{8}$`)
 )
 
 // Row is one wait in the queue.

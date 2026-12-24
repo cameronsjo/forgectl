@@ -36,12 +36,12 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/ghfail"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // How long each kind of result is served without asking GitHub again.
@@ -437,7 +437,7 @@ func entryName(q Query, login string) string {
 
 const defaultHost = "github.com"
 
-var loginRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$`)
+var loginRe = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$`)
 
 // storedLogin is the login gh has stored as active for host, read from gh's
 // own config with no network call. It is "" when a token variable supplies the

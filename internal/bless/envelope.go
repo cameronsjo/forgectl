@@ -19,11 +19,11 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/BurntSushi/toml"
 
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/tomlerr"
 )
 
@@ -55,7 +55,7 @@ const AlgoECDSAP256SHA256 = "ecdsa-p256-sha256"
 // keyIDPattern is the canonical key-id form: "sha256:" plus 64 lowercase hex
 // digits (the SHA-256 fingerprint of a PKIX-DER public key). Anchored so a
 // trailing-garbage id is rejected.
-var keyIDPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+var keyIDPattern = lazyregexp.New(`^sha256:[0-9a-f]{64}$`)
 
 // TaggedDigest computes sha256(tag ‖ data) for a signing domain. It is the ONE
 // function used by both sign and verify, so the domain-separation property holds

@@ -2,8 +2,9 @@ package selfupdate
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // versionToken is the whole shape of a version doctor and upgrade render: a
@@ -12,7 +13,7 @@ import (
 // metadata. It is matched against a WHOLE token (see FindVersions), never
 // searched for inside one, and the charset and lengths are fixed, so a match
 // carries nothing the tool chose beyond a version.
-var versionToken = regexp.MustCompile(`^v?([0-9]{1,6}(?:\.[0-9]{1,6}){1,3}(?:_[0-9]{1,4})?(?:-[0-9A-Za-z]{1,12}(?:\.[0-9A-Za-z]{1,12}){0,3})?(?:\+[0-9A-Za-z]{1,12}(?:\.[0-9A-Za-z]{1,12}){0,3})?)$`)
+var versionToken = lazyregexp.New(`^v?([0-9]{1,6}(?:\.[0-9]{1,6}){1,3}(?:_[0-9]{1,4})?(?:-[0-9A-Za-z]{1,12}(?:\.[0-9A-Za-z]{1,12}){0,3})?(?:\+[0-9A-Za-z]{1,12}(?:\.[0-9A-Za-z]{1,12}){0,3})?)$`)
 
 // isTokenRune reports whether r can be part of a version token. Everything
 // else (space, parentheses, comparison signs, "/", ",") separates tokens.

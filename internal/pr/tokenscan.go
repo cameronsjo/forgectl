@@ -3,9 +3,10 @@ package pr
 import (
 	"errors"
 	"html"
-	"regexp"
 	"strings"
 	"unicode"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // githubTokenShape matches the published GitHub credential formats: the
@@ -21,7 +22,7 @@ import (
 // split across lines, markdown emphasis inside it) passes it; this is the
 // tripwire behind the approval gate, not a replacement for it
 // (forgectl#681).
-var githubTokenShape = regexp.MustCompile(`gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}`)
+var githubTokenShape = lazyregexp.New(`gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}`)
 
 // errReviewHasTokenShape is PostReview's refusal of a drafted review that
 // carries a GitHub token shape. Its text never includes the match.

@@ -7,12 +7,12 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
-	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
@@ -448,7 +448,7 @@ func hasSection(data []byte, name string) bool {
 
 // hostScalarKeyRe matches a bare host-scalar key assignment at the start of a
 // (trimmed) line.
-var hostScalarKeyRe = regexp.MustCompile(`^(no_icons|log_level|log_file)\s*=`)
+var hostScalarKeyRe = lazyregexp.New(`^(no_icons|log_level|log_file)\s*=`)
 
 // hasHostScalars reports whether data already assigns any of the three
 // host-scalar keys.

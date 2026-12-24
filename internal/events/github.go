@@ -7,13 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/sweep"
 	"github.com/cameronsjo/forgectl/internal/workerwatch"
 )
@@ -29,7 +29,7 @@ const (
 	maxReviewLine = 300
 )
 
-var loginRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+var loginRe = lazyregexp.New(`^[A-Za-z0-9_-]{1,64}$`)
 
 // prQuery reads one PR by number: its state, head, the head's check rollup,
 // its labels, the viewer's own last 20 reviews (only the viewer's markers

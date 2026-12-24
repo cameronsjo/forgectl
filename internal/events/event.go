@@ -17,11 +17,11 @@ package events
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/pr"
 )
 
@@ -45,10 +45,10 @@ var checkStates = map[string]bool{"SUCCESS": true, "FAILURE": true, "ERROR": tru
 var terminalChecks = map[string]bool{"SUCCESS": true, "FAILURE": true, "ERROR": true}
 
 var (
-	sha40Re   = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	sessionRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
-	refRe     = regexp.MustCompile(`^([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)#([1-9][0-9]{0,8})$`)
-	urlRe     = regexp.MustCompile(`^https://github\.com/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/pull/([1-9][0-9]{0,8})/?$`)
+	sha40Re   = lazyregexp.New(`^[0-9a-f]{40}$`)
+	sessionRe = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+	refRe     = lazyregexp.New(`^([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)#([1-9][0-9]{0,8})$`)
+	urlRe     = lazyregexp.New(`^https://github\.com/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/pull/([1-9][0-9]{0,8})/?$`)
 )
 
 // maxCount bounds a marker's crit or imp count on read; a larger one is not
