@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: Apache-2.0 WITH Commons-Clause
+
+//go:build unix
+
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/module"
+	"github.com/cameronsjo/forgectl/internal/schedule"
+)
+
+// scheduleFixture is a macOS machine in a temp directory: a crontab, a
+// LaunchAgents directory, and a launchd that knows which labels are loaded.
+type scheduleFixture struct {
+	home, configPath string
+	crontab          string
+	loaded           map[string]bool
+	plists           map[string]string // path to plutil's JSON
+	failBootout      bool
+	runner           *exec.FakeRunner
+}
+
+func newScheduleFixture(t *testing.T) *scheduleFixture {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	path, err := config.ConfigPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &scheduleFixture{home: home, configPath: path, loaded: map[string]bool{}, plists: map[string]string{}}
+	fail := func(stderr string) (string, error) {
+		return "", &exec.CommandError{ExitCode: 1, Stderr: stderr, Err: errors.New("exit status 1")}
+	}
+	f.runner = &exec.FakeRunner{RunFunc: func(name string, args []string) (string, error) {
+		last := args[len(args)-1]
+		label := filepath.Base(last)
+		switch name + " " + args[0] {
+		case "crontab -l":
+			if f.crontab == "" {
+				return fail("no crontab for me")
+			}
+			return strings.TrimRight(f.crontab, "\n"), nil
+		case "plutil -convert":
+			return f.plists[last], nil
+		case "launchctl print":
+			if !f.loaded[label] {
+				return fail("not found")
+			}
+			return "state = waiting", nil
+		case "launchctl bootout":
+			if f.failBootout {
+				return fail("busy")
+			}
+			delete(f.loaded, label)
+		case "launchctl bootstrap":
+			f.loaded[strings.TrimSuffix(label, ".plist")] = true
+		}
+		return "", nil
+	}}
+	oldAgent, oldExe, oldLook := scheduleAgent, scheduleExecutable, scheduleLookPath
+	t.Cleanup(func() { scheduleAgent, scheduleExecutable, scheduleLookPath = oldAgent, oldExe, oldLook })
+	scheduleAgent = func(r exec.Runner) (schedule.Agent, error) {
+		a, err := schedule.DefaultAgent(r)
+		a.GOOS = "darwin"
+		return a, err
+	}
+	scheduleExecutable = func() (string, error) { return "/opt/forgectl", nil }
+	scheduleLookPath = func(string) (string, error) { return "", errors.New("absent") }
+	return f
+}
+
+func (f *scheduleFixture) writeConfig(t *testing.T, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(f.configPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.configPath, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *scheduleFixture) run(args ...string) (string, error) {
+	cmd := newScheduleCmd(module.Deps{Cfg: config.LoadPath(f.configPath), Runner: f.runner})
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs(args)
+	err := cmd.Execute()
+	return out.String(), err
+}
+
+func (f *scheduleFixture) plist(t *testing.T, label, asJSON string) string {
+	t.Helper()
+	path := filepath.Join(f.home, "Library", "LaunchAgents", label+".plist")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("<plist/>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.plists[path] = asJSON
+	f.loaded[label] = true
+	return path
+}
+
+func (f *scheduleFixture) jobs(t *testing.T) []config.ScheduleJob {
+	t.Helper()
+	jobs, err := config.LoadPath(f.configPath).ScheduleJobs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return jobs
+}
+
+func (f *scheduleFixture) install(t *testing.T) {
+	t.Helper()
+	if out, err := f.run("install"); err != nil {
+		t.Fatal(out, err)
+	}
+}
+
+const scheduleTestConfig = `# keep me
+[[schedule.job]]
+name = "ok"
+command = ["/bin/echo", "hello"]
+at = "sun 03:00"
+[[schedule.job]]
+name = "bad"
+command = ["/bin/sh", "-c", "echo out; exit 3"]
+every = "7d"
+[[schedule.job]]
+name = "prune"
+command = ["/bin/echo", "pruning"]
+every = "7d"
+destructive = true
+dry_run_flag = "--dry-run"
+`
+
+func TestScheduleRunListLog(t *testing.T) {
+	f := newScheduleFixture(t)
+	f.writeConfig(t, scheduleTestConfig)
+	if out, err := f.run("run", "ok"); err != nil || !strings.Contains(out, "hello") {
+		t.Fatalf("run ok: %q, %v", out, err)
+	}
+	if _, err := f.run("run", "bad"); ExitCode(err) != 1 {
+		t.Errorf("run bad: %v", err)
+	}
+	if out, err := f.run("run", "prune"); err != nil || !strings.Contains(out, "pruning --dry-run") {
+		t.Errorf("run prune: %q, %v", out, err)
+	}
+	for _, args := range [][]string{{"run", "nope"}, {"run", "ok", "--dry-run"}, {"log", "nope"}, {"import", "--apply"}} {
+		if _, err := f.run(args...); ExitCode(err) != 2 {
+			t.Errorf("%v: %v, want exit 2", args, err)
+		}
+	}
+	out, err := f.run("list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"not installed", "ok  at sun 03:00  live", "failed (exit 3)", "runs: /bin/echo pruning --dry-run", "ok (exit 0), dry run"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("list lacks %q:\n%s", want, out)
+		}
+	}
+	out, err = f.run("list", "--json")
+	var list scheduleListDTO
+	if err != nil || json.Unmarshal([]byte(out), &list) != nil || len(list.Jobs) != 3 {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if j := list.Jobs[1]; j.Exit == nil || *j.Exit != 3 || j.Outcome != "failed" || j.Next == nil || j.Trigger != "manual" {
+		t.Errorf("bad = %+v", j)
+	}
+	if out, err := f.run("log", "bad", "-n", "3"); err != nil || !strings.Contains(out, "out") || !strings.Contains(out, "failed, exit 3") {
+		t.Errorf("log: %q, %v", out, err)
+	}
+}
+
+func TestScheduleInvalidConfigExits2(t *testing.T) {
+	f := newScheduleFixture(t)
+	f.writeConfig(t, strings.Replace(scheduleTestConfig, "at =", "att =", 1))
+	for _, verb := range []string{"tick", "list", "install", "import"} {
+		if _, err := f.run(verb); ExitCode(err) != 2 || !strings.Contains(err.Error(), "att") {
+			t.Errorf("%s: %v", verb, err)
+		}
+	}
+	if _, err := f.run("uninstall"); err != nil {
+		t.Errorf("uninstall must not need a valid config: %v", err)
+	}
+}
+
+func TestScheduleImportLaunchAgent(t *testing.T) {
+	f := newScheduleFixture(t)
+	f.writeConfig(t, "# keep me")
+	const label = "com.example.prune"
+	path := f.plist(t, label, `{"Label":"com.example.prune","ProgramArguments":["/usr/bin/prune"],"StartInterval":604800}`)
+
+	if _, err := f.run("import", label, "--apply"); ExitCode(err) != 2 || !strings.Contains(err.Error(), "schedule install") {
+		t.Fatalf("apply with no agent: %v", err)
+	}
+	if len(f.jobs(t)) != 0 || !f.loaded[label] {
+		t.Fatal("a refused import changed something")
+	}
+	f.install(t)
+	out, err := f.run("import")
+	if err != nil || !strings.Contains(out, "becomes: prune, every 7d") || strings.Contains(out, schedule.AgentLabel) {
+		t.Fatalf("list: %q, %v", out, err)
+	}
+	if out, err := f.run("import", label); err != nil || !strings.Contains(out, "nothing changed") || len(f.jobs(t)) != 0 {
+		t.Fatalf("preview: %q, %v", out, err)
+	}
+
+	// The unload fails: the job is declared, the error says both run, and
+	// the same command finishes the move.
+	f.failBootout = true
+	if _, err := f.run("import", label, "--apply"); ExitCode(err) != 1 || !strings.Contains(err.Error(), "both will run") {
+		t.Fatalf("failed unload: %v", err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal("the plist is gone although the unload failed")
+	}
+	f.failBootout = false
+	if out, err := f.run("import", label, "--apply"); err != nil {
+		t.Fatal(out, err)
+	}
+	if jobs := f.jobs(t); len(jobs) != 1 || jobs[0].Name != "prune" || jobs[0].Every != "7d" {
+		t.Errorf("jobs = %+v", jobs)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) || f.loaded[label] {
+		t.Error("the original is still in place")
+	}
+	backups, _ := filepath.Glob(filepath.Join(filepath.Dir(f.configPath), "schedule", "imported", label+"-*.plist"))
+	if len(backups) == 0 {
+		t.Error("no copy was kept")
+	}
+	if raw, _ := os.ReadFile(f.configPath); !strings.HasPrefix(string(raw), "# keep me\n") {
+		t.Errorf("config = %q", raw)
+	}
+}
+
+func TestScheduleImportCrontabLine(t *testing.T) {
+	f := newScheduleFixture(t)
+	f.writeConfig(t, "[[schedule.job]]\nname = \"sweep\"\ncommand = [\"x\"]\nevery = \"1h\"\n")
+	f.install(t)
+	f.crontab = "# mine\n0 3 * * * /usr/bin/sweep \"$HOME/x\"\n0 4 * * * /usr/bin/other\n"
+	out, err := f.run("import", "--json")
+	var res scheduleImportDTO
+	if err != nil || json.Unmarshal([]byte(out), &res) != nil || len(res.Entries) != 2 {
+		t.Fatal(out, err)
+	}
+	id := res.Entries[0].ID
+	if _, err := f.run("import", id, "--apply"); err == nil || !strings.Contains(err.Error(), "--name") {
+		t.Fatalf("name clash: %v", err)
+	}
+	if out, err := f.run("import", id, "--name", "sweep-home", "--apply"); err != nil {
+		t.Fatal(out, err)
+	}
+	if got := f.runner.Last(); got.Name != "crontab" || got.Input != "# mine\n0 4 * * * /usr/bin/other\n" {
+		t.Errorf("wrote %+v", got)
+	}
+	if jobs := f.jobs(t); len(jobs) != 2 || jobs[1].Command[2] != `/usr/bin/sweep "$HOME/x"` || jobs[1].At != "03:00" {
+		t.Errorf("jobs = %+v", jobs)
+	}
+}

@@ -49,6 +49,7 @@ each domain already knows how to make — it never reimplements one:
   gitleaks        its version, as forgectl audit secrets would run it (optional)
   hearth/chronicle        the local bench's health (forgectl bench status)
   trust store     the workflow-blessing trust store, if you use blessed workflows
+  schedule        a failed or overdue [[schedule.job]], or no agent to run them
   forgectl version   the Homebrew tap's reachability + forgectl's own currency
 
 Every check runs independently — one failing check never hides another. An

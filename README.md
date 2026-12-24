@@ -56,6 +56,7 @@ deep-dive get a link here.
 | `attention` | Per-machine attention queue: what the desk, its asks and the sweep are waiting on you for, by delay cost | [attention](docs/commands/attention.md) |
 | `events` | Event log of the PRs your sessions watch: pushes, checks, reviews, merges as typed events, read by c3 and cadence-hooks | [events](docs/commands/events.md) |
 | `slot` | Machine-wide limit on heavy runs: a test suite or build waits its turn behind other sessions' | [slot](docs/commands/slot.md) |
+| `schedule` | Recurring machine jobs declared in config and run by one agent, instead of a script and a LaunchAgent each | [schedule](docs/commands/schedule.md) |
 | `recipe` | Run small built-in workbench recipes (alias: `r`) | [recipe](docs/commands/recipe.md) |
 | `workflow` | Run declarative workflows composing forgectl's other verbs (alias: `flow`) | [workflow](docs/commands/workflow.md) |
 | `bench` | Discover, health-check, and wire the local dev bench (hearth, chronicle) | [bench](docs/commands/bench.md) |
@@ -342,6 +343,14 @@ forgectl events state "owner/repo#12" --json  # the last snapshot the merge gate
 # slot — one limit on heavy runs, shared by every session on the machine (Unix only)
 forgectl slot run -- go test ./...       # wait for a slot, run, exit with the command's code; 75 when --wait (30m) runs out
 forgectl slot ls --json                  # who holds a slot and who waits
+
+# schedule — recurring machine jobs ([[schedule.job]]), run by one launchd agent or systemd user timer
+forgectl schedule list                   # each job: command, schedule, last run, exit code, next run (--json)
+forgectl schedule run NAME               # run one now (--dry-run: with its dry_run_flag); exit 1 when the job fails
+forgectl schedule log NAME -n 50         # the end of what it printed
+forgectl schedule install                # install the agent (--dry-run prints it); uninstall removes it
+forgectl schedule import                 # LaunchAgents and crontab entries, with ids; import ID --apply moves one into config
+forgectl schedule tick                   # run what is due; the agent does this every 5 minutes
 
 # sweep — the chief-of-staff ledger: workers, PRs, what waits on you; feeds `attention list` (Unix only)
 forgectl sweep --json                    # needs [sweep] owner, since, briefs, reviewers (or flags); exit 2 names a missing key
