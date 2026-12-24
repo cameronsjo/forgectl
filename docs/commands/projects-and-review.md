@@ -26,7 +26,7 @@ forgectl review --json --fields repo,number,title  # only those row fields
 forgectl review mark owner/repo#42       # mark an item reviewed
 ```
 
-`review` refuses a `--repo` that is not `owner/name` and a `--kind` other than `issue` or `pr` with exit 2 (`usage_error` under `--json`) before any query runs. When every source fails, it exits 1; under `--json` the per-source notes, each with its cause and fix (`gh is not signed in to github.com; run gh auth login`), go inside the one failure object's `error` rather than as note lines before it.
+`review` refuses a `--repo` that is not `owner/name` and a `--kind` other than `issue` or `pr` with exit 2 (`usage_error` under `--json`) before any query runs. When every source fails, it exits 1; under `--json` the per-source notes, each with its cause and fix (`gh is not signed in to github.com; run gh auth login`), go inside the one failure object's `error` rather than as note lines before it. Its `code` is `not_configured` with no `gh` on `PATH`, `unavailable` when GitHub did not answer, and `failed` otherwise, including whenever an enabled Gitea source failed too.
 
 `projects pick`, and a bare `projects`, print the chosen folder's path and
 nothing else on stdout, so `cd "$(forgectl projects pick)"` works. The picker

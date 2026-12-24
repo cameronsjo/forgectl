@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/ghfail"
 	"github.com/cameronsjo/forgectl/internal/githubauth"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/surface/merge"
@@ -206,6 +207,8 @@ func runSurfaceStatus(cmd *cobra.Command, d statusDeps, opts statusOptions) erro
 	switch {
 	case errors.Is(err, merge.ErrNoRecordedRepo):
 		return WithExitCode(fmt.Errorf("worker %q: %w; it was launched before forgectl recorded one, or its origin is not on github.com", opts.Name, err), exitUsage)
+	case errors.Is(err, merge.ErrRead):
+		return ghfail.WithCause(termsafe.Error(err), ghfail.Classify(err))
 	case err != nil:
 		return termsafe.Error(err)
 	}

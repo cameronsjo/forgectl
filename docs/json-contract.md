@@ -29,10 +29,16 @@ All three keys are always present.
 
 | `code` | When |
 | --- | --- |
-| `usage_error` | Nothing was attempted, and the call or setup can fix it. Either forgectl rejected a flag or positional argument before the verb ran (an unknown flag, a flag missing its value, a wrong number of arguments), or the verb refused the call or its setup itself, before doing any work, and exited 2: `review` with a malformed `--repo` or an unknown `--kind`, a `sessions` verb with no concordance DSN configured, a `surface` verb with no `hc` on `PATH` or a worker name the ledger does not hold. |
+| `usage_error` | Nothing was attempted, and the call can fix it. Either forgectl rejected a flag or positional argument before the verb ran (an unknown flag, a flag missing its value, a wrong number of arguments), or the verb refused the call itself, before doing any work, and exited 2: `review` with a malformed `--repo` or an unknown `--kind`, a `surface` verb with a worker name the ledger does not hold. |
+| `not_configured` | Something the verb needs is not set up: a required setting is unset, or a program it runs is not on `PATH`. Fix the setup; retrying the same call cannot help. The exit status is the one the verb already used: 2 when it checks its setup first (a `sessions` verb with no concordance DSN, a `surface` verb with no `hc`, `sweep` with an unset `[sweep]` key), 1 when it finds out midway (`review` or `pr prs` with no `gh`). |
+| `unavailable` | A service the verb depends on is set up but did not answer: the sessions database, GitHub, or the hc core a worker runs on. Retry later, then report it. The exit status is 1. |
 | `failed` | The verb ran and failed before it wrote its verdict, for example because a subprocess failed (exit 1, or a legacy 2 such as `surface list` when `git worktree list` fails). Also a setup failure raised before any verb started, such as a `config.toml` that does not parse (exit 2). |
 | `refused` | A safety rule said no, and the same call will not pass (exit 4). Today `desk run` from an agent session, a terminal pane or a desk item. The object adds one key, `refused_keys`: the matched environment variable names, sorted, never their values ([ADR-0016](adr/0016-desk-run-from-a-non-terminal-caller.md)). |
 | `unknown_command` | The verb or subverb named does not exist (`forgectl zzbogus --json`, `forgectl desk zzbogus --json`), so nothing ran. It exits as the same call does without `--json`: 2 (1 under `k8s`). A caller can read it as "this forgectl has no such verb" rather than a bad call. |
+
+A service that answered and said no is `failed`, not `unavailable`: a rejected password, a `gh` that is not signed in, a rate limit. So is a failure forgectl cannot tell apart: `ssh` exits 255 both when the desk host is down and when it refuses the login. When several GitHub queries fail for different reasons, or a second source fails too, the code is `failed` and the `error` text names each cause (`sweep` names only the first). `projects list` reports `failed` when no source answered, because its local folder failed as well.
+
+`not_configured` and `unavailable` were added after `usage_error` and `failed` shipped, and took some failures over from them. [exit-codes.md](exit-codes.md#json-code-strings-that-changed) lists every one. Treat a `code` you do not know as detail and branch on the exit status.
 
 `path` is the one resolved file the failure is about, relative to the repository root, when there is one. Today only env-file refusals set it. Everywhere else it is `""`.
 

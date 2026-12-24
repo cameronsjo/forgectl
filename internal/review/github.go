@@ -142,7 +142,7 @@ func (g *GitHub) Items(ctx context.Context) ([]Item, []string, error) {
 	var (
 		notes       []string
 		items       []Item
-		failed      int
+		failures    []error
 		sawDeadline bool
 		sawCanceled bool
 	)
@@ -152,7 +152,7 @@ func (g *GitHub) Items(ctx context.Context) ([]Item, []string, error) {
 			// The note carries only ghfail's fixed category and fix.
 			slog.Warn("Review query degraded.", "query", res.label, "error", res.err)
 			notes = append(notes, ghfail.Note(res.label, res.err, g.host))
-			failed++
+			failures = append(failures, res.err)
 			sawDeadline = sawDeadline || errors.Is(res.err, context.DeadlineExceeded)
 			sawCanceled = sawCanceled || errors.Is(res.err, context.Canceled)
 			continue
@@ -164,8 +164,9 @@ func (g *GitHub) Items(ctx context.Context) ([]Item, []string, error) {
 	}
 	// failed > 0 guards the degenerate case: an empty query list would satisfy
 	// failed == len(queries) and report a total failure with nothing attempted.
+	failed := len(failures)
 	if failed > 0 && failed == len(queries) {
-		return nil, notes, safeAggregateError(ErrGitHubQueriesUnavailable, sawDeadline, sawCanceled)
+		return nil, notes, ghfail.WithCause(safeAggregateError(ErrGitHubQueriesUnavailable, sawDeadline, sawCanceled), ghfail.Shared(failures...))
 	}
 	slog.Info("Successfully loaded GitHub review inventory.", "items", len(items), "owners", len(owners), "degraded_queries", failed)
 	return items, notes, nil

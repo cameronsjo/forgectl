@@ -208,8 +208,6 @@ func TestJSONUsageCode(t *testing.T) {
 		{"desk", "show", "a/b", "--json"},
 		{"desk", "runs", "--lens", "x", "--json"},
 		{"desk", "status", "--script", "--json"},
-		{"surface", "list", "--json"}, // no hc on PATH
-		{"surface", "ready", "nope", "--json"},
 		{"surface", "watch", "--interval", "1ms", "--json"},
 		{"audit", "secrets", "--gitleaks", "zz", "--json"},
 	} {

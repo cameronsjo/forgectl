@@ -112,6 +112,44 @@ func TestCategorizedSurvivesAWrap(t *testing.T) {
 	}
 }
 
+// TestWithCause: the text is unchanged, the cause wins over what err wraps,
+// and err's own chain stays reachable.
+func TestWithCause(t *testing.T) {
+	base := fmt.Errorf("every query failed: %w", context.DeadlineExceeded)
+	got := WithCause(base, RateLimited)
+	if got.Error() != base.Error() || Classify(got) != RateLimited || !errors.Is(got, context.DeadlineExceeded) {
+		t.Errorf("WithCause = %q, cause %d", got, Classify(got))
+	}
+	if WithCause(nil, Missing) != nil {
+		t.Error("WithCause(nil) must be nil")
+	}
+}
+
+func TestShared(t *testing.T) {
+	c := func(causes ...Cause) []error {
+		var errs []error
+		for _, cause := range causes {
+			errs = append(errs, &Categorized{Cause: cause})
+		}
+		return errs
+	}
+	for _, tt := range []struct {
+		errs []error
+		want Cause
+	}{
+		{nil, Other},
+		{c(Missing, Missing), Missing},
+		{c(Timeout, Timeout), Timeout},
+		{c(Timeout, Unreachable, Timeout), Unreachable},
+		{c(Unreachable, RateLimited), Other},
+		{c(Missing, Unreachable), Other},
+	} {
+		if got := Shared(tt.errs...); got != tt.want {
+			t.Errorf("Shared(%v) = %d, want %d", tt.errs, got, tt.want)
+		}
+	}
+}
+
 func TestCode_RoundTrips(t *testing.T) {
 	seen := map[string]bool{}
 	for c := Other; c <= Unreachable; c++ {

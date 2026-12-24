@@ -44,13 +44,31 @@ Setup failures raised before any verb starts (an unresolvable `$HOME`, a relativ
 | `config zzbogus`, `completion nonesuch` | 0 | 2 |
 | Unresolvable `$HOME` or relative `$XDG_CONFIG_HOME` (not `resume snapshot`, which exits 0, and not `env check`, which stays at 1) | 1 | 2 |
 | `resume` flag and argument errors (not `resume snapshot`) | 1 | 2 |
-| `sessions sync`, `search`, `why`, `last` with no concordance DSN configured (`usage_error` under `--json`; `sync --dry-run` needs no DSN; a DSN that cannot be reached stays 1) | 1 | 2 |
+| `sessions sync`, `search`, `why`, `last` with no concordance DSN configured (`not_configured` under `--json`; `sync --dry-run` needs no DSN; a DSN that cannot be reached stays 1) | 1 | 2 |
 | `review` with a malformed `--repo` or an unknown `--kind` (`usage_error` under `--json`) | 1 | 2 |
 | `review` and `projects list` with a negative `--limit`, an unknown `--fields` name, or `--fields` without `--json`; `menu` with an unknown group (`usage_error` under `--json`) | 1 | 2 |
 | `status` with a negative `--limit`, a `--timeout` of zero or less, `--limit` with `--tui`, or `--tui` with `--json` or `--strict` (`usage_error` under `--json`) | 1 | 2 |
 | `pr prs` when every gh query failed (no list; under `--json` one failure object) | 0 | 1 |
 | `pr dash` when both gh queries failed (the dashboard is still written) | 0 | 1 |
 
-`desk show a/b --json` now reports `code: "usage_error"` instead of `failed`. Its exit status is unchanged by the code string (2). Since forgectl#1150 the same holds for every verb that refuses a call or its setup with exit 2, such as `surface list` with no `hc` on `PATH`.
+`desk show a/b --json` now reports `code: "usage_error"` instead of `failed`. Its exit status is unchanged by the code string (2). Since forgectl#1150 the same holds for every verb that refuses a call or its setup with exit 2, except missing setup (next section).
 
 A script that tests `$? -eq 1` for "bad call" breaks. A script that tests non-zero is unaffected.
+
+## JSON `code` strings that changed
+
+`not_configured` and `unavailable` ([#1150](https://github.com/cameronsjo/forgectl/issues/1150)) take these failures over from `usage_error` and `failed`. No exit status changed. A caller that matches the old string on one of these rows must match the new one.
+
+| Failure under `--json` | Exit | Old `code` | New `code` |
+| --- | ---: | --- | --- |
+| `sessions sync`, `search`, `why`, `last`: no concordance DSN configured | 2 | `usage_error` | `not_configured` |
+| `surface list`, `status`, `read`, `ready`, `wait`, `brief`, `keys`, `close`, `forget`, `usage`: `hc` or `git` is not on `PATH` | 2 | `usage_error` | `not_configured` |
+| `sweep`: a `[sweep]` key is unset, and no other key or flag is bad | 2 | `usage_error` | `not_configured` |
+| `review`, `pr prs`, `sweep`, `surface status`: `gh` is not on `PATH` | 1 | `failed` | `not_configured` |
+| `branch` with no `git`, `resume outdated` with no `claude`, `upgrade` with no `brew`, and any other verb that fails because a program it runs is not on `PATH` | as before | `failed` or `usage_error` | `not_configured` |
+| `desk ask`, `asks`, `respond`, `withdraw` and `watch` on a remote desk: no local `ssh` (exit 1), or no `forgectl` on the host (exit 127) | 1, 127 | `failed` | `not_configured` |
+| `sessions sync`, `search`, `why`, `last`: the database did not answer the connect (the host did not resolve, the connection was refused, dropped or timed out, or the server is starting or full). A connection lost during a later query stays `failed` | 1 | `failed` | `unavailable` |
+| `review`, `pr prs`, `sweep`, `surface status`: GitHub was unreachable or timed out, for every query that failed | 1 | `failed` | `unavailable` |
+| `surface read`: the hc core the worker runs on is not running | 1 | `failed` | `unavailable` |
+
+`env check` and the `docs` verbs keep their own codes.

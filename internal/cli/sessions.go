@@ -64,14 +64,14 @@ func resolveDSN(flagDSN string, cfg config.SessionsConfig) string {
 
 // withConcordance runs fn against an open concordance connection, closing it after — the
 // resolve-DSN-or-die + connect-or-die preamble the query verbs (search, why,
-// last) all share. An empty DSN is a usage error, never a nil connection.
+// last) all share. An empty DSN is an error, never a nil connection.
 func withConcordance(cmd *cobra.Command, dsn string, cfg config.SessionsConfig, fn func(*sessions.Concordance) error) error {
 	resolved := resolveDSN(dsn, cfg)
 	if resolved == "" {
-		// Unconfigured, so exit 2 and usage_error (docs/exit-codes.md,
+		// Unconfigured, so exit 2 and not_configured (docs/exit-codes.md,
 		// docs/json-contract.md): nothing was attempted and retrying cannot
-		// help, unlike a connection that failed (exit 1, failed).
-		return withJSONUsageCode(WithExitCode(errors.New("no concordance DSN: set [sessions] dsn in config, FORGECTL_SESSIONS_DSN, or --dsn"), exitUsage))
+		// help, unlike a database that did not answer (exit 1, unavailable).
+		return withJSONCode(WithExitCode(errors.New("no concordance DSN: set [sessions] dsn in config, FORGECTL_SESSIONS_DSN, or --dsn"), exitUsage), jsonCodeNotConfigured)
 	}
 	concordance, err := sessions.ConnectConcordance(cmd.Context(), resolved)
 	if err != nil {
@@ -127,7 +127,7 @@ the command exits non-zero — a skipped session is never silent.
 			}
 			receipt, err := sessions.Sync(cmd.Context(), resolved)
 			if errors.Is(err, sessions.ErrNoDSN) {
-				return withJSONUsageCode(WithExitCode(err, exitUsage))
+				return withJSONCode(WithExitCode(err, exitUsage), jsonCodeNotConfigured)
 			}
 			if err != nil {
 				return err
