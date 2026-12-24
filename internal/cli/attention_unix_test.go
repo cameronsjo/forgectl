@@ -48,6 +48,7 @@ func newAttnEnv(t *testing.T) attnEnv {
 	e := attnEnv{state: filepath.Join(root, "state"), desk: filepath.Join(root, "desk")}
 	t.Setenv("XDG_STATE_HOME", e.state)
 	t.Setenv("DESK_DIR", e.desk)
+	t.Setenv("CLAUDE_DESK_DIR", "") // a test may clear DESK_DIR; never fall back to the host's desk
 	t.Setenv("HERDR_SOCKET_PATH", attnSocket)
 	oldHc := attentionHcList
 	oldHcRunning := attentionHcRunning
