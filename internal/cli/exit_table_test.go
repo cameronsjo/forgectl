@@ -4,6 +4,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -201,8 +202,17 @@ func TestClassExit(t *testing.T) {
 // TestJSONUsageCode: a usage error raised inside RunE reports usage_error
 // without moving its exit status.
 func TestJSONUsageCode(t *testing.T) {
-	for _, args := range [][]string{{"desk", "show", "a/b", "--json"}} {
+	for _, args := range [][]string{
+		{"desk", "show", "a/b", "--json"},
+		{"desk", "runs", "--lens", "x", "--json"},
+		{"desk", "status", "--script", "--json"},
+		{"surface", "list", "--json"}, // no hc on PATH
+		{"surface", "ready", "nope", "--json"},
+		{"surface", "watch", "--interval", "1ms", "--json"},
+		{"audit", "secrets", "--gitleaks", "zz", "--json"},
+	} {
 		isolateJSONContractEnv(t)
+		t.Setenv("PATH", t.TempDir())
 		_, stderr, err := runJSONThroughFang(t, productionJSONRoot(&exec.FakeRunner{}), args...)
 		if err == nil {
 			t.Fatalf("%v: no error", args)
@@ -210,6 +220,36 @@ func TestJSONUsageCode(t *testing.T) {
 		obj := decodeOneStderrObject(t, stderr)
 		if obj["code"] != jsonCodeUsage {
 			t.Errorf("%v: code = %v, want %q", args, obj["code"], jsonCodeUsage)
+		}
+		if got := ExitCode(err); got != exitUsage {
+			t.Errorf("%v: exit = %d, want %d", args, got, exitUsage)
+		}
+	}
+}
+
+// TestRunEFailureCode: the code a RunE failure reports follows the exit
+// status its class chose, unless the error names its own code.
+func TestRunEFailureCode(t *testing.T) {
+	boom := errors.New("boom")
+	for _, tt := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"no class", boom, jsonCodeFailed},
+		{"failed", WithExitCode(boom, exitFailed), jsonCodeFailed},
+		{"usage", WithExitCode(boom, exitUsage), jsonCodeUsage},
+		{"usage, wrapped", fmt.Errorf("outer: %w", WithExitCode(boom, exitUsage)), jsonCodeUsage},
+		{"usage status on a verb that ran", withJSONCode(WithExitCode(boom, exitUsage), jsonCodeFailed), jsonCodeFailed},
+	} {
+		c := &cobra.Command{Use: "x", RunE: func(*cobra.Command, []string) error { return tt.err }}
+		c.Flags().Bool("json", false, "")
+		_, stderr, err := runJSONThroughFang(t, wrapJSONRoot(c), "x", "--json")
+		if got := decodeOneStderrObject(t, stderr)["code"]; got != tt.want {
+			t.Errorf("%s: code = %v, want %q", tt.name, got, tt.want)
+		}
+		if got, want := ExitCode(err), ExitCode(tt.err); got != want {
+			t.Errorf("%s: exit = %d, want %d", tt.name, got, want)
 		}
 	}
 }

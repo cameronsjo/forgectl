@@ -71,9 +71,22 @@ func newProjectsListCmd(client *projects.Client) *cobra.Command {
 			// inventory is never silently attributable to the wrong forge. The
 			// value is ResolveHost-validated at construction; termsafe guards
 			// the render anyway. Stderr only — a --json pipe stays clean.
+			//
+			// Under --json every stderr line waits until the rows are in hand: a
+			// failure's stderr is one JSON object, so the lines go inside it
+			// (forgectl#1150).
+			hostLine := ""
 			if gh := client.GitHubHost(); gh != githubauth.DefaultHost {
-				// Best-effort diagnostic write, same as every stderr note here.
-				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "github host: %s\n", safeTitle(gh))
+				hostLine = "github host: " + safeTitle(gh)
+			}
+			printHostLine := func() {
+				if hostLine != "" {
+					// Best-effort diagnostic write, same as every stderr note here.
+					_, _ = fmt.Fprintln(cmd.ErrOrStderr(), hostLine)
+				}
+			}
+			if !asJSON {
+				printHostLine()
 			}
 
 			// The bare array has no room to say its rows are stale.
@@ -84,9 +97,20 @@ func newProjectsListCmd(client *projects.Client) *cobra.Command {
 			// host label built from low-trust config. They render BEFORE the
 			// error return for the same reason `review` does it — an
 			// all-hosts failure is exactly when the per-host notes matter most.
-			renderDegradationNotes(cmd, notes)
+			if !asJSON {
+				renderDegradationNotes(cmd, notes)
+			}
+			fail := func(err error) error {
+				if !asJSON {
+					return err
+				}
+				if hostLine != "" {
+					notes = append([]string{hostLine}, notes...)
+				}
+				return failureWithNotes(err, notes)
+			}
 			if err != nil {
-				return err
+				return fail(err)
 			}
 
 			// --host is a CLOSED allowlist over the hosts this deployment can
@@ -107,9 +131,13 @@ func newProjectsListCmd(client *projects.Client) *cobra.Command {
 					// The operator typed this, so echoing it back (capped, #562)
 					// is the whole diagnostic; the suggestion list is derived
 					// from server-supplied hostnames, so it goes through termsafe.
-					return fmt.Errorf("unknown --host %s; this inventory has: %s",
-						termsafe.QuoteArgMax(host, termsafe.ArgEchoMaxRunes), safeText(strings.Join(slices.Sorted(maps.Keys(known)), ", ")))
+					return fail(fmt.Errorf("unknown --host %s; this inventory has: %s",
+						termsafe.QuoteArgMax(host, termsafe.ArgEchoMaxRunes), safeText(strings.Join(slices.Sorted(maps.Keys(known)), ", "))))
 				}
+			}
+			if asJSON {
+				printHostLine()
+				renderDegradationNotes(cmd, notes)
 			}
 
 			github := newGhFreshnessJSON(fresh, client.GitHubHost())

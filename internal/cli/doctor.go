@@ -69,7 +69,9 @@ Exit codes: 0 every check ok, warn, or skipped; 1 at least one check failed.`,
 				// payload and must never pass through a colour writer, the
 				// same split pr_prs.go and review_list.go make.
 				if err := writeDoctorJSON(cmd.OutOrStdout(), report); err != nil {
-					return WithExitCode(err, 2)
+					// The checks ran; only the write failed. doctor's legacy 2
+					// is not a usage error here.
+					return withJSONCode(WithExitCode(err, 2), jsonCodeFailed)
 				}
 			} else {
 				out := th.Writer(cmd.OutOrStdout(), os.Environ())

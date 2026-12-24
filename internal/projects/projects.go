@@ -621,7 +621,7 @@ func (c *Client) localRepos(ctx context.Context) ([]Repo, error) {
 // ErrNoSourceReadable is Inventory's error when no source answered: the local
 // walk, GitHub, and an installed Gitea all failed. An empty list then would
 // read as "you have no projects" when nothing was actually searched.
-var ErrNoSourceReadable = errors.New("no project source could be read (local, GitHub, Gitea); the notes above say why")
+var ErrNoSourceReadable = errors.New("no project source could be read (local, GitHub, Gitea); the notes say why")
 
 // Inventory builds the unified cross-host project list: local clones merged with
 // every repo on GitHub and Gitea, deduped by Repo.Key() with the local clone
