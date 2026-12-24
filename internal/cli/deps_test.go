@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"io"
 	"reflect"
 	"testing"
 
@@ -14,7 +15,7 @@ import (
 // site, at which point the failure is far from the wiring that caused it.
 func TestProductionDeps_FillsEverySeam(t *testing.T) {
 	boundary := &config.LegacyMigrationBoundary{}
-	deps := productionDeps(config.Config{}, boundary)
+	deps := productionDeps(config.Config{}, boundary, io.Discard)
 
 	// Enumerated by reflection rather than by name. A named list only pins the
 	// seams someone remembered to add to it, and the failure this guards against

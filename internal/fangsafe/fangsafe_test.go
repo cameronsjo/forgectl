@@ -142,3 +142,24 @@ func hexOf(c color.Color) string {
 	r, g, b, _ := c.RGBA()
 	return fmt.Sprintf("#%02x%02x%02x", r>>8, g>>8, b>>8)
 }
+
+func TestArgvAsksJSON(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		want bool
+	}{
+		{nil, false},
+		{[]string{"list"}, false},
+		{[]string{"list", "--json"}, true},
+		{[]string{"--json", "list"}, true},
+		{[]string{"list", "--json=1"}, true},
+		{[]string{"list", "--json", "--json=false"}, false},
+		{[]string{"list", "--json", "--json=maybe"}, true},
+		{[]string{"list", "--", "--json"}, false},
+		{[]string{"list", "--jsonl"}, false},
+	} {
+		if got := ArgvAsksJSON(c.args); got != c.want {
+			t.Errorf("ArgvAsksJSON(%q) = %v, want %v", c.args, got, c.want)
+		}
+	}
+}
