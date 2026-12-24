@@ -74,8 +74,9 @@ func (m deskModel) frameAged() bool {
 	if slices.ContainsFunc(m.rows, func(r queueRow) bool { return r.kind == rowRunning }) {
 		return true
 	}
-	now, at := m.now(), m.drawn.at
-	return now.Before(at) || now.Sub(at) >= time.Minute || now.Minute() != at.Minute()
+	// Truncate drops the monotonic reading, which can stop while the machine
+	// sleeps: the minutes compared are the wall clock's.
+	return !m.now().Truncate(time.Minute).Equal(m.drawn.at.Truncate(time.Minute))
 }
 
 // scanShows reports whether a scan changed anything the frame is drawn from.
@@ -84,11 +85,8 @@ func (m deskModel) scanShows(old deskModel) bool {
 	if m.message != old.message || m.cursor != old.cursor {
 		return true
 	}
-	if m.snap == old.snap {
-		return false // a failed scan leaves the queue as it was
-	}
 	if m.snap == nil || old.snap == nil {
-		return true
+		return m.snap != old.snap
 	}
 	sameRow := func(x, y queueRow) bool { return x.kind == y.kind && x.item.Name == y.item.Name }
 	return m.snap.Dir != old.snap.Dir ||

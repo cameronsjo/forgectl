@@ -6,8 +6,10 @@ package tui
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -54,11 +56,15 @@ func TestDesk_UnchangedQueueDoesNotRedraw(t *testing.T) {
 	h.scan()
 	h.m.View()
 	drawn := h.m.drawn
-	for range 59 { // the rest of the minute
+	drawn.view.Content = "kept" // View must hand this back, not lay out again
+	for range 59 {              // the rest of the minute
 		h.pollOnce(time.Second)
 		if h.m.drawn != drawn {
 			t.Fatalf("redrew %s after the last change with nothing changed", h.clock.t.Sub(deskNow.Truncate(time.Minute)))
 		}
+	}
+	if got := h.m.View().Content; got != "kept" {
+		t.Errorf("View laid the unchanged frame out again:\n%s", got)
 	}
 }
 
@@ -77,6 +83,64 @@ func TestDesk_ChangedQueueRedrawsOnThatScan(t *testing.T) {
 	h.press("down")
 	if got, want := h.m.View().Content, h.m.draw().Content; got != want {
 		t.Errorf("a key left the old frame up:\n%s", got)
+	}
+}
+
+// A scan can change what the frame shows while every row keeps its name and
+// kind. Each such change redraws.
+func TestDesk_ScanThatChangesOnlyContentsRedraws(t *testing.T) {
+	h := newDeskHarness(t)
+	h.drop("01-same.sh", plainScript("first text"))
+	h.scan()
+	base := deskScanMsg{snap: h.m.snap, steps: h.m.frame.Steps, records: h.m.frame.Records, tails: h.m.frame.FailTails}
+	replaced := *h.m.snap
+	replaced.Pending = slices.Clone(replaced.Pending)
+	replaced.Pending[0].Meta.SHA256 = strings.Repeat("ab", 32)
+	for name, edit := range map[string]func(*deskScanMsg){
+		"same name, other bytes": func(s *deskScanMsg) { s.snap = &replaced },
+		"scan error":             func(s *deskScanMsg) { *s = deskScanMsg{err: errors.New("disk is gone")} },
+		"steps": func(s *deskScanMsg) {
+			s.steps = map[string][]desk.StepStatus{"01-same": {{State: desk.StepRunning}}}
+		},
+		"records":   func(s *deskScanMsg) { s.records = map[string][]byte{"01-same": []byte("x")} },
+		"fail tail": func(s *deskScanMsg) { s.tails = map[string][]string{"01-same": {"x"}} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := h.m
+			m.drawn = &deskDrawn{}
+			m.View()
+			same, _ := m.Update(base)
+			if same.(deskModel).drawn != m.drawn { //nolint:forcetypeassert // Update returns a deskModel
+				t.Fatal("an unchanged scan redrew")
+			}
+			msg := base
+			edit(&msg)
+			next, _ := m.Update(msg)
+			n := next.(deskModel) //nolint:forcetypeassert // Update returns a deskModel
+			if n.drawn == m.drawn {
+				t.Fatal("the old frame was kept")
+			}
+			view := n.View().Content
+			if name == "same name, other bytes" && !strings.Contains(view, "abababababab") {
+				t.Errorf("the new sha256 is not on the frame:\n%s", view)
+			}
+			if name == "scan error" && !strings.Contains(view, "disk is gone") {
+				t.Errorf("the scan error is not on the frame:\n%s", view)
+			}
+		})
+	}
+}
+
+// The wall clock can jump by whole hours, as after a sleep.
+func TestDesk_ClockJumpRedraws(t *testing.T) {
+	for _, jump := range []time.Duration{time.Hour, -time.Hour} {
+		h := newDeskHarness(t)
+		h.m.View()
+		drawn := h.m.drawn
+		h.pollOnce(jump)
+		if h.m.drawn == drawn {
+			t.Errorf("the frame was kept across a jump of %s", jump)
+		}
 	}
 }
 
