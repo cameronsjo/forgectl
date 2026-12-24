@@ -7,9 +7,10 @@ import (
 
 // TurnHookTimeoutSeconds is when Claude Code kills a worker's turn hook. The
 // worker waits for the hook, so it bounds what a slow delivery to another
-// agent can cost it. It is longer than the hook's own budget (mail's
-// EventFlushBudget plus one delivery), so it ends only a hook that hangs.
-const TurnHookTimeoutSeconds = 30
+// agent can cost it. It is longer than the event's own limits together (mail's
+// eventLockWait, EventFlushBudget and one last delivery of up to 15s), so the
+// event normally ends by itself.
+const TurnHookTimeoutSeconds = 45
 
 // turnHookEvents are the Claude Code hooks that bound a turn:
 // UserPromptSubmit starts one and Stop ends it (mail.ParseClaudeHook).

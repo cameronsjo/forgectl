@@ -30,6 +30,9 @@ type workerMail struct {
 	// self is the absolute path of this forgectl, which the worker's turn
 	// hook runs.
 	self string
+	// launch is this launch's id, on the roster row and in the worker's
+	// environment.
+	launch string
 }
 
 // checkWorkerMailName refuses a worker name the mail roster reserves: the
@@ -78,7 +81,7 @@ func newWorkerMail(name string, getenv func(string) string) (*workerMail, error)
 	if err != nil {
 		return nil, err
 	}
-	return &workerMail{ledger: ledger, name: name, coordinator: coordinator}, nil
+	return &workerMail{ledger: ledger, name: name, coordinator: coordinator, launch: mail.NewLaunchID()}, nil
 }
 
 // env is what the worker needs to find the ledger and name itself in it.
@@ -86,7 +89,7 @@ func (m *workerMail) env() map[string]string {
 	if m == nil {
 		return nil
 	}
-	env := map[string]string{mail.EnvLedger: m.ledger, mail.EnvWorker: m.name}
+	env := map[string]string{mail.EnvLedger: m.ledger, mail.EnvWorker: m.name, mail.EnvLaunch: m.launch}
 	if m.self != "" {
 		env[mail.EnvBin] = m.self
 	}
@@ -151,7 +154,7 @@ func (m *workerMail) register(inv launch.Invocation, warn io.Writer) {
 	if m == nil {
 		return
 	}
-	w := mail.Worker{Name: m.name, Harness: mail.Harness(inv.Harness), Worktree: inv.CWD}
+	w := mail.Worker{Name: m.name, Harness: mail.Harness(inv.Harness), Worktree: inv.CWD, Launch: m.launch}
 	if err := mail.RegisterLaunch(m.ledger, m.coordinator, w, time.Now()); err != nil {
 		noteWorkerMail(warn, err)
 	}

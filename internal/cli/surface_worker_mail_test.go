@@ -120,7 +120,7 @@ func becomeWorker(t *testing.T, env []string) {
 	t.Setenv(testClaudeSocketEnv, filepath.Join(t.TempDir(), "worker.sock"))
 	t.Setenv(testStateHomeEnv, t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	for _, key := range []string{mail.EnvWorker, mail.EnvLedger, mail.EnvInbox, mail.EnvDrainWorker} {
+	for _, key := range []string{mail.EnvWorker, mail.EnvLedger, mail.EnvInbox, mail.EnvDrainWorker, mail.EnvLaunch} {
 		t.Setenv(key, envValue(env, key))
 	}
 }
@@ -131,7 +131,7 @@ func launcherSession(t *testing.T, socket string) (stateHome string) {
 	stateHome = t.TempDir()
 	t.Setenv(testStateHomeEnv, stateHome)
 	t.Setenv(testClaudeSocketEnv, socket)
-	for _, key := range []string{mail.EnvWorker, mail.EnvLedger, mail.EnvInbox, mail.EnvDrainWorker} {
+	for _, key := range []string{mail.EnvWorker, mail.EnvLedger, mail.EnvInbox, mail.EnvDrainWorker, mail.EnvLaunch} {
 		t.Setenv(key, "")
 	}
 	return stateHome

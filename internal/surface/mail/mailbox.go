@@ -74,10 +74,15 @@ func (b Mailbox) lockPath() string { return filepath.Join(b.Dir, "mailbox.lock")
 // Locked runs fn holding the mailbox's exclusive lock, so no other forgectl
 // process sends or flushes at the same time.
 func (b Mailbox) Locked(fn func(tx *Tx) error) error {
+	return b.lockedFor(lockWait, fn)
+}
+
+// lockedFor is Locked with its own limit on the wait for the lock.
+func (b Mailbox) lockedFor(wait time.Duration, fn func(tx *Tx) error) error {
 	if err := os.MkdirAll(b.Dir, 0o700); err != nil {
 		return err
 	}
-	unlock, err := lockFile(b.lockPath())
+	unlock, err := lockFile(b.lockPath(), wait)
 	if err != nil {
 		return fmt.Errorf("mailbox lock: %w", err)
 	}

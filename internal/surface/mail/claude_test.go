@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -269,5 +270,30 @@ func TestClaudeWorkerSocket(t *testing.T) {
 			}
 			tc.want.next(t)
 		})
+	}
+}
+
+// An idle event that cannot get the mailbox gives its watchers back before
+// Claude Code would kill the hook, so the next idle still notifies them.
+func TestEventKeepsWatchersWhenTheMailboxIsBusy(t *testing.T) {
+	s, _ := newTestService(t, &fakeAdapter{})
+	if err := s.Watch("pi-1", "coord"); err != nil {
+		t.Fatal(err)
+	}
+	prev := eventLockWait
+	eventLockWait = 50 * time.Millisecond
+	t.Cleanup(func() { eventLockWait = prev })
+	idle := Event{Worker: "pi-1", State: StateIdle}
+	err := s.Box.Locked(func(*Tx) error {
+		if _, err := s.ApplyEvent(context.Background(), idle); !errors.Is(err, ErrLockTimeout) {
+			t.Errorf("err = %v, want ErrLockTimeout", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.ApplyEvent(context.Background(), idle); err != nil || len(got) != 1 {
+		t.Fatalf("next idle notified %v, %v", got, err)
 	}
 }

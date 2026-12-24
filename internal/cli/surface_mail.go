@@ -118,7 +118,7 @@ a Claude Code worker through its inbox socket, a Codex worker through
 codex queue, a pi worker through the forgectl extension.
 
 The text is the second argument, @path to read a file, or - for stdin.
---text sends its value exactly as written, so use it for text that may start
+--text is never read as a file or stdin, so use it for text that may start
 with @ or a dash. --file reads a file, or - for stdin. Each replaces the
 second argument.
 
@@ -197,7 +197,7 @@ A --watch that does not register is a warning on stderr, not a new code.`,
 		},
 	}
 	cmd.Flags().StringVar(&priority, "priority", "next", "where it lands in the recipient's queue: now, next or later")
-	cmd.Flags().StringVar(&text, "text", "", "the message, sent exactly as written (a leading @ or - is text)")
+	cmd.Flags().StringVar(&text, "text", "", "the message, never read as a file or stdin (a leading @ or - is text)")
 	cmd.Flags().StringVar(&file, "file", "", "read the message from this file, or - for stdin")
 	cmd.Flags().BoolVar(&watch, "watch", false, "also get one notice from forgectl when the recipient next goes idle")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the result as JSON")
@@ -499,8 +499,9 @@ extension. surface launch sets the Claude Code hooks on a worker it starts
 from a Claude session; nothing sets the other two yet. It records the
 worker's state, a Codex thread id or a Claude worker's inbox socket, sends
 the one-shot --watch notices, and flushes the queue when the worker goes
-idle. The harness waits for it, so that flush starts no delivery after 5
-seconds; the rest stays queued.
+idle. The harness waits for it, so that flush sends notices first and starts
+no delivery after 5 seconds; the rest stays queued. An event from an earlier
+worker of the same name is ignored.
 
   claude  reads the hook's JSON from stdin (or the payload argument)
   codex   reads the notify JSON codex passes as the last argument
@@ -595,7 +596,7 @@ func runSurfaceEvent(cmd *cobra.Command, deps module.Deps, getenv func(string) s
 	if err != nil {
 		return termsafe.Error(err)
 	}
-	ev := mail.Event{Worker: self, State: st, ThreadID: threadID}
+	ev := mail.Event{Worker: self, State: st, ThreadID: threadID, Launch: getenv(mail.EnvLaunch)}
 	if mail.Harness(harness) == mail.HarnessClaude {
 		ev.Socket = mail.ClaudeSocket(getenv)
 	}

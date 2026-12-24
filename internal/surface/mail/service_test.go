@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -513,5 +514,68 @@ func TestEventRecordsAClaudeWorkersSocket(t *testing.T) {
 		if w, _ := s.Roster.Get(tc.worker); w.Socket != tc.want {
 			t.Errorf("%s after %q: socket %q, want %q", tc.worker, tc.socket, w.Socket, tc.want)
 		}
+	}
+}
+
+// Two live workers of one name share a roster row, which is the newer one's.
+// The older one's turn must not take its mail or use up its watchers.
+func TestEventFromAnotherLaunchIsIgnored(t *testing.T) {
+	s, _ := newTestService(t, &fakeAdapter{})
+	want := Worker{Name: "w1", Harness: HarnessClaude, Launch: "new", Socket: "/run/new.sock", State: StateBusy, Watchers: []string{"coord"}}
+	if err := s.Roster.Put(want); err != nil {
+		t.Fatal(err)
+	}
+	for _, launch := range []string{"old", ""} {
+		_, err := s.ApplyEvent(context.Background(), Event{Worker: "w1", State: StateIdle, Launch: launch, Socket: "/run/old.sock"})
+		if !errors.Is(err, ErrNotTurnEvent) {
+			t.Fatalf("launch %q: err = %v, want ErrNotTurnEvent", launch, err)
+		}
+		if got, _ := s.Roster.Get("w1"); !reflect.DeepEqual(got, want) {
+			t.Fatalf("launch %q changed the row to %+v", launch, got)
+		}
+	}
+	if got, err := s.ApplyEvent(context.Background(), Event{Worker: "w1", State: StateIdle, Launch: "new"}); err != nil || len(got) != 1 {
+		t.Fatalf("its own event: notified %v, %v", got, err)
+	}
+}
+
+// The notice someone waits on goes before an older, slow message, which uses up
+// the event's budget.
+func TestIdleNoticeGoesBeforeTheBacklog(t *testing.T) {
+	ad := &slowAdapter{step: EventFlushBudget}
+	s, clock := newTestService(t, ad)
+	ad.clock = clock
+	m := Message{V: 1, ID: newID(), From: "coord", To: "codex-1", Body: "old", Priority: PriorityNext, CreatedAt: clock.now()}
+	if err := s.Box.Locked(func(tx *Tx) error { return tx.Enqueue(m, clock.now()) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Watch("pi-1", "coord"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ApplyEvent(context.Background(), Event{Worker: "pi-1", State: StateIdle}); err != nil {
+		t.Fatal(err)
+	}
+	if len(ad.texts) != 1 || !strings.Contains(ad.texts[0], "pi-1 finished its turn") {
+		t.Fatalf("delivered %q, want the notice alone", ad.texts)
+	}
+}
+
+// Mail that backed off while a claude worker started goes out when its turn
+// stops: no later event may come to retry it.
+func TestClaudeIdleSkipsItsBackoff(t *testing.T) {
+	ad := &fakeAdapter{errs: []error{NotReady("starting")}}
+	s, _ := newTestService(t, ad)
+	if err := s.Roster.Put(Worker{Name: "w1", Harness: HarnessClaude}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if res, err := s.Send(ctx, "coord", "w1", "hi", PriorityNext); err != nil || res.Status != StatusQueued {
+		t.Fatalf("send = %+v, %v", res, err)
+	}
+	if _, err := s.ApplyEvent(ctx, Event{Worker: "w1", State: StateIdle}); err != nil {
+		t.Fatal(err)
+	}
+	if ad.calls != 2 {
+		t.Fatalf("%d attempts, want the retry at the turn's end", ad.calls)
 	}
 }
