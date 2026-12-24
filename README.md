@@ -51,7 +51,7 @@ deep-dive get a link here.
 | `resume` | Get back into a Claude Code session after a terminal restart | [resume](docs/commands/resume.md) |
 | `surface` | Start a harness inside a native terminal manager (`hc`) without exposing its invocation | Usage below |
 | `herdr` *(plugin: `forgectl-herdr`)* | Helpers for the legacy herdr (v1) terminal multiplexer: group tabs into workspaces by rule (dispatched via Rung B) | [herdr](docs/commands/herdr.md) |
-| `desk` | Operator queue: scripts Claude stages, you approve and run from a dashboard, each checked against the hash it was queued with | [desk](docs/commands/desk.md) |
+| `desk` | Operator queue: scripts Claude stages, you approve and run from a dashboard, each checked against the hash it was queued with | [desk](docs/commands/desk.md), [import-linear](docs/commands/desk-import-linear.md) |
 | `sweep` | Chief-of-staff ledger: workers, open PRs and what waits on you, written where `attention list` reads it | [sweep](docs/commands/sweep.md) |
 | `attention` | Per-machine attention queue: what the desk, its asks and the sweep are waiting on you for, by delay cost | [attention](docs/commands/attention.md) |
 | `events` | Event log of the PRs your sessions watch and the workers they launch: pushes, checks, reviews, merges, a worker done, blocked or idle, as typed events, read by c3 and cadence-hooks | [events](docs/commands/events.md) |
