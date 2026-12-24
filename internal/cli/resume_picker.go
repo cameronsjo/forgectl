@@ -4,6 +4,7 @@ package cli
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
@@ -11,14 +12,18 @@ import (
 	"charm.land/huh/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/cameronsjo/forgectl/internal/keymap"
 	"github.com/cameronsjo/forgectl/internal/resume"
 )
 
-// pickerChrome is the columns huh spends around a Select row: the form's
-// border and gutter, the `> ` selector, and one column of slack so a full row
+// pickerChrome is the columns huh spends around a MultiSelect row: the form's
+// border and gutter, the `> ` selector, the `[ ] ` box, and one column of slack so a full row
 // never reaches the last cell (huh wraps a row at the field width, which is
 // what split every entry across two lines at 40 columns, forgectl#1105).
-const pickerChrome = 6
+const pickerChrome = 10
+
+// headerChrome is the border and gutter beside an injected header line.
+const headerChrome = 4
 
 // pickerDefaultWidth sizes the rows when the terminal width is unknown.
 const pickerDefaultWidth = 80
@@ -120,21 +125,52 @@ func sessionPickerLabel(s resume.Session, l pickerLayout) string {
 	return strings.Join(parts, "  ")
 }
 
-// sessionSelect is the picker's Select with three additions, none of which
-// huh offers a hook for:
+// distinctRows returns sessions with the short id put ahead of the title in
+// rows that would read the same. huh toggles a MultiSelect row by its TEXT, so
+// two such rows would toggle together and resume a session nobody chose. The
+// result is for rendering rows only.
+func distinctRows(sessions []resume.Session, l pickerLayout) []resume.Session {
+	uses := map[string]int{}
+	for _, s := range sessions {
+		uses[sessionPickerLabel(s, l)]++
+	}
+	rows := slices.Clone(sessions)
+	for i, s := range sessions {
+		if uses[sessionPickerLabel(s, l)] > 1 {
+			rows[i].Name = s.ID[:min(8, len(s.ID))] + " " + pickerTitle(s)
+		}
+	}
+	return rows
+}
+
+// sessionPickerKeys is the picker's keymap. Select-all is off: one stray
+// ctrl+a would open a tab for every session listed.
+func sessionPickerKeys() *huh.KeyMap {
+	km := keymap.Cancel()
+	km.MultiSelect.Submit = key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "resume"))
+	km.MultiSelect.Toggle = key.NewBinding(key.WithKeys("space", "x"), key.WithHelp("space", "select"))
+	km.MultiSelect.SelectAll = key.NewBinding()
+	km.MultiSelect.SelectNone = key.NewBinding()
+	return km
+}
+
+// sessionSelect is the picker's MultiSelect with additions huh offers no hook
+// for:
 //
-//   - a header under the title whose hint follows the mode (browsing or
-//     typing a filter), because huh's own footer reads `enter set filter •
-//     enter submit` and never says how to leave the filter (#1105);
+//   - a header under the title whose hint follows the mode (browsing, some
+//     rows selected, or typing a filter), because huh's own footer reads
+//     `enter set filter • enter submit` and never says how to leave the filter
+//     (#1105);
 //   - a note, while browsing, that the list was cut at its limit;
 //   - a message when `/` filters the list to nothing, instead of a column of
-//     blank rows with the typed filter in place of the title.
+//     blank rows with the typed filter in place of the title;
+//   - Enter with nothing selected means the row under the cursor (chosen).
 //
-// Every other method is huh's own through the embedded pointer. The Select is
-// built with a placeholder Description of the right line count so huh sizes
+// Every other method is huh's own through the embedded pointer. The MultiSelect
+// is built with a placeholder Description of the right line count so huh sizes
 // the viewport for the header; View swaps the real text in.
 type sessionSelect struct {
-	*huh.Select[string]
+	*huh.MultiSelect[string]
 	shown int    // rows in the list
 	note  string // sessionPickerNote, or empty
 	width int    // terminal columns, to cut the header lines; 0 = no cut
@@ -142,10 +178,41 @@ type sessionSelect struct {
 	muted func(...string) string
 }
 
+// selected is the ids toggled on.
+func (s sessionSelect) selected() []string {
+	ids, _ := s.GetValue().([]string)
+	return ids
+}
+
+// chosen is what Enter means: the toggled rows, or with none toggled the row
+// under the cursor, which is how the picker worked before it could select many.
+func (s sessionSelect) chosen() []string {
+	if ids := s.selected(); len(ids) > 0 {
+		return ids
+	}
+	if id, ok := s.Hovered(); ok {
+		return []string{id}
+	}
+	return nil
+}
+
 const (
-	browseHint = "enter resume · / filter · esc cancel"
+	browseHint = "enter resume · space select · / filter · esc cancel"
 	filterHint = "type to filter · esc cancels"
 )
+
+// browsingHint is the header's first line outside the filter. With rows
+// selected Enter no longer means the row under the cursor, so it says so.
+func (s sessionSelect) browsingHint() string {
+	switch n := len(s.selected()); n {
+	case 0:
+		return browseHint
+	case 1:
+		return "enter resume the 1 selected · esc cancel"
+	default:
+		return fmt.Sprintf("enter open %d in herdr-app tabs · esc cancel", n)
+	}
+}
 
 // headerLines is how many lines the header needs, which the placeholder
 // Description must match.
@@ -156,26 +223,33 @@ func (s sessionSelect) headerLines() int {
 	return 1
 }
 
-// placeholderDescription is the Description the Select is built with: one
+// placeholderDescription is the Description the field is built with: one
 // short line per header line, so huh never wraps it and the count is exact.
 func (s sessionSelect) placeholderDescription() string {
 	return strings.Repeat("\n.", s.headerLines())[1:]
 }
 
 // Update keeps the wrapper in the form's field slot: huh stores whatever
-// Update returns, so returning the bare Select would drop the overrides.
+// Update returns, so returning the bare MultiSelect would drop the overrides.
 func (s sessionSelect) Update(msg tea.Msg) (huh.Model, tea.Cmd) {
-	m, cmd := s.Select.Update(msg)
-	if sel, ok := m.(*huh.Select[string]); ok {
-		s.Select = sel
+	// On a list filtered to nothing, huh v2.0.3 moves a MultiSelect's cursor
+	// down to row -1 and panics on it once the filter matches again.
+	if k, ok := msg.(tea.KeyPressMsg); ok {
+		if _, onRow := s.Hovered(); !onRow && slices.Contains([]string{"down", "ctrl+n", "ctrl+d"}, k.String()) {
+			return s, nil
+		}
+	}
+	m, cmd := s.MultiSelect.Update(msg)
+	if sel, ok := m.(*huh.MultiSelect[string]); ok {
+		s.MultiSelect = sel
 	}
 	return s, cmd
 }
 
-// View renders the Select, then swaps in the header and, for an empty list,
+// View renders the MultiSelect, then swaps in the header and, for an empty list,
 // the no-match message.
 func (s sessionSelect) View() string {
-	lines := strings.Split(s.Select.View(), "\n")
+	lines := strings.Split(s.MultiSelect.View(), "\n")
 	if len(lines) < 1+s.headerLines() {
 		return strings.Join(lines, "\n")
 	}
@@ -183,7 +257,7 @@ func (s sessionSelect) View() string {
 	typing := s.GetFiltering()
 	filtered := typing || strings.HasPrefix(strings.TrimLeft(strings.Trim(ansi.Strip(lines[0]), "┃ \t"), " "), "/")
 
-	header := []string{browseHint}
+	header := []string{s.browsingHint()}
 	switch {
 	case typing:
 		header = []string{filterHint}
@@ -219,7 +293,7 @@ func (s sessionSelect) View() string {
 // styles it like the description it replaces.
 func (s sessionSelect) cut(line string) string {
 	if s.width > 0 {
-		line = truncate(line, s.width-pickerChrome+2)
+		line = truncate(line, s.width-headerChrome)
 	}
 	if s.muted != nil && line != "" {
 		line = s.muted(line)
@@ -232,7 +306,7 @@ func (s sessionSelect) cut(line string) string {
 // replaced by what the keys do in that mode.
 func (s sessionSelect) KeyBinds() []key.Binding {
 	if !s.GetFiltering() {
-		return s.Select.KeyBinds()
+		return s.MultiSelect.KeyBinds()
 	}
 	return []key.Binding{
 		key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑/↓", "move")),

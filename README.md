@@ -170,6 +170,8 @@ forgectl launch doctor             # check harness availability + launch config 
 # resume — get back into a Claude Code session after a terminal restart
 forgectl resume                    # pick from recent sessions across every repo, then resume in place
 forgectl resume forgectl           # filter by repo, name, cwd, or id; one hit resumes it, several list the candidates
+forgectl resume <id> <id> <id>     # resume several at once, each in its own herdr-app tab
+forgectl resume --herdr forgectl   # open one session in a herdr-app tab instead of here
 forgectl resume --fork             # branch a new session off the transcript — the only way into a still-running one
 forgectl resume --dry-run forge    # resolve and print the cwd + claude argv, exec nothing (never prompts)
 forgectl resume ls                 # list without acting (every subcommand returns; only bare `resume` execs)
