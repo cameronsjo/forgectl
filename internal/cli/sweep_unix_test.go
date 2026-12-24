@@ -240,6 +240,7 @@ func TestSweepNamesEveryProblemAtOnce(t *testing.T) {
 	e := newSweepEnv(t)
 	cases := []struct {
 		name string
+		code string // the --json code; usage_error when empty
 		cfg  config.SweepConfig
 		args []string
 		want []string
@@ -247,6 +248,7 @@ func TestSweepNamesEveryProblemAtOnce(t *testing.T) {
 	}{
 		{
 			name: "only reviewers missing names no flag",
+			code: jsonCodeNotConfigured,
 			cfg:  config.SweepConfig{Owner: "acme", Since: "2026-10-14", Briefs: e.briefs},
 			want: []string{"sweep.reviewers is not set: add it to the [sweep] table of "},
 			deny: []string{"pass "},
@@ -272,6 +274,14 @@ func TestSweepNamesEveryProblemAtOnce(t *testing.T) {
 			var ec interface{ ExitCode() int }
 			if err == nil || !errors.As(err, &ec) || ec.ExitCode() != exitUsage {
 				t.Fatalf("err = %v, want exit %d", err, exitUsage)
+			}
+			want := c.code
+			if want == "" {
+				want = jsonCodeUsage
+			}
+			var coded *jsonCodedError
+			if !errors.As(err, &coded) || coded.code != want {
+				t.Errorf("err = %#v, want code %s", err, want)
 			}
 			if len(run.Calls) != 0 {
 				t.Errorf("sweep ran %d commands before refusing", len(run.Calls))

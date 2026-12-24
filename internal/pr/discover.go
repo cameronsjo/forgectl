@@ -96,6 +96,14 @@ type prQueryResult struct {
 // A degraded query contributes a note, not a failure. The result is deduped by
 // Ref.String() and sorted deterministically by (slug, number).
 func (c *Client) PRs(ctx context.Context) ([]PR, []string, error) {
+	prs, notes, _, err := c.PRsWithCause(ctx)
+	return prs, notes, err
+}
+
+// PRsWithCause is PRs plus the category the degraded queries share
+// (ghfail.Shared), for a caller that reports why no query answered. It is
+// ghfail.Other when none degraded.
+func (c *Client) PRsWithCause(ctx context.Context) ([]PR, []string, ghfail.Cause, error) {
 	queries := []struct {
 		label string
 		flag  string
@@ -119,6 +127,7 @@ func (c *Client) PRs(ctx context.Context) ([]PR, []string, error) {
 	wg.Wait()
 
 	var notes []string
+	var failures []error
 	byRef := make(map[string]PR)
 	for _, res := range results {
 		if res.err != nil {
@@ -130,6 +139,7 @@ func (c *Client) PRs(ctx context.Context) ([]PR, []string, error) {
 			// %v would hand that writer the operator's screen.
 			slog.Warn("PR query degraded.", "query", res.label, "error", res.err)
 			notes = append(notes, ghfail.Note(res.label, res.err, c.githubHost))
+			failures = append(failures, res.err)
 			continue
 		}
 		if res.truncated {
@@ -146,7 +156,7 @@ func (c *Client) PRs(ctx context.Context) ([]PR, []string, error) {
 	}
 	sortPRs(out)
 	slog.Info("Successfully loaded open PRs.", "count", len(out), "degraded_queries", len(notes))
-	return out, notes, nil
+	return out, notes, ghfail.Shared(failures...), nil
 }
 
 // Dash builds the sectioned dashboard: local active reviews (c.List, no gh),

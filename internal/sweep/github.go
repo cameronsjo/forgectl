@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/ghfail"
 	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/pr"
 )
@@ -126,7 +127,7 @@ func (g GitHub) OpenPRs(ctx context.Context, owner string) (facts []PRFacts, tru
 		}
 		out, err := g.Run.Run(ctx, "gh", args...)
 		if err != nil {
-			return nil, false, ghFailure(ctx, "gh api graphql")
+			return nil, false, ghFailure(ctx, err, "gh api graphql")
 		}
 		var resp gqlResponse
 		if len(out) > maxGHOutput || json.NewDecoder(bytes.NewReader([]byte(out))).Decode(&resp) != nil || len(resp.Errors) > 0 {
@@ -194,7 +195,7 @@ func (n gqlPR) facts(viewer string) (PRFacts, bool) {
 func (g GitHub) viewer(ctx context.Context) (string, error) {
 	out, err := g.Run.Run(ctx, "gh", "api", "graphql", "-f", "query=query { viewer { login } }")
 	if err != nil {
-		return "", ghFailure(ctx, "gh api graphql")
+		return "", ghFailure(ctx, err, "gh api graphql")
 	}
 	var resp struct {
 		Data struct {
@@ -231,7 +232,7 @@ func (g GitHub) MergedPRs(ctx context.Context, owner string, since time.Time) (m
 		"--merged-at", ">="+since.UTC().Format(time.DateOnly),
 		"--limit", fmt.Sprint(maxMerged), "--json", "repository,number,title,closedAt,author")
 	if err != nil {
-		return nil, false, ghFailure(ctx, "gh search prs")
+		return nil, false, ghFailure(ctx, err, "gh search prs")
 	}
 	var rows []ghMerged
 	if len(out) > maxGHOutput || json.NewDecoder(bytes.NewReader([]byte(out))).Decode(&rows) != nil {
@@ -252,12 +253,13 @@ func (g GitHub) MergedPRs(ctx context.Context, owner string, since time.Time) (m
 
 // ghFailure is a categorical error: gh's own message can carry terminal
 // bytes or tokens, so it is never echoed. A cancelled context is reported as
-// such.
-func ghFailure(ctx context.Context, what string) error {
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("sweep: %s: %w", what, err)
+// such. Only gh's failure category stays in the chain (ghfail), for the --json
+// failure code.
+func ghFailure(ctx context.Context, err error, what string) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ghfail.WithCause(fmt.Errorf("sweep: %s: %w", what, ctxErr), ghfail.Classify(ctxErr))
 	}
-	return fmt.Errorf("sweep: %s failed (run it by hand to see why)", what)
+	return ghfail.WithCause(fmt.Errorf("sweep: %s failed (run it by hand to see why)", what), ghfail.Classify(err))
 }
 
 func validRepoName(s string) bool {

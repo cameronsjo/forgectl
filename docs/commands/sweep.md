@@ -31,7 +31,7 @@ briefs = "/abs/path/to/briefs"   # one subdirectory per worker
 reviewers = ["pr-reviewer"]      # cadence-review marker names that count
 ```
 
-`--owner`, `--since` and `--briefs` override the first three. A key set by neither exits 2 and names it (`sweep.owner`, `sweep.since`, `sweep.briefs`, `sweep.reviewers`). A value that is set but unusable (an owner that is not a GitHub name, a `since` that is not `YYYY-MM-DD`, a relative `briefs`, a reviewer name outside `[a-z0-9-]`) also exits 2 and names the key without echoing the value. One refusal names every missing or unusable key at once, so a single fix and rerun is enough:
+`--owner`, `--since` and `--briefs` override the first three. A key set by neither exits 2 and names it (`sweep.owner`, `sweep.since`, `sweep.briefs`, `sweep.reviewers`). A value that is set but unusable (an owner that is not a GitHub name, a `since` that is not `YYYY-MM-DD`, a relative `briefs`, a reviewer name outside `[a-z0-9-]`) also exits 2 and names the key without echoing the value. Under `--json` the code is `not_configured` when unset keys are the only problem, else `usage_error`. One refusal names every missing or unusable key at once, so a single fix and rerun is enough:
 
 ```text
 sweep: sweep.owner, sweep.since are not set: pass --owner/--since or add them to the [sweep] table of <path>

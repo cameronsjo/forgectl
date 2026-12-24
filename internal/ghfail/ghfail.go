@@ -112,6 +112,50 @@ func (e *Categorized) Error() string { return causeNames[e.Cause] }
 // Categorize returns err's category as an error whose text is fixed.
 func Categorize(err error) error { return &Categorized{Cause: Classify(err)} }
 
+// WithCause returns err with its text unchanged and cause added to its chain,
+// for an aggregate error that names no single gh failure. Classify on the
+// result returns cause.
+func WithCause(err error, cause Cause) error {
+	if err == nil {
+		return nil
+	}
+	return &causedError{err: err, cause: &Categorized{Cause: cause}}
+}
+
+// causedError is WithCause's result. cause is first in the chain, so
+// errors.As finds it before anything err wraps.
+type causedError struct {
+	err   error
+	cause *Categorized
+}
+
+func (e *causedError) Error() string   { return e.err.Error() }
+func (e *causedError) Unwrap() []error { return []error{e.cause, e.err} }
+
+// Shared is the one category every error in errs has, or Other when they
+// differ or there are none. A timeout and an unreachable host both mean the
+// host did not answer, so a mix of the two is Unreachable.
+func Shared(errs ...error) Cause {
+	if len(errs) == 0 {
+		return Other
+	}
+	shared := Classify(errs[0])
+	for _, err := range errs[1:] {
+		c := Classify(err)
+		switch {
+		case c == shared:
+		case c.NoAnswer() && shared.NoAnswer():
+			shared = Unreachable
+		default:
+			return Other
+		}
+	}
+	return shared
+}
+
+// NoAnswer reports a cause that means the host never answered.
+func (c Cause) NoAnswer() bool { return c == Timeout || c == Unreachable }
+
 // Classify returns err's category. It reads a wrapped *exec.CommandError's
 // stderr and exit code only to match them; nothing it reads is returned.
 func Classify(err error) Cause {

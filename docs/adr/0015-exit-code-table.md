@@ -4,6 +4,8 @@
 
 *2026-11-25: the `forgectl tasks` command was removed (#1511). The `tasks` rows below (its 3 and 4, exit 7, and its usage exception) are history; no verb emits 7 now.*
 
+*2026-12-24: the JSON `code` set gained `not_configured` and `unavailable` ([amendment](#amendment-2026-12-24-two-more-json-codes)). No exit status changed, and 5 and 6 stay reserved.*
+
 Date: 2026-10-06 (accepted 2026-10-07)
 
 ## Context
@@ -177,3 +179,16 @@ It would also add the JSON `code` strings `refused` (exit 4) and `unreachable` (
 - The reference page becomes a contract. A new verb picks a class, and review checks it (the ADR-0008 checklist gains an exit-class line, added with `docs/exit-codes.md` in implementation step 5).
 - `docs/json-contract.md` stops carrying its own copy of the numbers.
 - Codes 5 and 6 are reserved. Adding them later is a new decision with its own migration.
+
+## Amendment 2026-12-24: two more JSON codes
+
+Decided by the owner on [#1150](https://github.com/cameronsjo/forgectl/issues/1150). `usage_error` covered both a typo and missing setup, and `failed` covered both a run that failed and a service that never answered. The failure object's `code` now separates them:
+
+| `code` | Exit | Meaning |
+| --- | --- | --- |
+| `not_configured` | the verb's existing status: 2, 1, or 127 for a desk host with no forgectl | A required setting is unset, or a program the verb runs is not on `PATH`. |
+| `unavailable` | 1 | A configured service did not answer. |
+
+- **No exit status moves.** Exit 5 (`unreachable`) stays reserved and no verb emits it. `unavailable` is the string that class would carry if Phase 2 is built, in place of the `unreachable` string sketched above.
+- **It breaks a caller that matches the old string.** [exit-codes.md](../exit-codes.md#json-code-strings-that-changed) lists every failure that moved.
+- **An answer that says no stays `failed`.** That covers a rejected password, a `gh` that is not signed in and a rate limit. A missing or refused credential belongs to class 3, which this amendment does not extend.

@@ -174,7 +174,7 @@ func deskRemoteResult(verb string, r deskAsksRemote, code int, runErr error, los
 	case code == deskExitSSH:
 		return WithExitCode(fmt.Errorf("%s: ssh to %s ($%s) failed (exit 255: no connection, or ssh refused it); %s", verb, r.Host, deskAsksHostEnv, lost), deskExitSSH)
 	case code == deskExitNotFound:
-		return WithExitCode(fmt.Errorf("%s: %s could not run %s (exit 127, not found); set $%s to its absolute path there; %s", verb, r.Host, r.Bin, deskAsksRemoteBinEnv, lost), deskExitNotFound)
+		return withJSONCode(WithExitCode(fmt.Errorf("%s: %s could not run %s (exit 127, not found); set $%s to its absolute path there; %s", verb, r.Host, r.Bin, deskAsksRemoteBinEnv, lost), deskExitNotFound), jsonCodeNotConfigured)
 	case code < 0:
 		return fmt.Errorf("%s: ssh to %s ended without an exit code (killed by a signal); %s", verb, r.Host, lost)
 	}

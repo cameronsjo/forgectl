@@ -6,13 +6,17 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	osexec "os/exec"
 	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/cameronsjo/forgectl/internal/ghfail"
 	"github.com/cameronsjo/forgectl/internal/meta"
+	"github.com/cameronsjo/forgectl/internal/sessions"
+	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -40,6 +44,13 @@ const (
 	// rejected a flag or a positional argument, or the verb refused the call
 	// or its setup itself with the usage exit status (runFailureCode).
 	jsonCodeUsage = "usage_error"
+	// jsonCodeNotConfigured: something the verb needs is not set up on this
+	// machine: a required setting is unset, or a program is not on PATH. The
+	// exit status is the one the verb already used, 2 or 1.
+	jsonCodeNotConfigured = "not_configured"
+	// jsonCodeUnavailable: a service the verb depends on is set up but did not
+	// answer. The exit status is unchanged; 5 stays reserved (ADR-0015).
+	jsonCodeUnavailable = "unavailable"
 	// jsonCodeFailed: the verb ran and failed before emitting its verdict,
 	// or a setup failure stopped it before fang started (jsonFamilyFailure).
 	jsonCodeFailed = "failed"
@@ -101,15 +112,51 @@ func jsonFailure(cmd *cobra.Command, err error, asJSON bool, code string) error 
 	return newSilentCodedError(ExitCode(err))
 }
 
-// runFailureCode is the code for an error a verb's RunE returned. Exit 2 means
+// runFailureCode is the code for an error a verb's RunE returned. Missing setup
+// and a service that did not answer are read from the error chain, so a verb
+// that wraps its cause with %w needs no code of its own. Otherwise exit 2 means
 // nothing was attempted (ADR-0015), so it reports usage_error; a verb need not
 // say so twice. An error that names its own code (withJSONCode) still wins,
 // in jsonFailure.
 func runFailureCode(err error) string {
+	switch {
+	case missingSetup(err):
+		return jsonCodeNotConfigured
+	case noAnswer(err):
+		return jsonCodeUnavailable
+	}
 	if err != nil && ExitCode(err) == exitUsage {
 		return jsonCodeUsage
 	}
 	return jsonCodeFailed
+}
+
+// missingSetup reports an error caused by a program that is not on PATH. A
+// missing setting has no common error, so its verb names not_configured itself
+// (withJSONCode).
+func missingSetup(err error) bool {
+	return chainIs(err, osexec.ErrNotFound) || chainIs(err, errHcNotOnPath) || ghCause(err) == ghfail.Missing
+}
+
+// noAnswer reports an error caused by a configured service that did not
+// answer: the sessions database, the hc core a worker runs on, or GitHub.
+// hcadapter.ErrCoreElsewhere is not one: that core runs, and the caller's
+// environment selects another.
+func noAnswer(err error) bool {
+	return chainIs(err, sessions.ErrUnreachable) ||
+		chainIs(err, hcadapter.ErrCoreNotRunning) ||
+		ghCause(err).NoAnswer()
+}
+
+// ghCause is the gh failure category err carries, or ghfail.Other. It reads
+// only a category a gh caller attached: ghfail.Classify on any other error
+// would take another program's timeout for GitHub's.
+func ghCause(err error) ghfail.Cause {
+	var cat *ghfail.Categorized
+	if chainAs(err, &cat) {
+		return cat.Cause
+	}
+	return ghfail.Other
 }
 
 // jsonErrTextUnavailable stands in for the text of an error whose Error
