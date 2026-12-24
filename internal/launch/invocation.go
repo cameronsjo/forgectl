@@ -134,6 +134,11 @@ type InvocationRequest struct {
 	// profile's env, so neither can drop or change it, and it cannot replace
 	// DrainWorkerEnv. Ignored unless Worker is set.
 	WorkerEnv map[string]string
+	// TurnHook, when set, is the shell command a claude worker runs at each
+	// end of a turn (its Stop and UserPromptSubmit hooks), so forgectl learns
+	// when the worker is busy or idle. The caller quotes it. Ignored unless
+	// Worker is set, and for any harness but claude.
+	TurnHook string
 	// Prompt is a worker's first brief, or a handoff launch's. It goes last
 	// in the argv, after a `--`, so the harness starts its first turn with it
 	// and no keystroke is typed into its TUI. Only a worker or a handoff takes
@@ -409,8 +414,9 @@ const workerClaudeEditSettings = `{"useAutoModeDuringPlan":false,"editorMode":"n
 // checked (nil for none); its keys are laid over the built-in settings by
 // mergeWorkerSettings, which never lets it change one forgectl sets.
 // mcpOff names the project MCP servers the worker starts with turned off
-// (workermcp.go); none adds no key.
-func withWorkerSettings(args []string, file *workerSettingsFile, mcpOff []string, role *ResolvedRole) ([]string, error) {
+// (workermcp.go); none adds no key. turnHook is the command withTurnHook adds;
+// empty adds none.
+func withWorkerSettings(args []string, file *workerSettingsFile, mcpOff []string, turnHook string, role *ResolvedRole) ([]string, error) {
 	if len(args) < 2 || args[0] != "--permission-mode" {
 		return nil, fmt.Errorf("%w: worker argv %q does not start with --permission-mode, so --settings has no anchor",
 			ErrWorkerPosture, args)
@@ -426,6 +432,9 @@ func withWorkerSettings(args []string, file *workerSettingsFile, mcpOff []string
 		return nil, err
 	}
 	if settings, err = withMCPOff(settings, mcpOff); err != nil {
+		return nil, err
+	}
+	if settings, err = withTurnHook(settings, turnHook); err != nil {
 		return nil, err
 	}
 	if role != nil {
@@ -730,7 +739,7 @@ func BuildInvocation(req InvocationRequest) (BuiltInvocation, error) {
 		if len(mcpOff) > 0 || mcpLeft > 0 {
 			notes = append(notes, workerMCPOffNote(mcpOff, mcpLeft))
 		}
-		if harnessArgs, err = withWorkerSettings(harnessArgs, file, mcpOff, resolvedRole); err != nil {
+		if harnessArgs, err = withWorkerSettings(harnessArgs, file, mcpOff, req.TurnHook, resolvedRole); err != nil {
 			return BuiltInvocation{}, err
 		}
 		if resolvedRole != nil {

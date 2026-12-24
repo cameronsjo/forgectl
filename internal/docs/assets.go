@@ -49,6 +49,12 @@ var navToggleJS []byte
 //go:embed assets/sidenav-filter.js
 var sidenavFilterJS []byte
 
+// docsSearchJS shows full-text hits for the sidenav box's query and puts "/"
+// on it. Served for the same CSP reason.
+//
+//go:embed assets/docs-search.js
+var docsSearchJS []byte
+
 // chromaArtificerCSS maps chroma's class-based token output onto the
 // Artificer syntax roles (the .tok-* map in artificer.css), replacing the
 // generated monokai sheet whose hardcoded palette ignored the theme. Served

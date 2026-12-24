@@ -69,7 +69,7 @@ func TestRenderHasOneHeader(t *testing.T) {
 	if !strings.HasPrefix(out, Marker+" from=pi-1 to=coord id=id-1\n") {
 		t.Fatalf("header: %q", out)
 	}
-	if !strings.Contains(out, `Reply with: forgectl surface send pi-1 '<text>'`) {
+	if !strings.Contains(out, `Reply with: forgectl surface send pi-1 --text '<text>'`) {
 		t.Fatalf("missing reply hint: %q", out)
 	}
 	sys := Render(Message{ID: "id-2", From: SystemSender, To: "coord", Body: "x"})

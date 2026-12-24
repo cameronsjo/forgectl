@@ -733,7 +733,6 @@ func (m deskAsksModel) marker(sel bool) string {
 }
 
 func (m deskAsksModel) askRowLine(it ask.Item, sel bool, width int) string {
-	title := capSafe(it.Ask.Title, max(min(width-24, deskAsksTitleMax), 10))
 	var tail string
 	switch it.State {
 	case ask.StateSnoozed:
@@ -746,6 +745,8 @@ func (m deskAsksModel) askRowLine(it ask.Item, sel bool, width int) string {
 			tail = a
 		}
 	}
+	// The title takes the row but for the mark, the gap and the tail (#1490).
+	title := cut(capSafe(it.Ask.Title, deskAsksTitleMax), max(width-4-ansi.StringWidth(tail), 10))
 	if sel {
 		title = m.styles.Selected.Render(title)
 	} else if it.State.Terminal() {
@@ -759,12 +760,14 @@ func (m deskAsksModel) scriptRowLine(s DeskAskScript, sel bool, width int) strin
 	if len(sha) > 12 {
 		sha = sha[:12]
 	}
-	name := capSafe(s.Name, 28)
-	what := capSafe(s.What, max(width-len(name)-30, 10))
+	tail := termsafe.SafeLineMax(s.State, 20) + " " + termsafe.SafeLineMax(sha, 64)
+	// Named as the dashboard names it: "01 merge-1201" (#1490).
+	name := cut(itemLabel(s.Name), 28)
+	what := cut(capSafe(s.What, deskAsksTitleMax), max(width-6-ansi.StringWidth(name)-ansi.StringWidth(tail), 10))
 	if sel {
 		name = m.styles.Selected.Render(name)
 	}
-	return m.marker(sel) + name + "  " + what + "  " + m.styles.Dim.Render(termsafe.SafeLineMax(s.State, 20)+" "+termsafe.SafeLineMax(sha, 64))
+	return m.marker(sel) + name + "  " + what + "  " + m.styles.Dim.Render(tail)
 }
 
 // detailLines describes the selected row.
@@ -778,7 +781,7 @@ func (m deskAsksModel) detailLines(width int) []string {
 	if r.script != nil {
 		sc := *r.script
 		lines := []string{
-			s.Header.Render(capSafe(sc.Name, width)),
+			s.Header.Render(cut(itemLabel(sc.Name), width)),
 			capSafe(sc.What, width),
 		}
 		lines = append(lines, askHashLines(s, termsafe.SafeLineMax(sc.SHA256, 64), width)...)
@@ -840,17 +843,7 @@ func (m deskAsksModel) detailLines(width int) []string {
 		}
 		lines = append(lines, s.Muted.Render(who+", not answered: "+termsafe.SafeLineMax(it.Withdrawal.Text, 200)))
 	default:
-		var keys []string
-		for _, k := range []struct {
-			key  string
-			kind ask.Kind
-			text string
-		}{{"d", ask.KindDone, "d done"}, {"r", ask.KindReply, "r reply"}, {"l", ask.KindLink, "l link"}, {"s", ask.KindSnooze, "s snooze"}} {
-			if a.Allows(k.kind) {
-				keys = append(keys, k.text)
-			}
-		}
-		lines = append(lines, s.Accent.Render("respond: "+strings.Join(keys, " · ")))
+		lines = append(lines, s.Accent.Render("respond: "+strings.Join(responseKeys(it), " · ")))
 	}
 	for _, n := range it.Notified {
 		if !n.OK {
@@ -906,6 +899,24 @@ func promptLines(style lipgloss.Style, lead string, choices []string, width int)
 	return out
 }
 
+// responseKeys are the key hints for the responses it takes now: none once it
+// is closed, and only the kinds its asker allowed.
+func responseKeys(it ask.Item) []string {
+	if it.State.Terminal() {
+		return nil
+	}
+	var keys []string
+	for _, k := range []struct {
+		kind ask.Kind
+		text string
+	}{{ask.KindDone, "d done"}, {ask.KindReply, "r reply"}, {ask.KindLink, "l link"}, {ask.KindSnooze, "s snooze"}} {
+		if it.Ask.Allows(k.kind) {
+			keys = append(keys, k.text)
+		}
+	}
+	return keys
+}
+
 func answerText(r ask.Response) string {
 	switch r.Kind {
 	case ask.KindReply:
@@ -953,7 +964,14 @@ func (m deskAsksModel) footerLines(width int) []string {
 		}
 		lines = append(lines, st.Render(ansi.Truncate(m.status, width, "…")))
 	}
-	lines = append(lines, s.Muted.Render(ansi.Truncate("↑/↓ select · enter details · d done · r reply · l link · s snooze · ? help · q quit", width, "…")))
+	// Only the keys the selected row takes: a script, or an ask that allows
+	// some responses, offers no key that would be refused (#1490).
+	hints := []string{"↑/↓ select", "enter details"}
+	if it, ok := m.selectedAsk(); ok {
+		hints = append(hints, responseKeys(it)...)
+	}
+	hints = append(hints, "? help", "q quit")
+	lines = append(lines, s.Muted.Render(ansi.Truncate(strings.Join(hints, " · "), width, "…")))
 	return lines
 }
 

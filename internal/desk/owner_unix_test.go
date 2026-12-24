@@ -392,7 +392,7 @@ func TestClaimChangedSkipFailureReleasesAsChanged(t *testing.T) {
 	savedRead, savedSkip := readClaimed, skipClaimedChanged
 	t.Cleanup(func() { readClaimed, skipClaimedChanged = savedRead, savedSkip })
 	readClaimed = func(*Desk, string) ([]byte, error) { return []byte("echo swapped\n"), nil }
-	skipClaimedChanged = func(*Desk, string, Kind, Meta, string) error { return errors.New("changed skip failed") }
+	skipClaimedChanged = func(*Desk, string, Kind, Meta, []byte) error { return errors.New("changed skip failed") }
 	_, err := d.Claim("01-hi", queuedSHA(t, d, "01-hi"))
 	if err == nil || !strings.Contains(err.Error(), "changed skip failed") {
 		t.Fatalf("Claim = %v, want the skip failure", err)

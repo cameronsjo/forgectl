@@ -97,7 +97,7 @@ func (v *deskRunView) flowEvents(st theme.Styles, width, rows int) []string {
 	if v.folder == nil || v.folder.Len() == 0 {
 		return []string{st.Muted.Render(" " + noEventsText(v.delta.Live))}
 	}
-	return runEvents(st, v.folder, v.at, width, rows, v.raw)
+	return runEvents(st, v.folder, v.at, width, rows, v.eventText)
 }
 
 // flowWindow is rows lines of chart that keep line focus in view, a third

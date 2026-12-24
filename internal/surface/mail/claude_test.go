@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -222,5 +223,77 @@ func TestClaudeKnownSocket(t *testing.T) {
 	lines := inbox.next(t)
 	if len(lines) != 1 || strings.Contains(lines[0], "session_id") {
 		t.Fatalf("frame should carry no session id: %q", lines)
+	}
+}
+
+// A worker's recorded socket reaches a session whose registry forgectl does not
+// read (a --profile worker's), and gives way to the registry when the session
+// was restarted or its socket path went to another session.
+func TestClaudeWorkerSocket(t *testing.T) {
+	base := shortTempDir(t)
+	work := filepath.Join(base, "wt")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	recorded := startInbox(t, base, "r.sock")
+	current := startInbox(t, base, "c.sock")
+	session := func(pid int, cwd, name, socket string) map[string]any {
+		return map[string]any{"pid": pid, "cwd": cwd, "name": name, "messagingSocketPath": socket}
+	}
+	for _, tc := range []struct {
+		name     string
+		socket   string
+		sessions []map[string]any
+		want     *fakeInbox
+	}{
+		{"unlisted but answering", recorded.path, nil, recorded},
+		{"renamed session", recorded.path, []map[string]any{session(1, work, "renamed", recorded.path)}, recorded},
+		{"restarted", filepath.Join(base, "gone.sock"), []map[string]any{session(2, work, "w1", current.path)}, current},
+		{"path reused", recorded.path, []map[string]any{session(1, base, "other", recorded.path), session(2, work, "w1", current.path)}, current},
+		{"path reused, worker gone", recorded.path, []map[string]any{session(1, base, "other", recorded.path)}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := t.TempDir()
+			for i, s := range tc.sessions {
+				writeSession(t, config, i+1, s)
+			}
+			a := ClaudeAdapter{ConfigDir: config, Timeout: 2 * time.Second}
+			_, err := a.Deliver(context.Background(), Worker{Name: "w1", Worktree: work, Socket: tc.socket}, Message{ID: "m"}, "hi")
+			if tc.want == nil {
+				if !IsRetryable(err) {
+					t.Fatalf("err = %v, want it to stay queued", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.want.next(t)
+		})
+	}
+}
+
+// An idle event that cannot get the mailbox gives its watchers back before
+// Claude Code would kill the hook, so the next idle still notifies them.
+func TestEventKeepsWatchersWhenTheMailboxIsBusy(t *testing.T) {
+	s, _ := newTestService(t, &fakeAdapter{})
+	if err := s.Watch("pi-1", "coord"); err != nil {
+		t.Fatal(err)
+	}
+	prev := eventLockWait
+	eventLockWait = 50 * time.Millisecond
+	t.Cleanup(func() { eventLockWait = prev })
+	idle := Event{Worker: "pi-1", State: StateIdle}
+	err := s.Box.Locked(func(*Tx) error {
+		if _, err := s.ApplyEvent(context.Background(), idle); !errors.Is(err, ErrLockTimeout) {
+			t.Errorf("err = %v, want ErrLockTimeout", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.ApplyEvent(context.Background(), idle); err != nil || len(got) != 1 {
+		t.Fatalf("next idle notified %v, %v", got, err)
 	}
 }

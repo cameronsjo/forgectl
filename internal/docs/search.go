@@ -10,6 +10,7 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -37,6 +38,8 @@ const (
 	// one rune of slack for a window that starts mid-rune. It is enough for
 	// snippetAround to cut the same snippet it would from the whole line.
 	snippetWindowBytes = (maxSnippetRunes + 1) * utf8.UTFMax
+	// maxHitsPerDoc is how many matching lines rg reports for one doc.
+	maxHitsPerDoc = 5
 	// maxSearchStderrBytes caps the rg diagnostics kept for an error message.
 	maxSearchStderrBytes = 4 << 10
 	// maxSearchErrorRunes caps one SearchError.Message after escaping.
@@ -110,6 +113,9 @@ type SearchResponse struct {
 	// SkippedPaths is additive (ADR-0008): a separate key because Skipped
 	// already counts dropped hits.
 	SkippedPaths []SkippedPath `json:"skipped_paths"`
+	// oversized is how many of Skipped were records over maxRgRecordBytes,
+	// which may have been good hits; the rest were refused by the index.
+	oversized int
 }
 
 // ValidateQuery rejects a query before any subprocess sees it: an empty or
@@ -210,7 +216,7 @@ func rgArgs(query, path string) []string {
 		"--iglob=*.markdown",
 		"--glob=!node_modules/",
 		"--glob=!vendor/",
-		"--max-count=5",
+		"--max-count=" + strconv.Itoa(maxHitsPerDoc),
 		"--max-filesize=1M",
 		"--sort=path",
 		"--",
@@ -341,6 +347,7 @@ func (s Searcher) searchRoot(ctx context.Context, idx *Index, root Root, rgPath,
 	runErr := s.Runner.RunStreaming(runCtx, nil, stream, stderr, rgPath, rgArgs(q, path)...)
 	stream.Close()
 	resp.Skipped += stream.oversized
+	resp.oversized += stream.oversized
 
 	if ctxErr := ctx.Err(); ctxErr != nil && !resp.Truncated {
 		return false, fmt.Errorf("docs search: %w", ctxErr)

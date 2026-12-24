@@ -122,6 +122,9 @@ type Heading struct {
 	// Slug is the id goldmark's auto-heading-id pass assigned this
 	// heading, lowercase per goldmark's own convention.
 	Slug string
+	// Line is the 1-based line of the file the heading starts on, frontmatter
+	// included, or 0 when it has no text to take a position from.
+	Line int
 }
 
 // rootIndex holds one root's link-resolution lookup tables. Task 3
