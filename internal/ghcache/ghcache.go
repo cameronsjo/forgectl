@@ -34,6 +34,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -44,7 +45,14 @@ import (
 	"github.com/cameronsjo/forgectl/internal/ghfail"
 )
 
-// How long each kind of result is served without asking GitHub again.
+// The kinds of query whose lifetime can be configured (WithTTL).
+const (
+	KindPullRequests = "prs"
+	KindRepoList     = "repos"
+)
+
+// How long each kind of result is served without asking GitHub again, unless
+// WithTTL says otherwise.
 const (
 	// PullRequestTTL covers the @me pull-request searches. The search API
 	// allows 30 requests a minute.
@@ -141,6 +149,24 @@ type Cache struct {
 	now  func() time.Time
 	// waits is set on WaitForRefetch's copy.
 	waits bool
+	// ttls replaces a query's own TTL, by Kind (WithTTL). Never modified once
+	// set, because copies share it.
+	ttls map[string]time.Duration
+}
+
+// WithTTL is c with ttl in place of the TTL of every query of that kind. A ttl
+// of 0 changes nothing.
+func (c *Cache) WithTTL(kind string, ttl time.Duration) *Cache {
+	if c == nil || ttl == 0 {
+		return c
+	}
+	w := *c
+	w.ttls = maps.Clone(c.ttls)
+	if w.ttls == nil {
+		w.ttls = map[string]time.Duration{}
+	}
+	w.ttls[kind] = ttl
+	return &w
 }
 
 // WaitForRefetch is c for a caller that cannot say a result is stale. When
@@ -243,6 +269,9 @@ func (e entry) serve(now time.Time, ttl time.Duration) (string, Freshness, error
 func (c *Cache) Read(ctx context.Context, run exec.Runner, q Query) (string, Freshness, error) {
 	if c == nil {
 		return live(ctx, run, q, time.Now)
+	}
+	if ttl, ok := c.ttls[q.Kind]; ok {
+		q.TTL = ttl
 	}
 	login := storedLogin(ctx, run, q.Host)
 	if login == "" {

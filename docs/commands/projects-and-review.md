@@ -68,7 +68,7 @@ Key order is stable and `items` comes last, so a caller that reads only the firs
 
 ## How old the GitHub rows are
 
-`projects list` reuses a GitHub listing for up to five minutes, across processes, and says `GitHub rows as of 14:02` on stderr. `--refresh` asks GitHub now, so use it to see a repository you just created. When GitHub fails and there is an earlier listing, its rows stay and a note gives the cause and their age; `--strict` still exits 1. Under `--json`, any `--limit` adds a `github` object (`fetched_at`, `stale`, `last_error`) before `items`. Local and Gitea rows are always read now, and `pick`, `clone` and `worktree` always ask GitHub. See [the shared GitHub cache](../github-cache.md).
+`projects list` reuses a GitHub listing for up to five minutes by default, across processes, and says `GitHub rows as of 14:02` on stderr. `--refresh` asks GitHub now, so use it to see a repository you just created. When GitHub fails and there is an earlier listing, its rows stay and a note gives the cause and their age; `--strict` still exits 1. Under `--json`, any `--limit` adds a `github` object (`fetched_at`, `stale`, `last_error`) before `items`. Local and Gitea rows are always read now, and `pick`, `clone` and `worktree` always ask GitHub. See [the shared GitHub cache](../github-cache.md).
 
 **`projects list` has no `--dir` flag.** Its local scan reads the real projects root (`PROJECTS_DIR`, read-only), so a test or a review of this verb must point `PROJECTS_DIR` at a fixture directory.
 

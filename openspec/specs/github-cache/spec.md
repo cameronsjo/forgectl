@@ -6,7 +6,7 @@ forgectl processes share recent GitHub results on disk, so a list several of the
 ## Requirements
 
 ### Requirement: Shared results for displayed lists
-`pr dash`, `status` and `projects list` SHALL reuse a GitHub result another forgectl process saved: pull-request searches for up to one minute and repository lists for up to five. `--refresh` on each SHALL ask GitHub and save the answer.
+`pr dash`, `status` and `projects list` SHALL reuse a GitHub result another forgectl process saved: pull-request searches for up to one minute and repository lists for up to five, unless `[github_cache]` sets other lifetimes. `--refresh` on each SHALL ask GitHub and save the answer.
 
 #### Scenario: Two dashboards
 - **WHEN** `pr dash` runs twice within a minute
@@ -69,3 +69,19 @@ When the directory, a lock or an entry cannot be used, the verb SHALL ask GitHub
 #### Scenario: Unwritable cache directory
 - **WHEN** the cache directory cannot be created
 - **THEN** `pr dash` shows GitHub's answer as if there were no cache
+
+### Requirement: Configurable lifetimes
+`[github_cache] pr_ttl_seconds` SHALL set how long pull-request searches are reused and `repo_ttl_seconds` how long repository lists are. Each unset key SHALL keep its default. A set value MUST be from 1 to 86400; any other, 0 included, MUST be refused when the file loads, naming the key. The process reading a saved result SHALL judge its age by its own configuration.
+
+#### Scenario: Longer pull-request lifetime
+- **WHEN** `pr_ttl_seconds = 600` is set and `pr dash` runs five minutes after another `pr dash`
+- **THEN** it makes no GitHub search and its rows are not marked stale
+
+#### Scenario: One key set
+- **WHEN** only `repo_ttl_seconds` is set
+- **THEN** pull-request searches are still reused for one minute
+
+#### Scenario: Refused value
+- **WHEN** `pr_ttl_seconds = 0` is set and `pr dash` runs
+- **THEN** it exits 2 naming `github_cache.pr_ttl_seconds`
+- **AND** `forgectl config` runs and marks that key refused

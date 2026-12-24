@@ -18,7 +18,7 @@ forgectl status --tui                    # the cockpit: the same sections on one
 | Section | Source | Same data as |
 | --- | --- | --- |
 | `git` | Working-tree state of every local project under the projects root (`$PROJECTS_DIR`, else `~/Projects`). Local only: it runs `git status` per project and never queries a forge. | the local clones in `projects list` |
-| `prs` | Your active clean-room reviews, the PRs awaiting your review, and your own open PRs. The last two are `gh search prs` calls on the configured `[github]` host, reused for up to a minute ([the shared GitHub cache](../github-cache.md)). | `pr dash --json` |
+| `prs` | Your active clean-room reviews, the PRs awaiting your review, and your own open PRs. The last two are `gh search prs` calls on the configured `[github]` host, reused for up to a minute by default ([the shared GitHub cache](../github-cache.md)). | `pr dash --json` |
 | `clean` | The dry-run reclaim total for dep/build directories under the `[clean]` root. | `clean --json`, totals only |
 | `bench` | The hearth and chronicle health card. | `bench status --json` |
 
