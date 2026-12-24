@@ -4,8 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // ErrNotTurnEvent marks a hook or notify payload that is well formed but is
@@ -48,7 +49,7 @@ func ParseClaudeHook(data []byte) (WorkerState, error) {
 // the word, the brief's 12-hex marker and a colon, with any markdown emphasis.
 // It is worker.FindReport's pattern without the screen's bullets, for a
 // message read whole; a cli test pins the two together.
-var reportLine = regexp.MustCompile("(?m)^[ \\t]*[*_`]*REPORT[ \\t]+([0-9a-f]{12})[*_`]*:")
+var reportLine = lazyregexp.New("(?m)^[ \\t]*[*_`]*REPORT[ \\t]+([0-9a-f]{12})[*_`]*:")
 
 // ReportMarker is the brief marker of the last REPORT line in the final
 // message a turn-end payload carries (Claude Code's last_assistant_message,
