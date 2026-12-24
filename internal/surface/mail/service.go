@@ -18,10 +18,14 @@ type Service struct {
 	Policy   Policy
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
+	// Transition, when set, names the event kind a worker's change of state
+	// makes, or "". ApplyEvent saves it as owed (Worker.Owed) in the same
+	// write as the state, so a lost feed write leaves a trace to retry from.
+	Transition func(before, after Worker) string
 	// Recorded, when set, is called once ApplyEvent has written a worker's new
-	// row, with the row before and after, and before any mail moves: a flush
-	// can use up the time a harness gives its hook.
-	Recorded func(before, after Worker)
+	// row, with that row, and before any mail moves: a flush can use up the
+	// time a harness gives its hook.
+	Recorded func(after Worker)
 }
 
 // EventFlushBudget bounds the flush an idle event runs. A harness waits for
@@ -346,7 +350,7 @@ func (s *Service) ApplyEvent(ctx context.Context, ev Event) ([]string, error) {
 	now := s.now()
 	var watchers []string
 	var otherThread error
-	var before, after Worker
+	var after Worker
 	eager := ""
 	err := s.Roster.Update(ev.Worker, func(w *Worker) error {
 		if w.Launch != "" && ev.Launch != w.Launch {
@@ -363,16 +367,15 @@ func (s *Service) ApplyEvent(ctx context.Context, ev Event) ([]string, error) {
 			otherThread = fmt.Errorf("codex notify for thread %s, not this worker's (now marked detached): %w", quoteTrunc(ev.ThreadID), ErrNotTurnEvent)
 			return nil
 		}
-		before = *w
+		before := *w
 		w.State = ev.State
 		switch {
 		case ev.State != StateIdle:
 			w.ReportedLast = false
-		case ev.Report != "" && ev.Report != w.Reported:
+		case ev.Report != "" && !slices.Contains(w.Reported, ev.Report):
 			w.ReportedLast = true
-		}
-		if ev.Report != "" {
-			w.Reported = ev.Report
+			w.Reported = append(w.Reported, ev.Report)
+			w.Reported = w.Reported[max(0, len(w.Reported)-maxReported):]
 		}
 		w.StateAt = now
 		if w.Harness == HarnessClaude && !w.Coordinator && filepath.IsAbs(ev.Socket) {
@@ -396,6 +399,11 @@ func (s *Service) ApplyEvent(ctx context.Context, ev Event) ([]string, error) {
 			watchers = w.Watchers
 			w.Watchers = nil
 		}
+		if s.Transition != nil {
+			if kind := s.Transition(before, *w); kind != "" {
+				w.Owe(kind)
+			}
+		}
 		after = *w
 		return nil
 	})
@@ -406,7 +414,7 @@ func (s *Service) ApplyEvent(ctx context.Context, ev Event) ([]string, error) {
 		return nil, otherThread
 	}
 	if s.Recorded != nil {
-		s.Recorded(before, after)
+		s.Recorded(after)
 	}
 	if ev.State != StateIdle {
 		return nil, nil

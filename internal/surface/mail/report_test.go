@@ -3,6 +3,7 @@ package mail
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 )
 
@@ -27,12 +28,45 @@ func TestParseClaudeHookWaits(t *testing.T) {
 	}
 }
 
+// TestRowStaysBounded: neither a long-lived worker nor a feed that never takes
+// a write grows the roster row without end, and the newest entries stay.
+func TestRowStaysBounded(t *testing.T) {
+	dir := t.TempDir()
+	r := FileRoster{Dir: dir}
+	if err := r.Put(Worker{Name: "w1", Harness: HarnessClaude}); err != nil {
+		t.Fatal(err)
+	}
+	kinds := []string{"done", "idle"}
+	i := 0
+	svc := &Service{Box: Mailbox{Dir: dir}, Roster: r, Transition: func(_, _ Worker) string { return kinds[i%2] }}
+	last := ""
+	for ; i < maxReported+5; i++ {
+		last = fmt.Sprintf("%012x", i)
+		if _, err := svc.ApplyEvent(t.Context(), Event{Worker: "w1", State: StateIdle, Report: last}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w, err := r.Get("w1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(w.Reported); n != maxReported || w.Reported[n-1] != last {
+		t.Errorf("Reported = %q, want the newest %d", w.Reported, maxReported)
+	}
+	if len(w.Owed) != 2 || w.Owed[0].Kind != "idle" || w.Owed[1].Kind != "done" {
+		t.Errorf("Owed = %+v, want one idle then one done", w.Owed)
+	}
+}
+
 func TestReportMarker(t *testing.T) {
 	const m = "0123456789ab"
 	for text, want := range map[string]string{
-		"All done.\n\nREPORT " + m + ": fixed it on feat/x": m,
-		"**REPORT " + m + ":** fixed it":                    m,
-		"REPORT aaaaaaaaaaaa: old\nREPORT " + m + ": new":   m,
+		"All done.\n\nREPORT " + m + ": fixed it on feat/x":                  m,
+		"**REPORT " + m + ":** fixed it":                                     m,
+		"REPORT aaaaaaaaaaaa: old\n\nREPORT " + m + ": new":                  m,
+		"Done.\r\n \r\nREPORT " + m + ": fixed\r\nit all\r\n":                m,
+		"The brief asks for:\n\nREPORT " + m + ": summary\n\nI am not done.": "",
+		"The brief asks for:\nREPORT " + m + ": summary":                     "",
 		"": "",
 		"I will end with the word REPORT and the code " + m + ", then:": "",
 		"see REPORT " + m + ": mid-line":                                "",

@@ -504,9 +504,11 @@ no delivery after 5 seconds; the rest stays queued. An event from an earlier
 worker of the same name is ignored.
 
 It also writes the worker's transition to the event feed of the session that
-launched it (forgectl events feed): worker.done when the turn's final message
-ends in the brief's REPORT line, worker.idle when a turn ends without one, and
-worker.blocked when a dialog waits or an API error ended the turn.
+launched it (forgectl events feed): worker.done when the last paragraph of the
+turn's final message starts with a new REPORT line, worker.idle when a turn
+ends without one, and worker.blocked when a dialog waits or an API error
+ended the turn. A transition whose feed write failed is written by the next
+event or the worker's exit.
 
   claude  reads the hook's JSON from stdin (or the payload argument)
   codex   reads the notify JSON codex passes as the last argument
@@ -610,14 +612,12 @@ func runSurfaceEvent(cmd *cobra.Command, deps module.Deps, getenv func(string) s
 		ev.Socket = mail.ClaudeSocket(getenv)
 	}
 	var feedErr error
-	sess.svc.Recorded = func(before, after mail.Worker) {
-		if kind := workerTransition(before, after); kind != "" {
-			feedErr = recordWorkerEvent(sess.ledger, after, kind)
-		}
-	}
+	sess.svc.Transition = workerTransition
+	sess.svc.Recorded = func(after mail.Worker) { feedErr = writeOwedEvents(sess.ledger, after) }
 	notified, err := sess.svc.ApplyEvent(cmd.Context(), ev)
 	// A feed that could not be written fails the event only now, once the
-	// mail has moved. RecordWorker waits a few seconds at most.
+	// mail has moved. RecordWorker waits a few seconds at most, and what it
+	// did not write stays owed for the next event.
 	err = errors.Join(err, feedErr)
 	if errors.Is(err, mail.ErrNotTurnEvent) {
 		if asJSON {

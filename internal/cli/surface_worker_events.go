@@ -2,6 +2,7 @@ package cli
 
 import (
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/events"
@@ -17,7 +18,8 @@ import (
 // claudeSessionIDEnv is the session id Claude Code gives its Bash commands.
 const claudeSessionIDEnv = "CLAUDE_CODE_SESSION_ID"
 
-// workerTransition is the event kind a turn event makes, or "" for none.
+// workerTransition is the event kind a turn event makes, or "" for none. A row
+// with no owner has no feed to write to, so it makes none.
 //
 // A report counts once, by its brief's marker, so a later turn that repeats
 // it is not a second finish. Idle is news only when the worker was not idle:
@@ -25,11 +27,14 @@ const claudeSessionIDEnv = "CLAUDE_CODE_SESSION_ID"
 // between them. Every wait is news, because two dialogs can open in one turn
 // with no event in between.
 func workerTransition(before, after mail.Worker) string {
+	if after.Coordinator || after.OwnerSession == "" {
+		return ""
+	}
 	switch after.State {
 	case mail.StateWaiting:
 		return events.KindWorkerBlocked
 	case mail.StateIdle:
-		if after.Reported != before.Reported {
+		if !slices.Equal(after.Reported, before.Reported) {
 			return events.KindWorkerDone
 		}
 		if before.State != mail.StateIdle {
@@ -38,6 +43,27 @@ func workerTransition(before, after mail.Worker) string {
 	case mail.StateBusy, mail.StateUnknown, mail.StateAbsent:
 	}
 	return ""
+}
+
+// writeOwedEvents writes the events w's row owes its owner's feed, oldest
+// first, and takes each off the row once the feed has it. It stops at the
+// first failure, which leaves the rest for the next hook event or the worker's
+// exit. A process killed between the two writes leaves an event owed that the
+// feed already has: a repeat is better than a coordinator that never hears.
+func writeOwedEvents(ledger string, w mail.Worker) error {
+	for _, owed := range w.Owed {
+		if err := recordWorkerEvent(ledger, w, owed.Kind); err != nil {
+			return err
+		}
+		err := mail.FileRoster{Dir: ledger}.Update(w.Name, func(row *mail.Worker) error {
+			row.Owed = slices.DeleteFunc(row.Owed, func(o mail.OwedEvent) bool { return o.ID == owed.ID })
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // recordWorkerEvent writes one event to the feed of w's owner. A row with no
@@ -85,7 +111,8 @@ func workerExitKind(w mail.Worker, code int) string {
 // worker's terminal open.
 const workerExitWait = 5 * time.Second
 
-// noteWorkerExit records that a worker's program ended. env is the environment
+// noteWorkerExit records that a worker's program ended, after any event the
+// worker's hooks still owed. env is the environment
 // the launch built for it and exitErr is reap's result. A harness that is not
 // a worker with a coordinator records nothing. It is best effort and silent:
 // the trampoline's stderr is the terminal manager's pane.
@@ -105,6 +132,7 @@ func noteWorkerExit(env []string, exitErr error) {
 		if err != nil || w.Launch != envValue(env, mail.EnvLaunch) {
 			return
 		}
+		_ = writeOwedEvents(ledger, w)
 		if kind := workerExitKind(w, code); kind != "" {
 			_ = recordWorkerEvent(ledger, w, kind)
 		}

@@ -46,12 +46,17 @@ type Worker struct {
 	// the coordinator's own row, for a launcher whose id is unknown, and on a
 	// row from before the field.
 	OwnerSession string `json:"owner_session,omitempty"`
-	// Reported is the brief marker of the last REPORT line this worker ended
-	// a turn with (ReportMarker), so one report counts once.
-	Reported string `json:"reported,omitempty"`
+	// Reported is the brief markers of the REPORT lines this worker ended a
+	// turn with (ReportMarker), oldest first and at most maxReported, so one
+	// report counts once.
+	Reported []string `json:"reported_markers,omitempty"`
 	// ReportedLast is set while the worker's latest turn is the one that ended
 	// with a new report. The next prompt or wait clears it; Reported stays.
 	ReportedLast bool `json:"reported_last,omitempty"`
+	// Owed is the transitions not yet known to be in the owner's event feed,
+	// oldest first and at most one of each kind. Each is saved with the state
+	// that made it and removed once the feed has it.
+	Owed []OwedEvent `json:"owed,omitempty"`
 	// Socket is the claude inbox socket when known directly (the coordinator's
 	// own CLAUDE_CODE_MESSAGING_SOCKET, or a worker's, which its turn hook
 	// reports), or the pi extension's socket.
@@ -68,6 +73,28 @@ type Worker struct {
 	StateAt    time.Time   `json:"state_at"`
 	// Watchers get one notice from forgectl when this worker next goes idle.
 	Watchers []string `json:"watchers,omitempty"`
+}
+
+// OwedEvent is one transition still to be written to the owner's feed. ID
+// tells it from a later one of the same kind.
+type OwedEvent struct {
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
+}
+
+// maxReported bounds Worker.Reported.
+const maxReported = 32
+
+// Owe adds an event of kind to w.Owed. It takes the place of one already owed
+// of that kind, so a feed that stays broken cannot grow the row.
+func (w *Worker) Owe(kind string) {
+	owed := make([]OwedEvent, 0, len(w.Owed)+1)
+	for _, o := range w.Owed {
+		if o.Kind != kind {
+			owed = append(owed, o)
+		}
+	}
+	w.Owed = append(owed, OwedEvent{ID: newID(), Kind: kind})
 }
 
 // ErrUnknownWorker is returned for a name that is not in the roster.

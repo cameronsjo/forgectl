@@ -4,6 +4,7 @@ package cli
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -156,6 +157,89 @@ func TestWorkerTransitionsReachTheOwnersFeed(t *testing.T) {
 	exit("after a crash behind a repeated report", "exit 1", 1, events.KindWorkerBlocked)
 }
 
+// ownedWorker launches claude worker w1 for session "owner" and becomes it. It
+// returns the worker's environment and the owner's state home.
+func ownedWorker(t *testing.T) (env []string, stateHome string) {
+	t.Helper()
+	socket, _ := claudeInbox(t)
+	stateHome = launcherSession(t, socket)
+	t.Setenv(claudeSessionIDEnv, "owner")
+	inv, _ := hcWorkerInvocation(t, "w1", "claude", nil)
+	becomeWorker(t, inv.Env)
+	return inv.Env, stateHome
+}
+
+// stopWith runs the worker's Stop hook with message and returns its exit code.
+func stopWith(t *testing.T, message string) int {
+	t.Helper()
+	b, err := json.Marshal(map[string]string{"hook_event_name": "Stop", "last_assistant_message": message})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, code := runSurface(t, string(b), "event", "--harness", "claude")
+	return code
+}
+
+// TestFailedFeedWriteStaysOwed: a report whose feed write fails is written by
+// the next hook event or by the worker's exit, whichever comes first, once.
+//
+// Mutations that turn it red: drop the Owe call in ApplyEvent, the
+// writeOwedEvents call in noteWorkerExit, or the row update in writeOwedEvents.
+func TestFailedFeedWriteStaysOwed(t *testing.T) {
+	const report = "REPORT 0123456789ab: done"
+	const done = events.KindWorkerDone + " w1"
+	for name, next := range map[string]func(t *testing.T, env []string){
+		"retried hook": func(t *testing.T, _ []string) {
+			if code := stopWith(t, report); code != 0 {
+				t.Errorf("the retried hook exits %d", code)
+			}
+		},
+		"clean exit":      func(t *testing.T, env []string) { runTrampoline(t, env, "exit 0", 0) },
+		"closed terminal": func(t *testing.T, env []string) { runTrampoline(t, env, "exit 143", 143) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			env, stateHome := ownedWorker(t)
+			// A directory where the feed belongs makes its write fail.
+			feed := filepath.Join(stateHome, "forgectl", "events", "feed.owner.jsonl")
+			if err := os.MkdirAll(feed, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if code := stopWith(t, report); code == 0 {
+				t.Fatal("the hook exits 0 with its feed unwritable, so this proves nothing")
+			}
+			if err := os.Remove(feed); err != nil {
+				t.Fatal(err)
+			}
+			next(t, env)
+			if got := feedOf(t, stateHome, "owner"); !slices.Equal(got, []string{done}) {
+				t.Fatalf("feed = %q, want one %q", got, done)
+			}
+			stopWith(t, report)
+			runTrampoline(t, env, "exit 0", 0)
+			if got := feedOf(t, stateHome, "owner"); !slices.Equal(got, []string{done}) {
+				t.Errorf("after a later hook and exit the feed = %q, want one %q", got, done)
+			}
+		})
+	}
+}
+
+// TestEarlierReportCountsOnce: reports A, B, A are two finishes, not three.
+func TestEarlierReportCountsOnce(t *testing.T) {
+	_, stateHome := ownedWorker(t)
+	for _, marker := range []string{"aaaaaaaaaaaa", "bbbbbbbbbbbb", "aaaaaaaaaaaa"} {
+		if _, errOut, code := runSurface(t, `{"hook_event_name":"UserPromptSubmit"}`, "event", "--harness", "claude"); code != 0 {
+			t.Fatalf("exit %d, %s", code, errOut)
+		}
+		if code := stopWith(t, "REPORT "+marker+": done"); code != 0 {
+			t.Fatalf("exit %d", code)
+		}
+	}
+	want := []string{events.KindWorkerDone + " w1", events.KindWorkerDone + " w1", events.KindWorkerIdle + " w1"}
+	if got := feedOf(t, stateHome, "owner"); !slices.Equal(got, want) {
+		t.Errorf("feed = %q, want %q", got, want)
+	}
+}
+
 // runTrampoline runs script as a launched harness with env, through the real
 // trampoline, and checks its exit code is mirrored.
 func runTrampoline(t *testing.T, env []string, script string, wantCode int) {
@@ -203,10 +287,11 @@ func TestWorkerWithNoOwnerSession(t *testing.T) {
 func TestWorkerExitKind(t *testing.T) {
 	busy := mail.Worker{State: mail.StateBusy}
 	waiting := mail.Worker{State: mail.StateWaiting}
-	reported := mail.Worker{State: mail.StateIdle, Reported: "0123456789ab", ReportedLast: true}
+	markers := []string{"0123456789ab"}
+	reported := mail.Worker{State: mail.StateIdle, Reported: markers, ReportedLast: true}
 	// It reported an earlier brief, then ended a later turn with no report.
-	laterTurn := mail.Worker{State: mail.StateIdle, Reported: "0123456789ab"}
-	resumed := mail.Worker{State: mail.StateBusy, Reported: "0123456789ab"}
+	laterTurn := mail.Worker{State: mail.StateIdle, Reported: markers}
+	resumed := mail.Worker{State: mail.StateBusy, Reported: markers}
 	for _, tc := range []struct {
 		w    mail.Worker
 		code int
@@ -242,7 +327,7 @@ func TestReportMarkerAgreesWithFindReport(t *testing.T) {
 	}
 	for _, text := range []string{
 		"REPORT " + marker + ": done",
-		"done\n  **REPORT " + marker + "**: done",
+		"done\n\n  **REPORT " + marker + "**: done",
 		"`REPORT  " + marker + ":` done",
 		"the REPORT " + marker + ": mid-line",
 		"REPORT " + strings.ToUpper(marker) + "x: other",

@@ -49,12 +49,14 @@ func ParseClaudeHook(data []byte) (WorkerState, error) {
 // the word, the brief's 12-hex marker and a colon, with any markdown emphasis.
 // It is worker.FindReport's pattern without the screen's bullets, for a
 // message read whole; a cli test pins the two together.
-var reportLine = lazyregexp.New("(?m)^[ \\t]*[*_`]*REPORT[ \\t]+([0-9a-f]{12})[*_`]*:")
+var reportLine = lazyregexp.New("^[ \\t]*[*_`]*REPORT[ \\t]+([0-9a-f]{12})[*_`]*:")
 
-// ReportMarker is the brief marker of the last REPORT line in the final
-// message a turn-end payload carries (Claude Code's last_assistant_message,
-// Codex's last-assistant-message), or "". Only the marker leaves the message:
-// none of its words are kept.
+// ReportMarker is the brief marker of the REPORT line in the final message a
+// turn-end payload carries (Claude Code's last_assistant_message, Codex's
+// last-assistant-message), or "". The line counts only as the first line of
+// the last paragraph, where a brief asks for it, so a message that quotes one
+// further up is no report. Only the marker leaves the message: none of its
+// words are kept.
 func ReportMarker(data []byte) string {
 	var p struct {
 		Claude string `json:"last_assistant_message"`
@@ -67,11 +69,16 @@ func ReportMarker(data []byte) string {
 	if text == "" {
 		text = p.Codex
 	}
-	all := reportLine.FindAllStringSubmatch(text, -1)
-	if len(all) == 0 {
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	first := len(lines) - 1
+	for first > 0 && strings.TrimSpace(lines[first-1]) != "" {
+		first--
+	}
+	m := reportLine.FindStringSubmatch(lines[first])
+	if m == nil {
 		return ""
 	}
-	return all[len(all)-1][1]
+	return m[1]
 }
 
 // codexTitlePrompt opens the first input message of the internal thread
