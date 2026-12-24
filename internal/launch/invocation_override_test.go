@@ -826,7 +826,7 @@ func TestWorkerSettingsKeepClassifyAllShellThroughMerges(t *testing.T) {
 	role := &ResolvedRole{DisabledPlugins: []string{"artificer-voice@workbench"}}
 	for _, mode := range []string{"plan", "default", "acceptEdits", "auto"} {
 		t.Run(mode, func(t *testing.T) {
-			args, err := withWorkerSettings([]string{"--permission-mode", mode}, file, []string{"local-db"}, role)
+			args, err := withWorkerSettings([]string{"--permission-mode", mode}, file, []string{"local-db"}, "'/opt/forgectl' surface event --harness claude", role)
 			if err != nil {
 				t.Fatal(err)
 			}

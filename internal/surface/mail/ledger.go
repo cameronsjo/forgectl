@@ -13,6 +13,14 @@ const (
 	EnvLedger = "FORGECTL_LEDGER"
 	EnvWorker = "FORGECTL_WORKER"
 	EnvInbox  = "FORGECTL_INBOX"
+	// EnvBin is the absolute path of the forgectl that launched the worker.
+	// The pi extension runs it, so an older forgectl first on PATH is not
+	// what reports the worker's turns (forgectl#1193).
+	EnvBin = "FORGECTL_BIN"
+	// EnvLaunch is a random id for one launch, also on the worker's roster
+	// row, so a turn event names the launch it came from and not only the
+	// worker's name.
+	EnvLaunch = "FORGECTL_WORKER_LAUNCH"
 	// EnvDrainWorker is launch.DrainWorkerEnv, which forgectl sets on every
 	// worker it launches. Repeated here so mail does not import launch; a
 	// cli test pins the two together.
@@ -20,6 +28,13 @@ const (
 	// envClaudeSocket is exported by Claude Code to its hooks and Bash commands.
 	envClaudeSocket = "CLAUDE_CODE_MESSAGING_SOCKET"
 )
+
+// NewLaunchID returns a fresh EnvLaunch value.
+func NewLaunchID() string { return newID() }
+
+// ClaudeSocket is the inbox socket of the Claude session this process runs in,
+// or "" outside one.
+func ClaudeSocket(getenv func(string) string) string { return getenv(envClaudeSocket) }
 
 // ErrNoSelf is returned when the caller's own roster name cannot be settled.
 var ErrNoSelf = errors.New("cannot tell who is sending")

@@ -15,15 +15,15 @@ import (
 const lockWait = 30 * time.Second
 
 // lockFile takes an exclusive advisory lock on path, creating it mode 0600.
-// The returned func releases it. Locks are per open file, so never nest two
+// It waits up to wait. The returned func releases it. Locks are per open file, so never nest two
 // lockFile calls on the same path in one process.
-func lockFile(path string) (func(), error) {
+func lockFile(path string, wait time.Duration) (func(), error) {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600) //nolint:gosec // G304: path is a fixed lock name inside the ledger directory
 	if err != nil {
 		return nil, err
 	}
 	fd := int(f.Fd())
-	deadline := time.Now().Add(lockWait)
+	deadline := time.Now().Add(wait)
 	for {
 		err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {

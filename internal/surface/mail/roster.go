@@ -38,8 +38,12 @@ type Worker struct {
 	Harness     Harness `json:"harness"`
 	Worktree    string  `json:"worktree"`
 	Coordinator bool    `json:"coordinator,omitempty"`
+	// Launch identifies the launch that wrote this row (EnvLaunch). Turn
+	// events from any other launch are ignored.
+	Launch string `json:"launch,omitempty"`
 	// Socket is the claude inbox socket when known directly (the coordinator's
-	// own CLAUDE_CODE_MESSAGING_SOCKET), or the pi extension's socket.
+	// own CLAUDE_CODE_MESSAGING_SOCKET, or a worker's, which its turn hook
+	// reports), or the pi extension's socket.
 	Socket string `json:"socket,omitempty"`
 	// ThreadID is the codex thread, learned from its first turn-complete notify.
 	ThreadID string `json:"thread_id,omitempty"`
@@ -192,7 +196,7 @@ func (r FileRoster) locked(fn func(*rosterFile) error) error {
 	if err := os.MkdirAll(r.Dir, 0o700); err != nil {
 		return err
 	}
-	unlock, err := lockFile(r.lockPath())
+	unlock, err := lockFile(r.lockPath(), lockWait)
 	if err != nil {
 		return fmt.Errorf("roster lock: %w", err)
 	}

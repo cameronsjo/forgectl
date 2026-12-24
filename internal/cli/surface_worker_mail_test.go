@@ -5,6 +5,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -67,6 +68,14 @@ func claudeInbox(t *testing.T) (string, <-chan string) {
 // a fake backend that refuses it, so nothing runs.
 func hcWorkerEnv(t *testing.T, name string, profileEnv map[string]string) []string {
 	t.Helper()
+	inv, _ := hcWorkerInvocation(t, name, "", profileEnv)
+	return inv.Env
+}
+
+// hcWorkerInvocation is hcWorkerEnv with the whole invocation and what the
+// launch printed as notes. An empty harness is dryRunDeps' codex.
+func hcWorkerInvocation(t *testing.T, name, harness string, profileEnv map[string]string) (launch.Invocation, string) {
+	t.Helper()
 	bin := t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "hc"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil { //nolint:gosec // G306: a backend stub must be executable
 		t.Fatal(err)
@@ -76,7 +85,13 @@ func hcWorkerEnv(t *testing.T, name string, profileEnv map[string]string) []stri
 	deps := dryRunDeps(t)
 	deps.Cfg.Launch.Defaults.Env = profileEnv
 
-	spec := workerSpec{target: top, name: name, branch: "feat/" + name, surface: workerSurfaceHc}
+	spec := workerSpec{target: top, name: name, branch: "feat/" + name, surface: workerSurfaceHc, harness: harness}
+	if harness == "claude" {
+		deps.Cfg.Launch.Defaults.BinaryPath = stubHarness(t)
+		cfgDir := t.TempDir()
+		writeClaudeConfig(t, cfgDir, `{"projects":{"`+filepath.ToSlash(top)+`":{"hasTrustDialogAccepted":true}}}`)
+		t.Setenv("CLAUDE_CONFIG_DIR", cfgDir)
+	}
 	var warn bytes.Buffer
 	setup, err := prepareWorker(t.Context(), &warn, deps, spec)
 	if err != nil {
@@ -94,7 +109,7 @@ func hcWorkerEnv(t *testing.T, name string, profileEnv map[string]string) []stri
 	if strings.Contains(warn.String(), "cannot message its coordinator") {
 		t.Fatalf("launch notes: %s", warn.String())
 	}
-	return built.Invocation.Env
+	return built.Invocation, warn.String()
 }
 
 // becomeWorker swaps this process's forgectl and Claude identity for the
@@ -105,7 +120,7 @@ func becomeWorker(t *testing.T, env []string) {
 	t.Setenv(testClaudeSocketEnv, filepath.Join(t.TempDir(), "worker.sock"))
 	t.Setenv(testStateHomeEnv, t.TempDir())
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	for _, key := range []string{mail.EnvWorker, mail.EnvLedger, mail.EnvInbox, mail.EnvDrainWorker} {
+	for _, key := range []string{mail.EnvWorker, mail.EnvLedger, mail.EnvInbox, mail.EnvDrainWorker, mail.EnvLaunch} {
 		t.Setenv(key, envValue(env, key))
 	}
 }
@@ -116,7 +131,7 @@ func launcherSession(t *testing.T, socket string) (stateHome string) {
 	stateHome = t.TempDir()
 	t.Setenv(testStateHomeEnv, stateHome)
 	t.Setenv(testClaudeSocketEnv, socket)
-	for _, key := range []string{mail.EnvWorker, mail.EnvLedger, mail.EnvInbox, mail.EnvDrainWorker} {
+	for _, key := range []string{mail.EnvWorker, mail.EnvLedger, mail.EnvInbox, mail.EnvDrainWorker, mail.EnvLaunch} {
 		t.Setenv(key, "")
 	}
 	return stateHome
@@ -161,6 +176,133 @@ func TestHcWorkerEnvReachesItsCoordinator(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("nothing reached the coordinator's inbox")
+	}
+}
+
+// TestHcWorkerReportsItsTurns: a worker launched from a Claude session runs
+// this forgectl, by absolute path, at each end of a turn, and the report it
+// makes is what lets a message reach it with no registry to look it up in.
+// The coordinator's inbox lists what the worker sent (forgectl#1612).
+func TestHcWorkerReportsItsTurns(t *testing.T) {
+	socket, inbox := claudeInbox(t)
+	stateHome := launcherSession(t, socket)
+	inv, _ := hcWorkerInvocation(t, "w1", "claude", nil)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := envValue(inv.Env, mail.EnvBin); got != self {
+		t.Errorf("%s = %q, want %q", mail.EnvBin, got, self)
+	}
+	settings := inv.Args[slices.Index(inv.Args, "--settings")+1]
+	var doc struct {
+		Hooks map[string][]struct{ Hooks []struct{ Command string } }
+	}
+	if err := json.Unmarshal([]byte(settings), &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range []string{"Stop", "UserPromptSubmit"} {
+		if h := doc.Hooks[event]; len(h) != 1 || h[0].Hooks[0].Command != "'"+self+"' surface event --harness claude" {
+			t.Fatalf("%s hook = %+v in %s", event, h, settings)
+		}
+	}
+
+	workerSocket, workerInbox := claudeInbox(t)
+	t.Run("worker", func(t *testing.T) {
+		becomeWorker(t, inv.Env)
+		t.Setenv(testClaudeSocketEnv, workerSocket)
+		if _, errOut, code := runSurface(t, `{"hook_event_name":"UserPromptSubmit"}`, "event", "--harness", "claude"); code != 0 {
+			t.Fatalf("event: exit %d, %s", code, errOut)
+		}
+		if _, errOut, code := runSurface(t, "", "send", "coordinator", "DONE"); code != 0 {
+			t.Fatalf("worker send: exit %d, %s", code, errOut)
+		}
+		<-inbox
+	})
+
+	t.Setenv(testStateHomeEnv, stateHome)
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	out, errOut, code := runSurface(t, "", "inbox", "--json")
+	if code != 0 || !strings.Contains(out, `"from": "w1"`) || !strings.Contains(out, `"body": "DONE"`) {
+		t.Fatalf("coordinator inbox: exit %d, %s %s", code, out, errOut)
+	}
+	if out, errOut, code := runSurface(t, "", "send", "w1", "next task", "--watch"); code != 0 {
+		t.Fatalf("send to the worker: exit %d, %s %s", code, out, errOut)
+	}
+	select {
+	case frame := <-workerInbox:
+		if !strings.Contains(frame, "next task") {
+			t.Errorf("the worker got %q", frame)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("nothing reached the worker's inbox")
+	}
+	t.Run("worker goes idle", func(t *testing.T) {
+		becomeWorker(t, inv.Env)
+		if _, errOut, code := runSurface(t, `{"hook_event_name":"Stop"}`, "event", "--harness", "claude"); code != 0 {
+			t.Fatalf("event: exit %d, %s", code, errOut)
+		}
+		select {
+		case frame := <-inbox:
+			if !strings.Contains(frame, "w1 finished its turn and is idle") {
+				t.Errorf("the coordinator got %q", frame)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("no idle notice reached the coordinator")
+		}
+	})
+}
+
+// TestWorkerTurnHookPath: a forgectl path no shell quoting carries is a note,
+// not a hook that runs something else.
+func TestWorkerTurnHookPath(t *testing.T) {
+	var warn bytes.Buffer
+	if got := (&workerMail{self: "/opt/my tools/forgectl"}).turnHook(&warn); got != "'/opt/my tools/forgectl' surface event --harness claude" || warn.Len() != 0 {
+		t.Errorf("hook = %q, note %q", got, warn.String())
+	}
+	if got := (&workerMail{self: "/opt/it's/forgectl"}).turnHook(&warn); got != "" || !strings.Contains(warn.String(), "will not report its turns") {
+		t.Errorf("hook = %q, note %q", got, warn.String())
+	}
+	if got := (*workerMail)(nil).turnHook(&warn); got != "" {
+		t.Errorf("a worker with no coordinator got hook %q", got)
+	}
+}
+
+// TestNoteForgectlOnPath: the launch says so when the worker's bare
+// `forgectl surface send` would run another copy, or none.
+func TestNoteForgectlOnPath(t *testing.T) {
+	bin := func(mode os.FileMode) string {
+		p := filepath.Join(t.TempDir(), "forgectl")
+		if err := os.WriteFile(p, []byte("x"), mode); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	self, other, plain := bin(0o700), bin(0o700), bin(0o600)
+	link := filepath.Join(t.TempDir(), "forgectl")
+	if err := os.Symlink(self, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		path []string
+		want string
+	}{
+		{"this one", []string{self, other}, ""},
+		{"a link to this one", []string{link, other}, ""},
+		{"not executable is passed over", []string{plain, self}, ""},
+		{"another first", []string{other, self}, "not this forgectl"},
+		{"none", []string{plain}, "no forgectl is on this worker's PATH"},
+	} {
+		dirs := make([]string, 0, len(tc.path))
+		for _, p := range tc.path {
+			dirs = append(dirs, filepath.Dir(p))
+		}
+		var warn bytes.Buffer
+		(&workerMail{self: self}).noteForgectlOnPath([]string{"PATH=" + strings.Join(dirs, string(os.PathListSeparator))}, &warn)
+		if tc.want == "" && warn.Len() != 0 || !strings.Contains(warn.String(), tc.want) {
+			t.Errorf("%s: note = %q, want %q", tc.name, warn.String(), tc.want)
+		}
 	}
 }
 
