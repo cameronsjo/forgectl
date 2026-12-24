@@ -3,10 +3,10 @@ package mail
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"time"
 
 	fexec "github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // Runner is the one method CodexAdapter needs from forgectl's execution seam.
@@ -30,7 +30,7 @@ type CodexAdapter struct {
 	Timeout time.Duration
 }
 
-var threadPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`)
+var threadPattern = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`)
 
 // Deliver queues text on the worker's thread. The thread id is learned from
 // the worker's first turn-complete notify, so a message sent before that stays

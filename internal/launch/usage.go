@@ -31,7 +31,19 @@ const (
 	UsagePostureDefault = "default"
 	UsagePostureBuilder = "builder"
 	UsagePostureAgents  = "agents"
+
+	// UsageHarnessCustom stands for every harness declared in
+	// [launch.harnesses]: its name could identify a private tool.
+	UsageHarnessCustom = "custom"
 )
+
+// UsageHarness is the value a row records for harness.
+func UsageHarness(harness string) string {
+	if isBuiltinHarness(harness) {
+		return harness
+	}
+	return UsageHarnessCustom
+}
 
 // Typed recorder failures. Every one of them is discarded silently by the
 // launch and resume hot paths — they exist so `launch stats` and `launch

@@ -547,6 +547,7 @@ func (c *Client) launchInline(ctx context.Context, sess Session, cfg config.Conf
 	// forced harness switch made it reachable.
 	if profile.Harness != "claude" {
 		profile.Harness = "claude"
+		profile.Custom = nil
 		profile.Model = launch.DefaultModelFor("claude")
 		profile.Effort = launch.EffortForModel(profile.Model)
 	}

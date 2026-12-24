@@ -7,12 +7,12 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
-	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
@@ -138,6 +138,13 @@ const githubScaffold = `
 # ── github: deployment-wide GitHub host (projects + review) ─────────────────
 [github]
 # host = "" # GitHub hostname, e.g. "github.example.com"; empty = github.com. Needs: gh auth login --hostname <host>
+`
+
+const githubCacheScaffold = `
+# ── github_cache: how long pr dash, status and projects list reuse a GitHub result ──
+[github_cache]
+# pr_ttl_seconds   = 60  # pull-request searches; 1 to 86400
+# repo_ttl_seconds = 300 # an owner's repository list; 1 to 86400
 `
 
 // projectsScaffold is the [projects] section. Commented rather than active:
@@ -268,6 +275,22 @@ const surfaceScaffold = `
 # config_dir = "~/.claude-work"        # absolute, or starting with ~/
 `
 
+// scheduleScaffold is the [schedule] section. Its one job stays commented: a
+// job is a choice, and none runs until `forgectl schedule install`.
+const scheduleScaffold = `
+# ── schedule: recurring jobs (forgectl schedule) ──────────────────────────────
+[schedule]
+# [[schedule.job]]
+# name = "prune-notes"
+# command = ["prune-notes", "/abs/notes"]  # argv, no shell
+# at = "sun 03:00"                         # local time; or every = "7d"
+# dir = "~/"                               # working directory (default: home)
+# timeout_seconds = 0                      # 0 = 3600
+# destructive = true                       # deletes things: runs dry_run instead until enabled
+# dry_run = ["prune-notes", "/abs/notes", "--dry-run"]
+# enabled = false
+`
+
 // initSection is one scaffoldable block: a config.toml section (or, for the
 // empty name, the host-scalar preamble) plus its annotated template.
 type initSection struct {
@@ -298,6 +321,7 @@ var initSections = []initSection{
 	{"clean", "clean", cleanScaffold},
 	{"sessions", "sessions", sessionsScaffold},
 	{"github", "github", githubScaffold},
+	{"github_cache", "github_cache", githubCacheScaffold},
 	{"projects", "projects", projectsScaffold},
 	{"review", "review", reviewScaffold},
 	{"docs", "docs", docsScaffold},
@@ -309,6 +333,7 @@ var initSections = []initSection{
 	{"attention", "attention", attentionScaffold},
 	{"sweep", "sweep", sweepScaffold},
 	{"surface", "surface", surfaceScaffold},
+	{"schedule", "schedule", scheduleScaffold},
 }
 
 // initModule declares the full-scaffold convenience extension (ADR-0005). It
@@ -448,7 +473,7 @@ func hasSection(data []byte, name string) bool {
 
 // hostScalarKeyRe matches a bare host-scalar key assignment at the start of a
 // (trimmed) line.
-var hostScalarKeyRe = regexp.MustCompile(`^(no_icons|log_level|log_file)\s*=`)
+var hostScalarKeyRe = lazyregexp.New(`^(no_icons|log_level|log_file)\s*=`)
 
 // hasHostScalars reports whether data already assigns any of the three
 // host-scalar keys.

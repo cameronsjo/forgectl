@@ -21,7 +21,7 @@ import (
 
 // hubHeaderBudget bounds the whole header read, and the shell-history read
 // beside it. Every source is local (.git files, the pr session store,
-// $HISTFILE), so this is a stall guard — a slow disk, a huge history
+// the desk, $HISTFILE), so this is a stall guard — a slow disk, a huge history
 // file — not a network timeout.
 const hubHeaderBudget = 750 * time.Millisecond
 
@@ -30,6 +30,8 @@ const hubHeaderBudget = 750 * time.Millisecond
 type hubHeaderSources struct {
 	git     func(ctx context.Context) (project, branch string, ok bool)
 	reviews func(ctx context.Context) (running int, ok bool)
+	desk    func() (waiting int, ok bool)
+	asks    func() (open int, ok bool)
 }
 
 // gatherHubHeader runs every source concurrently under one budget. A source
@@ -40,7 +42,7 @@ func gatherHubHeader(ctx context.Context, src hubHeaderSources, budget time.Dura
 	defer cancel()
 
 	type result func(*tui.HubHeader)
-	results := make(chan result, 2)
+	results := make(chan result, 4) // one per source, so an abandoned one never blocks
 	pending := 0
 	if src.git != nil {
 		pending++
@@ -58,6 +60,20 @@ func gatherHubHeader(ctx context.Context, src hubHeaderSources, budget time.Dura
 		go func() {
 			running, ok := src.reviews(ctx)
 			results <- func(h *tui.HubHeader) { h.ReviewsRunning, h.HasReviews = running, ok }
+		}()
+	}
+	if src.desk != nil {
+		pending++
+		go func() {
+			waiting, ok := src.desk()
+			results <- func(h *tui.HubHeader) { h.DeskWaiting, h.HasDesk = waiting, ok }
+		}()
+	}
+	if src.asks != nil {
+		pending++
+		go func() {
+			open, ok := src.asks()
+			results <- func(h *tui.HubHeader) { h.AsksOpen, h.HasAsks = open, ok }
 		}()
 	}
 
@@ -78,9 +94,13 @@ func gatherHubHeader(ctx context.Context, src hubHeaderSources, budget time.Dura
 // local to read and the field is always omitted (forgectl#730).
 //
 // Nothing here writes: the project and branch come from reading .git files,
-// not from a subprocess, and the review counts from pr's lock-free,
-// read-only PeekRunning. A read that fails is logged at debug and its field
-// omitted.
+// not from a subprocess, the review counts from pr's lock-free, read-only
+// PeekRunning, and the desk and asks counts from the read-only opens
+// `attention list` uses. A source that cannot be read has its field omitted.
+//
+// The sweep ledger, attention's other source, is left out: it is a snapshot
+// of unknown age, and the line has no room to say how old it is
+// (forgectl#1151).
 func liveHubHeaderSources(reviews *pr.Client) hubHeaderSources {
 	return hubHeaderSources{
 		git: func(context.Context) (string, string, bool) {
@@ -102,6 +122,8 @@ func liveHubHeaderSources(reviews *pr.Client) hubHeaderSources {
 			}
 			return running, true
 		},
+		desk: hubDeskWaiting,
+		asks: hubAsksOpen,
 	}
 }
 

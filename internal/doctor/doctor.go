@@ -22,6 +22,7 @@ import (
 	osexec "os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/cameronsjo/forgectl/internal/audit/gitleaks"
 	"github.com/cameronsjo/forgectl/internal/bench"
@@ -35,6 +36,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/projects"
 	"github.com/cameronsjo/forgectl/internal/redact"
 	"github.com/cameronsjo/forgectl/internal/resume"
+	"github.com/cameronsjo/forgectl/internal/schedule"
 	"github.com/cameronsjo/forgectl/internal/selfupdate"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
@@ -121,6 +123,9 @@ type Deps struct {
 	// IdentityProbe reads the worker App key and asks GitHub for the
 	// installation, minting no token. Nil uses the keychain and GitHub.
 	IdentityProbe func(context.Context, config.IdentitySettings) error
+	// ScheduleAgent locates the schedule agent and its state. Nil uses this
+	// machine's.
+	ScheduleAgent func(exec.Runner) (schedule.Agent, error)
 	// GOOS is the platform the notifications check reports on; empty means
 	// runtime.GOOS. Tests set it so both platforms run on any host.
 	GOOS string
@@ -161,6 +166,7 @@ func Run(ctx context.Context, d Deps) Report {
 	checks = append(checks, benchChecks(ctx, d)...)
 	checks = append(checks, checkTrustStore(d))
 	checks = append(checks, checkResumeTasks(d))
+	checks = append(checks, checkSchedule(ctx, d))
 	checks = append(checks, checkForgectlVersion(ctx, d))
 
 	return Report{Checks: checks}
@@ -259,6 +265,50 @@ func checkNotifications(d Deps) Check {
 		Detail: "osascript only: notifications post, but a click opens Script Editor's file panel",
 		Hint:   "brew install terminal-notifier, then allow it in System Settings > Notifications",
 	}
+}
+
+// checkSchedule reports the recurring jobs: a failed last run, a job past its
+// slot or never seen by the agent, or no agent to run them. It only reads.
+func checkSchedule(ctx context.Context, d Deps) Check {
+	const name = "schedule"
+	jobs, err := d.Cfg.ScheduleJobs()
+	if err != nil {
+		return Check{Name: name, State: StateFail, Detail: err.Error(), Hint: "fix [schedule] in config.toml; no job runs until it validates"}
+	}
+	if len(jobs) == 0 {
+		return Check{Name: name, State: StateSkip, Detail: "no [[schedule.job]] declared"}
+	}
+	if err := d.Cfg.ScheduleFileError(); err != nil {
+		return Check{Name: name, State: StateFail, Detail: err.Error(), Hint: "check the jobs in config.toml are yours before you change its mode"}
+	}
+	locate := d.ScheduleAgent
+	if locate == nil {
+		locate = schedule.DefaultAgent
+	}
+	var statuses []schedule.JobStatus
+	agent, err := locate(d.Runner)
+	if err == nil {
+		var states map[string]schedule.JobState
+		if states, err = agent.Store.Load(); err == nil {
+			statuses, err = schedule.Statuses(jobs, states, time.Now())
+		}
+	}
+	if err != nil {
+		return Check{Name: name, State: StateFail, Detail: err.Error(), Hint: "run `forgectl schedule list` to see the same error"}
+	}
+	status, settled := agent.Status(ctx), false
+	if path, err := config.ConfigPath(); err == nil {
+		settled = schedule.Settled(time.Now(), path, status)
+	}
+	v := schedule.Judge(statuses, status, settled)
+	state := StateOK
+	switch {
+	case v.Failed:
+		state = StateFail
+	case v.Warn:
+		state = StateWarn
+	}
+	return Check{Name: name, State: state, Detail: v.Detail, Hint: v.Hint}
 }
 
 // checkMdroll reports whether the optional mdroll terminal reader resolves on

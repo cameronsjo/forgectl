@@ -406,7 +406,9 @@ A waiting or running item's line ends in what="...", cut at 72 characters;
 
 With NAME it prints that item in detail as key=value lines, including the full
 sha256 and, for a batch, its steps (the run's summary.json once it has
-finished).
+finished). state=done covers a failed run too: work_status says resolved, or
+blocked with the reason in work_reason. events_exists=false after an events=
+path means that file does not exist.
 
 status only reads: it creates, moves, chmods and writes nothing. A pending
 item whose bytes changed shows as refused until the dashboard or a run moves
@@ -433,7 +435,7 @@ Exit codes: 0 shown; 1 no such item, or the desk could not be read; 2 usage.`,
 
 func newDeskWatchCmd(dir *string, deps module.Deps) *cobra.Command {
 	var deadline, skip int
-	var responses bool
+	var responses, asJSON bool
 	var since int64
 	cmd := &cobra.Command{
 		Use:   "watch <name> | watch --responses [ASK-ID]",
@@ -465,7 +467,14 @@ Exit codes:
       resume= command is in the error on stderr
 
 --skip N leaves out the first N event lines, the resume point a previous
-watch printed.` + deskWatchResponsesHelp,
+watch printed.
+
+With --json, NAME's watch prints no event lines. When it stops, stdout is one
+object {"outcome","rc","resume","detail"}, the shape desk run --json prints:
+outcome is finished, lost, skipped, not_found or running (the deadline passed;
+resume picks the watch up again). The exit codes are the same. On 130 and 141
+the resume command is in the JSON error on stderr. --json is refused with
+--responses, which prints JSON lines already.` + deskWatchResponsesHelp,
 		Example: `  forgectl desk watch 17-merge-1201 --deadline 540
   forgectl desk watch --responses ask-1a2b3c4d --deadline 540`,
 		Args: cobra.RangeArgs(0, 1),
@@ -479,6 +488,9 @@ watch printed.` + deskWatchResponsesHelp,
 			if responses {
 				if cmd.Flags().Changed("skip") {
 					return deskUsage("desk watch: --skip is for a run; a --responses watch resumes with --since")
+				}
+				if asJSON {
+					return deskUsage("desk watch: --json is for a run; a --responses watch prints JSON lines already")
 				}
 				id := ""
 				if len(args) == 1 {
@@ -495,9 +507,10 @@ watch printed.` + deskWatchResponsesHelp,
 			if len(args) != 1 {
 				return deskUsage("desk watch: name the item to watch, or pass --responses")
 			}
-			return runDeskWatch(cmd, deps, *dir, args[0], deadline, skip)
+			return runDeskWatch(cmd, deps, *dir, args[0], deadline, skip, asJSON)
 		},
 	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, `with NAME: print {"outcome","rc","resume","detail"} as one JSON object when the watch stops, instead of event lines; detail is desk status NAME --json without the script text`)
 	cmd.Flags().BoolVar(&responses, "responses", false, "follow the asks log: one ask's responses (ASK-ID), or every response")
 	cmd.Flags().Int64Var(&since, "since", 0, "with --responses: start at this log offset (a previous watch's resume point)")
 	cmd.Flags().IntVar(&deadline, "deadline", 0, "stop after S seconds with exit 75 and a resume= line (0: wait for the run; unset: "+strconv.Itoa(deskWatchDefaultDeadline)+" when stdin is not a terminal)")

@@ -2,15 +2,16 @@ package sweep
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // markerRe matches the first line of a review body that carries a
 // cadence-review marker, with or without the HTML comment wrapper the
 // chief-of-staff skill posts.
-var markerRe = regexp.MustCompile(`^(?:<!--\s*)?cadence-review: ([a-z0-9-]{1,40}) head=([0-9a-f]{40}) crit=(0|[1-9][0-9]{0,3}) imp=(0|[1-9][0-9]{0,3})(?:\s*-->)?$`)
+var markerRe = lazyregexp.New(`^(?:<!--\s*)?cadence-review: ([a-z0-9-]{1,40}) head=([0-9a-f]{40}) crit=(0|[1-9][0-9]{0,3}) imp=(0|[1-9][0-9]{0,3})(?:\s*-->)?$`)
 
 // Marker is a parsed review marker. It is a claim by whoever posted it.
 type Marker struct {

@@ -20,10 +20,10 @@ import (
 	"io"
 	"os"
 	"path"
-	"regexp"
 	"strings"
 	"time"
 
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/yamlsafe"
 	"gopkg.in/yaml.v3"
 )
@@ -130,21 +130,21 @@ const RegistryOwner = "cameronsjo"
 // value that reaches an argv or an API path is checked against an anchored
 // charset first.
 var (
-	reRegName      = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-	reRegWorkflow  = regexp.MustCompile(`^\.github/workflows/[A-Za-z0-9._-]+\.ya?ml$`)
-	reRegPath      = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
-	reRegUpstream  = regexp.MustCompile(`^([A-Za-z0-9._-]+/)?[A-Za-z0-9._-]+$`)
+	reRegName      = lazyregexp.New(`^[A-Za-z0-9._-]+$`)
+	reRegWorkflow  = lazyregexp.New(`^\.github/workflows/[A-Za-z0-9._-]+\.ya?ml$`)
+	reRegPath      = lazyregexp.New(`^[A-Za-z0-9._/-]+$`)
+	reRegUpstream  = lazyregexp.New(`^([A-Za-z0-9._-]+/)?[A-Za-z0-9._-]+$`)
 	validClasses   = map[string]bool{ClassReleasePR: true, ClassTestflight: true, ClassManualCut: true, ClassContinuous: true, ClassDormant: true}
 	validEndpoints = map[string]bool{"homebrew-cask": true, "homebrew-formula": true, "scoop": true, "testflight": true}
 )
 
 // tagPatterns maps the registry's tag_pattern names to the tags they admit.
-var tagPatterns = map[string]*regexp.Regexp{
-	"v-semver":         regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+$`),
-	"bare-semver":      regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`),
-	"component-semver": regexp.MustCompile(`^[a-z0-9-]+-v[0-9]+\.[0-9]+\.[0-9]+$`),
-	"fork-suffix":      regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+-[a-z]+\.[0-9]+$`),
-	"tf-date":          regexp.MustCompile(`^tf-[0-9]{8}-[0-9]{4}$`),
+var tagPatterns = map[string]*lazyregexp.Regexp{
+	"v-semver":         lazyregexp.New(`^v[0-9]+\.[0-9]+\.[0-9]+$`),
+	"bare-semver":      lazyregexp.New(`^[0-9]+\.[0-9]+\.[0-9]+$`),
+	"component-semver": lazyregexp.New(`^[a-z0-9-]+-v[0-9]+\.[0-9]+\.[0-9]+$`),
+	"fork-suffix":      lazyregexp.New(`^v[0-9]+\.[0-9]+\.[0-9]+-[a-z]+\.[0-9]+$`),
+	"tf-date":          lazyregexp.New(`^tf-[0-9]{8}-[0-9]{4}$`),
 	"none":             nil,
 }
 
@@ -214,7 +214,7 @@ func ParseRegistry(raw []byte) (Registry, error) {
 
 // yamlLine matches the line number yaml.v3 puts at the front of a syntax
 // error ("yaml: line 3: …") and of each decode error ("line 3: …").
-var yamlLine = regexp.MustCompile(`^(?:yaml: )?line ([0-9]+): `)
+var yamlLine = lazyregexp.New(`^(?:yaml: )?line ([0-9]+): `)
 
 // registryYAMLError words a yaml.v3 parse or decode failure as its kind and
 // line only. yaml.v3's own text quotes the start of a value (cannot
@@ -674,7 +674,7 @@ func judgeCopy(row *Row, label, file, sha string, missing bool, canonical string
 
 // ReGateAnnotation matches the notice or error line ship-gate.sh's finish()
 // writes: "ship-gate <reason>: <detail>".
-var ReGateAnnotation = regexp.MustCompile(`^ship-gate (no-pr|paused|ci-red|not-verified|half-shipped|go|error): `)
+var ReGateAnnotation = lazyregexp.New(`^ship-gate (no-pr|paused|ci-red|not-verified|half-shipped|go|error): `)
 
 // GateReason extracts the gate reason from a job's annotation messages, or
 // "" when none carries one.
@@ -688,7 +688,7 @@ func GateReason(messages []string) string {
 }
 
 var (
-	reRubyVersion = regexp.MustCompile(`(?m)^\s*version\s+"([^"]+)"\s*$`)
+	reRubyVersion = lazyregexp.New(`(?m)^\s*version\s+"([^"]+)"\s*$`)
 )
 
 // EndpointVersion reads the published version out of an endpoint file: the
@@ -717,7 +717,7 @@ func releaseVersion(tag string) string { return reTagPrefix.ReplaceAllString(tag
 
 // reTagPrefix is what a tag carries before the version: "v", or a
 // component name plus "-v" (envctl-v0.1.1).
-var reTagPrefix = regexp.MustCompile(`^([a-z0-9-]+-)?v`)
+var reTagPrefix = lazyregexp.New(`^([a-z0-9-]+-)?v`)
 
 // SHA256Hex is the lowercase hex sha256 of b.
 func SHA256Hex(b []byte) string {
@@ -726,7 +726,7 @@ func SHA256Hex(b []byte) string {
 }
 
 // ReReleasePRTitle is ship-gate.sh's TITLE_RE.
-var ReReleasePRTitle = regexp.MustCompile(`^chore(\(main\))?: release v?[0-9]+\.[0-9]+\.[0-9]+$`)
+var ReReleasePRTitle = lazyregexp.New(`^chore(\(main\))?: release v?[0-9]+\.[0-9]+\.[0-9]+$`)
 
 // Age renders now-t as a compact duration: 45m, 5h, 3d. Future times read 0m.
 func Age(now, t time.Time) string {

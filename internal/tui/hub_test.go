@@ -34,6 +34,11 @@ func TestHubHeaderLine_OmitsUnavailableFields(t *testing.T) {
 		want string
 	}{
 		{"nothing", HubHeader{}, ""},
+		{"desk leads", HubHeader{Project: "p", HasDesk: true, DeskWaiting: 1}, "desk: 1 waiting → forgectl desk · p"},
+		{"desk and asks", HubHeader{HasDesk: true, DeskWaiting: 3, HasAsks: true, AsksOpen: 1}, "desk: 3 waiting, 1 ask → forgectl desk ui"},
+		{"asks alone", HubHeader{HasDesk: true, HasAsks: true, AsksOpen: 2}, "desk: 2 asks → forgectl desk ui"},
+		{"desk empty", HubHeader{HasDesk: true, HasAsks: true}, ""},
+		{"desk unavailable", HubHeader{DeskWaiting: 2, AsksOpen: 2}, ""},
 		{"project without branch", HubHeader{Project: "forge"}, "forge"},
 		{"branch without project", HubHeader{Branch: "main"}, ""},
 		{"reviews unavailable", HubHeader{Project: "p", ReviewsRunning: 3}, "p"},

@@ -45,7 +45,6 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -53,6 +52,7 @@ import (
 
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/herdr"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -88,7 +88,7 @@ const maxIDLen = 64
 // idPattern is every id that may reach a sender or the click command: a
 // group, and a herdr-app terminal address. herdr-app takes the same set as a
 // tag.
-var idPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+var idPattern = lazyregexp.New(`^[A-Za-z0-9_-]{1,64}$`)
 
 // defaultTimeout bounds one sender invocation. A notification is a courtesy:
 // a hung sender must not hold up the caller that asked for it.

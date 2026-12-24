@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -23,6 +22,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 	"github.com/cameronsjo/forgectl/internal/tomlerr"
 )
@@ -72,6 +72,9 @@ const logKeepDays = 7
 //	machine = ""                     # provenance label; default: short hostname
 //	[github]             # deployment-wide GitHub host (spans projects + review)
 //	host = ""                        # GitHub hostname, e.g. "github.example.com"; empty = github.com
+//	[github_cache]       # how long pr dash, status and projects list reuse a GitHub result
+//	pr_ttl_seconds   = 60            # pull-request searches; 1 to 86400
+//	repo_ttl_seconds = 300           # an owner's repository list; 1 to 86400
 //	[projects]           # forgectl projects — GitHub inventory scope
 //	owners = ["your-login"]          # gh repo list scope; unset/[] = authenticated login
 //	[[projects.wings]]   # optional: file these repos under <root>/<name>/<repo>, not the host tree
@@ -116,6 +119,10 @@ const logKeepDays = 7
 //	since = "2026-10-14"             # first day (UTC) whose merges and worker briefs count
 //	briefs = "/abs/path/to/briefs"   # one subdirectory per worker
 //	reviewers = ["pr-reviewer"]      # cadence-review marker names that count (a claim filter)
+//	[[schedule.job]]     # forgectl schedule — a recurring job; repeat per job
+//	name = "prune-notes"
+//	command = ["prune-notes", "/abs/notes"]  # argv, no shell
+//	at = "sun 03:00"                 # or every = "7d"
 type Config struct {
 	NoIcons   bool            `toml:"no_icons"`
 	LogLevel  string          `toml:"log_level"`
@@ -132,6 +139,7 @@ type Config struct {
 	Docs      DocsConfig      `toml:"docs"`
 	Pr        PrConfig        `toml:"pr"`
 	Github    GithubConfig    `toml:"github"`
+	GhCache   GhCacheConfig   `toml:"github_cache"`
 	Theme     ThemeConfig     `toml:"theme"`
 	Herdr     HerdrConfig     `toml:"herdr"`
 	Resume    ResumeConfig    `toml:"resume"`
@@ -139,11 +147,17 @@ type Config struct {
 	Attention AttentionConfig `toml:"attention"`
 	Sweep     SweepConfig     `toml:"sweep"`
 	Surface   SurfaceConfig   `toml:"surface"`
+	Schedule  ScheduleConfig  `toml:"schedule"`
 	launchSet bool
 	// resumeUnknown lists the undecoded keys under [resume], so
 	// ResumeConfig.Validate can name a misspelled hook key instead of
 	// running a hook that silently lost it.
 	resumeUnknown []string
+	// scheduleUnknown is the same for [schedule] (ScheduleConfig.Validate).
+	scheduleUnknown []string
+	// fileTrust is why someone else could have written the file LoadPath
+	// read (ScheduleFileError); nil when nobody could.
+	fileTrust error
 	// launchUnknown lists the undecoded keys under [launch], so `launch`,
 	// `launch which` and `launch doctor` can name a misspelled key
 	// (allow_dangr, macth) instead of silently applying the built-in value
@@ -232,6 +246,9 @@ type LaunchConfig struct {
 	// `--role <name>` on `forgectl launch`, `forgectl launch which`, and
 	// `forgectl surface launch` (#1515).
 	Roles map[string]LaunchRole `toml:"roles,omitempty"`
+	// Harnesses is [launch.harnesses.<name>]: agent CLIs beyond the built-in
+	// claude, codex and pi, selected by `harness = "<name>"` (#1543).
+	Harnesses map[string]LaunchHarness `toml:"harnesses,omitempty"`
 
 	// UsageStats is the informed opt-in for local launch statistics (#240).
 	// Absent and explicit false are both disabled, and nothing but an operator
@@ -384,6 +401,7 @@ func (lc LaunchConfig) WithBinaryTrustFrom(base LaunchConfig) LaunchConfig {
 	carry(d.BinaryPath, b.BinaryPath, &d.binaryTrust.claude, &b.binaryTrust.claude)
 	carry(d.CodexBinaryPath, b.CodexBinaryPath, &d.binaryTrust.codex, &b.binaryTrust.codex)
 	carry(d.PiBinaryPath, b.PiBinaryPath, &d.binaryTrust.pi, &b.binaryTrust.pi)
+	lc.Harnesses = harnessesWithTrustFrom(lc.Harnesses, base.Harnesses)
 	return lc
 }
 
@@ -440,7 +458,7 @@ type LaunchProject struct {
 // either route — the difference is which code path carries it, and that is
 // worth stating here because the opt-in reads like it should be inert.
 func (lc LaunchConfig) IsZero() bool {
-	return len(lc.Projects) == 0 && lc.Defaults.isZero() && lc.Worker.isZero() && len(lc.Roles) == 0 && !lc.UsageStats
+	return len(lc.Projects) == 0 && lc.Defaults.isZero() && lc.Worker.isZero() && len(lc.Roles) == 0 && len(lc.Harnesses) == 0 && !lc.UsageStats
 }
 
 // WorkflowConfig is the [workflow] section: extra strip-list entries the
@@ -889,7 +907,7 @@ var themeRoleSet = func() map[string]bool {
 }()
 
 // hexColorRe matches a strict #rrggbb hex colour — no shorthand, no alpha.
-var hexColorRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+var hexColorRe = lazyregexp.New(`^#[0-9a-fA-F]{6}$`)
 
 // ThemeConfig is the [theme] section: which built-in palette the TUI starts
 // from, which mode it renders in, and any per-role colour overrides. A zero
@@ -1263,7 +1281,8 @@ func LoadPath(path string) Config {
 		return Config{}
 	}
 	cfg, decodeErr := DecodeStrict(data)
-	cfg.Launch.Defaults.binaryTrust = binaryTrust{trust, trust, trust}
+	cfg.Launch.setFileTrust(trust)
+	cfg.fileTrust = trust
 	if err == nil {
 		err = decodeErr
 	}
@@ -1348,6 +1367,10 @@ func DecodeStrict(data []byte) (Config, error) {
 		if len(k) > 0 && (k[0] == "resume" || k[0] == "on_update") {
 			cfg.resumeUnknown = append(cfg.resumeUnknown, k.String())
 		}
+		// The decoder matches table names in any case, so this must too.
+		if len(k) > 1 && strings.EqualFold(k[0], "schedule") {
+			cfg.scheduleUnknown = append(cfg.scheduleUnknown, k.String())
+		}
 		if len(k) > 1 && k[0] == "launch" {
 			cfg.launchUnknown = append(cfg.launchUnknown, k.String())
 		}
@@ -1389,6 +1412,12 @@ func DecodeStrict(data []byte) (Config, error) {
 	if err := cfg.Surface.Identity.Validate(); err != nil && invalid == nil {
 		invalid = invalidValueError{message: err.Error()}
 	}
+	if _, err := cfg.GhCache.validate(); err != nil {
+		cfg.GhCache = GhCacheConfig{}
+		if invalid == nil {
+			invalid = err
+		}
+	}
 	return cfg, invalid
 }
 
@@ -1406,8 +1435,8 @@ func Validate() error {
 
 // ValidatePath strictly decodes the already-resolved config path, then asks
 // each section that owns a semantic rule to check itself — [docs], [proxy],
-// [herdr.organize], [surface.identity], [resume], and [theme]. log_level is checked
-// by the decode itself. A missing file remains valid and selects built-in defaults.
+// [herdr.organize], [surface.identity], [resume], [schedule], and [theme]. log_level and
+// [github_cache] are checked by the decode itself. A missing file remains valid and selects built-in defaults.
 //
 // The semantic half is the point for `launch doctor`: a config can decode
 // cleanly and still be one every launch path refuses, and a doctor that only
@@ -1437,6 +1466,9 @@ func ValidatePath(path string) error {
 		return err
 	}
 	if err := cfg.Resume.Validate(cfg.resumeUnknown); err != nil {
+		return err
+	}
+	if err := cfg.Schedule.Validate(cfg.scheduleUnknown); err != nil {
 		return err
 	}
 	return cfg.Theme.Validate()

@@ -34,17 +34,25 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/ghfail"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
-// How long each kind of result is served without asking GitHub again.
+// The kinds of query whose lifetime can be configured (WithTTL).
+const (
+	KindPullRequests = "prs"
+	KindRepoList     = "repos"
+)
+
+// How long each kind of result is served without asking GitHub again, unless
+// WithTTL says otherwise.
 const (
 	// PullRequestTTL covers the @me pull-request searches. The search API
 	// allows 30 requests a minute.
@@ -141,6 +149,24 @@ type Cache struct {
 	now  func() time.Time
 	// waits is set on WaitForRefetch's copy.
 	waits bool
+	// ttls replaces a query's own TTL, by Kind (WithTTL). Never modified once
+	// set, because copies share it.
+	ttls map[string]time.Duration
+}
+
+// WithTTL is c with ttl in place of the TTL of every query of that kind. A ttl
+// of 0 changes nothing.
+func (c *Cache) WithTTL(kind string, ttl time.Duration) *Cache {
+	if c == nil || ttl == 0 {
+		return c
+	}
+	w := *c
+	w.ttls = maps.Clone(c.ttls)
+	if w.ttls == nil {
+		w.ttls = map[string]time.Duration{}
+	}
+	w.ttls[kind] = ttl
+	return &w
 }
 
 // WaitForRefetch is c for a caller that cannot say a result is stale. When
@@ -244,6 +270,9 @@ func (c *Cache) Read(ctx context.Context, run exec.Runner, q Query) (string, Fre
 	if c == nil {
 		return live(ctx, run, q, time.Now)
 	}
+	if ttl, ok := c.ttls[q.Kind]; ok {
+		q.TTL = ttl
+	}
 	login := storedLogin(ctx, run, q.Host)
 	if login == "" {
 		return live(ctx, run, q, c.now)
@@ -301,8 +330,15 @@ func (c *Cache) Read(ctx context.Context, run exec.Runner, q Query) (string, Fre
 	// answer will do when it is fresh, or, for a refresh, when that fetch
 	// began after this call did. So will its failure: asking again at once
 	// would queue every waiter behind the same timeout.
+	before := e.FetchedAt
 	e = c.read(st, q)
 	now := c.stamp()
+	if !q.Refresh && e.hasData() && e.LastError == nil && e.FetchedAt.After(before) && !e.FetchedAt.After(now) {
+		// It arrived during this call, so it is current even when the fetch
+		// took longer than a short TTL. Judging it by the TTL would make every
+		// waiter ask again in turn.
+		return e.Output, Freshness{FetchedAt: e.FetchedAt}, nil
+	}
 	switch {
 	case !q.Refresh && e.fresh(now, q.TTL),
 		q.Refresh && e.hasData() && e.LastError == nil && during(e.FetchedAt, start, now),
@@ -437,7 +473,7 @@ func entryName(q Query, login string) string {
 
 const defaultHost = "github.com"
 
-var loginRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$`)
+var loginRe = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$`)
 
 // storedLogin is the login gh has stored as active for host, read from gh's
 // own config with no network call. It is "" when a token variable supplies the

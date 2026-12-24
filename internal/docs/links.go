@@ -494,10 +494,11 @@ func (idx *Index) resolveWikilink(from *Doc, ref LinkRef, budget *fragmentBudget
 // only) between the heading's rendered Text and either the fragment as
 // written or the fragment's own rendered text (fragmentText), so
 // "[[Note#a ==b==]]" and "[[Note#a b]]" both reach "## a ==b==", while
-// "[[Note#snakecase]]" does not reach "## snake_case". A slug or as-written
-// match anywhere in the note takes precedence over a rendered-text match;
-// the rendered text is computed only when needed (fragmentMayRender). Only
-// the vault comparison folds.
+// "[[Note#snakecase]]" does not reach "## snake_case". A colon also matches
+// a space, so "[[Note#Step 1 Install]]" reaches "## Step 1: Install". A slug
+// or as-written match anywhere in the note takes precedence over a
+// rendered-text match, and that over a colon match; the fragment is parsed
+// only when it holds a markup byte. Only the vault comparison folds.
 //
 // matchFragment also returns the anchor a rendered link jumps to: the
 // matching heading's Slug, the id the page renders on it, or for a "^id"
@@ -529,11 +530,15 @@ func matchFragment(kind RootKind, doc *Doc, fragment string, budget *fragmentBud
 
 	if kind == RootVault {
 		// Two passes. The first compares the slug and the fragment as
-		// written, which costs no parse. Only when that misses, and the
-		// fragment could render differently from how it is written, is it
-		// parsed (fragmentText) for a second pass, so an exact match wins
-		// over a rendered one. An empty key names no text: a heading that
-		// renders empty (all comment) is reached by its slug only.
+		// written, which costs no parse. Only when that misses does the
+		// second compare rendered text, parsing the fragment (fragmentText)
+		// if it could render differently from how it is written, so an exact
+		// match wins over a rendered one. The second pass also accepts a
+		// heading that differs only by a colon read as a space, because
+		// Obsidian writes "## Step 1: Install" as "[[Note#Step 1 Install]]";
+		// a heading that matches without that wins. An empty key names no
+		// text: a heading that renders empty (all comment) is reached by its
+		// slug only.
 		lastLower := strings.ToLower(last)
 		rawKey := foldHeadingKey(last)
 		for _, h := range doc.Headings {
@@ -542,19 +547,34 @@ func matchFragment(kind RootKind, doc *Doc, fragment string, budget *fragmentBud
 				return h.Slug, true
 			}
 		}
-		if !fragmentMayRender(last) || !budget.take(len(last)) {
+		rendered := last
+		if strings.ContainsAny(last, fragmentMarkupBytes) {
+			// An unparsed fragment gets no colon match either: its rendered
+			// text could name a different heading.
+			if len(last) > maxRenderedFragment || !budget.take(len(last)) {
+				return "", false
+			}
+			rendered = fragmentText(last)
+		}
+		textKey, colonKey := foldHeadingKey(rendered), foldHeadingColons(rendered)
+		if textKey == "" {
 			return "", false
 		}
-		textKey := foldHeadingKey(fragmentText(last))
-		if textKey == "" || textKey == rawKey {
-			return "", false
-		}
+		// Most links have no colon and render as written, so skip the
+		// comparisons that cannot match: the first pass already tried
+		// rawKey, and without a colon the colon key is the text key.
+		hasColon := strings.Contains(rendered, ":")
+		colonSlug, colonHit := "", false
 		for _, h := range doc.Headings {
-			if foldHeadingKey(h.Text) == textKey {
+			if textKey != rawKey && foldHeadingKey(h.Text) == textKey {
 				return h.Slug, true
 			}
+			if !colonHit && colonKey != "" && (hasColon || strings.Contains(h.Text, ":")) &&
+				foldHeadingColons(h.Text) == colonKey {
+				colonSlug, colonHit = h.Slug, true
+			}
 		}
-		return "", false
+		return colonSlug, colonHit
 	}
 
 	for _, h := range doc.Headings {
@@ -676,6 +696,13 @@ func foldHeadingKey(s string) string {
 	return strings.Join(strings.Fields(strings.ToLower(s)), " ")
 }
 
+// foldHeadingColons is foldHeadingKey with each colon read as a space, as
+// Obsidian writes a heading into a link: its API docs give
+// stripHeadingForLink("foo:#|^…bar") as "foo bar".
+func foldHeadingColons(s string) string {
+	return foldHeadingKey(strings.ReplaceAll(s, ":", " "))
+}
+
 // fragmentMarkupBytes are the bytes that can make a fragment's rendered
 // text differ from the fragment as written: an escape, emphasis, a code
 // span, a highlight or strikethrough, a link, wikilink or image, raw HTML or
@@ -739,12 +766,6 @@ func (b *fragmentBudget) take(n int) bool {
 	}
 	b.remaining -= n
 	return true
-}
-
-// fragmentMayRender reports whether fragmentText is worth running on
-// fragment: it is within maxRenderedFragment and holds a markup byte.
-func fragmentMayRender(fragment string) bool {
-	return len(fragment) <= maxRenderedFragment && strings.ContainsAny(fragment, fragmentMarkupBytes)
 }
 
 // fragmentMarkdown parses a vault heading fragment as a heading, with the

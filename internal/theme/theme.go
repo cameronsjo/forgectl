@@ -10,11 +10,11 @@ package theme
 
 import (
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 
 	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // Mode is the [theme].mode a config or Options declares — which background
@@ -174,7 +174,7 @@ func FromConfig(c config.ThemeConfig) (Options, error) {
 // overrideHexRe is what a [theme.colors] value may be. An allowlist, because
 // the value reaches a terminal and enumerating the byte sequences a terminal
 // acts on is a list nobody finishes.
-var overrideHexRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+var overrideHexRe = lazyregexp.New(`^#[0-9a-fA-F]{6}$`)
 
 // checkOverrideHex rejects an override value that is not a #rrggbb colour. An
 // empty value is fine — it means "no override for that mode".

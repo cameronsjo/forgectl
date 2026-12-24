@@ -10,6 +10,16 @@ Several forgectl processes often ask GitHub the same question: two cockpits, a `
 | An owner's repositories | `projects list` | 5 minutes |
 | Your login, when `[projects] owners` is unset | `projects list` | 24 hours |
 
+The first two times can be changed in `config.toml`:
+
+```toml
+[github_cache]
+pr_ttl_seconds   = 60   # pull-request searches
+repo_ttl_seconds = 300  # an owner's repositories
+```
+
+Each is from 1 to 86400 seconds, and a key left out keeps its default. Any other value, 0 included, makes the file invalid: commands exit 2 and name the key. A longer time also means that rows are called stale later, and that plain `projects list --json` can be that much older.
+
 `--refresh` on `pr dash`, `status` and `projects list` asks GitHub now and saves the answer for the others. In the cockpit, `r` and `R` do the same.
 
 **Everything else asks GitHub every time**, most of it because it acts on what it reads:

@@ -40,7 +40,7 @@ func deskRunRefusedKeys(env []string) []string {
 	return keys
 }
 
-// deskRunFailureJSON is the stderr object desk run writes itself under
+// deskRunFailureJSON is the stderr object desk run and desk watch write under
 // --json: the generic {"error","code","path"} plus refused_keys for the exit-4
 // refusal, or resume for an interrupt or a closed stdout after the launch.
 type deskRunFailureJSON struct {
@@ -96,7 +96,8 @@ const (
 	deskRunRunning     = "running"
 )
 
-// deskRunVerdictJSON is desk run's verdict on stdout under --json.
+// deskRunVerdictJSON is desk run's and desk watch NAME's verdict on stdout
+// under --json.
 type deskRunVerdictJSON struct {
 	Outcome string `json:"outcome"`
 	// RC is the script's exit code for finished; null otherwise.
