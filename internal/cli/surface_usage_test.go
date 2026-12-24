@@ -28,7 +28,7 @@ func codexUsageFixture(t *testing.T, home, wt, name string) worker.Row {
 		t.Fatal(err)
 	}
 	text := strings.ReplaceAll(string(b), "@CWD@", filepath.ToSlash(wt))
-	if err := os.WriteFile(filepath.Join(dir, "rollout-"+name+".jsonl"), []byte(text), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "rollout-"+name+".jsonl"), []byte(text), 0o600); err != nil { //nolint:gosec // G703: a path under t.TempDir
 		t.Fatal(err)
 	}
 	return worker.Row{Name: "w1", Harness: "codex", Worktree: wt, StartedAt: time.Date(2026, 12, 24, 5, 20, 0, 0, time.UTC)}

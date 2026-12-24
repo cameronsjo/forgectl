@@ -27,7 +27,7 @@ func putRollout(t *testing.T, home, day, id, cwd string, edits ...string) string
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "rollout-"+id+".jsonl")
-	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil { //nolint:gosec // G703: a path under t.TempDir
 		t.Fatal(err)
 	}
 	return path

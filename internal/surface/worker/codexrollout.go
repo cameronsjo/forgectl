@@ -136,8 +136,8 @@ func FindCodexRollout(codexHome, worktree string, since time.Time) (path string,
 // date, so one day earlier is read too. A missing root is no files.
 func rolloutsSince(root string, since time.Time) ([]string, error) {
 	// WalkDir does not follow a root that is itself a symlink.
-	if real, err := filepath.EvalSymlinks(root); err == nil {
-		root = real
+	if target, err := filepath.EvalSymlinks(root); err == nil {
+		root = target
 	}
 	first := since.Local().AddDate(0, 0, -1).Format("2006/01/02")
 	var out []string
