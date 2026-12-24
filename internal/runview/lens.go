@@ -33,8 +33,10 @@ type Lens struct {
 	pattern            *regexp.Regexp // text: splits a line; nil reads the line whole
 	layout             string         // a Go time layout; "" reads RFC 3339 or epoch seconds
 
-	steps []StepDef
-	rules []lensRule
+	steps    []StepDef
+	rules    []lensRule
+	counters []Counter
+	view     string // the lens's layout key: LayoutList, LayoutFlow or ""
 }
 
 // lensRule is one [[rule]]: when match matches the event name (or field,
@@ -83,6 +85,8 @@ const (
 	maxLensBytes = 64 << 10
 	maxLensRules = 200
 	maxLensSteps = 200
+	maxLensRetry = 99
+	maxCounters  = 8  // they share one line above the timeline
 	maxSayRefs   = 32 // {name}s in one say: a line's words, not a template engine
 )
 
@@ -92,6 +96,7 @@ type lensFile struct {
 	About      string `toml:"about"`
 	Format     string `toml:"format"`
 	TimeLayout string `toml:"time_layout"`
+	Layout     string `toml:"layout"`
 	JSON       *struct {
 		Event  string `toml:"event"`
 		Step   string `toml:"step"`
@@ -106,7 +111,15 @@ type lensFile struct {
 		ID    string   `toml:"id"`
 		Note  string   `toml:"note"`
 		After []string `toml:"after"`
+		Label string   `toml:"label"`
+		Check string   `toml:"check"`
+		Retry *int     `toml:"retry"`
 	} `toml:"step"`
+	Counters []struct {
+		Field string `toml:"field"`
+		Label string `toml:"label"`
+		Rate  bool   `toml:"rate"`
+	} `toml:"counter"`
 	Rules []struct {
 		Action string `toml:"action"`
 		Match  string `toml:"match"`
@@ -162,7 +175,10 @@ func ParseLens(name string, b []byte) (*Lens, error) {
 		}
 		return nil, fmt.Errorf("lens %s: unknown key %s; %s", clean(name), clean(strings.Join(keys, ", ")), lensKeysFor(un[0]))
 	}
-	l := &Lens{Name: clean(name), About: clean(f.About), format: f.Format, layout: f.TimeLayout}
+	l := &Lens{Name: clean(name), About: clean(f.About), format: f.Format, layout: f.TimeLayout, view: f.Layout}
+	if l.view != "" && l.view != LayoutList && l.view != LayoutFlow {
+		return nil, fmt.Errorf("lens %s: layout %q: want %q or %q (a time's layout is time_layout)", l.Name, clean(l.view), LayoutList, LayoutFlow)
+	}
 	if err := l.setFormat(&f); err != nil {
 		return nil, fmt.Errorf("lens %s: %w", l.Name, err)
 	}
@@ -170,6 +186,9 @@ func ParseLens(name string, b []byte) (*Lens, error) {
 		return nil, fmt.Errorf("lens %s: %w", l.Name, err)
 	}
 	if err := l.setRules(&f); err != nil {
+		return nil, fmt.Errorf("lens %s: %w", l.Name, err)
+	}
+	if err := l.setCounters(&f); err != nil {
 		return nil, fmt.Errorf("lens %s: %w", l.Name, err)
 	}
 	return l, nil
@@ -235,7 +254,19 @@ func (l *Lens) setSteps(f *lensFile) error {
 		for k, a := range s.After {
 			after[k] = clean(a)
 		}
-		l.steps = append(l.steps, StepDef{ID: id, Note: clean(s.Note), After: after})
+		def := StepDef{ID: id, Note: clean(s.Note), After: after, Label: strings.TrimSpace(clean(s.Label)), Check: strings.TrimSpace(clean(s.Check))}
+		switch {
+		case s.Retry == nil && s.Check != "":
+			return fmt.Errorf("[[step]] %d (%s): check needs retry = N: how many times a failed check may send the run back", i+1, id)
+		case s.Retry != nil && (*s.Retry < 1 || *s.Retry > maxLensRetry):
+			return fmt.Errorf("[[step]] %d (%s): retry %d: want 1 to %d", i+1, id, *s.Retry, maxLensRetry)
+		case s.Retry != nil:
+			def.Retry = *s.Retry
+			if def.Check == "" {
+				def.Check = "ok?"
+			}
+		}
+		l.steps = append(l.steps, def)
 	}
 	for i, d := range l.steps {
 		for _, a := range d.After {
@@ -294,6 +325,29 @@ func (l *Lens) setRules(f *lensFile) error {
 	return nil
 }
 
+func (l *Lens) setCounters(f *lensFile) error {
+	if len(f.Counters) > maxCounters {
+		return fmt.Errorf("more than %d [[counter]] entries", maxCounters)
+	}
+	for i, c := range f.Counters {
+		field := clean(c.Field)
+		switch {
+		case field == "":
+			return fmt.Errorf("[[counter]] %d: field is missing: the field whose numbers to add up", i+1)
+		case strings.HasPrefix(field, "@"):
+			return fmt.Errorf("[[counter]] %d: field %q: a name starting with @ is reserved", i+1, field)
+		case slices.ContainsFunc(l.counters, func(o Counter) bool { return o.Field == field }):
+			return fmt.Errorf("[[counter]] %d: field %q is listed twice", i+1, field)
+		}
+		label := strings.TrimSpace(clean(c.Label))
+		if label == "" {
+			label = field
+		}
+		l.counters = append(l.counters, Counter{Field: field, Label: label, Rate: c.Rate})
+	}
+	return nil
+}
+
 // lensKeysFor lists the keys allowed where an unknown key k was found, so
 // the error names the fix in that table rather than at the top level.
 func lensKeysFor(k toml.Key) string {
@@ -307,11 +361,13 @@ func lensKeysFor(k toml.Key) string {
 	case "text":
 		return "the only key in [text] is pattern (time_layout goes at the top, before any table)"
 	case "step":
-		return "the keys in [[step]] are id, note and after"
+		return "the keys in [[step]] are id, note, after, label, check and retry"
+	case "counter":
+		return "the keys in [[counter]] are field, label and rate"
 	case "rule":
 		return "the keys in [[rule]] are action, match, field, step, say and exit"
 	}
-	return "the top-level keys are about, format and time_layout, then the tables [json], [text], [[step]] and [[rule]]"
+	return "the top-level keys are about, format, time_layout and layout, then the tables [json], [text], [[step]], [[rule]] and [[counter]]"
 }
 
 // hasStepSource reports whether the line format itself can carry a step: a
@@ -352,6 +408,13 @@ func (l *Lens) Spec() *Spec {
 
 // Steps is the steps the lens declares; none means they are discovered.
 func (l *Lens) Steps() []StepDef { return slices.Clone(l.steps) }
+
+// Counters is the fields the lens adds up.
+func (l *Lens) Counters() []Counter { return slices.Clone(l.counters) }
+
+// Layout is how the lens says its runs are best drawn in the live view:
+// LayoutList, LayoutFlow, or "" for no preference.
+func (l *Lens) Layout() string { return l.view }
 
 // Ends reports whether a rule can end the run. Without one nothing in the
 // log says the run is over, so its state stays unknown.

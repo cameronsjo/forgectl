@@ -40,6 +40,13 @@ func (e Event) field(key string) (string, bool) {
 type StepDef struct {
 	ID, Note string
 	After    []string
+	// Label is the step's name for a person, or "" to show the ID.
+	Label string
+	// Check is the question asked after the step whose "no" sends the run
+	// back to it, and Retry how many times that may happen. Retry is 0 for a
+	// step with no such check.
+	Check string
+	Retry int
 }
 
 // StepStatus is where a step is.
@@ -62,6 +69,19 @@ type StepState struct {
 	ID, Note   string
 	Status     StepStatus
 	Start, End time.Time
+	// Label, Check and Retry are the def's.
+	Label, Check string
+	Retry        int
+	// Tries counts the times the step started since the run did.
+	Tries int
+}
+
+// Title is the step's label, or its ID when it has none.
+func (s StepState) Title() string {
+	if s.Label != "" {
+		return s.Label
+	}
+	return s.ID
 }
 
 // LiveState says whether a run is still going. Fold sets live, ended or

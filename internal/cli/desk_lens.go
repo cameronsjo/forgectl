@@ -57,6 +57,28 @@ action is start, close, fail, skip or end (or absent: the event is shown
 with no effect on a step). forgectl never runs the translator; pipe it into
 a file and point --log at that file.
 
+The flowchart (` + "`desk show --live --layout flow`" + `) reads a few more keys.
+Listing the steps lets it draw the ones that have not started:
+
+    layout = "flow"                 # at the top: the live view opens as a flowchart
+
+    [[step]]
+    id    = "tests"
+    label = "Run tests"             # the name in the box; the id when absent
+    note  = "unit and integration"
+    check = "tests pass?"           # drawn after the step; "no" loops back to it
+    retry = 2                       # how many times it may (1 to 99)
+
+    [[counter]]                     # up to 8, totalled above the timeline
+    field = "requests"              # adds up its whole numbers (zero or more)
+    label = "requests"              # the field's name when absent
+    rate  = true                    # also per minute, when the log has times
+
+A step that starts again is a retry; the view counts them and enforces nothing.
+A start after the run's end is a new run, and both counts begin again.
+A counter adds the values up, so point it at a per-event amount, not a running
+total.
+
 The full format is in docs/commands/desk.md. ` + "`desk lens check`" + ` shows what a
 lens makes of a real log: each rule's hits, the rules that never matched,
 and the most common lines no rule matched, which is the loop to write a lens

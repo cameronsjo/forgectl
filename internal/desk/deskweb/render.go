@@ -5,6 +5,9 @@ package deskweb
 import (
 	"bytes"
 	"html/template"
+	"net/url"
+	"strings"
+	"unicode"
 
 	"github.com/microcosm-cc/bluemonday"
 
@@ -28,30 +31,77 @@ var markdown = goldmark.New(
 
 // linkHosts appends " (host)" as plain text after every markdown link whose
 // label is not its own URL, so an agent cannot label one site as another on
-// a phone, where there is no hover to show the address.
+// a phone, where there is no hover to show the address. A link that shows its
+// own URL, a bare address included, gets it only when the host reads
+// differently from the name a browser opens (disguisedHost).
 type linkHosts struct{}
 
 func (linkHosts) Transform(doc *ast.Document, reader text.Reader, _ parser.Context) {
 	var links []*ast.Link
+	var bare []*ast.AutoLink
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
-		if l, ok := n.(*ast.Link); ok && entering {
-			links = append(links, l)
+		switch l := n.(type) {
+		case *ast.Link:
+			if entering {
+				links = append(links, l)
+			}
+		case *ast.AutoLink:
+			if entering && l.AutoLinkType == ast.AutoLinkURL {
+				bare = append(bare, l)
+			}
 		}
 		return ast.WalkContinue, nil
 	})
 	src := reader.Source()
+	for _, l := range bare {
+		insertHost(l, disguisedHost(string(l.URL(src))))
+	}
 	for _, l := range links {
 		if string(linkText(l, src)) == string(l.Destination) {
+			insertHost(l, disguisedHost(string(l.Destination)))
 			continue
 		}
 		host := ask.DisplayHost(string(l.Destination))
 		if host == "" {
 			// Not a link the page will show (the sanitizer drops it), or a
 			// host with no safe display form: say so beside the label.
-			host = "unsafe address"
+			host = unsafeHost
 		}
-		l.Parent().InsertAfter(l.Parent(), l, ast.NewString([]byte(" ("+host+")")))
+		insertHost(l, host)
 	}
+}
+
+// unsafeHost stands for a host ask.DisplayHost has no safe form of.
+const unsafeHost = "unsafe address"
+
+// insertHost puts " (host)" after n, or nothing for "".
+func insertHost(n ast.Node, host string) {
+	if host != "" {
+		n.Parent().InsertAfter(n.Parent(), n, ast.NewString([]byte(" ("+host+")")))
+	}
+}
+
+// disguisedHost is the host to show beside a link that already shows its own
+// URL: "" when the URL's host is the name a browser opens, else that name in
+// punycode, so a look-alike Unicode host is not taken for the real one. It
+// compares the hosts, not the whole URL, so a URL cannot carry the punycode
+// name in its path to hide the difference, and folds case for ASCII only,
+// since Unicode folding takes "ſ" for "s". A host with no safe display form is
+// "unsafe address".
+func disguisedHost(raw string) string {
+	host := ask.DisplayHost(raw)
+	if host == "" {
+		return unsafeHost
+	}
+	u, err := url.Parse(raw)
+	if err == nil && isASCII(u.Host) && strings.EqualFold(u.Host, host) {
+		return ""
+	}
+	return host
+}
+
+func isASCII(s string) bool {
+	return strings.IndexFunc(s, func(r rune) bool { return r > unicode.MaxASCII }) < 0
 }
 
 // linkText is the plain text of a link's label.

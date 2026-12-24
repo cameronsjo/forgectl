@@ -23,7 +23,9 @@ job's last run did not succeed, `[schedule]` does not validate, or others can
 write `config.toml` (no job runs from it until that is fixed), and `warn` when
 no agent runs the jobs, one is more than 15 minutes past its slot, or the loaded
 agent has never recorded one although neither `config.toml` nor the agent has
-changed for 15 minutes.
+changed for 15 minutes. On a system where no agent can be installed, it warns
+of a late job or one no tick has recorded, and names `forgectl schedule tick`
+for your own scheduler to run.
 With no `config.toml`, the `config` check is `skip` (built-in defaults in use,
 hint `forgectl init`); a file that exists and parses is `ok`. When any check
 fails, the closing line names the failed checks, for example
