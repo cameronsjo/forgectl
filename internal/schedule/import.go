@@ -11,7 +11,6 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +18,7 @@ import (
 
 	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -295,7 +295,7 @@ func (c *Candidate) check() {
 	}
 }
 
-var nameJunk = regexp.MustCompile(`[^a-z0-9]+`)
+var nameJunk = lazyregexp.New(`[^a-z0-9]+`)
 
 // jobName makes a job name out of a label or a program name.
 func jobName(s string) string {
@@ -322,9 +322,9 @@ func (im Importer) crontab(ctx context.Context) (string, error) {
 }
 
 var (
-	cronEnvRe  = regexp.MustCompile(`^\s*("[^"]*"|'[^']*'|[A-Za-z_][A-Za-z0-9_]*)\s*=`)
-	cronLineRe = regexp.MustCompile(`^\s*(@\S+|\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+(\S.*)$`)
-	programRe  = regexp.MustCompile(`^[A-Za-z0-9_./~-]+`)
+	cronEnvRe  = lazyregexp.New(`^\s*("[^"]*"|'[^']*'|[A-Za-z_][A-Za-z0-9_]*)\s*=`)
+	cronLineRe = lazyregexp.New(`^\s*(@\S+|\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+(\S.*)$`)
+	programRe  = lazyregexp.New(`^[A-Za-z0-9_./~-]+`)
 )
 
 func parseCrontab(text string) []Candidate {

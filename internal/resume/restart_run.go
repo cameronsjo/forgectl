@@ -39,6 +39,15 @@ type RestartEnv interface {
 	LiveSession(sessionID string) (RegistryEntry, bool)
 }
 
+// observer is the reads one predicate evaluation makes.
+type observer interface {
+	ReadEntry(pid int) (RegistryEntry, bool)
+	Alive(pid int) bool
+	Identity(pid int) (ProcIdentity, error)
+	Pane(ctx context.Context, pane string) (PaneState, error)
+	Screen(ctx context.Context, pane string) (string, error)
+}
+
 // RestartState names a progress line's state.
 type RestartState string
 
@@ -254,7 +263,7 @@ func RunRestart(ctx context.Context, env RestartEnv, plan []RestartPlanItem, opt
 // own order, so a busy or refused session costs no herdr calls and its screen
 // — another program's output — is not read every poll for nothing. The
 // fields left zero are ones Evaluate never reaches.
-func observe(ctx context.Context, env RestartEnv, s OutdatedSession) Observation {
+func observe(ctx context.Context, env observer, s OutdatedSession) Observation {
 	var obs Observation
 	obs.Entry, obs.EntryFound = env.ReadEntry(s.Pid)
 	obs.Alive = env.Alive(s.Pid)

@@ -1,9 +1,10 @@
 package ready
 
 import (
-	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // Claude Code's question dialog (its AskUserQuestion tool), captured on
@@ -17,20 +18,20 @@ import (
 // only fails to match those is not known to be a question.
 var (
 	// The rule above the dialog.
-	questionRule = regexp.MustCompile(`^─{20,}$`)
+	questionRule = lazyregexp.New(`^─{20,}$`)
 	// The first row under it: `Ask · <header>` for one question, or
 	// `Ask  <header>   <header>   Submit` for several.
-	questionHeader = regexp.MustCompile(`^  Ask(?: · |  )\S`)
+	questionHeader = lazyregexp.New(`^  Ask(?: · |  )\S`)
 	// The last row of the screen. A permission, trust, plan or MCP dialog
 	// ends in a footer of its own, so text it quotes cannot stand in for this.
-	questionFooter = regexp.MustCompile(`^  ↑/↓ to navigate · (?:←/→ to switch · )?(?:enter to select|space to toggle|enter to (?:submit|confirm)(?: · ctrl\+g to edit in [^·]{1,40})?) · esc to cancel$`)
+	questionFooter = lazyregexp.New(`^  ↑/↓ to navigate · (?:←/→ to switch · )?(?:enter to select|space to toggle|enter to (?:submit|confirm)(?: · ctrl\+g to edit in [^·]{1,40})?) · esc to cancel$`)
 	// The free-text row while nothing is typed in it, or the review page's
 	// submit row. Every untouched page of the dialog has one of the two.
-	questionUntouched = regexp.MustCompile(`^\s+(?:❯ )?\d+\. (?:(?:\[ \] )?Type something else|Submit answers)$`)
+	questionUntouched = lazyregexp.New(`^\s+(?:❯ )?\d+\. (?:(?:\[ \] )?Type something else|Submit answers)$`)
 	// A numbered option row, and the row that counts the options a short
 	// terminal hides.
-	questionOption = regexp.MustCompile(`^\s+(?:[❯↑↓] )?(\d+)\. `)
-	questionHidden = regexp.MustCompile(`^\s*\+\d+ more option`)
+	questionOption = lazyregexp.New(`^\s+(?:[❯↑↓] )?(\d+)\. `)
+	questionHidden = lazyregexp.New(`^\s*\+\d+ more option`)
 )
 
 // questionPicked marks an option someone has toggled, and the tab of a

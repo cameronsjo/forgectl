@@ -97,6 +97,9 @@ type Session struct {
 	Pid        int       `json:"pid,omitempty"`
 	TaskDir    string    `json:"task_dir,omitempty"`
 	Tasks      []Task    `json:"tasks,omitempty"`
+	// ParkedAt is when `resume park` stopped the session; zero when it is not
+	// parked or is running again.
+	ParkedAt time.Time `json:"parked_at,omitzero"`
 
 	// enriched records that the transcript and lane-file reads already ran,
 	// so the widened second pass in Scan does not re-open every transcript it
@@ -134,6 +137,9 @@ type Opts struct {
 	// picker wants them (shown, then refused with a clear reason); a
 	// hypothetical batch caller might not.
 	IncludeLive bool
+	// LiveOnly and ParkedOnly each keep only the running, or only the parked,
+	// sessions. Limit still applies.
+	LiveOnly, ParkedOnly bool
 }
 
 // DefaultLimit is how many sessions `forgectl resume` shows when unbounded.
@@ -174,12 +180,13 @@ func Scan(p Paths, opts Opts) ([]Session, error) {
 
 	reg := readRegistry(p.registryDir())
 	store := LoadAll(p.StoreDir)
+	parked := LoadParked(p.StoreDir)
 
 	// history.jsonl is the spine, but it is not the whole skeleton: a
 	// session's prompts are recorded against the id in force when they were
 	// typed, so a session that arrived through /clear can be live, real, and
 	// entirely absent from history (measured — every currently-running
-	// session on this machine was). Both other sources therefore contribute
+	// session on this machine was). Every other source therefore contributes
 	// ids of their own rather than only decorating history's.
 	for id, snap := range store {
 		if _, ok := byID[id]; ok {
@@ -192,6 +199,11 @@ func Scan(p Paths, opts Opts) ([]Session, error) {
 			continue
 		}
 		byID[id] = &Session{ID: id, Cwd: e.Cwd, LastActive: e.Updated()}
+	}
+	for id, m := range parked {
+		if _, ok := byID[id]; !ok {
+			byID[id] = &Session{ID: id, Cwd: m.Cwd, LastActive: m.ParkedAt}
+		}
 	}
 
 	sessions := make([]*Session, 0, len(byID))
@@ -247,7 +259,17 @@ func Scan(p Paths, opts Opts) ([]Session, error) {
 				s.Name, s.NameSource = e.Name, NameFromRename
 			}
 		}
+		if m, ok := parked[s.ID]; ok && !s.Live {
+			s.ParkedAt = m.ParkedAt
+			// Where the parked process ran, which history can disagree with.
+			if m.Cwd != "" {
+				s.Cwd, s.Repo = m.Cwd, repoName(m.Cwd)
+			}
+		}
 		if !opts.IncludeLive && s.Live {
+			continue
+		}
+		if (opts.LiveOnly && !s.Live) || (opts.ParkedOnly && s.ParkedAt.IsZero()) {
 			continue
 		}
 		sessions = append(sessions, s)

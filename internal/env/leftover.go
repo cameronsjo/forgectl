@@ -56,10 +56,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -113,9 +113,9 @@ func (t Target) sopsBackupName() string {
 // file that may belong to none of them.
 var (
 	// 10 random bytes, unpadded base32: 16 characters.
-	legacyEnvTemp = regexp.MustCompile(`^\.env-[A-Z2-7]{16}\.tmp$`)
+	legacyEnvTemp = lazyregexp.New(`^\.env-[A-Z2-7]{16}\.tmp$`)
 	// os.MkdirTemp's decimal random suffix.
-	legacySopsWorkDir = regexp.MustCompile(`^\.forgectl-sops-[0-9]+$`)
+	legacySopsWorkDir = lazyregexp.New(`^\.forgectl-sops-[0-9]+$`)
 )
 
 // leftoverWarnings receives the warning for an unattributable leftover. It is a

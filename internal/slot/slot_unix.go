@@ -13,13 +13,13 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"regexp"
 	"slices"
 	"strconv"
 	"time"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/privdir"
 )
 
@@ -42,7 +42,7 @@ const (
 var errLineBusy = errors.New("another forgectl process has held the slot line's lock for 10s; it may be suspended")
 
 // ticketName matches a ticket: its state, its place in the line, its pid.
-var ticketName = regexp.MustCompile(`^(wait|run)-([0-9]{12})-([0-9]{1,10})$`)
+var ticketName = lazyregexp.New(`^(wait|run)-([0-9]{12})-([0-9]{1,10})$`)
 
 // ticket is one live ticket file.
 type ticket struct {

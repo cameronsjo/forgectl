@@ -16,10 +16,10 @@ import (
 	"fmt"
 	"os"
 	osexec "os/exec"
-	"regexp"
 	"strings"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // Cause is the category of a failed gh call.
@@ -49,10 +49,10 @@ const (
 const ghExitAuth = 4
 
 var (
-	reNotSignedIn   = regexp.MustCompile(`(?i)gh auth login|not logged in(to)? any|authentication required`)
-	reTokenRejected = regexp.MustCompile(`(?i)HTTP 401|bad credentials`)
-	reRateLimited   = regexp.MustCompile(`(?i)rate limit|HTTP 429|abuse detection`)
-	reUnreachable   = regexp.MustCompile(`(?i)error connecting to|no such host|connection refused|network is unreachable|i/o timeout|tls handshake`)
+	reNotSignedIn   = lazyregexp.New(`(?i)gh auth login|not logged in(to)? any|authentication required`)
+	reTokenRejected = lazyregexp.New(`(?i)HTTP 401|bad credentials`)
+	reRateLimited   = lazyregexp.New(`(?i)rate limit|HTTP 429|abuse detection`)
+	reUnreachable   = lazyregexp.New(`(?i)error connecting to|no such host|connection refused|network is unreachable|i/o timeout|tls handshake`)
 )
 
 // causeNames are Categorized's fixed error texts.
@@ -167,7 +167,7 @@ func TokenFromEnv() string {
 // reHost is a lowercase DNS name. Reason renders a host only when it matches,
 // because some callers pass the configured value unvalidated and a config
 // file is no place to take terminal text from.
-var reHost = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
+var reHost = lazyregexp.New(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
 
 const maxHostBytes = 253
 

@@ -6,12 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/pr"
 )
 
@@ -53,8 +53,8 @@ const openQuery = `query($q: String!, $after: String, $author: String!) {
 }`
 
 var (
-	cursorRe = regexp.MustCompile(`^[A-Za-z0-9=_-]{1,200}$`)
-	sha40Re  = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	cursorRe = lazyregexp.New(`^[A-Za-z0-9=_-]{1,200}$`)
+	sha40Re  = lazyregexp.New(`^[0-9a-f]{40}$`)
 )
 
 // GitHub reads open and merged PRs through gh. Run should be pinned to the

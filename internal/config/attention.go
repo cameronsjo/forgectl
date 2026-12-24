@@ -2,7 +2,8 @@ package config
 
 import (
 	"errors"
-	"regexp"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // AttentionConfig is the [attention] section: which sessions are a chief of
@@ -14,7 +15,7 @@ type AttentionConfig struct {
 
 const attentionDefaultPrefix = "cos-"
 
-var attentionPrefixRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$`)
+var attentionPrefixRe = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$`)
 
 // Validate refuses a worker_prefix that is not 1 to 32 letters, digits, '.',
 // '_' or '-' starting with a letter or digit. The error names the key.
