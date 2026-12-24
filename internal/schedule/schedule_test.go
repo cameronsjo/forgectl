@@ -26,32 +26,87 @@ func TestJudge(t *testing.T) {
 	for _, st := range []*JobState{&fresh, &late} {
 		st.Schedule = "every 1h"
 	}
+	day := fresh
+	day.Schedule = "every 24h"
 	for _, tc := range []struct {
 		name         string
 		states       map[string]JobState
 		agent        AgentStatus
+		settled      bool
 		failed, warn bool
 		detail       string
 	}{
-		{"healthy", map[string]JobState{"a": fresh, "b": fresh}, working, false, false, "2 job(s)"},
-		{"not seen yet", nil, working, false, false, "2 job(s)"},
-		{"failed", map[string]JobState{"a": {FirstSeen: now, LastStart: now, Outcome: OutcomeFailed, Exit: 3}}, working, true, false, "a: failed (exit 3)"},
-		{"failed outranks no agent", map[string]JobState{"a": {FirstSeen: now, LastStart: now, Outcome: OutcomeTimeout, Exit: -1}}, AgentStatus{}, true, false, "a: timeout"},
-		{"no agent", nil, AgentStatus{Installed: true}, false, true, "no agent"},
-		{"overdue", map[string]JobState{"a": late, "b": fresh}, working, false, true, "overdue: a"},
-		{"waiting behind a running job", map[string]JobState{"a": late, "b": {FirstSeen: now, LastStart: now, Outcome: OutcomeRunning}}, working, false, false, "2 job(s)"},
-		{"running long dead", map[string]JobState{"b": {FirstSeen: now, LastStart: now.Add(-2 * time.Hour), Outcome: OutcomeRunning}}, working, true, false, "b: interrupted"},
+		{"healthy", map[string]JobState{"a": fresh, "b": day}, working, true, false, false, "2 job(s)"},
+		{"not seen yet", nil, working, false, false, false, "2 job(s)"},
+		{"never seen", map[string]JobState{"b": day}, working, true, false, true, "never seen by the agent: a"},
+		{"unseen behind a running job", map[string]JobState{"b": {Schedule: "every 24h", FirstSeen: now, LastStart: now, Outcome: OutcomeRunning}}, working, true, false, false, "2 job(s)"},
+		{"failed", map[string]JobState{"a": {FirstSeen: now, LastStart: now, Outcome: OutcomeFailed, Exit: 3}}, working, false, true, false, "a: failed (exit 3)"},
+		{"failed outranks no agent", map[string]JobState{"a": {FirstSeen: now, LastStart: now, Outcome: OutcomeTimeout, Exit: -1}}, AgentStatus{}, false, true, false, "a: timeout"},
+		{"no agent", nil, AgentStatus{Installed: true}, true, false, true, "no agent"},
+		{"overdue", map[string]JobState{"a": late, "b": fresh}, working, false, false, true, "overdue: a"},
+		{"waiting behind a running job", map[string]JobState{"a": late, "b": {FirstSeen: now, LastStart: now, Outcome: OutcomeRunning}}, working, false, false, false, "2 job(s)"},
+		{"running long dead", map[string]JobState{"b": {FirstSeen: now, LastStart: now.Add(-2 * time.Hour), Outcome: OutcomeRunning}}, working, false, true, false, "b: interrupted"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sts, err := Statuses(jobs, tc.states, now)
 			if err != nil {
 				t.Fatal(err)
 			}
-			v := Judge(sts, tc.agent)
+			v := Judge(sts, tc.agent, tc.settled)
 			if v.Failed != tc.failed || v.Warn != tc.warn || !strings.Contains(v.Detail, tc.detail) {
 				t.Errorf("got %+v", v)
 			}
 		})
+	}
+}
+
+func TestSettled(t *testing.T) {
+	now := time.Now()
+	dir := t.TempDir()
+	old, recent := filepath.Join(dir, "old"), filepath.Join(dir, "recent")
+	for path, at := range map[string]time.Time{old: now.Add(-time.Hour), recent: now.Add(-5 * time.Minute)} {
+		if err := errors.Join(os.WriteFile(path, nil, 0o600), os.Chtimes(path, at, at)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		cfg, agent string
+		want       bool
+	}{{old, old, true}, {recent, old, false}, {old, recent, false}, {old, filepath.Join(dir, "absent"), false}} {
+		if got := Settled(now, tc.cfg, AgentStatus{Path: tc.agent}); got != tc.want {
+			t.Errorf("config %s, agent %s: %v", filepath.Base(tc.cfg), filepath.Base(tc.agent), got)
+		}
+	}
+}
+
+// cron runs a job whether or not its user is logged in; a user timer does not.
+func TestFind_LinuxNotesLinger(t *testing.T) {
+	for _, tc := range []struct{ out, want string }{{"Linger=yes\n", "`); it is on now"}, {"Linger=no\n", "it is off now"}, {"", "could not be read"}} {
+		a, fake := testAgent(t, "linux", func(name string, _ []string) (string, error) {
+			switch {
+			case name == "crontab":
+				return "0 3 * * * /usr/bin/prune\n@reboot /usr/bin/other", nil
+			case tc.out == "":
+				return "", errors.New("no user session")
+			}
+			return tc.out, nil
+		})
+		found, _ := Importer{Agent: a}.Find(t.Context())
+		if len(found) != 2 {
+			t.Fatalf("found %+v", found)
+		}
+		notes := strings.Join(found[0].Notes, "\n")
+		for _, want := range []string{"stops when you log out", "loginctl enable-linger", tc.want, "in the background is ended when the command exits"} {
+			if !strings.Contains(notes, want) {
+				t.Errorf("%q: notes lack %q:\n%s", tc.out, want, notes)
+			}
+		}
+		if len(found[1].Notes) != 0 {
+			t.Errorf("an entry that cannot be imported has notes: %q", found[1].Notes)
+		}
+		if got := fake.Last(); !slices.Equal(got.Args, []string{"show-user", "501", "--property=Linger"}) {
+			t.Errorf("asked %v", got)
+		}
 	}
 }
 

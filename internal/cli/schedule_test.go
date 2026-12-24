@@ -26,7 +26,6 @@ type scheduleFixture struct {
 	crontab          string
 	loaded           map[string]bool
 	plists           map[string]string // path to plutil's JSON
-	failBootout      bool
 	runner           *exec.FakeRunner
 	stderr           bytes.Buffer // of the last run
 }
@@ -62,9 +61,6 @@ func newScheduleFixture(t *testing.T) *scheduleFixture {
 			}
 			return "state = waiting", nil
 		case "launchctl bootout":
-			if f.failBootout {
-				return fail("busy")
-			}
 			delete(f.loaded, label)
 		case "launchctl bootstrap":
 			f.loaded[strings.TrimSuffix(label, ".plist")] = true
@@ -118,15 +114,6 @@ func (f *scheduleFixture) plist(t *testing.T, label, asJSON string) string {
 	return path
 }
 
-func (f *scheduleFixture) jobs(t *testing.T) []config.ScheduleJob {
-	t.Helper()
-	jobs, err := config.LoadPath(f.configPath).ScheduleJobs()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return jobs
-}
-
 func (f *scheduleFixture) install(t *testing.T) {
 	t.Helper()
 	if out, err := f.run("install"); err != nil {
@@ -163,7 +150,7 @@ func TestScheduleRunListLog(t *testing.T) {
 	if out, err := f.run("run", "prune"); err != nil || !strings.Contains(out, "would prune") || strings.Contains(out, "pruning") {
 		t.Errorf("run prune: %q, %v", out, err)
 	}
-	for _, args := range [][]string{{"run", "nope"}, {"run", "ok", "--dry-run"}, {"log", "nope"}, {"import", "--apply"}} {
+	for _, args := range [][]string{{"run", "nope"}, {"run", "ok", "--dry-run"}, {"log", "nope"}, {"import", "--name", "x"}} {
 		if _, err := f.run(args...); ExitCode(err) != 2 {
 			t.Errorf("%v: %v, want exit 2", args, err)
 		}
@@ -210,13 +197,11 @@ func TestScheduleRefusesConfigOthersCanWrite(t *testing.T) {
 	ran := filepath.Join(f.home, "ran")
 	f.writeConfig(t, "[[schedule.job]]\nname = \"a\"\ncommand = [\"/usr/bin/touch\", \""+ran+"\"]\nevery = \"1h\"\n")
 	f.install(t)
-	const label = "com.example.prune"
-	f.plist(t, label, `{"Label":"com.example.prune","ProgramArguments":["/usr/bin/prune"],"StartInterval":604800}`)
 	for _, mode := range []os.FileMode{0o620, 0o666} {
 		if err := os.Chmod(f.configPath, mode); err != nil { //nolint:gosec // G302: the test needs loose modes to prove they are refused
 			t.Fatal(err)
 		}
-		for _, args := range [][]string{{"tick"}, {"run", "a"}, {"import", label, "--apply"}} {
+		for _, args := range [][]string{{"tick"}, {"run", "a"}} {
 			if _, err := f.run(args...); ExitCode(err) != 2 || !strings.Contains(err.Error(), "writable by group or other") {
 				t.Errorf("%04o %v: %v", mode, args, err)
 			}
@@ -227,9 +212,6 @@ func TestScheduleRefusesConfigOthersCanWrite(t *testing.T) {
 	}
 	if _, err := os.Stat(ran); err == nil {
 		t.Error("the job ran")
-	}
-	if len(f.jobs(t)) != 1 || !f.loaded[label] {
-		t.Error("a refused import changed something")
 	}
 	if err := os.Chmod(f.configPath, 0o600); err != nil {
 		t.Fatal(err)
@@ -316,74 +298,92 @@ func scheduleLegacyBoundary(t *testing.T) *config.LegacyMigrationBoundary {
 	return boundary
 }
 
-func TestScheduleImportLaunchAgent(t *testing.T) {
-	f := newScheduleFixture(t)
-	f.writeConfig(t, "# keep me")
-	const label = "com.example.prune"
-	path := f.plist(t, label, `{"Label":"com.example.prune","ProgramArguments":["/usr/bin/prune"],"StartInterval":604800}`)
-
-	if _, err := f.run("import", label, "--apply"); ExitCode(err) != 2 || !strings.Contains(err.Error(), "schedule install") {
-		t.Fatalf("apply with no agent: %v", err)
+// importOne previews one entry, as text and as JSON.
+func (f *scheduleFixture) importOne(t *testing.T, args ...string) (string, scheduleCandidateDTO) {
+	t.Helper()
+	args = append([]string{"import"}, args...)
+	text, err := f.run(args...)
+	if err != nil {
+		t.Fatal(text, err)
 	}
-	if len(f.jobs(t)) != 0 || !f.loaded[label] {
-		t.Fatal("a refused import changed something")
-	}
-	f.install(t)
-	out, err := f.run("import")
-	if err != nil || !strings.Contains(out, "becomes: prune, every 7d") || strings.Contains(out, schedule.AgentLabel) {
-		t.Fatalf("list: %q, %v", out, err)
-	}
-	if out, err := f.run("import", label); err != nil || !strings.Contains(out, "nothing changed") || len(f.jobs(t)) != 0 {
-		t.Fatalf("preview: %q, %v", out, err)
-	}
-
-	// The unload fails: the job is declared, the error says both run, and
-	// the same command finishes the move.
-	f.failBootout = true
-	if _, err := f.run("import", label, "--apply"); ExitCode(err) != 1 || !strings.Contains(err.Error(), "both will run") {
-		t.Fatalf("failed unload: %v", err)
-	}
-	if _, err := os.Stat(path); err != nil {
-		t.Fatal("the plist is gone although the unload failed")
-	}
-	f.failBootout = false
-	if out, err := f.run("import", label, "--apply"); err != nil {
+	out, err := f.run(append(args, "--json")...)
+	var res scheduleImportDTO
+	if err != nil || json.Unmarshal([]byte(out), &res) != nil || len(res.Entries) != 1 {
 		t.Fatal(out, err)
 	}
-	if jobs := f.jobs(t); len(jobs) != 1 || jobs[0].Name != "prune" || jobs[0].Every != "7d" {
-		t.Errorf("jobs = %+v", jobs)
+	return text, res.Entries[0]
+}
+
+// pasted is the one job that text, pasted into an empty config.toml, declares.
+func pasted(t *testing.T, text string) config.ScheduleJob {
+	t.Helper()
+	cfg, err := config.DecodeStrict([]byte(text))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) || f.loaded[label] {
-		t.Error("the original is still in place")
+	jobs, err := cfg.ScheduleJobs()
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("%+v, %v", jobs, err)
 	}
-	backups, _ := filepath.Glob(filepath.Join(filepath.Dir(f.configPath), "schedule", "imported", label+"-*.plist"))
-	if len(backups) == 0 {
-		t.Error("no copy was kept")
+	return jobs[0]
+}
+
+// TestScheduleImport_OnlyReads: import must run no command that changes a
+// crontab or an agent, and leave the files alone.
+func TestScheduleImport_OnlyReads(t *testing.T) {
+	f := newScheduleFixture(t)
+	const cfg = "# keep me"
+	f.writeConfig(t, cfg)
+	const label = "com.example.prune"
+	path := f.plist(t, label, `{"Label":"com.example.prune","ProgramArguments":["/usr/bin/prune"],"StartInterval":604800}`)
+	f.crontab = "0 3 * * * /usr/bin/sweep\n"
+
+	if out, err := f.run("import"); err != nil || !strings.Contains(out, "becomes: prune, every 7d") || !strings.Contains(out, "becomes: sweep, at 03:00") {
+		t.Fatalf("list: %q, %v", out, err)
 	}
-	if raw, _ := os.ReadFile(f.configPath); !strings.HasPrefix(string(raw), "# keep me\n") {
-		t.Errorf("config = %q", raw)
+	out, entry := f.importOne(t, label)
+	if job := pasted(t, entry.Block); job.Name != "prune" || job.Every != "7d" || job.Command[0] != "/usr/bin/prune" {
+		t.Errorf("job = %+v", job)
+	}
+	for _, want := range []string{entry.Block, "Nothing was changed", "first run", "launchctl bootout gui/", "/" + label + "`", "move " + path, entry.SwitchOff} {
+		if !strings.Contains(out, want) {
+			t.Errorf("lacks %q:\n%s", want, out)
+		}
+	}
+	if _, err := f.run("import", label, "--apply"); err == nil {
+		t.Error("--apply is still accepted")
+	}
+
+	for _, c := range f.runner.Calls {
+		switch verb := c.Name + " " + c.Args[0]; verb {
+		case "crontab -l", "plutil -convert", "launchctl print":
+		default:
+			t.Errorf("import ran %q", verb)
+		}
+	}
+	if raw, err := os.ReadFile(f.configPath); err != nil || string(raw) != cfg {
+		t.Errorf("config = %q, %v", raw, err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Error(err)
 	}
 }
 
-// A block with a withheld argument must say so: pasted, it would run a wrong
-// command. --apply writes the real one.
+// A block with a withheld argument must say so: pasted as it is, it would run
+// a wrong command.
 func TestScheduleImport_NotesWithheldArgument(t *testing.T) {
 	f := newScheduleFixture(t)
 	f.writeConfig(t, "")
-	f.install(t)
 	f.plist(t, "com.example.plain", `{"Label":"com.example.plain","ProgramArguments":["/usr/bin/true"],"StartInterval":3600}`)
 	const label = "com.example.ping"
 	f.plist(t, label, `{"Label":"com.example.ping","ProgramArguments":["/usr/bin/curl","--token","hunter2secret"],"StartInterval":3600}`)
 	if out, err := f.run("import", "com.example.plain"); err != nil || strings.Contains(out, scheduleWithheldNote) {
 		t.Errorf("nothing withheld: %q, %v", out, err)
 	}
-	for _, args := range [][]string{{"import"}, {"import", label}, {"import", label, "--json"}, {"import", label, "--apply"}} {
+	for _, args := range [][]string{{"import"}, {"import", label}, {"import", label, "--json"}} {
 		if out, err := f.run(args...); err != nil || strings.Count(out, scheduleWithheldNote) != 1 || strings.Contains(out, "hunter2secret") {
 			t.Errorf("%v: %q, %v", args, out, err)
 		}
-	}
-	if jobs := f.jobs(t); len(jobs) != 1 || jobs[0].Command[2] != "hunter2secret" {
-		t.Errorf("jobs = %+v", jobs)
 	}
 }
 
@@ -412,7 +412,6 @@ func TestScheduleInstall_WarnsOfWritablePathDirectory(t *testing.T) {
 func TestScheduleImportCrontabLine(t *testing.T) {
 	f := newScheduleFixture(t)
 	f.writeConfig(t, "[[schedule.job]]\nname = \"sweep\"\ncommand = [\"x\"]\nevery = \"1h\"\n")
-	f.install(t)
 	f.crontab = "# mine\n0 3 * * * /usr/bin/sweep \"$HOME/x\"\n0 4 * * * /usr/bin/other\n"
 	out, err := f.run("import", "--json")
 	var res scheduleImportDTO
@@ -420,16 +419,16 @@ func TestScheduleImportCrontabLine(t *testing.T) {
 		t.Fatal(out, err)
 	}
 	id := res.Entries[0].ID
-	if _, err := f.run("import", id, "--apply"); err == nil || !strings.Contains(err.Error(), "--name") {
-		t.Fatalf("name clash: %v", err)
+	// Two jobs with one name would stop every job once the block is pasted.
+	const clash = "already declares a job named sweep"
+	if out, _ := f.importOne(t, id); !strings.Contains(out, clash) {
+		t.Errorf("no note on the name clash:\n%s", out)
 	}
-	if out, err := f.run("import", id, "--name", "sweep-home", "--apply"); err != nil {
-		t.Fatal(out, err)
+	out, entry := f.importOne(t, id, "--name", "sweep-home")
+	if strings.Contains(out, clash) || !strings.Contains(out, "crontab -e") {
+		t.Errorf("preview:\n%s", out)
 	}
-	if got := f.runner.Last(); got.Name != "crontab" || got.Input != "# mine\n0 4 * * * /usr/bin/other\n" {
-		t.Errorf("wrote %+v", got)
-	}
-	if jobs := f.jobs(t); len(jobs) != 2 || jobs[1].Command[2] != `/usr/bin/sweep "$HOME/x"` || jobs[1].At != "03:00" {
-		t.Errorf("jobs = %+v", jobs)
+	if job := pasted(t, entry.Block); job.Name != "sweep-home" || job.Command[2] != `/usr/bin/sweep "$HOME/x"` || job.At != "03:00" {
+		t.Errorf("job = %+v", job)
 	}
 }

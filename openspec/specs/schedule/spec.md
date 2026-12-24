@@ -1,7 +1,7 @@
 # schedule Specification
 
 ## Purpose
-`forgectl schedule` runs the recurring jobs a machine's `config.toml` declares, from one launchd agent or systemd user timer, records how each run ended, and moves existing LaunchAgents and crontab entries into config.
+`forgectl schedule` runs the recurring jobs a machine's `config.toml` declares, from one launchd agent or systemd user timer, records how each run ended, and shows existing LaunchAgents and crontab entries as jobs to declare.
 
 ## Requirements
 
@@ -24,7 +24,7 @@ A `[schedule]` section that does not validate, or that holds an unknown key, MUS
 - **THEN** it exits 2 naming the unknown key and starts no job
 
 ### Requirement: A config others can write runs nothing
-`schedule tick`, `schedule run` and `schedule import --apply` MUST exit 2, running and changing nothing, when `config.toml` is not owned by the user or root, or is writable by group or other. `tick` and `run` MUST judge the file again just before each job. No forgectl command SHALL rewrite such a file while it declares a job, since the rewritten file is private and its jobs would then run.
+`schedule tick` and `schedule run` MUST exit 2, running nothing, when `config.toml` is not owned by the user or root, or is writable by group or other. `tick` and `run` MUST judge the file again just before each job. No forgectl command SHALL rewrite such a file while it declares a job, since the rewritten file is private and its jobs would then run.
 
 #### Scenario: World-writable config
 - **WHEN** `config.toml` declares a due job and has mode 0666
@@ -106,11 +106,18 @@ A `--dry-run` of an enabled job MUST NOT count as its last run.
 - **THEN** it reports the agent is already installed and exits 0
 
 ### Requirement: Import existing jobs
-`forgectl schedule import` SHALL list the user's LaunchAgents and crontab entries, each with an id and either the job it would become or the reason it cannot be imported. It MUST NOT change anything. `import ID` SHALL print the config block, and with `--apply` add it to `config.toml` and then remove the original, keeping a copy under forgectl's config directory. `--apply` MUST refuse, changing nothing, when the agent is not installed and loaded.
+`forgectl schedule import` SHALL list the user's LaunchAgents and crontab entries, each with an id and either the job it would become or the reason it cannot be imported. `import ID` SHALL print the config block to paste, with a note when `config.toml` already declares a job of that name, and then say in words how to switch the original entry off once the new job has run. `--json` SHALL carry both too.
 
-#### Scenario: Agent missing
-- **WHEN** `schedule import com.example.prune --apply` runs with no agent installed
-- **THEN** it exits 2, names `forgectl schedule install`, and leaves config and the LaunchAgent as they were
+#### Scenario: Preview a LaunchAgent
+- **WHEN** `schedule import com.example.prune` runs
+- **THEN** it prints a `[[schedule.job]]` block and the `launchctl bootout` command that unloads the original, and config and the LaunchAgent are as they were
+
+### Requirement: Import only reads
+`schedule import`, with and without an id, MUST NOT change `config.toml`, a crontab or a LaunchAgent, or load or unload anything.
+
+#### Scenario: No apply
+- **WHEN** `schedule import ID --apply` runs
+- **THEN** it fails on the unknown flag and changes nothing
 
 ### Requirement: Import refuses what a job cannot express
 An entry with a setting a job cannot express SHALL be listed as not importable, naming the setting and never its value, and `import ID` MUST refuse it. A difference in how or when an importable entry will run, or an argument the printed block withholds, SHALL be shown as a note.
@@ -122,3 +129,10 @@ An entry with a setting a job cannot express SHALL be listed as not importable, 
 #### Scenario: Plist with environment variables
 - **WHEN** a LaunchAgent sets `EnvironmentVariables`
 - **THEN** it is listed as not importable, naming that key and never its values
+
+### Requirement: Import names where a job runs differently
+Each importable entry MUST carry a note that processes the command leaves in the background are ended when it exits. On Linux each MUST also carry a note that a user timer stops at logout unless linger is on, naming `loginctl enable-linger` and whether linger is on now, or that this could not be read.
+
+#### Scenario: Linger is off
+- **WHEN** a crontab entry is listed on Linux and the user's linger is off
+- **THEN** its notes say the timer stops at logout, name `loginctl enable-linger`, and say linger is off now

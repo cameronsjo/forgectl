@@ -67,7 +67,7 @@ machine, instead of a script and a LaunchAgent (or crontab line) per chore:
   forgectl schedule run NAME     run one now
   forgectl schedule log NAME     what it printed
   forgectl schedule install      install the agent (launchd, or a systemd user timer)
-  forgectl schedule import       find LaunchAgents and crontab entries to move here
+  forgectl schedule import       show LaunchAgents and crontab entries as jobs to declare
 
 The agent looks for due jobs every five minutes and runs them one at a time.
 A job whose slot passed while the machine slept runs once when it wakes. A job

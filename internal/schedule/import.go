@@ -19,7 +19,6 @@ import (
 
 	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/exec"
-	"github.com/cameronsjo/forgectl/internal/resume"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -32,22 +31,17 @@ type Candidate struct {
 	// Job is what it would become; Refusal says why it cannot be one.
 	Job     config.ScheduleJob
 	Refusal string
-	// Notes are differences worth knowing before importing.
+	// Notes are differences worth knowing before declaring the job.
 	Notes []string
-
-	line  string // the crontab line, as read
-	plist []byte // the plist's bytes, as read
 }
 
-// Importer finds and removes existing entries.
-type Importer struct {
-	Agent Agent
-	Now   func() time.Time
-}
+// Importer reads existing entries. It never edits one: cron, launchd and
+// forgectl differ in more ways than it can check, so switching the old entry
+// off is left to the user, once the new job has run.
+type Importer struct{ Agent Agent }
 
-// Find lists the user's LaunchAgents (macOS) and crontab entries. It changes
-// nothing. A source it could not read is a note, not an error, so the other
-// one still shows.
+// Find lists the user's LaunchAgents (macOS) and crontab entries. A source it
+// could not read is a note, not an error, so the other one still shows.
 func (im Importer) Find(ctx context.Context) (found []Candidate, notes []string) {
 	if im.Agent.GOOS == "darwin" {
 		plists, err := im.launchAgents(ctx)
@@ -60,7 +54,38 @@ func (im Importer) Find(ctx context.Context) (found []Candidate, notes []string)
 	if err != nil {
 		notes = append(notes, "crontab not read: "+err.Error())
 	}
-	return append(found, parseCrontab(text)...), notes
+	found = append(found, parseCrontab(text)...)
+	if im.Agent.GOOS == "linux" && slices.ContainsFunc(found, func(c Candidate) bool { return c.Refusal == "" }) {
+		note := im.lingerNote(ctx)
+		for i := range found {
+			if found[i].Refusal == "" {
+				found[i].Notes = append(found[i].Notes, note)
+			}
+		}
+	}
+	return found, notes
+}
+
+// lingerNote says when a systemd user timer stops, which cron does not.
+func (im Importer) lingerNote(ctx context.Context) string {
+	const note = "forgectl's user timer stops when you log out, unless linger is on (`loginctl enable-linger`); "
+	out, err := im.Agent.Runner.Run(ctx, "loginctl", "show-user", strconv.Itoa(im.Agent.UID), "--property=Linger")
+	switch out = strings.TrimSpace(out); {
+	case err == nil && out == "Linger=yes":
+		return note + "it is on now"
+	case err == nil && out == "Linger=no":
+		return note + "it is off now"
+	}
+	return note + "whether it is on now could not be read"
+}
+
+// SwitchOff says how to stop the original entry by hand.
+func (im Importer) SwitchOff(c Candidate) string {
+	if c.Source == "crontab" {
+		return "run `crontab -e` and delete the line, or put a # before it"
+	}
+	unload := termsafe.QuoteArgv([]string{"launchctl", "bootout", fmt.Sprintf("gui/%d/%s", im.Agent.UID, c.ID)})
+	return "run `" + unload + "`, then move " + c.Source + " to another directory, or launchd loads it again at the next login"
 }
 
 func (im Importer) launchAgents(ctx context.Context) ([]Candidate, error) {
@@ -82,14 +107,12 @@ func (im Importer) launchAgents(ctx context.Context) ([]Candidate, error) {
 		c := Candidate{ID: strings.TrimSuffix(e.Name(), ".plist"), Source: path}
 		if !e.Type().IsRegular() {
 			c.Refusal = "it is not a regular file, so another tool manages it"
-		} else if c.plist, err = os.ReadFile(path); err != nil { //nolint:gosec // G304: a file in the user's own LaunchAgents
-			c.Refusal = "it cannot be read"
 		} else if text, err := im.Agent.Runner.Run(ctx, "plutil", "-convert", "json", "-o", "-", path); err != nil {
 			c.Refusal = "plutil cannot convert it to JSON"
 		} else {
 			readPlist(&c, []byte(text))
 			if c.Refusal == "" && !im.Agent.launchctl().Print(ctx, c.ID).Loaded {
-				c.Notes = append(c.Notes, "it is not loaded, so it does not run today; importing it starts it")
+				c.Notes = append(c.Notes, "it is not loaded, so it does not run today; declaring the job starts it")
 			}
 		}
 		out = append(out, c)
@@ -258,7 +281,8 @@ func (c *Candidate) check() {
 	}
 	// The original had no limit, so the longest one, and it says so.
 	c.Job.TimeoutSeconds = config.ScheduleMaxTimeoutSeconds
-	c.Notes = append(c.Notes, "a run is ended after 24 hours (timeout_seconds), and programs are looked up on the agent's PATH")
+	c.Notes = append(c.Notes, "a run is ended after 24 hours (timeout_seconds), and programs are looked up on the agent's PATH",
+		"a process the command leaves in the background is ended when the command exits, and the run can still count as ok")
 	if c.Job.Every != "" {
 		c.Notes = append(c.Notes, "it runs every "+c.Job.Every+" counted from its last start, not at the clock times it has now")
 	}
@@ -315,7 +339,7 @@ func parseCrontab(text string) []Candidate {
 			env = true
 			continue
 		}
-		c := Candidate{ID: fmt.Sprintf("cron:%x", sha256.Sum256([]byte(line)))[:len("cron:")+10], Source: "crontab", line: line}
+		c := Candidate{ID: fmt.Sprintf("cron:%x", sha256.Sum256([]byte(line)))[:len("cron:")+10], Source: "crontab"}
 		m := cronLineRe.FindStringSubmatch(line)
 		switch {
 		case m == nil:
@@ -424,7 +448,7 @@ func cronDays(s string) ([]int, bool) {
 	return out, true
 }
 
-// TOML renders job as the block import adds to config.toml.
+// TOML renders job as the block to add to config.toml.
 func TOML(job config.ScheduleJob) string {
 	var b strings.Builder
 	b.WriteString("[[schedule.job]]\nname = " + tomlString(job.Name) + "\ncommand = [")
@@ -450,69 +474,4 @@ func TOML(job config.ScheduleJob) string {
 // characters.
 func tomlString(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
-}
-
-// keepCopy writes data to a new file in dir. It never replaces an earlier
-// copy: two imports in one second each keep theirs.
-func keepCopy(dir, name, ext string, data []byte) (string, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", termsafe.Error(err)
-	}
-	for n := 1; ; n++ {
-		path := filepath.Join(dir, name+ext)
-		if n > 1 {
-			path = filepath.Join(dir, fmt.Sprintf("%s-%d%s", name, n, ext))
-		}
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) //nolint:gosec // G304: a name under forgectl's own directory
-		if errors.Is(err, os.ErrExist) {
-			continue
-		}
-		if err != nil {
-			return "", termsafe.Error(err)
-		}
-		_, err = f.Write(data)
-		return path, termsafe.Error(errors.Join(err, f.Sync(), f.Close()))
-	}
-}
-
-// Remove takes the original entry away, once its job is declared, and returns
-// where the copy went. It removes only what Find read: an entry changed since
-// is left alone.
-func (im Importer) Remove(ctx context.Context, c Candidate) (backup string, err error) {
-	stamp := im.Now().UTC().Format("20060102T150405Z")
-	dir := filepath.Join(im.Agent.Store.Dir, "imported")
-	if c.Source != "crontab" {
-		now, err := os.ReadFile(c.Source)
-		if err != nil {
-			return "", termsafe.Error(err)
-		}
-		if string(now) != string(c.plist) {
-			return "", errors.New("the plist changed while it was being imported")
-		}
-		if backup, err = keepCopy(dir, c.ID+"-"+stamp, ".plist", c.plist); err != nil {
-			return "", err
-		}
-		_, err = resume.UninstallAgent(ctx, im.Agent.launchAgentsDir(), c.ID, im.Agent.launchctl())
-		return backup, err
-	}
-	text, err := im.crontab(ctx)
-	if err != nil {
-		return "", err
-	}
-	lines := strings.Split(text, "\n")
-	at := slices.Index(lines, c.line)
-	if at < 0 || slices.Contains(lines[at+1:], c.line) {
-		return "", errors.New("the crontab does not hold this line exactly once")
-	}
-	if backup, err = keepCopy(dir, "crontab-"+stamp, "", []byte(text+"\n")); err != nil {
-		return "", err
-	}
-	rest := strings.Join(slices.Delete(lines, at, at+1), "\n")
-	if rest != "" {
-		rest += "\n"
-	}
-	if _, err := im.Agent.Runner.RunWithInput(ctx, rest, "crontab", "-"); err != nil {
-		return backup, fmt.Errorf("write the crontab: %w", err)
-	}
-	return backup, nil
 }

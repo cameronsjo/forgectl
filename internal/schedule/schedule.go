@@ -7,7 +7,6 @@
 //	<config dir>/schedule/state.json        when each job was first seen and last run
 //	<config dir>/schedule/state.json.lock   held for a whole tick or manual run
 //	<config dir>/schedule/logs/<name>.log   a job's output
-//	<config dir>/schedule/imported/         what `schedule import` removed
 package schedule
 
 import (

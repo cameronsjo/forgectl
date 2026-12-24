@@ -10,7 +10,7 @@ Tracking: cameronsjo/forgectl#1542.
 - **One agent per machine.** `schedule install` loads a single LaunchAgent (a systemd user timer on Linux) that runs `schedule tick` every five minutes; `schedule uninstall` removes it. Both take no job names. `install --dry-run` prints the files.
 - **Running.** `schedule tick` runs the due jobs one after another. `schedule run NAME` runs one now (`--dry-run` forces the dry run).
 - **Visibility.** `schedule list [--json]` shows each job's command, schedule, mode, last run, exit code and next run. `schedule log NAME [-n N]` prints its log. `doctor` gains a `schedule` check.
-- **Adoption.** `schedule import [--json]` lists user LaunchAgents and crontab entries. `schedule import ID` previews a move into config, and `--apply` makes it, keeping a backup of what it removes.
+- **Adoption.** `schedule import [--json]` lists user LaunchAgents and crontab entries. `schedule import ID` prints the config block to paste, what will differ, and how to switch the old entry off. It changes nothing.
 - **Safety.** A `destructive` job runs its `dry_run` command instead until it says `enabled = true`.
 
 ## Capabilities
@@ -26,5 +26,5 @@ Tracking: cameronsjo/forgectl#1542.
 ## Impact
 
 - New verbs: `schedule list|run|tick|log|install|uninstall|import`. New config section `[schedule]`, scaffolded by `init`.
-- New directory `schedule/` in forgectl's config directory: `state.json`, `logs/<name>.log`, `agent.log`, `imported/`.
+- New directory `schedule/` in forgectl's config directory: `state.json`, `logs/<name>.log`, `agent.log`.
 - Docs: `docs/commands/schedule.md`, `docs/commands/doctor.md`, `docs/configuration.md`, the README roster.

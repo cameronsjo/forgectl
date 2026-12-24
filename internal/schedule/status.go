@@ -4,6 +4,7 @@ package schedule
 
 import (
 	"fmt"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -110,9 +111,23 @@ type Verdict struct {
 	Detail, Hint string
 }
 
+// Settled reports whether config.toml and the agent's file have both stood
+// unchanged for several ticks, so that a tick should have seen every job.
+func Settled(now time.Time, configPath string, agent AgentStatus) bool {
+	for _, path := range []string{configPath, agent.Path} {
+		fi, err := os.Stat(path)
+		if err != nil || !now.After(fi.ModTime().Add(overdueAfter)) {
+			return false
+		}
+	}
+	return true
+}
+
 // Judge decides the doctor's row. A failed run outranks a missing agent.
-func Judge(jobs []JobStatus, agent AgentStatus) Verdict {
-	var failed, overdue []string
+// settled is Settled's answer: until then, a job no tick has seen is new.
+func Judge(jobs []JobStatus, agent AgentStatus, settled bool) Verdict {
+	var failed, overdue, unseen []string
+	busy := false
 	hint := ""
 	for _, j := range jobs {
 		if j.Failed() {
@@ -124,6 +139,10 @@ func Judge(jobs []JobStatus, agent AgentStatus) Verdict {
 		if j.Overdue {
 			overdue = append(overdue, j.Job.Name)
 		}
+		if !j.Seen {
+			unseen = append(unseen, j.Job.Name)
+		}
+		busy = busy || j.State.Outcome == OutcomeRunning
 	}
 	switch {
 	case len(failed) > 0:
@@ -132,6 +151,8 @@ func Judge(jobs []JobStatus, agent AgentStatus) Verdict {
 		return Verdict{Warn: true, Detail: fmt.Sprintf("%d job(s) declared, but no agent runs them", len(jobs)), Hint: "run `forgectl schedule install`"}
 	case len(overdue) > 0:
 		return Verdict{Warn: true, Detail: "overdue: " + strings.Join(overdue, ", "), Hint: "the agent is loaded but has not run them; run `forgectl schedule tick` and read its error"}
+	case settled && !busy && len(unseen) > 0:
+		return Verdict{Warn: true, Detail: "never seen by the agent: " + strings.Join(unseen, ", "), Hint: "the agent is loaded but has not recorded them; run `forgectl schedule tick` and read its error"}
 	}
 	return Verdict{Detail: fmt.Sprintf("%d job(s), agent loaded", len(jobs))}
 }

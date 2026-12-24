@@ -349,7 +349,7 @@ forgectl schedule list                   # each job: command, schedule, last run
 forgectl schedule run NAME               # run one now (--dry-run: its dry_run command); exit 1 when the job fails
 forgectl schedule log NAME -n 50         # the end of what it printed
 forgectl schedule install                # install the agent (--dry-run prints it); uninstall removes it
-forgectl schedule import                 # LaunchAgents and crontab entries, with ids; import ID --apply moves one into config
+forgectl schedule import                 # LaunchAgents and crontab entries, with ids; import ID prints the config block to paste (changes nothing)
 forgectl schedule tick                   # run what is due; the agent does this every 5 minutes
 
 # sweep — the chief-of-staff ledger: workers, PRs, what waits on you; feeds `attention list` (Unix only)

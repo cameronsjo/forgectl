@@ -287,13 +287,3 @@ func TestRun_EndsWhatTheCommandLeft(t *testing.T) {
 		t.Errorf("log = %q", f.log(t, "a"))
 	}
 }
-
-func TestKeepCopy_NeverReplaces(t *testing.T) {
-	dir := t.TempDir()
-	a, err1 := keepCopy(dir, "crontab-x", "", []byte("three lines"))
-	b, err2 := keepCopy(dir, "crontab-x", "", []byte("two lines"))
-	got, _ := os.ReadFile(a) //nolint:gosec // G304: a test temp file
-	if err1 != nil || err2 != nil || a == b || string(got) != "three lines" {
-		t.Errorf("%q %q %q %v %v", a, b, got, err1, err2)
-	}
-}

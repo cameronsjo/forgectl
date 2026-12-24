@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cameronsjo/forgectl/internal/bench"
 	"github.com/cameronsjo/forgectl/internal/bless"
@@ -18,6 +19,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/githubapp"
 	"github.com/cameronsjo/forgectl/internal/meta"
 	"github.com/cameronsjo/forgectl/internal/resume"
+	"github.com/cameronsjo/forgectl/internal/schedule"
 )
 
 // redirectConfigDir points os.UserConfigDir() at a fresh temp dir for the
@@ -885,5 +887,36 @@ func TestCheckSchedule_ConfigOthersCanWrite(t *testing.T) {
 	check := checkSchedule(t.Context(), Deps{Cfg: config.LoadPath(path)})
 	if check.State != StateFail || !strings.Contains(check.Detail, "writable by group or other") {
 		t.Errorf("%+v, want fail naming the mode", check)
+	}
+}
+
+func TestCheckSchedule_NeverSeenJob(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	path, err := config.ConfigPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := schedule.Agent{GOOS: "linux", Runner: &exec.FakeRunner{}, Home: home, ConfigHome: home, Store: schedule.Store{Dir: filepath.Join(home, "schedule")}}
+	timer := agent.Status(t.Context()).Path
+	hourAgo := time.Now().Add(-time.Hour)
+	for file, body := range map[string]string{path: "[[schedule.job]]\nname = \"a\"\ncommand = [\"x\"]\nevery = \"1h\"\n", timer: ""} {
+		if err := schedule.WriteFile(file, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(file, hourAgo, hourAgo); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := Deps{Cfg: config.LoadPath(path), ScheduleAgent: func(exec.Runner) (schedule.Agent, error) { return agent, nil }}
+	if check := checkSchedule(t.Context(), d); check.State != StateWarn || !strings.Contains(check.Detail, "never seen by the agent: a") {
+		t.Errorf("%+v, want a warning naming the job", check)
+	}
+	if err := os.Chtimes(path, time.Time{}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if check := checkSchedule(t.Context(), d); check.State != StateOK {
+		t.Errorf("just declared: %+v, want ok", check)
 	}
 }

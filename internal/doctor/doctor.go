@@ -268,7 +268,7 @@ func checkNotifications(d Deps) Check {
 }
 
 // checkSchedule reports the recurring jobs: a failed last run, a job past its
-// slot, or no agent to run them. It only reads.
+// slot or never seen by the agent, or no agent to run them. It only reads.
 func checkSchedule(ctx context.Context, d Deps) Check {
 	const name = "schedule"
 	jobs, err := d.Cfg.ScheduleJobs()
@@ -296,7 +296,11 @@ func checkSchedule(ctx context.Context, d Deps) Check {
 	if err != nil {
 		return Check{Name: name, State: StateFail, Detail: err.Error(), Hint: "run `forgectl schedule list` to see the same error"}
 	}
-	v := schedule.Judge(statuses, agent.Status(ctx))
+	status, settled := agent.Status(ctx), false
+	if path, err := config.ConfigPath(); err == nil {
+		settled = schedule.Settled(time.Now(), path, status)
+	}
+	v := schedule.Judge(statuses, status, settled)
 	state := StateOK
 	switch {
 	case v.Failed:

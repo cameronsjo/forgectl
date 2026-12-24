@@ -21,7 +21,9 @@ GitHub not answering is `warn`; a bad table, a missing key or any mismatch is
 The `schedule` check is `skip` with no `[[schedule.job]]`. It is `fail` when a
 job's last run did not succeed, `[schedule]` does not validate, or others can
 write `config.toml` (no job runs from it until that is fixed), and `warn` when
-no agent runs the jobs or one is more than 15 minutes past its slot.
+no agent runs the jobs, one is more than 15 minutes past its slot, or the loaded
+agent has never recorded one although neither `config.toml` nor the agent has
+changed for 15 minutes.
 With no `config.toml`, the `config` check is `skip` (built-in defaults in use,
 hint `forgectl init`); a file that exists and parses is `ok`. When any check
 fails, the closing line names the failed checks, for example

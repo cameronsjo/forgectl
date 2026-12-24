@@ -8,7 +8,7 @@ forgectl schedule run NAME                # run one now; --dry-run runs its dry_
 forgectl schedule log NAME                # the end of what it printed (-n lines, default 100)
 forgectl schedule install                 # install the one agent that runs due jobs; --dry-run prints it
 forgectl schedule uninstall               # remove the agent; jobs, state and logs stay
-forgectl schedule import                  # LaunchAgents and crontab entries that could move here
+forgectl schedule import                  # LaunchAgents and crontab entries, as jobs to declare; changes nothing
 forgectl schedule tick                    # run what is due; the agent does this
 ```
 
@@ -40,7 +40,7 @@ dry_run = ["prune-notes", "/abs/notes", "--older-than", "14d", "--dry-run"]
 
 A job with an unknown key or a bad value stops every job, not only that one, and `forgectl doctor` fails on it: a misspelled `destructive` must not turn a dry run into a real one.
 
-`tick` and `run` refuse, with exit 2, to run jobs from a `config.toml` that someone else could have written: one that is not owned by you or root, or is writable by group or other. `import --apply` refuses it too, and `doctor` fails on it. `forgectl init`, `launch init` and the `claunch.conf` migration will not rewrite such a file while it declares a job, because the rewrite makes it private and so trusted. Check that the jobs are yours, then run `chmod go-w` on the file.
+`tick` and `run` refuse, with exit 2, to run jobs from a `config.toml` that someone else could have written: one that is not owned by you or root, or is writable by group or other. `doctor` fails on it. `forgectl init`, `launch init` and the `claunch.conf` migration will not rewrite such a file while it declares a job, because the rewrite makes it private and so trusted. Check that the jobs are yours, then run `chmod go-w` on the file.
 
 Do not put a secret in `command` or `dry_run`: other processes can read an argv. `list` withholds an argument that looks like a credential.
 
@@ -67,33 +67,38 @@ On another Unix system, run `forgectl schedule tick` every few minutes from your
 
 Both live in `schedule/` in forgectl's config directory: `state.json`, and `logs/<name>.log` (mode 0600). A run's output is cut at 10 MiB, and a log past 1 MiB is moved to `<name>.log.1` before the next run. On macOS the agent's own output goes to `agent.log`; on Linux, `journalctl --user -u forgectl-schedule`.
 
-`forgectl doctor` has a `schedule` row: it fails when a job's last run failed, and warns when a job is more than 15 minutes late or no agent is loaded.
+`forgectl doctor` has a `schedule` row: it fails when a job's last run failed, and warns when a job is more than 15 minutes late, no agent is loaded, or the loaded agent has never recorded a job although `config.toml` and the agent have not changed for 15 minutes.
 
 ## Importing existing jobs
 
-`schedule import` lists your own LaunchAgents and crontab entries, each with an id and either the job it would become or why it cannot be one. `import ID` prints the config block. `import ID --apply` adds the block to `config.toml` and then removes the original, keeping a copy of the plist (or the whole crontab) in `schedule/imported/`. `--name` picks another job name.
+`schedule import` lists your own LaunchAgents and crontab entries, each with an id and either the job it would become or why it cannot be one. `import ID` prints the config block and its notes; `--name` picks another job name. It changes nothing. To move an entry:
 
-- `--apply` needs the agent installed and loaded, or the job would stop running.
+1. Paste the block at the end of `config.toml`, and run `schedule install` if no agent is loaded.
+2. Wait for the job's first run and check it with `schedule list` and `schedule log NAME`. Until step 3 the old entry runs too, so if running twice does harm, switch the old one off first and try the new one with `schedule run NAME`.
+3. Switch the old entry off, as `import ID` says: delete its line with `crontab -e`, or unload the LaunchAgent with `launchctl bootout` and move its plist out of `~/Library/LaunchAgents`.
+
+The notes name the differences forgectl knows of. cron and launchd differ from it in others too, so check the first run.
+
+- On Linux, cron runs a job whether or not you are logged in, but forgectl's user timer stops at logout unless linger is on. Turn it on with `loginctl enable-linger`. The note says whether it is on now.
+- A process the command leaves in the background (`work &`) is ended when the command exits, and the run can still count as `ok`. Make the command wait for its work.
+- An argument that looks like a credential is printed as `[redacted-arg]`. Put the real one back after pasting.
 - An entry with something a job cannot express is refused, not trimmed: `EnvironmentVariables`, `KeepAlive`, `WatchPaths`, a day of the month, a `%` in a cron command, or a crontab line below a variable setting.
 - A cron command becomes `["/bin/sh", "-c", "<line>"]`.
 - The block sets `timeout_seconds = 86400`, the longest limit, since the original had none.
-- An hourly or stepped entry becomes `every`, which counts from the last start and does not keep the clock times. `import` notes this and other differences, such as a LaunchAgent that is not loaded today.
+- An hourly or stepped entry becomes `every`, which counts from the last start and does not keep the clock times.
 - Symlinked plists are refused, since another tool manages them.
-- An imported job runs for real. If it deletes things, consider `destructive`, with `dry_run` set to the whole command to run instead.
-- An argument that looks like a credential is printed as `[redacted-arg]`, with a note. `--apply` writes the argument itself, so do not paste such a block.
-
-To undo an import, remove the job's block, copy the plist back and load it with `launchctl bootstrap gui/$(id -u) <plist>`, or run `crontab <copy>`.
+- The job runs for real. If it deletes things, consider `destructive`, with `dry_run` set to the whole command to run instead.
 
 ## JSON
 
 `list --json` prints `{"agent": {"kind", "installed", "loaded", "path"}, "jobs": [...]}`. Each job has `name`, `schedule`, `command`, `dir`, `mode` (`live` or `dry-run`), `last_start`, `last_end`, `last_mode`, `trigger` (`schedule` or `manual`), `outcome` (`""`, `running`, `ok`, `failed`, `timeout`, `interrupted`), `exit`, `next`, `overdue` and `log`. Times are UTC. `exit` is null when the command did not exit by itself.
 
-`import --json` prints `{"entries": [{"id", "source", "importable", "reason", "name", "schedule", "command", "notes"}], "notes", "applied", "backup"}`.
+`import --json` prints `{"entries": [{"id", "source", "importable", "reason", "name", "schedule", "command", "notes", "block", "switch_off"}], "notes"}`. `block` is the config text and `switch_off` says how to stop the original; both are empty for an entry that cannot be imported.
 
 ## Exit codes
 
 | Code | When |
 | --- | --- |
 | 0 | It worked. For `tick`, also when a job failed: the failure is recorded. |
-| 1 | `run`: the job failed. `import --apply`: the job was declared but the original is still there. Otherwise, the work could not be done. |
-| 2 | Nothing was done: a bad call, an unknown job, an invalid `[schedule]`, a `config.toml` others can write, no agent for `--apply`, or no agent support on this system. |
+| 1 | `run`: the job failed. Otherwise, the work could not be done. |
+| 2 | Nothing was done: a bad call, an unknown job, an invalid `[schedule]`, a `config.toml` others can write, or no agent support on this system. |
