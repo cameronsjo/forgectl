@@ -41,7 +41,7 @@ type scheduleImportDTO struct {
 
 // scheduleWithheldNote tells the reader to complete a block whose command
 // ShownArgv changed.
-const scheduleWithheldNote = redact.ArgMarker + " stands in for an argument that was withheld because it looks like a credential; put the real one back after pasting, from the original entry"
+const scheduleWithheldNote = redact.ArgMarker + " stands in for an argument that was withheld because it looks like a credential; put the real one back when you paste, from the original entry, or no job runs"
 
 func newScheduleCandidateDTO(im schedule.Importer, c schedule.Candidate) scheduleCandidateDTO {
 	d := scheduleCandidateDTO{ID: c.ID, Source: c.Source, Importable: c.Refusal == "", Reason: c.Refusal,
@@ -75,6 +75,10 @@ difference is a note. The notes cannot name every difference between cron or
 launchd and forgectl, so check the job's first run. The job runs for real: if
 it deletes things, consider setting destructive on it, and dry_run to the whole
 command to run instead until you enable it.
+
+An argument that looks like a credential shows as [redacted-arg], and no job
+runs while config.toml holds that text: put the real argument back. Hiding is
+best effort: a password in a form forgectl does not know is printed as it is.
 
 --json prints {"entries": [{"id", "source", "importable", "reason", "name",
 "schedule", "command", "notes", "block", "switch_off"}], "notes"}.`,

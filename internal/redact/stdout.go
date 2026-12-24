@@ -94,6 +94,19 @@ func Stdout(s string) string {
 	return withholdLines(s, sc.stdoutWithheld)
 }
 
+// StdoutLines is Stdout for output shown while the child still runs. The
+// returned func takes the next line, whole and without its newline, and
+// returns it, or Marker, as Stdout would for all the lines so far.
+func StdoutLines() func(line string) string {
+	sc := pemScan{deliverable: true}
+	return func(line string) string {
+		if sc.stdoutWithheld(line) {
+			return Marker
+		}
+		return line
+	}
+}
+
 // withholdLines returns s with every line withheld reports true for replaced
 // by Marker, calling withheld once per line in order (a pemScan carries
 // state from one line to the next). It copies only when a line changes.

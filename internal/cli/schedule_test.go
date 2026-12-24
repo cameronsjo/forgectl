@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -430,5 +431,93 @@ func TestScheduleImportCrontabLine(t *testing.T) {
 	}
 	if job := pasted(t, entry.Block); job.Name != "sweep-home" || job.Command[2] != `/usr/bin/sweep "$HOME/x"` || job.At != "03:00" {
 		t.Errorf("job = %+v", job)
+	}
+}
+
+// TestScheduleRun_PrintsWhatLogPrints: run's output reaches a terminal or an
+// agent's transcript just as log's does, so it gets the same treatment.
+func TestScheduleRun_PrintsWhatLogPrints(t *testing.T) {
+	f := newScheduleFixture(t)
+	script := filepath.Join(f.home, "job.sh")
+	// The secret and the key block are fake. No newline ends the output, and
+	// one line arrives in two writes.
+	body := `printf 'plain\n\033]0;owned\007title\n'
+printf 'password=hunt'; sleep 0.1; printf 'er2secret\n'
+printf -- '-----BEGIN PRIVATE KEY-----\nTUlJRXZR\n-----END PRIVATE KEY-----\n'
+awk 'BEGIN { for (i = 0; i < 3000; i++) printf "w"; print "" }'
+printf 'err\n' >&2
+printf 'no newline'
+`
+	if err := os.WriteFile(script, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.writeConfig(t, "[[schedule.job]]\nname = \"a\"\ncommand = [\"/bin/sh\", \""+script+"\"]\nevery = \"1h\"\n")
+	ran, err := f.run("run", "a")
+	if err != nil {
+		t.Fatal(ran, err)
+	}
+	logged, err := f.run("log", "a")
+	if err != nil {
+		t.Fatal(logged, err)
+	}
+	for _, out := range []string{ran, logged} {
+		for _, bad := range []string{"\x1b", "\a", "hunter2secret", "TUlJRXZR", strings.Repeat("w", 2000)} {
+			if strings.Contains(out, bad) {
+				t.Errorf("shows %q:\n%q", bad, out)
+			}
+		}
+	}
+	for _, want := range []string{"plain\n", "owned", "[redacted]\n", "err\n", "no newline\n"} {
+		if !strings.Contains(ran, want) {
+			t.Errorf("run lacks %q:\n%q", want, ran)
+		}
+	}
+	// log puts a === line around the run; run ends with its own summary.
+	logLines := strings.Split(strings.TrimSuffix(logged, "\n"), "\n")
+	runLines := strings.Split(strings.TrimSuffix(ran, "\n"), "\n")
+	if got, want := runLines[:len(runLines)-1], logLines[1:len(logLines)-1]; !slices.Equal(got, want) {
+		t.Errorf("run printed\n%q\nlog printed\n%q", got, want)
+	}
+	if last := runLines[len(runLines)-1]; !strings.HasSuffix(last, " a: ok") {
+		t.Errorf("last line = %q", last)
+	}
+}
+
+// An unfinished key block withholds the rest of the job's output, not
+// forgectl's own line on how the run ended.
+func TestScheduleRun_SummaryAfterUnclosedKeyBlock(t *testing.T) {
+	f := newScheduleFixture(t)
+	f.writeConfig(t, "[[schedule.job]]\nname = \"a\"\ncommand = [\"/bin/echo\", \"-----BEGIN PRIVATE KEY-----\"]\nevery = \"1h\"\n")
+	out, err := f.run("run", "a")
+	if err != nil || !strings.HasPrefix(out, "[redacted]\n") || !strings.HasSuffix(out, " a: ok\n") {
+		t.Errorf("%q, %v", out, err)
+	}
+}
+
+// A block pasted as import prints it must not run with the marker in place of
+// the argument that was withheld.
+func TestScheduleImport_PastedBlockWithMarkerRunsNothing(t *testing.T) {
+	f := newScheduleFixture(t)
+	f.writeConfig(t, "")
+	ran := filepath.Join(f.home, "ran")
+	f.plist(t, "com.example.ping", `{"Label":"com.example.ping","ProgramArguments":["/usr/bin/touch","`+ran+`","--token","hunter2secret"],"StartInterval":3600}`)
+	_, entry := f.importOne(t, "com.example.ping")
+	f.writeConfig(t, entry.Block)
+	for _, args := range [][]string{{"run", "ping"}, {"tick"}, {"list"}} {
+		if _, err := f.run(args...); ExitCode(err) != 2 || !strings.Contains(err.Error(), "command element 4 holds [redacted-arg]") {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Error("the job ran")
+	}
+}
+
+func TestScheduleHelp_WithholdingIsBestEffort(t *testing.T) {
+	f := newScheduleFixture(t)
+	for _, verb := range []string{"list", "import"} {
+		if out, err := f.run(verb, "--help"); err != nil || !strings.Contains(out, "best effort") {
+			t.Errorf("%s --help: %v\n%s", verb, err, out)
+		}
 	}
 }

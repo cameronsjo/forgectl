@@ -43,6 +43,11 @@ func TestJudge(t *testing.T) {
 		{"failed", map[string]JobState{"a": {FirstSeen: now, LastStart: now, Outcome: OutcomeFailed, Exit: 3}}, working, false, true, false, "a: failed (exit 3)"},
 		{"failed outranks no agent", map[string]JobState{"a": {FirstSeen: now, LastStart: now, Outcome: OutcomeTimeout, Exit: -1}}, AgentStatus{}, false, true, false, "a: timeout"},
 		{"no agent", nil, AgentStatus{Installed: true}, true, false, true, "no agent"},
+		{"no agent support", map[string]JobState{"a": fresh, "b": day}, AgentStatus{Kind: "none"}, true, false, false, "forgectl schedule tick"},
+		{"no agent support, just declared", nil, AgentStatus{Kind: "none"}, false, false, false, "forgectl schedule tick"},
+		{"no agent support, overdue", map[string]JobState{"a": late, "b": day}, AgentStatus{Kind: "none"}, true, false, true, "overdue: a"},
+		{"no agent support, never ticked", nil, AgentStatus{Kind: "none"}, true, false, true, "never seen by a tick: a, b"},
+		{"no agent support, failed", map[string]JobState{"a": {FirstSeen: now, LastStart: now, Outcome: OutcomeFailed, Exit: 3}}, AgentStatus{Kind: "none"}, true, true, false, "a: failed (exit 3)"},
 		{"overdue", map[string]JobState{"a": late, "b": fresh}, working, false, false, true, "overdue: a"},
 		{"waiting behind a running job", map[string]JobState{"a": late, "b": {FirstSeen: now, LastStart: now, Outcome: OutcomeRunning}}, working, false, false, false, "2 job(s)"},
 		{"running long dead", map[string]JobState{"b": {FirstSeen: now, LastStart: now.Add(-2 * time.Hour), Outcome: OutcomeRunning}}, working, false, true, false, "b: interrupted"},
@@ -55,6 +60,14 @@ func TestJudge(t *testing.T) {
 			v := Judge(sts, tc.agent, tc.settled)
 			if v.Failed != tc.failed || v.Warn != tc.warn || !strings.Contains(v.Detail, tc.detail) {
 				t.Errorf("got %+v", v)
+			}
+			if tc.agent.Kind == "none" {
+				if strings.Contains(v.Detail+v.Hint, "schedule install") || strings.Contains(v.Hint, "agent") {
+					t.Errorf("names an agent this system cannot have: %+v", v)
+				}
+				if v.Warn && !strings.Contains(v.Hint, "forgectl schedule tick") {
+					t.Errorf("hint = %q, want schedule tick named", v.Hint)
+				}
 			}
 		})
 	}
@@ -75,6 +88,12 @@ func TestSettled(t *testing.T) {
 	}{{old, old, true}, {recent, old, false}, {old, recent, false}, {old, filepath.Join(dir, "absent"), false}} {
 		if got := Settled(now, tc.cfg, AgentStatus{Path: tc.agent}); got != tc.want {
 			t.Errorf("config %s, agent %s: %v", filepath.Base(tc.cfg), filepath.Base(tc.agent), got)
+		}
+	}
+	// With no agent there is only the config to wait for.
+	for cfg, want := range map[string]bool{old: true, recent: false} {
+		if got := Settled(now, cfg, AgentStatus{Kind: "none"}); got != want {
+			t.Errorf("config %s, no agent support: %v", filepath.Base(cfg), got)
 		}
 	}
 }

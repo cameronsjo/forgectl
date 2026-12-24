@@ -172,8 +172,9 @@ func newScheduleRunCmd(deps module.Deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "run <name>",
 		Short: "Run one job now",
-		Long: `run starts one job now, whatever its schedule says, and prints its output. The
-run counts as the job's last one, so its next slot is counted from now. It gets
+		Long: `run starts one job now, whatever its schedule says, and prints its output as
+` + "`schedule log`" + ` does: a line at a time, with control sequences escaped, a long line
+cut, and a line that looks like it holds a credential withheld. The run counts as the job's last one, so its next slot is counted from now. It gets
 the PATH the agent gives, not your shell's.
 
 A destructive job that is not enabled runs as a dry run here too. --dry-run
@@ -277,7 +278,8 @@ func newScheduleListCmd(deps module.Deps) *cobra.Command {
 		Short: "Show each job: command, schedule, last run, exit code, next run",
 		Long: `list shows the declared jobs and whether the agent that runs them is in place.
 The command is the one that will run: dry_run while that applies.
-An argument that looks like a credential shows as [redacted-arg].
+An argument that looks like a credential shows as [redacted-arg]. Hiding is
+best effort: a password in a form forgectl does not know is printed as it is.
 
 --json prints {"agent": {"kind", "installed", "loaded", "path"}, "jobs": [...]},
 where each job is {"name", "schedule", "command", "dir", "mode", "last_start",
@@ -317,7 +319,7 @@ agent has seen the job.`,
 func printScheduleList(out io.Writer, l scheduleListDTO) error {
 	agent := "agent: " + l.Agent.Kind + ", installed and loaded"
 	switch {
-	case l.Agent.Kind == "none":
+	case !l.Agent.Supported():
 		agent = "agent: none for this system; run `forgectl schedule tick` from your own scheduler"
 	case !l.Agent.Installed:
 		agent = "agent: not installed, so nothing runs by itself; run `forgectl schedule install`"

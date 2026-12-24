@@ -3,6 +3,7 @@
 package schedule
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/redact"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -21,6 +23,11 @@ const (
 	maxRunOutput = 10 << 20
 	// rotateAt is the log size past which a run starts a new file.
 	rotateAt = 1 << 20
+	// maxEchoLine bounds the unfinished line echoWriter holds: no more than
+	// `schedule log` reads.
+	maxEchoLine = 1 << 20
+	// echoMaxRunes is where a shown line is cut, as in `schedule log`.
+	echoMaxRunes = 1280
 )
 
 // stopGrace is how long a job has between SIGTERM and SIGKILL. It is well
@@ -44,7 +51,12 @@ func (r Runner) execute(ctx context.Context, job config.ScheduleJob, dryRun bool
 		mode = "dry run"
 	}
 	fmt.Fprintf(log, "=== %s start (%s, %s)\n", r.Now().UTC().Format(time.RFC3339), trigger, mode) //nolint:errcheck // see below
-	out := &cappedWriter{w: log, echo: echo, left: maxRunOutput}
+	out := &cappedWriter{w: log, left: maxRunOutput}
+	if echo != nil {
+		shown := newEchoWriter(echo)
+		defer shown.flush()
+		out.echo = shown
+	}
 
 	outcome, code, err := r.wait(ctx, job, dryRun, out)
 	if err != nil {
@@ -119,4 +131,53 @@ func (c *cappedWriter) Write(p []byte) (int, error) {
 		}
 	}
 	return len(p), nil
+}
+
+// echoWriter shows a job's output while it runs, a line at a time and as
+// `schedule log` does: credential-shaped lines withheld, control sequences
+// escaped, long lines cut. The log file keeps the output as it was.
+type echoWriter struct {
+	w       io.Writer
+	show    func(line string) string
+	line    []byte // the unfinished last line
+	stopped bool
+}
+
+func newEchoWriter(w io.Writer) *echoWriter {
+	return &echoWriter{w: w, show: redact.StdoutLines()}
+}
+
+func (e *echoWriter) Write(p []byte) (int, error) {
+	for rest := p; len(rest) > 0 && !e.stopped; {
+		line, next, ended := bytes.Cut(rest, []byte("\n"))
+		if len(e.line)+len(line) > maxEchoLine {
+			// Shown in parts, a credential could be split so that neither part
+			// looks like one, and a key block's start could be missed.
+			e.stopped, e.line = true, nil
+			e.print("forgectl: a line too long to check for credentials; the rest of the output is only in the log")
+			break
+		}
+		e.line = append(e.line, line...)
+		if ended {
+			e.flushLine()
+		}
+		rest = next
+	}
+	return len(p), nil
+}
+
+// flush shows an unfinished last line. The job must be over.
+func (e *echoWriter) flush() {
+	if len(e.line) > 0 {
+		e.flushLine()
+	}
+}
+
+func (e *echoWriter) flushLine() {
+	e.print(e.show(string(e.line)))
+	e.line = e.line[:0]
+}
+
+func (e *echoWriter) print(line string) {
+	_, _ = fmt.Fprintln(e.w, termsafe.SafeLineMax(line, echoMaxRunes)) // a closed terminal must not end the job
 }

@@ -111,10 +111,15 @@ type Verdict struct {
 	Detail, Hint string
 }
 
-// Settled reports whether config.toml and the agent's file have both stood
-// unchanged for several ticks, so that a tick should have seen every job.
+// Settled reports whether config.toml and the agent's file, if this system
+// has one, have stood unchanged for several ticks, so that a tick should have
+// seen every job.
 func Settled(now time.Time, configPath string, agent AgentStatus) bool {
-	for _, path := range []string{configPath, agent.Path} {
+	paths := []string{configPath}
+	if agent.Supported() {
+		paths = append(paths, agent.Path)
+	}
+	for _, path := range paths {
 		fi, err := os.Stat(path)
 		if err != nil || !now.After(fi.ModTime().Add(overdueAfter)) {
 			return false
@@ -144,15 +149,22 @@ func Judge(jobs []JobStatus, agent AgentStatus, settled bool) Verdict {
 		}
 		busy = busy || j.State.Outcome == OutcomeRunning
 	}
+	ok := fmt.Sprintf("%d job(s), agent loaded", len(jobs))
+	seer, stuck := "the agent", "the agent is loaded but has not run or recorded them; run `forgectl schedule tick` and read its error"
+	if !agent.Supported() {
+		// `schedule install` refuses here, so the user's own scheduler ticks.
+		ok = fmt.Sprintf("%d job(s); your own scheduler must run `forgectl schedule tick`, as no agent can be installed on this system", len(jobs))
+		seer, stuck = "a tick", "run `forgectl schedule tick` every few minutes from your own scheduler; if it already does, run it by hand and read its error"
+	}
 	switch {
 	case len(failed) > 0:
 		return Verdict{Failed: true, Detail: "last run failed: " + strings.Join(failed, ", "), Hint: hint}
-	case !agent.Working():
+	case agent.Supported() && !agent.Working():
 		return Verdict{Warn: true, Detail: fmt.Sprintf("%d job(s) declared, but no agent runs them", len(jobs)), Hint: "run `forgectl schedule install`"}
 	case len(overdue) > 0:
-		return Verdict{Warn: true, Detail: "overdue: " + strings.Join(overdue, ", "), Hint: "the agent is loaded but has not run them; run `forgectl schedule tick` and read its error"}
+		return Verdict{Warn: true, Detail: "overdue: " + strings.Join(overdue, ", "), Hint: stuck}
 	case settled && !busy && len(unseen) > 0:
-		return Verdict{Warn: true, Detail: "never seen by the agent: " + strings.Join(unseen, ", "), Hint: "the agent is loaded but has not recorded them; run `forgectl schedule tick` and read its error"}
+		return Verdict{Warn: true, Detail: "never seen by " + seer + ": " + strings.Join(unseen, ", "), Hint: stuck}
 	}
-	return Verdict{Detail: fmt.Sprintf("%d job(s), agent loaded", len(jobs))}
+	return Verdict{Detail: ok}
 }

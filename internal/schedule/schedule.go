@@ -142,7 +142,8 @@ type Runner struct {
 	// Home is the default working directory and what a leading ~/ expands to.
 	Home string
 	Now  func() time.Time
-	// Out gets one line per run, and a manual run's output.
+	// Out gets one line per run, and a manual run's output as echoWriter
+	// shows it.
 	Out io.Writer
 }
 

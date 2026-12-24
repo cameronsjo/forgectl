@@ -287,3 +287,20 @@ func TestRun_EndsWhatTheCommandLeft(t *testing.T) {
 		t.Errorf("log = %q", f.log(t, "a"))
 	}
 }
+
+// A line too long to hold must not be shown in parts, and nothing after it
+// can be trusted either: it could have opened a key block.
+func TestEchoWriter_LongLineEndsTheEcho(t *testing.T) {
+	var out bytes.Buffer
+	e := newEchoWriter(&out)
+	part := bytes.Repeat([]byte("x"), maxEchoLine/2+1)
+	for _, p := range [][]byte{[]byte("first\n"), part, part, []byte("\nlast\n")} {
+		if n, err := e.Write(p); n != len(p) || err != nil {
+			t.Fatal(n, err)
+		}
+	}
+	e.flush()
+	if got := out.String(); !strings.HasPrefix(got, "first\nforgectl: a line too long") || strings.Count(got, "\n") != 2 {
+		t.Errorf("shows %.200q", got)
+	}
+}
