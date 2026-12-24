@@ -76,7 +76,7 @@ A `--json` verb that reports a problem as its result SHALL write the full JSON v
 - **THEN** the full report is on stdout, nothing error-shaped is on stderr, and the exit status is 1
 
 ### Requirement: JSON failure object on stderr
-When a `--json` verb fails before emitting its verdict, stdout MUST stay empty and stderr MUST carry exactly one JSON object on one line, `{"error","code","path"}`, with all three keys present. `code` SHALL be `usage_error` when nothing was attempted (`unknown_command` when the verb named does not exist) and `failed` otherwise, so a verb that itself refuses its call or setup with exit 2 MUST report `usage_error`; `path` is `""` unless one resolved file is to blame.
+When a `--json` verb fails before emitting its verdict, stdout MUST stay empty and stderr MUST carry exactly one JSON object on one line, `{"error","code","path"}`, with all three keys present. `code` SHALL be `usage_error` when nothing was attempted (`unknown_command` when the verb named does not exist) and `failed` otherwise, so a verb that itself refuses its call or setup with exit 2 MUST report `usage_error` (a pre-verb setup failure reports `failed`); `path` is `""` unless one resolved file is to blame.
 
 #### Scenario: Bad flag with --json
 - **WHEN** `forgectl status --json --bogus` is run

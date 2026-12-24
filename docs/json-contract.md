@@ -30,7 +30,7 @@ All three keys are always present.
 | `code` | When |
 | --- | --- |
 | `usage_error` | Nothing was attempted, and the call or setup can fix it. Either forgectl rejected a flag or positional argument before the verb ran (an unknown flag, a flag missing its value, a wrong number of arguments), or the verb refused the call or its setup itself, before doing any work, and exited 2: `review` with a malformed `--repo` or an unknown `--kind`, a `sessions` verb with no concordance DSN configured, a `surface` verb with no `hc` on `PATH` or a worker name the ledger does not hold. |
-| `failed` | The verb ran and failed before it wrote its verdict, for example because a subprocess failed. Also a setup failure raised before any verb started, such as a `config.toml` that does not parse (exit 2). |
+| `failed` | The verb ran and failed before it wrote its verdict, for example because a subprocess failed (exit 1, or a legacy 2 such as `surface list` when `git worktree list` fails). Also a setup failure raised before any verb started, such as a `config.toml` that does not parse (exit 2). |
 | `refused` | A safety rule said no, and the same call will not pass (exit 4). Today `desk run` from an agent session, a terminal pane or a desk item. The object adds one key, `refused_keys`: the matched environment variable names, sorted, never their values ([ADR-0016](adr/0016-desk-run-from-a-non-terminal-caller.md)). |
 | `unknown_command` | The verb or subverb named does not exist (`forgectl zzbogus --json`, `forgectl desk zzbogus --json`), so nothing ran. It exits as the same call does without `--json`: 2 (1 under `k8s`). A caller can read it as "this forgectl has no such verb" rather than a bad call. |
 

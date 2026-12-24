@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -224,6 +226,34 @@ func TestJSONUsageCode(t *testing.T) {
 		if got := ExitCode(err); got != exitUsage {
 			t.Errorf("%v: exit = %d, want %d", args, got, exitUsage)
 		}
+	}
+}
+
+// TestSurfaceListGitFailureIsNotUsage: surface list keeps its legacy exit 2
+// when git worktree list fails, but git ran, so the code is failed.
+func TestSurfaceListGitFailureIsNotUsage(t *testing.T) {
+	isolateJSONContractEnv(t)
+	bin, top := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "hc"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil { //nolint:gosec // G306: a stub program must be executable
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	run := &exec.FakeRunner{RunFunc: func(_ string, args []string) (string, error) {
+		switch {
+		case slices.Contains(args, "--show-toplevel"):
+			return top, nil
+		case slices.Contains(args, "--git-common-dir"):
+			return filepath.Join(top, ".git"), nil
+		}
+		return "", errors.New("git worktree list: boom")
+	}}
+	_, stderr, err := runJSONThroughFang(t, productionJSONRoot(run), "surface", "list", "--json", "--repo", top)
+	obj := decodeOneStderrObject(t, stderr)
+	if msg, _ := obj["error"].(string); !strings.Contains(msg, "boom") {
+		t.Fatalf("error = %q, want the git failure", msg)
+	}
+	if obj["code"] != jsonCodeFailed || ExitCode(err) != exitUsage {
+		t.Errorf("code = %v, exit = %d; want %q and %d", obj["code"], ExitCode(err), jsonCodeFailed, exitUsage)
 	}
 }
 
