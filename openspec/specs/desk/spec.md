@@ -102,7 +102,7 @@ Every item, including TTY items and batch steps, SHALL start in the user's home 
 - **AND** approving it is refused
 
 ### Requirement: Item detail names the outcome
-`desk status NAME` SHALL print the item's shared status as `work_status`, with `work_on` and `work_reason` when set, matching `--json`'s `work`. When it prints an `events` path whose file does not exist yet, it MUST print `events_exists=false` after it.
+`desk status NAME` SHALL print the item's shared status as `work_status`, with `work_on` and `work_reason` when set, matching `--json`'s `work`. When it prints an `events` path whose file does not exist, it MUST print `events_exists=false` after it.
 
 #### Scenario: Failed run
 - **WHEN** `desk status NAME` runs on a `done` item that exited 1
