@@ -122,6 +122,50 @@ func TestParseChecklist_KeysSurviveEdits(t *testing.T) {
 	if key("- [ ] P\n  - [ ] Sign in\n- [ ] Sign in\n", "Sign in", 0) != key("- [x] P\n  - [ ] Sign in\n- [ ] Sign in\n", "Sign in", 1) {
 		t.Error("ticking a parent changed a later like item's key")
 	}
+	// Boxes under another box count apart, whether that box is ticked or not,
+	// so adding or removing one changes no outer item's key.
+	alone := key("- [ ] P\n- [ ] Sign in\n", "Sign in", 0)
+	for name, tc := range map[string]struct {
+		doc string
+		nth int
+	}{
+		"nested":                       {"- [ ] P\n  - [ ] Sign in\n- [ ] Sign in\n", 0},
+		"nested, ticked":               {"- [ ] P\n  - [x] Sign in\n- [ ] Sign in\n", 0},
+		"nested under a ticked parent": {"- [x] P\n  - [ ] Sign in\n- [ ] Sign in\n", 1},
+		"nested past a paragraph":      {"- [x] P\n\n  text\n\n  - [ ] Sign in\n- [ ] Sign in\n", 1},
+		"nested past a fence":          {"- [x] P\n  ```\n  x\n  ```\n  - [ ] Sign in\n- [ ] Sign in\n", 1},
+		"nested past a heading":        {"- [x] P\n  # H\n  - [ ] Sign in\n- [ ] Sign in\n", 1},
+	} {
+		if key(tc.doc, "Sign in", tc.nth) != alone {
+			t.Errorf("%s: a box under another one changed an outer like item's key", name)
+		}
+	}
+	under := "- [x] P\n  - [ ] Sign in\n- [ ] Sign in\n"
+	if key(under, "Sign in", 0) == key(under, "Sign in", 1) {
+		t.Error("a nested item and an outer like item share a key")
+	}
+	// Ticking a parent keeps a later box outer or nested, as it was.
+	for name, rest := range map[string]string{
+		"after a paragraph": "\ntext\n\n  - [ ] Sign in\n- [ ] Sign in\n",
+		"after a heading":   "# H\n  - [ ] Sign in\n- [ ] Sign in\n",
+		"after a fence":     "```\n```\n  - [ ] Sign in\n- [ ] Sign in\n",
+		"after a bullet":    "- q\n  - [ ] Sign in\n- [ ] Sign in\n",
+	} {
+		if key("- [ ] P\n"+rest, "Sign in", 0) != alone {
+			t.Errorf("%s: an indented box after the item ended counts as nested in it", name)
+		}
+		for nth := range 2 {
+			if key("- [ ] P\n"+rest, "Sign in", nth) != key("- [x] P\n"+rest, "Sign in", nth) {
+				t.Errorf("%s: ticking the item above changed like item %d's key", name, nth)
+			}
+		}
+	}
+	if key("- [ ] See [PR](https://x.test/a_(1))\n", "See PR", 0) == key("- [ ] See [PR](https://x.test/a_(2))\n", "See PR", 0) {
+		t.Error("an item that links another page in parentheses kept its key")
+	}
+	if key("- [ ] See [PR](<https://x.test/1>)\n", "See PR", 0) != key("- [ ] See [PR](https://x.test/1)\n", "See PR", 0) {
+		t.Error("angle brackets around a link target changed the key")
+	}
 	if key("- [ ] See [PR](https://x.test/1)\n", "See PR", 0) == key("- [ ] See [PR](https://x.test/2)\n", "See PR", 0) {
 		t.Error("an item that links another page kept its key")
 	}
@@ -165,6 +209,18 @@ func TestParseChecklist_Structure(t *testing.T) {
 		"unclosed fence ends with item":  {"- [ ] A\n  ```\n  x\n\n- [ ] B\n", "A|B"},
 		"unclosed fence at the top":      {"- [ ] A\n\n```\n- [ ] no\n", "A"},
 		"children of an empty item":      {"- [ ]\n  - [ ] child\n- [ ] ok\n", "child|ok"},
+		"comment at the top":             {"<!--\n- [ ] no\n## Now\n-->\n- [ ] A\n", "A"},
+		"comment with text beside it":    {"<!-- old\n\n- [ ] no\n- [ ] no -->\n- [ ] A\n", "A"},
+		"comment in an item":             {"- [ ] A\n  <!--\n  - [ ] no\n  -->\n- [ ] B\n", "A|B"},
+		"comment under a ticked item":    {"- [x] P\n  <!--\n  - [ ] no\n  -->\n  - [ ] A\n", "A"},
+		"comment after a list marker":    {"- <!--\n  - [ ] no\n  -->\n- [ ] A\n", "A"},
+		"unclosed comment ends too":      {"- [ ] A\n  <!--\n  x\n\n- [ ] B\n", "A|B"},
+		"unclosed under a ticked item":   {"- [x] P\n  <!--\n  x\n- [ ] A\n", "A"},
+		"comment on one line":            {"<!-- x -->\n- [ ] A\n", "A"},
+		"comment opener in an item":      {"- [ ] Explain <!-- here\n- [ ] B\n", "Explain <!-- here|B"},
+		"comment opener in a fence":      {"```\n<!--\n```\n- [ ] A\n", "A"},
+		"parentheses in a link target":   {"- [ ] Read [Go](https://x.test/Go_(language)) and [b](https://x.test/b)\n", "Read Go and b"},
+		"parentheses around a link":      {"- [ ] Read (see [Go](https://x.test/go)) now\n", "Read (see Go) now"},
 		"underscores in code and a name": {"- [ ] run `__init__.py` and a__b__c then __stop__\n", "run __init__.py and a__b__c then stop"},
 	} {
 		var titles []string

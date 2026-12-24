@@ -595,6 +595,10 @@ The `desk ui` footer SHALL list a response key only when the selected ask is ope
 - **WHEN** the text holds no checklist item
 - **THEN** nothing is recorded and the exit code is 1
 
+#### Scenario: Commented-out item
+- **WHEN** an unchecked item sits inside a multi-line HTML comment
+- **THEN** no ask is recorded for it
+
 ### Requirement: Import buckets come from headings
 The nearest heading above an item that names a bucket, by its label or its name, SHALL pick the ask's bucket. An item under no such heading SHALL be left out and listed, unless `--bucket` names a bucket for it.
 
@@ -612,6 +616,10 @@ Each imported ask SHALL carry a link to the issue whose fragment identifies the 
 #### Scenario: Reworded item
 - **WHEN** an item's own line changes and the text is imported again
 - **THEN** the item is recorded as a new ask
+
+#### Scenario: Nested item removed
+- **WHEN** a nested item is removed and a later item that is not nested has the same text
+- **THEN** no ask is recorded for the later item again
 
 ### Requirement: Import keeps the open-ask limits
 An import SHALL stop adding asks at the limits `desk ask` has, report the items left and exit 1. A later import SHALL add them.

@@ -49,9 +49,13 @@ var (
 	headingRe   = lazyregexp.New(`^ {0,3}(#{1,6})(?:\s+(.*?))?(?:\s+#+)?\s*$`)
 	// fenceRe is a code fence's line. Group 1 is the list markers it may
 	// open after ("1. ```sh").
-	fenceRe  = lazyregexp.New("^((?:\\s*(?:[-*+]|\\d{1,9}[.)])\\s+(?:\\[[ xX]\\]\\s+)?)*)\\s*(`{3,}|~{3,})(.*)$")
-	strongRe = lazyregexp.New(`(^|[^\pL\pN_])__([^_](?:.*?[^_])?)__($|[^\pL\pN_])`)
-	mdLinkRe = lazyregexp.New(`!?\[([^\]]*)\]\(\s*<?([^\s)>]+)>?(?:\s+"[^"]*")?\s*\)`)
+	fenceRe = lazyregexp.New("^((?:\\s*(?:[-*+]|\\d{1,9}[.)])\\s+(?:\\[[ xX]\\]\\s+)?)*)\\s*(`{3,}|~{3,})(.*)$")
+	// commentRe is a line that starts an HTML comment, after any list markers.
+	commentRe = lazyregexp.New(`^((?:\s*(?:[-*+]|\d{1,9}[.)])\s+)*)\s*<!--`)
+	strongRe  = lazyregexp.New(`(^|[^\pL\pN_])__([^_](?:.*?[^_])?)__($|[^\pL\pN_])`)
+	// mdLinkRe is an inline link. Group 2 or 3 is its target, in angle
+	// brackets or bare; a bare one may hold one level of parentheses.
+	mdLinkRe = lazyregexp.New(`!?\[([^\]]*)\]\(\s*(?:<([^\s>]+)>|((?:[^\s()]|\([^\s()]*\))+))(?:\s+"[^"]*")?\s*\)`)
 )
 
 // stepsCut ends steps that were too long to keep whole.
@@ -59,9 +63,10 @@ const stepsCut = "\n\n(cut: the rest is in the source issue)"
 
 // ParseChecklist reads the unchecked items of a markdown checklist. A
 // checkbox nested under an unchecked item is one of that item's steps; one
-// nested under a ticked item, or one with no text, stands alone. Text inside a code fence is never
-// an item or a heading. Control and format characters are dropped, since an
-// ask refuses them and issue editors leave invisible ones behind.
+// nested under a ticked item, or one with no text, stands alone. Text inside a
+// code fence or a multi-line HTML comment is never an item or a heading.
+// Control and format characters are dropped, since an ask refuses them and
+// issue editors leave invisible ones behind.
 func ParseChecklist(src string) Checklist {
 	type raw struct {
 		text    string
@@ -80,9 +85,10 @@ func ParseChecklist(src string) Checklist {
 		items   []*raw
 		stack   []section
 		cur     *raw   // the unchecked item lines are being added to
-		fence   string // the open code fence's marker, or ""
-		fenceIn int    // the indent of the list item holding the fence, or -1
+		fence   string // the open code fence's marker, commentEnd in an HTML comment, or ""
+		fenceIn int    // the indent of the list item holding the fence or comment, or -1
 		lazy    bool   // the last line can continue as a paragraph
+		top     = -1   // the indent of the outermost checkbox lines are under, ticked or not, or -1
 		ordinal = map[string]int{}
 		keys    []string
 	)
@@ -90,13 +96,14 @@ func ParseChecklist(src string) Checklist {
 		line = strings.TrimRight(expandTabs(line), " ")
 		indent := len(line) - len(strings.TrimLeft(line, " "))
 		nested := cur != nil && indent > cur.indent
+		child := top >= 0 && indent > top
 		if fence != "" {
-			// Like any block, a fence ends with the list item that holds it.
+			// Like any block, a fence or comment ends with the list item that holds it.
 			if line == "" || indent > fenceIn {
 				if cur != nil {
 					cur.body = append(cur.body, line)
 				}
-				if m := fenceRe.FindStringSubmatch(line); m != nil && m[1] == "" && strings.HasPrefix(m[2], fence) && strings.TrimSpace(m[3]) == "" {
+				if closesFence(line, fence) {
 					fence = ""
 				}
 				continue
@@ -104,13 +111,22 @@ func ParseChecklist(src string) Checklist {
 			fence = ""
 		}
 		isItem := checkItemRe.FindStringSubmatch(line)
-		if m := openFence(line); m != nil && (nested || isItem == nil) {
+		m := openFence(line)
+		if m == nil {
+			m = openComment(line)
+		}
+		if m != nil && (nested || isItem == nil) {
 			fence, fenceIn, lazy = m[2], -1, false
 			switch {
 			case m[1] != "":
 				fenceIn = indent
 			case nested:
 				fenceIn = cur.indent
+			case child:
+				fenceIn = top
+			}
+			if !child {
+				top = -1
 			}
 			if nested {
 				cur.body = append(cur.body, line)
@@ -120,7 +136,10 @@ func ParseChecklist(src string) Checklist {
 			continue
 		}
 		if m := headingRe.FindStringSubmatch(line); m != nil && !nested {
-			cur, lazy = nil, false
+			cur, lazy = nil, child
+			if !child {
+				top = -1
+			}
 			level, text := len(m[1]), plainText(m[2])
 			for len(stack) > 0 && stack[len(stack)-1].level >= level {
 				stack = stack[:len(stack)-1]
@@ -129,11 +148,17 @@ func ParseChecklist(src string) Checklist {
 			continue
 		}
 		if isItem != nil {
-			// Every checkbox counts toward its text's ordinal, ticked and
-			// nested ones too, so ticking an item or its parent leaves the
-			// key of a later item with the same text alone.
+			// Every checkbox counts toward its text's ordinal, ticked ones
+			// too, so ticking an item leaves the key of a later item with the
+			// same text alone. Boxes under another box, ticked or not, count
+			// apart, so adding or removing one leaves the outer ones alone.
 			text := strings.TrimSpace(isItem[3])
 			norm := keyText(text)
+			if child {
+				norm = "nested\x00" + norm
+			} else {
+				top = indent
+			}
 			ordinal[norm]++
 			if nested {
 				cur.body, lazy = append(cur.body, line), true
@@ -166,16 +191,19 @@ func ParseChecklist(src string) Checklist {
 			keys = append(keys, itemKey(norm, ordinal[norm]))
 			continue
 		}
-		if cur == nil {
-			continue
-		}
 		switch {
 		case line == "":
-			cur.body, lazy = append(cur.body, ""), false
+			lazy = false
 		case nested, lazy && !listItemRe.MatchString(line):
-			cur.body, lazy = append(cur.body, line), true
+			lazy = true
 		default:
-			cur = nil
+			cur, lazy = nil, child
+			if !child {
+				top = -1
+			}
+		}
+		if cur != nil {
+			cur.body = append(cur.body, line)
 		}
 	}
 	for i, r := range items {
@@ -245,10 +273,32 @@ func openFence(line string) []string {
 	return m
 }
 
+// commentEnd closes an HTML comment.
+const commentEnd = "-->"
+
+// openComment is commentRe's match, with commentEnd as group 2, when line
+// opens an HTML comment and does not close it, else nil.
+func openComment(line string) []string {
+	m := commentRe.FindStringSubmatch(line)
+	if m == nil || strings.Contains(line, commentEnd) {
+		return nil
+	}
+	return append(m, commentEnd)
+}
+
+// closesFence reports whether line closes the fence or comment opened with fence.
+func closesFence(line, fence string) bool {
+	if fence == commentEnd {
+		return strings.Contains(line, commentEnd)
+	}
+	m := fenceRe.FindStringSubmatch(line)
+	return m != nil && m[1] == "" && strings.HasPrefix(m[2], fence) && strings.TrimSpace(m[3]) == ""
+}
+
 // keyText is the text an item's key is made from: its plain text with its
 // link targets, so an item that links another page is another item.
 func keyText(s string) string {
-	return strings.ToLower(plainText(mdLinkRe.ReplaceAllString(s, "$1 $2")))
+	return strings.ToLower(plainText(mdLinkRe.ReplaceAllString(s, "$1 $2$3")))
 }
 
 // plainText is one markdown line without its link targets and emphasis. Text

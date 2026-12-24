@@ -17,13 +17,13 @@ forgectl does not call Linear and keeps no Linear credential. Whoever can alread
 | lines nested under the item, checkboxes included | the ask's steps |
 | a title over 200 characters, or one with links or emphasis | the full line is also kept at the top of the steps |
 | `- [x] text` | nothing; an unchecked item nested under it is still an ask |
-| text in a code fence | never an item or a heading |
+| text in a code fence or a multi-line HTML comment | never an item or a heading |
 
 The heading above an item picks the bucket: `Now`, `When you have 10 minutes` (soon), `Optional` or `Coming`. The bucket names work too, and a subheading keeps the bucket of the heading above it. Items under any other heading are left out and listed on stderr. `--bucket` imports those into the bucket it names.
 
 ## Running it again
 
-An ask's first link is `ISSUE-URL#ask-KEY`. It opens the issue, and `KEY` identifies the item. The key is made from the item's own line, so moving an item to another section or editing its nested lines keeps it. Rewording the line, or changing a link in it, makes a new ask, and the old one stays until it is answered or withdrawn. Two items with the same text are two asks.
+An ask's first link is `ISSUE-URL#ask-KEY`. It opens the issue, and `KEY` identifies the item. The key is made from the item's own line, so moving an item to another section or editing its nested lines keeps it. Rewording the line, or changing a link in it, makes a new ask, and the old one stays until it is answered or withdrawn. Two items with the same text are two asks. Boxes nested under another box are counted apart, so adding or removing one never changes the key of an item that is not nested.
 
 An item counts as imported whether its ask is open, answered or withdrawn. Ticking an item in Linear does not close its ask, and answering the ask does not tick the item.
 
