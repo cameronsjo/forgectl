@@ -36,10 +36,12 @@ import (
 
 // The code strings a generic --json failure object carries.
 const (
-	// jsonCodeUsage: cobra rejected a flag or a positional argument before
-	// the verb ran.
+	// jsonCodeUsage: nothing was attempted and the caller can fix it. Cobra
+	// rejected a flag or a positional argument, or the verb refused the call
+	// or its setup itself with the usage exit status (runFailureCode).
 	jsonCodeUsage = "usage_error"
-	// jsonCodeFailed: the verb ran and failed before emitting its verdict.
+	// jsonCodeFailed: the verb ran and failed before emitting its verdict,
+	// or a setup failure stopped it before fang started (jsonFamilyFailure).
 	jsonCodeFailed = "failed"
 	// jsonCodeUnknownCommand: the verb or subverb named does not exist, so
 	// nothing ran (unknownCommandJSON). It exits as a usage error does.
@@ -97,6 +99,17 @@ func jsonFailure(cmd *cobra.Command, err error, asJSON bool, code string) error 
 		return err
 	}
 	return newSilentCodedError(ExitCode(err))
+}
+
+// runFailureCode is the code for an error a verb's RunE returned. Exit 2 means
+// nothing was attempted (ADR-0015), so it reports usage_error; a verb need not
+// say so twice. An error that names its own code (withJSONCode) still wins,
+// in jsonFailure.
+func runFailureCode(err error) string {
+	if err != nil && ExitCode(err) == exitUsage {
+		return jsonCodeUsage
+	}
+	return jsonCodeFailed
 }
 
 // jsonErrTextUnavailable stands in for the text of an error whose Error
@@ -320,7 +333,7 @@ func jsonFamilyFailure(cmd *cobra.Command, err error) error {
 // declares a boolean --json flag, routes the three places an error can leave
 // cobra through jsonFailure: the flag-error handler (code usage_error, --json
 // read from raw argv), the positional-argument validator (usage_error, parsed
-// flag), and RunE (failed, parsed flag). Each wrapper composes over what the
+// flag), and RunE (runFailureCode, parsed flag). Each wrapper composes over what the
 // command already installed, so a verb with its own contract (env check, the
 // docs verbs) renders first and its silentCodedError passes through.
 //
@@ -352,7 +365,8 @@ func installJSONErrorContract(root *cobra.Command) {
 
 	if prevRunE := cmd.RunE; prevRunE != nil {
 		cmd.RunE = func(c *cobra.Command, args []string) error {
-			return jsonFailure(c, prevRunE(c, args), jsonFlagParsed(c), jsonCodeFailed)
+			err := prevRunE(c, args)
+			return jsonFailure(c, err, jsonFlagParsed(c), runFailureCode(err))
 		}
 	}
 }

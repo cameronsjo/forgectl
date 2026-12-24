@@ -57,8 +57,9 @@ func childTokens(root, cmd *cobra.Command) []string {
 // Important 1, derived from the tree rather than a name list: for every
 // command the picker can open on, a value naming any of its children — or
 // any of launch's own verbs — is refused, so it can never dispatch to that
-// child. `pr cleanup`, `pr repair`, `pr local`, and the resume children are
-// all in here, and a subcommand added tomorrow will be too.
+// child. `pr cleanup`, `pr repair` and `pr local` are all in here, and a
+// subcommand added tomorrow will be too. resume takes several filters, so the
+// picker does not open on it; its children are refused all the same (below).
 func TestHubPickerArgv_RefusesEveryChildOfEveryPickerCommand(t *testing.T) {
 	root := newRoot(module.Deps{Runner: &exec.FakeRunner{}})
 	build := hubPickerArgv(root)
@@ -95,7 +96,7 @@ func TestHubPickerArgv_RefusesEveryChildOfEveryPickerCommand(t *testing.T) {
 			t.Errorf("picker for %q accepted %q (err %v)", must[0], must[1], err)
 		}
 	}
-	if checked < 15 {
+	if checked < 10 {
 		t.Fatalf("checked only %d child tokens; the enumeration is broken", checked)
 	}
 }

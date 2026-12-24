@@ -1,16 +1,18 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"golang.org/x/term"
 
-	"charm.land/bubbles/v2/key"
 	"charm.land/huh/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/cobra"
@@ -38,11 +40,11 @@ var resumeModule = module.Manifest{
 
 // newResumeCmd builds `forgectl resume` over the registry Deps.
 func newResumeCmd(deps module.Deps) *cobra.Command {
-	var fork, dryRun, keepMode, noDanger bool
+	var fork, dryRun, keepMode, noDanger, inHerdr bool
 	var limit int
 
 	cmd := &cobra.Command{
-		Use:         "resume [filter] [-- prompt]",
+		Use:         "resume [filter...] [-- prompt]",
 		Annotations: map[string]string{rootHelpUseAnnotation: "resume"},
 		Short:       "Resume a recent Claude Code session in any repo",
 		Long: `resume lists every recent Claude Code session across every repo — name,
@@ -55,20 +57,38 @@ neither repo nor branch.
 
   forgectl resume              pick from the recent sessions
   forgectl resume forgectl     filter by repo, name, cwd, or id; one hit resumes
+  forgectl resume a b c        resume several at once, each in its own herdr-app tab
+  forgectl resume --herdr f    open the session in a herdr-app tab, not here
   forgectl resume --dry-run f  resolve and print, exec nothing
   forgectl resume f --fork -- "check the pin drift"  fork, with a first prompt
   forgectl resume ls --json    list without acting
   forgectl resume snapshot     capture what a session's exit would destroy
   forgectl resume outdated     list live sessions older than the installed claude
   forgectl resume restart --outdated  restart those sessions in their herdr panes
+  forgectl resume park --idle 2h  stop idle sessions to free their memory
+  forgectl resume unpark --all  bring parked sessions back in herdr-app tabs
   forgectl resume hooks install  restart them automatically when claude updates
 
-THIS COMMAND REPLACES THE PROCESS. On success it execs claude in place (via
+In the picker, Space selects a session and Enter confirms; Enter with nothing
+selected resumes the row under the cursor. Several filters each name one
+session (an id is safest); when one of them matches more, the matches of all of
+them go to the picker.
+
+ONE SESSION REPLACES THE PROCESS. On success it execs claude in place (via
 syscall.Exec, the same path forgectl launch uses) and never returns — the
 resumed session is interactive, so there is no -p/--print form. From a script
 or a tool call, use ` + "`resume --dry-run`" + ` (prints the resolved cwd and argv) or
 ` + "`resume ls --json`" + `; a bare ` + "`resume`" + ` will exec an interactive claude onto
 whatever stdout it was given.
+
+SEVERAL SESSIONS, OR --herdr, OPEN herdr-app TABS and return. Each session gets
+a tab in its own folder, in the space that is selected, running
+` + "`forgectl resume <id>`" + ` with the --keep-permission-mode, --fork and --no-danger
+of this run, and its CLAUDE_CONFIG_DIR, XDG_CONFIG_HOME and
+FORGECTL_CLAUDE_BIN. Only the first tab takes focus. Every session is checked first,
+and if one is refused no tab opens. It needs herdr-app on PATH with its window
+open, and the space must be on this computer. A tab that fails to open does not
+stop the others: its by-hand command is printed and the run exits 1.
 
 --dry-run never prompts, and neither does a run with no terminal on it. When
 the filter matches more than one session and there is no one to answer the
@@ -120,15 +140,16 @@ Everything after -- is handed to claude as the resumed session's first
 prompt: one argument (quote it, flags go before --), placed last in claude's
 argv behind its own --, so a prompt that starts with "-" is never read as a
 flag. A prompt needs a filter (an id is safest); an empty one is no prompt.
-It works with or without --fork. --dry-run prints it on the exec line. With
+It works with or without --fork, but not with --herdr or several sessions. --dry-run prints it on the exec line. With
 stdout off a terminal the prompt runs unattended, as one piped on stdin does,
 in the posture's (or carried) permission mode and never bypassPermissions.
 
-Exit codes: 0 resumed; 1 no session matched, the filter was ambiguous and there
-was no way to pick; 2 the target is still running
+Exit codes: 0 resumed, or every tab opened; 1 no session matched, the filter was
+ambiguous and there was no way to pick, or a tab could not be opened; 2 the target is still running
 (recoverable — use --fork), the session belongs to a read-only worker
-(` + "`surface launch --read-only`" + `; --fork is refused too), or bad usage (a second
-filter, an unquoted prompt, a prompt with no filter); 130 the pick was cancelled (Esc or Ctrl+C). Note that ` + "`resume ls`" + ` exits 0 with an empty
+(` + "`surface launch --read-only`" + `; --fork is refused too), or bad usage (an unquoted
+prompt, a prompt with no filter or with several sessions, an empty filter among
+several); 130 the pick was cancelled (Esc or Ctrl+C). Note that ` + "`resume ls`" + ` exits 0 with an empty
 list when nothing matches, so ` + "`resume ls X && resume X`" + ` is NOT a valid
 guard; test the ls output instead.`,
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -138,52 +159,61 @@ guard; test the ls output instead.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			filter, prompt, err := splitResumeArgs(args, cmd.ArgsLenAtDash())
+			filters, prompt, err := splitResumeArgs(args, cmd.ArgsLenAtDash())
 			if err != nil {
 				return err
 			}
-			return runResume(cmd, deps.Cfg, deps.LegacyBoundary, filter, limit, resumeFlags{fork: fork, dryRun: dryRun, keepMode: keepMode, noDanger: noDanger, prompt: prompt}, deps.Theme)
+			return runResume(cmd, deps, filters, limit, resumeFlags{fork: fork, dryRun: dryRun, keepMode: keepMode, noDanger: noDanger, herdr: inHerdr, prompt: prompt})
 		},
 	}
 	cmd.Flags().BoolVar(&fork, "fork", false, "branch a new session off the transcript instead of continuing it")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print the resolved session, cwd, and claude argv without resuming")
+	cmd.Flags().BoolVar(&inHerdr, "herdr", false, "open each session in a new herdr-app tab instead of replacing this process (several sessions always do)")
 	cmd.Flags().IntVar(&limit, "limit", resume.DefaultLimit, "how many recent sessions to consider (0 or negative means the default)")
 	cmd.Flags().BoolVar(&noDanger, "no-danger", false, "turn allow_danger off for this resume, and refuse one that would still reach bypassPermissions (also "+noDangerEnv+")")
 	cmd.Flags().BoolVar(&keepMode, strings.TrimPrefix(resume.KeepPermissionModeFlag, "--"), false, "resume in the permission mode the session was last in, not the posture's (falls back to the posture's when unknown)")
 
-	cmd.AddCommand(newResumeLsCmd(), newResumeSnapshotCmd(), newResumeOutdatedCmd(deps), newResumeRestartCmd(deps), newResumeHooksCmd(deps))
+	cmd.AddCommand(newResumeLsCmd(), newResumeSnapshotCmd(), newResumeOutdatedCmd(deps), newResumeRestartCmd(deps), newResumeParkCmd(deps), newResumeUnparkCmd(deps), newResumeHooksCmd(deps))
 	return cmd
 }
 
 // splitResumeArgs splits resume's positional args at cobra's "--" (dash is
-// cmd.ArgsLenAtDash(), -1 when there is none) into the filter before it and
-// the prompt after it. Each side takes at most one argument: the prompt is one
-// argv item for claude, so two words after the dash are an unquoted prompt,
-// refused rather than joined with a guessed separator.
-func splitResumeArgs(args []string, dash int) (filter, prompt string, err error) {
+// cmd.ArgsLenAtDash(), -1 when there is none) into the filters before it and
+// the prompt after it. The prompt is one argv item for claude, so two words
+// after the dash are an unquoted prompt, refused rather than joined with a
+// guessed separator.
+func splitResumeArgs(args []string, dash int) (filters []string, prompt string, err error) {
 	before, after := args, []string(nil)
 	if dash >= 0 && dash <= len(args) {
 		before, after = args[:dash], args[dash:]
 	}
-	if len(before) > 1 {
-		return "", "", WithExitCode(fmt.Errorf("resume takes at most one filter, got %d; put a prompt after --", len(before)), exitUsage)
-	}
 	if len(after) > 1 {
-		return "", "", WithExitCode(fmt.Errorf("the prompt after -- must be one argument, got %d; quote it, and put flags before --", len(after)), exitUsage)
+		return nil, "", WithExitCode(fmt.Errorf("the prompt after -- must be one argument, got %d; quote it, and put flags before --", len(after)), exitUsage)
 	}
-	if len(before) == 1 {
-		filter = before[0]
+	// An empty filter matches every session. Alone it is no filter; among
+	// others it is an unset variable, not a request for all of them.
+	if len(before) > 1 && slices.Contains(before, "") {
+		return nil, "", WithExitCode(errors.New("one of the filters is empty"), exitUsage)
+	}
+	if len(before) == 1 && before[0] == "" {
+		before = nil
 	}
 	if len(after) == 1 {
 		prompt = after[0]
 	}
 	// A prompt is an instruction to one session. Without a filter it would go
 	// to whichever session the picker or a lone recent match lands on.
-	if prompt != "" && filter == "" {
-		return "", "", WithExitCode(fmt.Errorf("a prompt after -- needs a filter naming the session (its id is safest)"), exitUsage)
+	if prompt != "" && len(before) == 0 {
+		return nil, "", WithExitCode(errors.New("a prompt after -- needs a filter naming the session (its id is safest)"), exitUsage)
 	}
-	return filter, prompt, nil
+	if prompt != "" && len(before) > 1 {
+		return nil, "", WithExitCode(errPromptNeedsOne, exitUsage)
+	}
+	return before, prompt, nil
 }
+
+// errPromptNeedsOne refuses a first prompt for a batch or a herdr-app tab.
+var errPromptNeedsOne = errors.New("a prompt after -- goes to one session resumed in this terminal; it cannot be used with several sessions or --herdr")
 
 // resumePaths is the location seam for every resume subcommand — a
 // package-level var so a test can point the whole verb at a fixture tree
@@ -213,32 +243,81 @@ func scanFor(filter string, limit int) ([]resume.Session, error) {
 	return resume.Scan(paths, resume.Opts{Filter: filter, Limit: limit, IncludeLive: true})
 }
 
+// resumeMatches is what the filters found.
+type resumeMatches struct {
+	// sessions is every match once, in filter order, newest first in each.
+	sessions []resume.Session
+	// ambiguous means some filter matched more than one session.
+	ambiguous bool
+	// cut means some filter's matches stopped at the limit.
+	cut bool
+}
+
+// matchSessions scans for each filter (none means every recent session). A
+// filter that matches nothing fails the whole run: resuming the others would
+// hide that one of the named sessions did not come back.
+func matchSessions(filters []string, limit int) (resumeMatches, error) {
+	scans := filters
+	if len(scans) == 0 {
+		scans = []string{""}
+	}
+	var m resumeMatches
+	seen := map[string]bool{}
+	for _, filter := range scans {
+		found, err := scanSessions(filter, limit)
+		if err != nil {
+			return resumeMatches{}, err
+		}
+		// A filter also matches names and folders, and a folder can hold another
+		// session's id. A whole id means that session alone.
+		if i := slices.IndexFunc(found, func(s resume.Session) bool { return s.ID == filter }); i >= 0 {
+			found = found[i : i+1]
+		}
+		if len(found) == 0 && filter == "" {
+			return resumeMatches{}, WithExitCode(errors.New("no recent sessions found"), exitFailed)
+		}
+		if len(found) == 0 {
+			hint := ""
+			if len(filters) > 1 {
+				hint = "; nothing was resumed (each argument is a filter, and a prompt goes after --)"
+			}
+			return resumeMatches{}, WithExitCode(fmt.Errorf("no session matched %q — try `forgectl resume ls` to see what's there%s", safeTitle(filter), hint), exitFailed)
+		}
+		m.ambiguous = m.ambiguous || len(found) > 1
+		m.cut = m.cut || sessionPickerNote(len(found), limit, 1) != ""
+		for _, s := range found {
+			if !seen[s.ID] {
+				seen[s.ID] = true
+				m.sessions = append(m.sessions, s)
+			}
+		}
+	}
+	return m, nil
+}
+
 // runResume is the pick-then-resume path.
-func runResume(cmd *cobra.Command, cfg config.Config, boundary *config.LegacyMigrationBoundary, filter string, limit int, flags resumeFlags, th theme.Theme) error {
-	dryRun := flags.dryRun
-	sessions, err := scanSessions(filter, limit)
+func runResume(cmd *cobra.Command, deps module.Deps, filters []string, limit int, flags resumeFlags) error {
+	if flags.herdr && flags.prompt != "" {
+		return WithExitCode(errPromptNeedsOne, exitUsage)
+	}
+	found, err := matchSessions(filters, limit)
 	if err != nil {
 		return err
 	}
-	if len(sessions) == 0 {
-		if filter != "" {
-			return WithExitCode(fmt.Errorf("no session matched %q — try `forgectl resume ls` to see what's there", safeTitle(filter)), exitFailed)
-		}
-		return WithExitCode(fmt.Errorf("no recent sessions found"), exitFailed)
-	}
-
-	picked := sessions[0]
+	picked := found.sessions
 	switch {
-	case len(sessions) == 1:
-		// A single filter hit execs without the picker, so nothing would
+	case !found.ambiguous:
+		// A filter that hits one session skips the picker, so nothing would
 		// otherwise show WHAT is about to be resumed. That matters more
 		// than convenience: resuming means chdir'ing into a directory read
 		// off disk and exec'ing claude there under a posture that defaults
 		// to --allow-dangerously-skip-permissions, at which point claude
 		// loads that directory's own .claude/settings.json — hooks
 		// included. The operator should see the target first.
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "forgectl: one match — %s\n", sessionRow(picked))
-	case dryRun || !isInteractiveTTY():
+		for _, s := range picked {
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "forgectl: one match — %s\n", sessionRow(s))
+		}
+	case flags.dryRun || !isInteractiveTTY():
 		// Nobody can answer the picker, or nobody should be asked: --dry-run
 		// declares non-interactive intent, and isInteractiveTTY requires BOTH
 		// stdin and stdout to be terminals. The stdout half is not about
@@ -246,13 +325,23 @@ func runResume(cmd *cobra.Command, cfg config.Config, boundary *config.LegacyMig
 		// one. It is that a piped stdout means the output is being consumed,
 		// and a TUI drawn over it corrupts what the caller is reading.
 		// Opening the picker anyway is what ADR-0008 rule 1 forbids.
-		return ambiguousMatch(cmd, sessions, filter, dryRun)
+		return ambiguousMatch(cmd, picked, filters, flags.dryRun)
 	default:
-		if picked, err = pickSessionFn(sessions, th, sessionPickerNote(len(sessions), limit)); err != nil {
+		note := ""
+		if found.cut {
+			note = sessionPickerNote(len(picked), limit, len(filters))
+		}
+		if picked, err = pickSessionsFn(picked, deps.Theme, note); err != nil {
 			return WithExitCode(err, exitFailed)
 		}
 	}
-	return resumeSessionWith(cmd, cfg, boundary, picked, flags)
+	if len(picked) == 1 && !flags.herdr {
+		return resumeSessionWith(cmd, deps.Cfg, deps.LegacyBoundary, picked[0], flags)
+	}
+	if flags.prompt != "" {
+		return WithExitCode(errPromptNeedsOne, exitUsage)
+	}
+	return resumeInHerdr(cmd, deps, picked, flags)
 }
 
 // ambiguousMatch is the headless answer to "which of these did you mean".
@@ -268,7 +357,7 @@ func runResume(cmd *cobra.Command, cfg config.Config, boundary *config.LegacyMig
 // RECOVERS the call, and an ambiguous filter recovers the same way a no-match
 // does, by changing the filter. A caller that must tell the two apart gets it
 // free — candidates on stdout versus nothing.
-func ambiguousMatch(cmd *cobra.Command, sessions []resume.Session, filter string, dryRun bool) error {
+func ambiguousMatch(cmd *cobra.Command, sessions []resume.Session, filters []string, dryRun bool) error {
 	out := cmd.OutOrStdout()
 	// Payload to stdout (ADR-0008 rule 5): the candidate list is the answer
 	// to the question the caller asked, so it must survive a pipe.
@@ -278,8 +367,12 @@ func ambiguousMatch(cmd *cobra.Command, sessions []resume.Session, filter string
 	}
 
 	matched := "recent sessions to choose from"
-	if filter != "" {
-		matched = fmt.Sprintf("sessions matched %q", safeTitle(filter))
+	if len(filters) > 0 {
+		quoted := make([]string, len(filters))
+		for i, f := range filters {
+			quoted[i] = strconv.Quote(safeTitle(f))
+		}
+		matched = "sessions matched " + strings.Join(quoted, ", ")
 	}
 	reason := "there is no terminal to pick on"
 	if dryRun {
@@ -295,53 +388,67 @@ func ambiguousMatch(cmd *cobra.Command, sessions []resume.Session, filter string
 		len(sessions), matched, reason), 1)
 }
 
-// pickSessionFn is the picker seam. A test cannot let the real picker run:
+// pickSessionsFn is the picker seam. A test cannot let the real picker run:
 // huh opens /dev/tty directly, which EXISTS whenever `go test` is started from
 // a terminal even with stdout piped, so an unstubbed picker HANGS locally and
 // only fails in CI. Stubbing it is what makes "the picker was not reached" a
 // deterministic assertion.
-var pickSessionFn = pickSession
+var pickSessionsFn = pickSessions
 
-// pickSession runs the single-select. Options are keyed by session id so a
-// selection round-trips unambiguously (the same reason pickPRs keys on a ref).
+// pickSessions runs the multi-select and returns the chosen sessions in list
+// order, never none. Options are keyed by session id so a selection
+// round-trips unambiguously (the same reason pickPRs keys on a ref).
 // note is a line about what the list leaves out (sessionPickerNote), or empty.
-func pickSession(sessions []resume.Session, th theme.Theme, note string) (resume.Session, error) {
+func pickSessions(sessions []resume.Session, th theme.Theme, note string) ([]resume.Session, error) {
 	w, h := terminalSize()
-	layout := layoutPicker(sessions, w)
-	// The label stays plain text: huh's `/` filter matches against it, so an
-	// SGR escape in it would be matchable (`m`, `[`). A running session shows
-	// `(running)` in its row, which says it cannot be continued without
-	// colour, so no dimming is needed.
-	opts := make([]huh.Option[string], len(sessions))
-	for i, s := range sessions {
-		opts[i] = huh.NewOption(sessionPickerLabel(s, layout), s.ID)
-	}
-
-	sel := sessionSelect{shown: len(sessions), note: note, width: w, muted: th.Styles().Muted.Render}
-	var chosen string
-	sel.Select = huh.NewSelect[string]().
-		Title("Recent sessions").
-		Description(sel.placeholderDescription()).
-		Options(opts...).
-		Value(&chosen)
-	km := keymap.Cancel()
-	km.Select.Submit = key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "resume"))
-	form := keymap.Suspendable(huh.NewForm(huh.NewGroup(sel))).WithKeyMap(km).WithTheme(th.Huh())
+	sel := newSessionSelect(sessions, w, note, th.Styles().Muted.Render)
+	form := keymap.Suspendable(huh.NewForm(huh.NewGroup(sel))).WithKeyMap(sessionPickerKeys()).WithTheme(th.Huh())
 	// Without a height the list is as tall as the history and the title
 	// scrolls off the top of a short terminal; with one huh scrolls the rows.
 	if h > 0 {
 		form = form.WithHeight(h - 1)
 	}
-	err := form.Run()
-	if err != nil {
-		return resume.Session{}, err
+	if err := form.Run(); err != nil {
+		return nil, err
 	}
+	chosen := sel.chosen()
+	var out []resume.Session
 	for _, s := range sessions {
-		if s.ID == chosen {
-			return s, nil
+		if slices.Contains(chosen, s.ID) {
+			out = append(out, s)
 		}
 	}
-	return resume.Session{}, fmt.Errorf("no session selected")
+	if len(out) == 0 {
+		return nil, errors.New("no session selected")
+	}
+	return out, nil
+}
+
+// newSessionSelect builds the picker's field, its rows sized to width.
+func newSessionSelect(sessions []resume.Session, width int, note string, muted func(...string) string) sessionSelect {
+	// The label stays plain text: huh's `/` filter matches against it, so an
+	// SGR escape in it would be matchable (`m`, `[`). A running session shows
+	// `(running)` in its row, which says it cannot be continued without
+	// colour, so no dimming is needed.
+	opts := make([]huh.Option[string], len(sessions))
+	layout := layoutPicker(sessions, width)
+	seen := map[string]int{}
+	for i, s := range distinctRows(sessions, layout) {
+		row := layout
+		text := sessionPickerLabel(s, layout)
+		row.twin = seen[text]
+		seen[text]++
+		opts[i] = huh.NewOption(sessionPickerLabel(s, row), s.ID)
+	}
+	sel := sessionSelect{shown: len(sessions), note: note, width: width, muted: muted}
+	sel.MultiSelect = huh.NewMultiSelect[string]().
+		Title("Recent sessions").
+		Description(sel.placeholderDescription()).
+		Options(opts...).
+		// Without a height, huh takes the title and header out of the row
+		// count and shows too few rows. The form shrinks one that is too tall.
+		Height(1 + sel.headerLines() + len(opts))
+	return sel
 }
 
 // rowLayout is one render's column widths, in runes.
@@ -475,6 +582,8 @@ func sessionRowWidth(s resume.Session, l rowLayout) string {
 	switch {
 	case s.Live:
 		row += fmt.Sprintf("  (running, pid %d)", s.Pid)
+	case !s.ParkedAt.IsZero():
+		row += "  (parked)"
 	case len(s.Tasks) > 0:
 		row += fmt.Sprintf("  (%d tasks)", len(s.Tasks))
 	}
@@ -501,6 +610,8 @@ type resumeFlags struct {
 	// noDanger is --no-danger: allow_danger off for this resume (CAM-2422),
 	// OR'd with FORGECTL_LAUNCH_NO_DANGER.
 	noDanger bool
+	// herdr is --herdr: open a herdr-app tab even for one session.
+	herdr bool
 	// prompt is everything after "--": the resumed session's first prompt,
 	// appended last to claude's argv behind its own "--". Empty means none.
 	prompt string
@@ -581,6 +692,14 @@ func resumeSessionWith(cmd *cobra.Command, cfg config.Config, boundary *config.L
 	claudePath, err := launch.ClaudePath(lc.Defaults)
 	if err != nil {
 		return err
+	}
+	if profile.Custom != nil {
+		// A resume always runs claude, and a declared harness's model names
+		// another vendor's. The permission mode carries over: it is spelled
+		// the same for both.
+		profile.Harness, profile.Custom = "claude", nil
+		profile.Model = launch.DefaultModelFor("claude")
+		profile.Effort = launch.EffortForModel(profile.Model)
 	}
 	// claude inherits this stdout through the exec. Off a terminal it runs as
 	// if given --print, so `echo task | forgectl resume <filter> | tee log`
@@ -773,7 +892,7 @@ func forkTaskNote(fork bool) string {
 
 // newResumeLsCmd builds `forgectl resume ls` — the inspection surface.
 func newResumeLsCmd() *cobra.Command {
-	var asJSON bool
+	var asJSON, parked bool
 	var limit int
 
 	cmd := &cobra.Command{
@@ -799,6 +918,9 @@ stderr, so stdout stays pipeable. Fields:
   live         bool; true when the session's process is still running
   pid          absent unless live
   tasks        COUNT of snapshotted task bodies held, not the bodies
+  parked_at    RFC3339 UTC time ` + "`resume park`" + ` stopped it; absent unless parked
+
+--parked lists every parked session and nothing else; --limit does not apply.
 
 Fields marked absent are omitted from the object entirely rather than emitted
 as null. Use live/pid to pre-check before calling the parent command, which
@@ -815,14 +937,27 @@ guard for a following resume.`,
 			if len(args) == 1 {
 				filter = args[0]
 			}
-			sessions, err := scanFor(filter, limit)
+			scan := scanFor
+			if parked {
+				scan = scanParked
+			}
+			sessions, err := scan(filter, limit)
 			if err != nil {
+				return err
+			}
+			if parked && len(sessions) == 0 && !asJSON {
+				msg := "no parked sessions"
+				if filter != "" {
+					msg = "no parked session matched " + safeText(fmt.Sprintf("%q", filter))
+				}
+				_, err := fmt.Fprintln(cmd.OutOrStdout(), msg)
 				return err
 			}
 			return printSessions(cmd.OutOrStdout(), cmd.ErrOrStderr(), sessions, asJSON)
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "emit JSON records instead of a table")
+	cmd.Flags().BoolVar(&parked, "parked", false, "list only the sessions 'resume park' stopped, all of them")
 	cmd.Flags().IntVar(&limit, "limit", resume.DefaultLimit, "how many recent sessions to list")
 	return cmd
 }
@@ -841,6 +976,7 @@ type sessionDTO struct {
 	Live       bool   `json:"live"`
 	Pid        int    `json:"pid,omitempty"`
 	Tasks      int    `json:"tasks"`
+	ParkedAt   string `json:"parked_at,omitempty"`
 }
 
 // printSessions renders `resume ls`.
@@ -857,8 +993,13 @@ func printSessions(out, errOut io.Writer, sessions []resume.Session, asJSON bool
 	if asJSON {
 		dto := make([]sessionDTO, 0, len(sessions))
 		for _, s := range sessions {
+			parkedAt := ""
+			if !s.ParkedAt.IsZero() {
+				parkedAt = s.ParkedAt.UTC().Format(time.RFC3339)
+			}
 			dto = append(dto, sessionDTO{
-				ID: s.ID, Name: s.Name, NameSource: s.NameSource,
+				ParkedAt: parkedAt,
+				ID:       s.ID, Name: s.Name, NameSource: s.NameSource,
 				Repo: s.Repo, Branch: s.Branch, Cwd: s.Cwd,
 				LastActive: s.LastActive.UTC().Format(time.RFC3339), LastPrompt: s.LastPrompt,
 				Version: s.Version, Live: s.Live, Pid: s.Pid, Tasks: len(s.Tasks),

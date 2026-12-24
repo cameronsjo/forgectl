@@ -8,12 +8,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
 
 	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -68,7 +68,7 @@ var remoteMarketplaceSources = map[string]bool{
 }
 
 // pluginKeyRegexp matches installed_plugins.json keys ("plugin@marketplace").
-var pluginKeyRegexp = regexp.MustCompile(`^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$`)
+var pluginKeyRegexp = lazyregexp.New(`^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$`)
 
 // maxPluginMetaBytes bounds plugin registry and hook JSON files read by the
 // guard-hook safety check. Any larger file fails closed.

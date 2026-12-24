@@ -17,11 +17,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // Kind classifies one logical Line of a Document.
@@ -111,7 +112,7 @@ type Document struct {
 }
 
 // validKeyRE is the sole definition of a valid .env key name.
-var validKeyRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+var validKeyRE = lazyregexp.New(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // ValidKey reports whether key is a syntactically valid .env variable name:
 // ^[A-Za-z_][A-Za-z0-9_]*$. This governs every display/mutate surface (keys,
@@ -578,7 +579,7 @@ func (d *Document) Set(key, value string) error {
 
 // keyShapedLineRE matches a line a line-based reader such as docker's
 // --env-file takes as an assignment.
-var keyShapedLineRE = regexp.MustCompile(`^[ \t]*(?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*=`)
+var keyShapedLineRE = lazyregexp.New(`^[ \t]*(?:export[ \t]+)?[A-Za-z_][A-Za-z0-9_]*[ \t]*=`)
 
 // splitsIntoKey reports whether a reader that takes one line at a time would
 // find another assignment inside key's value: the value is written over
@@ -714,7 +715,7 @@ func redactMalformed(l Line) string {
 }
 
 // bareValueRE matches a value safe to write unquoted.
-var bareValueRE = regexp.MustCompile(`^[A-Za-z0-9_./:+@%-]+$`)
+var bareValueRE = lazyregexp.New(`^[A-Za-z0-9_./:+@%-]+$`)
 
 // encode renders a Line's Export/Key/Value/Inline into a single logical line
 // (no trailing terminator) — the dirty re-render path Bytes uses. inline is

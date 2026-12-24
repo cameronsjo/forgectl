@@ -208,7 +208,8 @@ as an ordinary flag, `--here`.
 **Choosing the binary** uses env → config → PATH:
 `FORGECTL_CLAUDE_BIN` / `binary_path` / `claude`, or
 `FORGECTL_CODEX_BIN` / `codex_binary_path` / `codex`, or
-`FORGECTL_PI_BIN` / `pi_binary_path` / `pi`.
+`FORGECTL_PI_BIN` / `pi_binary_path` / `pi`. A declared harness uses its own
+[`bin`](#other-agent-clis-launchharnessesname), then `PATH`.
 
 A config key is refused when `config.toml` is owned by someone other than you or root, or is writable by group or other; the environment variable still wins, and a key you did not set is never refused over the file. A binary path read from the legacy `claunch.conf` is refused, and neither migration copies it into `config.toml`: the automatic migration leaves it in the backup (`claunch.conf.bak`, or a suffixed name when that already exists; the notice from the process that migrated prints the name), `launch migrate` leaves it in `claunch.conf`, and each names the key it left out. A process that finds `claunch.conf` already gone and every key it held already set in `config.toml` names the key too, but not the backup, which it did not write. Set it in `[launch.defaults]` in `config.toml`. The verdict comes from the file as it was read; ACLs are not read and the parent directory is not judged.
 
@@ -357,6 +358,44 @@ A pi worker takes none of the `[launch.worker]` fields: pi has no permission or 
 
 A repo block can only make a worker stricter. Its `plan` wins over `acceptEdits`, and its `bypassPermissions` loses to it. A worker floor then caps every field at `auto`, `workspace-write` and `on-request`. Setting `dontAsk`, `bypassPermissions`, `danger-full-access` or `never` in `[launch.worker]` refuses the launch. `auto` is the built-in value (ADR-0010, 2026-12-18 amendment): a worker's tool calls go to Claude Code's classifier instead of a prompt, and its `--settings` carry `autoMode.classifyAllShell: true`, so every shell command does, even one your allow rules match. That key covers shell commands only: a non-shell allow rule (`WebFetch`, an `mcp__…` tool, a `Write` or `Edit` path) in your settings or the worktree's `.claude/settings.json` still approves its call without the classifier. Set `permission_mode = "acceptEdits"` in `[launch.worker]` to have shell commands off the allow lists wait at a prompt instead; a project block that sets `acceptEdits` or stricter also wins. The same values in a project block are not refused, but they lose to the stricter worker value. A value the tables do not rank is refused wherever a worker reads it: in `[launch.worker]`, and in a project block field for the worker's harness.
 
+### Other agent CLIs: `[launch.harnesses.<name>]`
+
+A harness forgectl has no adapter for is declared in `config.toml`, then selected like a built-in one: `harness = "<name>"` in `[launch.defaults]` or a `[[launch.project]]` block, or `surface launch --harness <name>`. For Antigravity's `agy`:
+
+```toml
+[launch.harnesses.agy]
+bin                     = "~/.local/bin/agy"   # absolute or ~/; unset = `agy` on $PATH
+default_args            = []                   # first in every session's arguments
+passthrough_subcommands = ["acp", "agent", "agents", "changelog", "help", "install", "mcp", "mic-serve", "models", "plugin", "plugins", "remote-control", "update"]
+print_flags             = ["-p", "--print"]
+model_args              = ["--model", "{value}"]
+effort_args             = ["--effort", "{value}"]
+add_dir_args            = ["--add-dir", "{value}"]
+
+[launch.harnesses.agy.permission_modes]
+plan              = ["--mode", "plan"]
+acceptEdits       = ["--mode", "accept-edits"]
+auto              = ["--mode", "auto"]
+bypassPermissions = ["--dangerously-skip-permissions"]
+
+[[launch.project]]
+match           = "~/Projects/minute"
+harness         = "agy"
+permission_mode = "acceptEdits"
+```
+
+The `agy` flags are the ones reported for agy 1.5.16 in [#1543](https://github.com/cameronsjo/forgectl/issues/1543); check them against `agy --help`.
+
+- **Arguments, in order:** `default_args`, `add_dir_args` once per directory, the mode's arguments, `model_args`, `effort_args`, then yours. `{value}` is the profile's value; a field with no value or no template adds nothing. If the CLI's directory flag takes several values and nothing follows it, a prompt can be read as one more directory.
+- **Permission modes use forgectl's names.** `permission_modes` maps `plan`, `default`, `manual`, `acceptEdits`, `auto`, `dontAsk` and `bypassPermissions` to the harness's own arguments. The profile default is `plan`. A mode with no entry refuses the launch, and `launch which` says so. For a CLI with no flag for a mode, write `plan = []`: it then starts in its own mode, and `which` lists `permission_mode` as not passed. `sandbox`, `approval_policy` and `provider` are for Codex and Pi, and a declared harness never gets them.
+- **Bypass has to be asked for.** `allow_danger` adds nothing here. `--dangerously-skip-permissions`, its known spellings, and whatever `permission_modes.bypassPermissions` holds are refused anywhere else in the table. A profile selects them with `permission_mode = "bypassPermissions"`. `--no-danger` refuses that mode, and the same arguments typed by hand in the order they are declared. Declare another CLI's own spelling (`--yolo`) under that key, since forgectl cannot know it otherwise.
+- **Effort is not derived** from the model; set `effort` to pass one.
+- **Subcommands and print.** A first argument in `passthrough_subcommands`, or `--help`, `-h` or `--version`, runs with nothing added. A `print_flags` flag before `--` gets only `default_args` and the mode's arguments.
+- **Trust.** The table chooses a program and its arguments, so a launch refuses it when `config.toml` is owned by someone other than you or root, or is writable by group or other, even with no `bin`, and forgectl will not rewrite such a file. There is no environment override for the binary.
+- **Not available:** coordinator workers, `--brief` handoffs, and the Claude-only role options. `forgectl resume` always runs claude, with claude's default model in a directory whose profile names a declared harness.
+
+`launch doctor` fails on every invalid table. A launch checks only the one it uses.
+
 ### Declarative role profiles: `[launch.roles.<name>]`
 
 Role profiles replace ad-hoc launch wrapper scripts (such as `chief-of-staff.sh`) with a declarative `[launch.roles.<name>]` block selected by `forgectl launch --role <name>`, `forgectl launch which --role <name>`, or `forgectl surface launch --role <name>`:
@@ -397,6 +436,8 @@ before each harness exec forgectl attempts:
 ```json
 {"schema_version":1,"ts":"2026-08-13T19:42:17Z","event":"exec_attempt","harness":"claude","model":"opus","session_mode":"new","posture":"default"}
 ```
+
+`harness` is `custom` for one declared in `[launch.harnesses]`, never its name.
 
 Those seven fields are the whole record. There is no directory, project,
 repository, branch, session id, harness argument, prompt, environment variable,

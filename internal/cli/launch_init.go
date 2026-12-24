@@ -37,7 +37,7 @@ const launchScaffold = `
 #   schema_version  the row format
 #   ts              a UTC timestamp, to the second
 #   event           always "exec_attempt"
-#   harness         "claude", "codex", or "pi"
+#   harness         "claude", "codex", "pi", or "custom" for a declared one
 #   model           the resolved model, "" for the harness default
 #   session_mode    new | resume | fork | unknown
 #   posture         default | builder | agents
@@ -81,6 +81,16 @@ allow_danger    = true       # adds --allow-dangerously-skip-permissions (reacha
 # effort  = "xhigh"          # omit to take sonnet's derived "high"
 # env     = { OTEL_EXPORTER = "otlp" }
 # add_dir = ["~/Projects/minute/shared"]
+
+# Another agent CLI: declare it, then select it with harness = "<name>".
+# [launch.harnesses.agy]
+# bin                     = "~/.local/bin/agy"   # unset = agy on $PATH
+# passthrough_subcommands = ["mcp", "update"]    # run with nothing added
+# print_flags             = ["-p", "--print"]    # get default_args and the permission mode
+# model_args              = ["--model", "{value}"]
+# [launch.harnesses.agy.permission_modes]        # a mode missing here refuses the launch
+# plan        = ["--mode", "plan"]
+# acceptEdits = ["--mode", "accept-edits"]
 
 # Coordinator workers (surface launch --worktree) do not read [launch.defaults].
 # They take [launch.worker], each field made stricter by the matched project

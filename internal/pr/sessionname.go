@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // The encoded name of a review session:
@@ -74,7 +76,7 @@ var sessionDigestEncoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567
 // sanitizer bypass into a refusal — starts refusing every name the builder
 // produces, which is a self-inflicted outage on the launch path rather than a
 // missed check. Deriving it means the two cannot disagree.
-var reSessionName = regexp.MustCompile(fmt.Sprintf(
+var reSessionName = lazyregexp.New(fmt.Sprintf(
 	`^%s-[lr]-[a-z0-9-]{1,%d}-[a-z2-7]{%d}$`,
 	regexp.QuoteMeta(reviewWindowPrefix+sessionNameVersion),
 	maxSessionLabelBytes,

@@ -358,7 +358,11 @@ func attentionAsks(now time.Time) (items []attention.AskItem, skipped int, state
 			continue
 		}
 		a := it.Ask
-		items = append(items, attention.AskItem{ID: a.ID, Title: a.Title, Bucket: string(a.Bucket), From: a.From, At: a.At})
+		item := attention.AskItem{ID: a.ID, Title: a.Title, Bucket: string(a.Bucket), From: a.From, At: a.At}
+		if it.ResurfacedAt != nil {
+			item.ResurfacedAt = *it.ResurfacedAt
+		}
+		items = append(items, item)
 	}
 	return items, bad, sourceOK, nil
 }

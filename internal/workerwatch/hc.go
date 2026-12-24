@@ -7,11 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
 )
 
@@ -104,11 +104,11 @@ type CLI struct {
 }
 
 var (
-	addressRe       = regexp.MustCompile(`^(?:[A-Za-z0-9._-]{1,64}/)?t[0-9a-z]{1,12}$`)
-	modelRe         = regexp.MustCompile(`^[A-Za-z0-9._:\[\]-]{1,64}$`)
-	oscClaudeWorkRe = regexp.MustCompile("^[\u2800-\u28FF\u25D0-\u25D3] ")
-	oscCodexWorkRe  = regexp.MustCompile(`(?:^| )[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏](?: |$)`)
-	oscClaudeIdleRe = regexp.MustCompile("^\u2733 ")
+	addressRe       = lazyregexp.New(`^(?:[A-Za-z0-9._-]{1,64}/)?t[0-9a-z]{1,12}$`)
+	modelRe         = lazyregexp.New(`^[A-Za-z0-9._:\[\]-]{1,64}$`)
+	oscClaudeWorkRe = lazyregexp.New("^[\u2800-\u28FF\u25D0-\u25D3] ")
+	oscCodexWorkRe  = lazyregexp.New(`(?:^| )[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏](?: |$)`)
+	oscClaudeIdleRe = lazyregexp.New("^\u2733 ")
 )
 
 type hcGet struct {

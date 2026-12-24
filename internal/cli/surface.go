@@ -131,6 +131,7 @@ func newSurfaceLaunchCmd(deps module.Deps) *cobra.Command {
 		allowGuardedPluginDisable bool
 		noDanger                  bool
 		readOnly                  bool
+		envFile                   string
 	)
 
 	cmd := &cobra.Command{
@@ -219,6 +220,17 @@ replaces the launch profile's model for this worker and derives its effort
 again; it is a plain token (letters, digits, '.', '-', '_', '[', ']', at most
 64 characters, not starting with '-').
 
+--env-file <file> gives a --worktree worker credentials for its task, which
+the worker's environment allowlist would otherwise drop: KEY=value lines in
+.env syntax. The file must be a regular file, not a symlink, owned by you, at
+most 64 KiB, with no access for group or others (chmod 600). Names that set
+how the worker itself runs are refused: the allowlist's own (PATH, HOME, ...),
+forgectl's, the harness's (CLAUDE*, ANTHROPIC_*, CODEX_*, OPENAI_*), CADENCE_*,
+proxies, and what loads code (LD_*, NODE_OPTIONS, GIT_*, BASH_*, ...). Values reach the
+worker over the launch socket. forgectl puts them in no argument, ledger row,
+--json output or error, and does not delete the file. The worker, and every
+program it runs, can read and print them, so give it a short-lived token.
+
 --dry-run runs every check the launch runs before it writes (the backend is
 on PATH, the target resolves, the harness profile builds, and for a worker the
 name, branch and worktree path are free) and prints what it would create, then
@@ -271,6 +283,7 @@ row whose terminal hc proves gone, such as one on a core whose state was wiped.
   forgectl surface launch . --surface hc --worktree feat/x --name x --harness codex
   forgectl surface launch . --surface hc --worktree fix/login --name fix-login --brief @brief.md
   forgectl surface launch . --surface hc --worktree fix/y --name y --profile work --model sonnet
+  forgectl surface launch . --surface hc --worktree fix/z --name z --env-file run.env --brief @brief.md
   forgectl surface launch . --surface hc --worktree feat/x --name x --dry-run --json
   forgectl surface launch . --surface hc --read-only --name watch --brief @watch.md
   forgectl surface launch ~/Projects/notes --surface hc --name notes --brief @handoff.md`,
@@ -297,6 +310,8 @@ row whose terminal hc proves gone, such as one on a core whose state was wiped.
 				AllowUnsafePluginDisable: allowGuardedPluginDisable,
 				NoDanger:                 noDanger,
 				ReadOnly:                 readOnly,
+				EnvFile:                  envFile,
+				EnvFileGiven:             cmd.Flags().Changed("env-file"),
 			})
 		},
 	}
@@ -316,7 +331,7 @@ row whose terminal hc proves gone, such as one on a core whose state was wiped.
 	cmd.Flags().StringVar(&worktree, "worktree", "",
 		"start a worker on this branch in its own git worktree under <repo>/.claude/worktrees/<name> (--surface hc; --name required)")
 	cmd.Flags().StringVar(&harness, "harness", "",
-		"run this harness instead of the one the directory's launch profile names (claude, codex, or pi)")
+		"run this harness instead of the one the directory's launch profile names (claude, codex, pi, or a name from [launch.harnesses])")
 	cmd.Flags().BoolVar(&here, "here", false,
 		"start claude in the target itself, not at its repository root when the .claude settings live there (claude only; no effect on workers or codex)")
 	cmd.Flags().StringVar(&brief, "brief", "",
@@ -343,6 +358,8 @@ row whose terminal hc proves gone, such as one on a core whose state was wiped.
 		"turn allow_danger off for this launch, and refuse one that would still reach bypassPermissions (also "+noDangerEnv+")")
 	cmd.Flags().BoolVar(&readOnly, "read-only", false,
 		"start a claude worker with no worktree, in the repository root, that can read files and nothing else: no write, shell, web or MCP tool (--surface hc; --name required; not with --worktree)")
+	cmd.Flags().StringVar(&envFile, "env-file", "",
+		"give the worker the KEY=value credentials in this file (regular, owned by you, mode 0600 or stricter; needs --worktree)")
 
 	return cmd
 }
@@ -376,6 +393,11 @@ type surfaceLaunchOptions struct {
 	NoDanger                 bool
 	// ReadOnly starts a read-only worker in the repository's own checkout.
 	ReadOnly bool
+	// EnvFile is the file of task credentials a worker gets, or "".
+	EnvFile string
+	// EnvFileGiven reports that --env-file was on the command line, so an
+	// empty value (an unset variable) is refused rather than read as no file.
+	EnvFileGiven bool
 }
 
 func firstArg(args []string) string {
@@ -425,6 +447,9 @@ func checkSurfaceLaunchCommon(opts surfaceLaunchOptions) error {
 	if opts.ParentGiven && opts.Parent == "" {
 		return WithExitCode(errors.New("--parent is empty; pass an hc terminal address such as t7 ($HC_TERMINAL_ID is set only inside an hc terminal), or leave --parent off"), exitUsage)
 	}
+	if opts.EnvFileGiven && opts.EnvFile == "" {
+		return WithExitCode(errors.New("--env-file is empty; name a file, or leave --env-file off"), exitUsage)
+	}
 	return nil
 }
 
@@ -433,6 +458,9 @@ func checkSurfaceLaunchCommon(opts surfaceLaunchOptions) error {
 func refuseWorkerOnlyFlags(opts surfaceLaunchOptions) error {
 	if opts.Profile != "" || opts.Model != "" || opts.InheritMode != "" {
 		return WithExitCode(errors.New("--profile, --model and --inherit-mode need --worktree or --read-only; only a worker launch takes them"), exitUsage)
+	}
+	if opts.EnvFile != "" {
+		return WithExitCode(errEnvFileNeedsWorktree, exitUsage)
 	}
 	return nil
 }
@@ -515,7 +543,7 @@ func runInteractiveLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaun
 
 	if hc, ok := adapter.(*hcadapter.Adapter); ok {
 		if err := hc.StampAgent(hcadapter.AgentIdentity{
-			Kind:    built.Invocation.Harness,
+			Kind:    agentKind(built.Invocation.Harness),
 			Session: built.SessionID,
 		}); err != nil {
 			return err
@@ -548,6 +576,15 @@ func runInteractiveLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaun
 	// print an invocation, an environment, or a server fingerprint.
 	_, err = fmt.Fprintln(cmd.OutOrStdout(), safeTitle(result.Ref().String()))
 	return err
+}
+
+// agentKind is the agent.kind label for harness, or "" for one declared in
+// config.toml: the label is a closed set its readers match on.
+func agentKind(harness string) string {
+	if hcadapter.ValidAgentKind(harness) {
+		return harness
+	}
+	return ""
 }
 
 const claudeCodeChildSessionEnv = "CLAUDE_CODE_CHILD_SESSION"
@@ -807,7 +844,7 @@ func surfaceInvocationRequest(cfg config.LaunchConfig, cwd string, injected map[
 		BaseEnv:        surfaceLaunchEnvironment(os.Environ()),
 		InjectedEnv:    injected,
 		UnsetEnv:       unset,
-		Resolve:        launch.ResolveBinary,
+		Resolve:        launch.ResolverFor(cfg),
 		Harness:        harness,
 		StdoutTerminal: true,
 	}

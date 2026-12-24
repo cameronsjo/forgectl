@@ -42,6 +42,7 @@ Ties go oldest first.
 | `bucket` | an ask's bucket: `now`, `soon`, `optional` or `coming` |
 | `hash` | a desk item's sha256, first 12 hex characters |
 | `at` | when the wait began: the desk item's `added_at`, the ask's time, or the sweep's `generatedAt` |
+| `resurfaced_at` | on an ask that was snoozed and is back: when its last snooze ended. `at` stays the time it was first asked. Absent on every other row, and never part of `key` or the order. |
 | `cost` | the delay cost above |
 | `origin` | `worker` for rows from a chief-of-staff worker; `own` otherwise |
 
@@ -66,7 +67,7 @@ Ties go oldest first.
 
 ## Asks
 
-`list` reads the desk's asks log (`<desk>/asks/log.jsonl`, written by `forgectl desk ask`) through the asks store's read-only open. It takes no lock, so it never holds up a writer, and it creates, writes and chmods nothing: a broad asks directory is read as it is. Each open ask is one row. An answered ask is absent. A snoozed ask is hidden until its snooze ends, then it is back. A log line that is not a well-formed record is skipped and counted in `skipped`. A log over 32 MiB, or an asks directory that is a symlink, sets `sources.asks` to `error` and names the reason on stderr; the other sources still report.
+`list` reads the desk's asks log (`<desk>/asks/log.jsonl`, written by `forgectl desk ask`) through the asks store's read-only open. It takes no lock, so it never holds up a writer, and it creates, writes and chmods nothing: a broad asks directory is read as it is. Each open ask is one row. An answered ask is absent. A snoozed ask is hidden until its snooze ends, then it is back, with that time as `resurfaced_at`. A log line that is not a well-formed record is skipped and counted in `skipped`. A log over 32 MiB, or an asks directory that is a symlink, sets `sources.asks` to `error` and names the reason on stderr; the other sources still report.
 
 Ask text is untrusted: any process of yours can append to the log. The title is cleaned and cut like every other text (one line, at most 200 characters, control, bidi and invisible characters removed), an ask id that is not `ask-` and 8 hex digits gives no row, and a bucket outside the four names is dropped.
 

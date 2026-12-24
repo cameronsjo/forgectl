@@ -128,14 +128,18 @@ func decodeLegacyLaunch(data []byte) (LaunchConfig, []string, error) {
 	for _, k := range undecoded {
 		keys = append(keys, k.String())
 	}
-	// [worker] and [roles] are native [launch.*] tables, which no legacy file had.
-	// Reported as unsupported, so migration refuses them rather than dropping
-	// them, and never applied: a legacy file does not set worker posture or roles.
+	// [worker], [roles] and [harnesses] are native [launch.*] tables, which no
+	// legacy file had. Reported as unsupported, so migration refuses them rather
+	// than dropping them, and never applied: a legacy file does not set worker
+	// posture or roles, or declare a harness.
 	if md.IsDefined("worker") {
 		keys = append(keys, "worker")
 	}
 	if md.IsDefined("roles") {
 		keys = append(keys, "roles")
+	}
+	if md.IsDefined("harnesses") {
+		keys = append(keys, "harnesses")
 	}
 	sort.Strings(keys)
 	return untrustedLegacy(stripLegacyUsageOptIn(lc)), keys, nil

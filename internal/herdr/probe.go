@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/redact"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
@@ -42,7 +42,7 @@ var (
 // exit 0. It must sit at the start of a line and end the verb: the fork's
 // response to an unknown subcommand also lists `herdr tab move ...` inside a
 // command list, and only a usage line proves the verb is real.
-var tabMoveUsage = regexp.MustCompile(`(?im)^\s*usage:\s+herdr tab move(?:\s|$)`)
+var tabMoveUsage = lazyregexp.New(`(?im)^\s*usage:\s+herdr tab move(?:\s|$)`)
 
 // CheckSession reports whether the process is inside a herdr pane whose socket
 // exists. It runs no herdr command, so a read-only caller can use it without
