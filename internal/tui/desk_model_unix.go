@@ -134,7 +134,7 @@ func RunDesk(ctx context.Context, d *desk.Desk, opts DeskOptions) error {
 	if opts.NewerInstalled == nil {
 		opts.NewerInstalled = installedNewer(opts.Version)
 	}
-	_, err := tea.NewProgram(newDeskModel(ctx, d, opts), keymap.ProgramOptions(ctx)...).Run()
+	_, err := tea.NewProgram(newDeskModel(ctx, d, opts), append(keymap.ProgramOptions(ctx), tea.WithFPS(deskFPS))...).Run()
 	return err
 }
 
@@ -184,6 +184,9 @@ type deskModel struct {
 	scanTimeout time.Duration
 
 	width, height int
+
+	// drawn is the frame on screen, reused while nothing in it changed.
+	drawn *deskDrawn
 
 	snap     *desk.Snapshot
 	rows     []queueRow
@@ -387,7 +390,8 @@ func (m deskModel) scanOnce() func() tea.Msg {
 	}
 }
 
-func (m deskModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+// update is Update without the decision to redraw.
+func (m deskModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch t := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = t.Width, t.Height
@@ -1180,7 +1184,8 @@ func (m *deskModel) pagerKey(key string) {
 	p.offset = min(max(p.offset, 0), last)
 }
 
-func (m deskModel) View() tea.View {
+// draw lays the frame out; View reuses the result while nothing changed.
+func (m deskModel) draw() tea.View {
 	width, height := m.screenWidth(), m.screenHeight()
 	var content string
 	if m.pager != nil {
