@@ -221,6 +221,9 @@ type deskModel struct {
 	// longer has the cursor on it records where it landed.
 	landed, landFrom string
 	landedAt         time.Time
+	// askAt is when a key was last pressed for an ask: with one selected, as
+	// its prompt closed, or in an unbroken run of keys after that. See move.
+	askAt time.Time
 	// advance is the item the operator just started with y, and advanceAt
 	// the row it sat on. Once a scan shows it no longer waiting, the cursor
 	// moves to the next waiting item, as it does after a skip (#1480).
@@ -629,6 +632,22 @@ func (m *deskModel) refreshLanding() {
 	}
 }
 
+// typingForAsk reports whether the keys now arriving may be text meant for an
+// ask: no pause of deskLandGuard since the last key pressed for one.
+func (m deskModel) typingForAsk() bool { return m.now().Sub(m.askAt) < deskLandGuard }
+
+// move is j and k. When an ask's prompt did not open, or closed on enter, the
+// reply the operator is typing arrives here as keys, and its k or j is not a
+// choice of the script it lands on. So that landing is guarded like the one
+// after a skip, and a y before a pause refuses.
+func (m *deskModel) move(by int) {
+	m.cursor = max(min(m.cursor+by, len(m.rows)-1), 0)
+	m.chooseSelection()
+	if r, ok := m.selected(); ok && r.kind == rowWaiting && m.typingForAsk() {
+		m.landed, m.landedAt = r.item.Name, m.now()
+	}
+}
+
 // chooseSelection records a selection the operator made with a key. A
 // pending advance after y is dropped: the operator has chosen a row.
 func (m *deskModel) chooseSelection() {
@@ -671,6 +690,9 @@ func (m deskModel) applyScan(t deskScanMsg) (tea.Model, tea.Cmd) {
 	m.advanceCursor()
 	m.watchSelection()
 	m.recordLanding(now)
+	if r, ok := m.selected(); onAsk && ok && r.kind == rowWaiting {
+		m.askAt = now // the next keys may still be meant for the ask
+	}
 	m.reportEnded()
 	m.syncTimeline()
 
@@ -774,6 +796,11 @@ func (m deskModel) updateKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.askPrompt != nil && m.pager == nil {
 		return m.askPromptKey(k)
 	}
+	sel, ok := m.selected()
+	if (ok && sel.ask != nil) || m.typingForAsk() {
+		m.askAt = m.now()
+		m.refreshLanding()
+	}
 	// y runs an item, or answers yes: a held y the terminal reports as a
 	// repeat is never a second press (#1570). Only terminals with the Kitty
 	// keyboard protocol report repeats (View asks them to); elsewhere a held
@@ -794,7 +821,6 @@ func (m deskModel) updateKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.confirm != confirmNone {
 		return m.confirmKey(key)
 	}
-	sel, ok := m.selected()
 	if ok && sel.ask != nil && key == "y" {
 		return m, nil // y approves a script; an ask never reacts to it
 	}
@@ -809,16 +835,10 @@ func (m deskModel) updateKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "q":
 		return m, tea.Quit
 	case "j", "down":
-		if m.cursor < len(m.rows)-1 {
-			m.cursor++
-		}
-		m.chooseSelection()
+		m.move(1)
 		return m, nil
 	case "k", "up":
-		if m.cursor > 0 {
-			m.cursor--
-		}
-		m.chooseSelection()
+		m.move(-1)
 		return m, nil
 	case "y":
 		return m.run()

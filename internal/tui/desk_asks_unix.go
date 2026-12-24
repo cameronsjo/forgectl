@@ -79,10 +79,11 @@ func (m deskModel) askKey(it ask.Item, key string) (deskModel, tea.Cmd, bool) {
 }
 
 // closeAskPrompt closes the prompt. In a short window it covered the
-// dashboard, so the landing window starts again, as when a pager closes.
+// dashboard, and a second line typed after enter arrives as keys. With askAt
+// set, the next key restarts the landing window, as when a pager closes.
 func (m *deskModel) closeAskPrompt() {
 	m.askPrompt = nil
-	m.refreshLanding()
+	m.askAt = m.now()
 }
 
 // sizeAskInput fits an open text prompt to the window.

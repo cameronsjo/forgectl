@@ -266,6 +266,9 @@ func TestNotifyTextFramesDataAndOrigin(t *testing.T) {
 	if strings.Count(web, "“") != 2 || strings.Count(web, "”") != 2 {
 		t.Errorf("a quoted span closed early: %s", web)
 	}
+	if ui := NotifyText(a, Response{Kind: KindDone, Via: "ui", Origin: OriginOperator}); !strings.Contains(ui, " -- answered on the desk dashboard, an operator front end -- ") {
+		t.Errorf("dashboard line: %s", ui)
+	}
 	cli := NotifyText(a, Response{Kind: KindDone, Via: "cli", Origin: OriginAgent})
 	if !strings.Contains(cli, "not through an operator front end") || strings.Contains(cli, "answered in") {
 		t.Errorf("cli line claims operator authority: %s", cli)

@@ -102,7 +102,7 @@ The open [asks](#asks) are rows in the queue, after the waiting scripts and befo
 
 The footer lists only the answers the ask takes. The prompt names the ask it answers and stays with it when a rescan moves the cursor. The answer goes into the asks log and, when the ask names a terminal, is sent there. An answered or snoozed ask leaves the queue.
 
-`y` never does anything to an ask. When the cursor lands on a waiting script because you answered an ask, a `y` within a second refuses, as after a skip; when an ask leaves by itself (its agent withdrew it, or it was answered on the web page) and a script takes its place under the cursor, the next `y` refuses once. An answer key refuses once in the same way when a rescan put a different ask under the cursor.
+`y` never does anything to an ask. When the cursor lands on a waiting script because you answered an ask, a `y` within a second refuses, as after a skip. The same holds when `j` or `k` takes you from an ask onto a script, so a reply typed while no prompt is open runs nothing: pause for a second, then `y`. When an ask leaves by itself (its agent withdrew it, or it was answered on the web page) and a script takes its place under the cursor, the next `y` refuses once. An answer key refuses once in the same way when a rescan put a different ask under the cursor.
 
 An asks log that cannot be read is said on a line under the header when the window has room for it, and scripts still show and run. An arriving ask rings no bell. Asks held on another machine (`FORGECTL_DESK_ASKS_HOST`) are not listed.
 

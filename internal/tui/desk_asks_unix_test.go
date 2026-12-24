@@ -398,22 +398,128 @@ func TestDeskAsks_AnswerRefusesWhenTheSelectionMoved(t *testing.T) {
 }
 
 // Closing a prompt restarts the landing second: in a short window the prompt
-// hid the script the cursor landed on.
+// hid the script the cursor landed on. The ask was answered, so the
+// selection-moved guard is not armed and only the landing one can refuse.
 func TestDeskAsks_ClosingAPromptRestartsTheLandingWindow(t *testing.T) {
-	h, _ := newAskHarness(t, ask.Ask{Title: "one"})
+	h, s := newAskHarness(t, ask.Ask{Title: "one"})
 	h.drop("01-alpha.sh", plainScript("alpha"))
 	h.scan()
 	h.press("d")
-	h.m.landFrom = "ask-00000000" // answered a moment ago, still listed
-	h.m.askLog = &deskAskLog{store: &deskAskStub{}}
+	out, cmd := h.m.Update(enterKey)
+	out, _ = out.(deskModel).Update(cmd()) // recorded; the rescan has not run
+	h.m = out.(deskModel)
+	h.press("d")
 	h.scan()
-	if h.at() != "01-alpha" || h.m.askPrompt == nil {
-		t.Fatalf("fixture: cursor on %s", h.at())
+	if len(s.responses) != 1 || h.at() != "01-alpha" || h.m.askPrompt == nil || h.m.moved != (watched{}) {
+		t.Fatalf("fixture: responses %v, cursor on %s, moved %v", s.responses, h.at(), h.m.moved)
 	}
 	h.clock.t = h.clock.t.Add(time.Minute)
 	h.press("esc", "y")
-	if len(h.backend.launched) != 0 {
-		t.Fatalf("y right after the prompt closed ran %v", h.backend.launched)
+	if len(h.backend.launched) != 0 || !strings.Contains(h.screen(), "the cursor just moved to") {
+		t.Fatalf("y right after the prompt closed ran %v:\n%s", h.backend.launched, h.screen())
+	}
+}
+
+// Text meant for an ask whose prompt is not open arrives as keys. Its k moves
+// onto the script above and its y must not run it, however many letters come
+// between them. After a pause y runs the script.
+func TestDeskAsks_TextForAnAskNeverRunsAScript(t *testing.T) {
+	reply := func(h *deskHarness) {
+		h.pressAsk(key("r"))
+		h.typeText("first line")
+	}
+	for name, tc := range map[string]struct {
+		allow []ask.Kind
+		setup func(h *deskHarness, s *deskAskStub)
+		want  string // on screen before the text
+	}{
+		"r is not allowed": {
+			allow: []ask.Kind{ask.KindDone},
+			setup: func(h *deskHarness, _ *deskAskStub) { h.pressAsk(key("r")) },
+			want:  "does not take",
+		},
+		"last answer still recording": {
+			setup: func(h *deskHarness, _ *deskAskStub) {
+				reply(h)
+				out, _ := h.m.Update(enterKey)
+				h.m = out.(deskModel)
+				h.pressAsk(key("r"))
+			},
+			want: "still recording",
+		},
+		"selection moved": {
+			setup: func(h *deskHarness, s *deskAskStub) {
+				s.withdraw("ask-00000000")
+				h.scan()
+				h.pressAsk(key("r"))
+			},
+			want: "not answered: the selection moved",
+		},
+		"second line after enter": {
+			setup: func(h *deskHarness, _ *deskAskStub) {
+				reply(h)
+				h.pressAsk(enterKey)
+			},
+			want: "replied",
+		},
+		"second line after enter, no ask left": {
+			setup: func(h *deskHarness, s *deskAskStub) {
+				s.withdraw("ask-00000001")
+				h.scan()
+				reply(h)
+				h.pressAsk(enterKey)
+			},
+			want: "replied",
+		},
+		"ask withdrawn under the reply": {
+			setup: func(h *deskHarness, s *deskAskStub) {
+				s.withdraw("ask-00000001")
+				reply(h)
+				s.withdraw("ask-00000000")
+				h.scan()
+				h.clock.t = h.clock.t.Add(time.Minute)
+				h.pressAsk(enterKey)
+			},
+			want: "not recorded",
+		},
+		"ask withdrawn before r": {
+			setup: func(h *deskHarness, s *deskAskStub) {
+				s.withdraw("ask-00000001")
+				s.withdraw("ask-00000000")
+				h.scan()
+			},
+			want: "01 alpha",
+		},
+	} {
+		// "kk" also crosses from one script to the next.
+		for _, text := range []string{"ok yes", "ok, a nice one, y", "kk y"} {
+			t.Run(name+"/"+text, func(t *testing.T) {
+				h, s := newAskHarness(t, ask.Ask{Title: "one", Allow: tc.allow}, ask.Ask{Title: "two", Allow: tc.allow})
+				h.drop("01-alpha.sh", plainScript("alpha"))
+				h.drop("02-beta.sh", plainScript("beta"))
+				h.scan()
+				tc.setup(h, s)
+				if h.m.askPrompt != nil || !strings.Contains(h.screen(), tc.want) {
+					t.Fatalf("fixture: want no prompt and %q:\n%s", tc.want, h.screen())
+				}
+				for _, r := range text[:strings.Index(text, "y")+1] {
+					h.clock.t = h.clock.t.Add(deskLandGuard / 5)
+					h.typeText(string(r))
+				}
+				if r, _ := h.m.selected(); r.kind != rowWaiting {
+					t.Fatalf("fixture: the text left the cursor on %s, not a script", h.at())
+				}
+				if len(h.backend.launched) != 0 {
+					t.Fatalf("%q ran %v", text, h.backend.launched)
+				}
+				h.clock.t = h.clock.t.Add(deskLandGuard)
+				script := h.at()
+				h.press("y")
+				if !slices.Equal(h.backend.launched, []string{script}) {
+					t.Fatalf("y after a pause ran %v:\n%s", h.backend.launched, h.screen())
+				}
+			})
+		}
 	}
 }
 
@@ -464,7 +570,9 @@ func TestDeskAsks_ARecordingAnswerDoesNotBlockY(t *testing.T) {
 	if h.m.askPrompt != nil || !strings.Contains(h.screen(), "still recording") || len(s.responses) != 0 {
 		t.Fatalf("a second answer started:\n%s", h.screen())
 	}
-	h.press("k", "k", "y")
+	h.press("k", "k")
+	h.clock.t = h.clock.t.Add(deskLandGuard)
+	h.press("y")
 	if len(h.backend.launched) != 1 {
 		t.Fatalf("y ran nothing while an answer was being recorded:\n%s", h.screen())
 	}
@@ -488,7 +596,9 @@ func TestDeskAsks_UnreadableLog(t *testing.T) {
 	if out := h.screen(); !strings.Contains(out, "cannot read the asks log: permission denied") || !strings.Contains(out, "now · one") {
 		t.Errorf("frame:\n%s", out)
 	}
-	h.press("k", "y")
+	h.press("k")
+	h.clock.t = h.clock.t.Add(deskLandGuard)
+	h.press("y")
 	if len(h.backend.launched) != 1 {
 		t.Error("y ran nothing with the asks log unreadable")
 	}

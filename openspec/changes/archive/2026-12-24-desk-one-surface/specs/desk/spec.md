@@ -45,6 +45,13 @@ With an ask selected, `y` MUST do nothing: it runs no item, answers no ask, and 
 - **WHEN** the selected ask is withdrawn and a waiting script takes its place
 - **THEN** the next `y` refuses once, however long after
 
+### Requirement: Text meant for an ask runs no script
+When `j` or `k` reaches a waiting item in a run of keys, with no one-second pause, that began on an ask, a `y` before such a pause SHALL be refused as after a skip.
+
+#### Scenario: Text typed with no prompt open
+- **WHEN** `r` on an ask is refused, or `enter` has just sent a reply, a script waits above, and the operator types "ok yes" without a pause
+- **THEN** no script runs
+
 ### Requirement: Desk ui is the dashboard
 `forgectl desk ui` SHALL open the dashboard, and `desk ui --frame` SHALL print what `desk --frame` prints.
 
