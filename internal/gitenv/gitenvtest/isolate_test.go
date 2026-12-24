@@ -18,7 +18,8 @@ func TestMain(m *testing.M) { os.Exit(Main(m)) }
 // place git finds one, and builds a repository there with plain git (#1770).
 //
 // Mutations that turn it red: drop any one of the three variables
-// IsolateConfig sets (its case fails), or the GIT_CONFIG_COUNT it unsets.
+// IsolateConfig sets (its case fails), or stop unsetting
+// GIT_CONFIG_PARAMETERS or GIT_CONFIG_COUNT.
 func TestMainIsolatesAFixture(t *testing.T) {
 	RequireGit(t)
 	if os.Getenv(fixtureChildEnv) != "" {
@@ -46,7 +47,12 @@ func TestMainIsolatesAFixture(t *testing.T) {
 			writeConfigFile(t, system, "[core]\n\texcludesFile = "+ignore+"\n")
 			return []string{"GIT_CONFIG_SYSTEM=" + system}
 		},
-		"injected config": func(t *testing.T, dir string) []string {
+		"GIT_CONFIG_PARAMETERS": func(t *testing.T, dir string) []string {
+			ignore := filepath.Join(dir, "ignore")
+			writeConfigFile(t, ignore, "out/\n")
+			return []string{"GIT_CONFIG_PARAMETERS='core.excludesFile'='" + ignore + "'"}
+		},
+		"GIT_CONFIG_COUNT": func(t *testing.T, dir string) []string {
 			ignore := filepath.Join(dir, "ignore")
 			writeConfigFile(t, ignore, "out/\n")
 			return []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.excludesFile", "GIT_CONFIG_VALUE_0=" + ignore}
