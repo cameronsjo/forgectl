@@ -82,7 +82,7 @@ func TestFragmentBudget_NilIsUnlimited(t *testing.T) {
 
 // TestFragmentBudget_UnmarkedFragmentsAreFree: a fragment with no markup
 // byte is never parsed, so it is never charged. Mutation: charging before
-// the fragmentMayRender check (or charging in the exact pass) drains the
+// the fragmentMarkupBytes check (or charging in the exact pass) drains the
 // budget and turns this red.
 func TestFragmentBudget_UnmarkedFragmentsAreFree(t *testing.T) {
 	doc := budgetDoc()
