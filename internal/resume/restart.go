@@ -69,6 +69,9 @@ type PaneState struct {
 	ForegroundPGID int
 	ShellPID       int
 	ForegroundPIDs []int
+	// NoLabel says the host reports no session for a pane (hc), so the pid in
+	// the foreground is the only evidence.
+	NoLabel bool
 }
 
 // ShellForeground reports whether the pane's own shell holds the foreground —
@@ -286,7 +289,7 @@ func checkPane(want OutdatedSession, obs Observation) (Check, bool) {
 		// SystemRestartEnv.Pane that error carries herdr's stderr (redacted)
 		// and never its stdout; TestCheckPaneDetailOmitsHerdrStdout pins it.
 		return Check{NotYet, fmt.Sprintf("herdr could not show pane %s (%s); retrying", want.Pane, clipDetail(obs.PaneErr.Error()))}, false
-	case obs.Pane.Agent != "claude" || obs.Pane.AgentSession != want.SessionID:
+	case !obs.Pane.NoLabel && (obs.Pane.Agent != "claude" || obs.Pane.AgentSession != want.SessionID):
 		return Check{Refused, fmt.Sprintf("pane %s's herdr label names a different session (nested session?)", want.Pane)}, false
 	case !slices.Contains(obs.Pane.ForegroundPIDs, want.Pid):
 		return Check{Refused, fmt.Sprintf("pid %d is not pane %s's foreground process (nested session?)", want.Pid, want.Pane)}, false

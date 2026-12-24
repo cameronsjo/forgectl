@@ -87,6 +87,9 @@ func Snapshot(p Paths, now time.Time) SnapshotResult {
 		// take this id off the prune table — a record this pass could not
 		// rewrite is the last one it may delete.
 		keep[e.SessionID] = true
+		if err := unmarkResumed(p.StoreDir, e); err != nil {
+			res.Errs = append(res.Errs, err)
+		}
 		if err := Save(p.StoreDir, rec); err != nil {
 			res.Errs = append(res.Errs, err)
 			continue
