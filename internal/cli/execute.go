@@ -354,7 +354,9 @@ func execCommand(ctx context.Context, root *cobra.Command, args []string, th the
 		var err error
 		withTrimmedOut(root, func() {
 			if showsRootPage(args) {
-				withRootHelpLayout(root, func() { err = run() })
+				withRootHelpLayout(root, func() {
+					withWrappedRows(root, func() { err = run() })
+				})
 				return
 			}
 			err = run()

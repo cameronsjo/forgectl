@@ -4,6 +4,12 @@
     "branch": "main",
     "reviews": {
       "running": 1
+    },
+    "desk": {
+      "waiting": 1
+    },
+    "asks": {
+      "open": 0
     }
   },
   "first_run": false,
