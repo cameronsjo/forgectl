@@ -76,8 +76,13 @@ type Cursor struct {
 //
 // Every string in a Delta has been through termsafe at ingest.
 type Delta struct {
-	Events        []Event
-	Defs          []StepDef
+	Events []Event
+	Defs   []StepDef
+	// Counters and Layout are what a lens declares, set on every load like
+	// Defs: the fields to total, and how the run is best drawn (LayoutFlow,
+	// or "" for no preference).
+	Counters      []Counter
+	Layout        string
 	Dropped       int
 	DroppedFields int
 	// Ignored counts lines a lens's ignore rule matched: noise left out on

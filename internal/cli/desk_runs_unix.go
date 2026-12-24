@@ -453,7 +453,7 @@ func runDeskShow(cmd *cobra.Command, deps module.Deps, dirFlag, name string, log
 	if o.live {
 		err := tui.RunWatch(ctx, src, tui.RunWatchOptions{
 			Theme: deps.Theme, Name: r.ref.Name, ASCII: deskNoIcons(cmd, deps),
-			LogOnStdin: logOnStdin, Flowchart: o.layout == deskLayoutFlow,
+			LogOnStdin: logOnStdin, Flowchart: o.layout == deskLayoutFlow, LensLayout: o.layout == "",
 		})
 		if errors.Is(err, tui.ErrRunWatchNoRun) {
 			return WithExitCode(err, exitFailed)

@@ -118,7 +118,9 @@ with no output.
 --layout flow draws the steps as a top-down flowchart instead: a box per
 step with its state, duration and note, the running one marked now, from a
 start to an end that shows the run's exit, beside the event timeline when
-the window is wide enough.
+the window is wide enough. A lens can ask for it with layout = "flow", name
+the steps, mark the ones a failed check sends back, and total fields into
+counters (` + "`desk lens --help`" + `); --layout list overrides the lens.
 
 show is the run's shape and timeline. The item's record (WHAT, WHY, sha256,
 times, skip reason, log path) is ` + "`desk status NAME`" + `, which show points to and
@@ -162,6 +164,9 @@ Exit codes: 0 shown; 1 no such run, or it could not be read; 2 usage.`,
 			if cmd.Flags().Changed("at") {
 				replay = at
 			}
+			if !cmd.Flags().Changed("layout") {
+				layout = "" // the lens may name one
+			}
 			return runDeskShow(cmd, deps, *dir, name, log, deskShowOpts{asJSON: asJSON, events: events, at: replay, live: live, layout: layout})
 		},
 	}
@@ -170,7 +175,7 @@ Exit codes: 0 shown; 1 no such run, or it could not be read; 2 usage.`,
 	cmd.Flags().BoolVar(&events, "events", false, "also print the event timeline (always in --json)")
 	cmd.Flags().IntVar(&at, "at", 0, "replay: show the state after the run's first N events")
 	cmd.Flags().BoolVar(&live, "live", false, "open the live run view on this run, full screen, and follow it (needs a terminal)")
-	cmd.Flags().StringVar(&layout, "layout", deskLayoutList, "with --live: how the steps are drawn: list (a flow above the timeline) or flow (a top-down flowchart)")
+	cmd.Flags().StringVar(&layout, "layout", deskLayoutList, "with --live: how the steps are drawn: list (a flow above the timeline) or flow (a top-down flowchart); a lens's own layout applies when this is not given")
 	log.bind(cmd)
 	cmd.Flags().StringVar(&log.followCmd, "follow-cmd", "", "read the log from the stdout of this command (/bin/sh -c), restarted when it exits under --live")
 	return cmd
@@ -180,13 +185,14 @@ Exit codes: 0 shown; 1 no such run, or it could not be read; 2 usage.`,
 type deskShowOpts struct {
 	asJSON, events, live bool
 	at                   int
-	layout               string
+	// layout is the --layout given, or "" when none was.
+	layout string
 }
 
 // The --layout values.
 const (
-	deskLayoutList = "list"
-	deskLayoutFlow = "flow"
+	deskLayoutList = runview.LayoutList
+	deskLayoutFlow = runview.LayoutFlow
 )
 
 // check refuses a key flag given without --log, where nothing would read it,
