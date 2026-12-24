@@ -164,10 +164,11 @@ homebrew_casks:
     binaries:
       - forgectl
       - forgectl-bless-helper
-    # internal/notify posts macOS notifications through terminal-notifier, whose
-    # banners a click can act on (it shows the herdr-app tab that raised one);
-    # osascript's open Script Editor. forgectl falls back to osascript without
-    # it, so this is a dependency for the click, not for the notification.
+    # internal/notify posts macOS notifications through terminal-notifier when
+    # herdr-app does not post them. A click on its banner can act (it shows the
+    # herdr-app tab that raised one); osascript's open Script Editor. forgectl
+    # falls back to osascript without it, so this is a dependency for the click,
+    # not for the notification.
     dependencies:
       - formula: terminal-notifier
     # Strip the quarantine bit on both binaries or the first run prompts. When a

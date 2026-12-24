@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"sync/atomic"
+	"time"
 
 	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/desk"
@@ -25,9 +26,10 @@ import (
 // notify_macos turn each off. The pane state is cleared when the item runs or
 // is skipped (attach), and stays while other items from that pane still wait.
 
-// deskSignalTimeout bounds each signal call. A signal is a courtesy: a hung
-// herdr or osascript must not hold up a queue operation.
-const deskSignalTimeout = signalTimeout
+// deskSignalTimeout bounds each herdr call and each banner removal. A signal
+// is a courtesy: a hung herdr must not hold up a queue operation. Posting the
+// macOS notification has its own bound, signalTimeout.
+const deskSignalTimeout = 2 * time.Second
 
 // deskSignalBodyMax caps the notification body, matching herdr.NotificationMaxRunes.
 const deskSignalBodyMax = 200
@@ -43,9 +45,10 @@ var deskMacNotify = func(ctx context.Context, deps module.Deps, m notify.Message
 }
 
 // deskMacRemove clears an item's banner once it has run or been skipped; a
-// seam like deskMacNotify.
-var deskMacRemove = func(ctx context.Context, deps module.Deps, group string) error {
-	return notify.New(deps.Runner).Remove(ctx, group)
+// seam like deskMacNotify. The caller keeps the client: it remembers which
+// sender hung.
+var deskMacRemove = func(ctx context.Context, c *notify.Client, group string) error {
+	return c.Remove(ctx, group)
 }
 
 // deskBannerGroup is the banner group of an item, keyed by the hash it was
@@ -168,7 +171,7 @@ func (s deskSignal) queued(ctx context.Context, d *desk.Desk, a desk.Added, what
 		switch {
 		case err != nil:
 			failed = append(failed, signalFailure("macOS notification", "notify_macos", err))
-		case sent.Fallback != nil:
+		case sent.Fallback != nil && sent.Sender == notify.SenderOsascript:
 			failed = append(failed, fallbackNotice(sent.Fallback))
 		}
 	}
@@ -202,12 +205,14 @@ func signalFailure(what, setting string, err error) string {
 	return fmt.Sprintf("%s failed (%s); the item is queued. Turn it off with [desk] %s = false", what, failureHint(setting, err), setting)
 }
 
-// fallbackNotice words a banner osascript posted because terminal-notifier
-// failed: the operator was told, but a click opens Script Editor. Its usual
-// cause is terminal-notifier's notification permission being off (exit 3).
+// fallbackNotice words a banner osascript posted because every better sender
+// failed: the operator was told, but a click opens Script Editor. The usual
+// cause is a notification permission that is off (terminal-notifier exits 3).
+// herdr-app failing and terminal-notifier posting is not reported: the app
+// being closed is ordinary, and that banner's click still works.
 func fallbackNotice(cause error) string {
-	return "terminal-notifier did not post the macOS notification (" + termsafe.SafeLineMax(cause.Error(), deskSignalErrMax) +
-		"); osascript posted it instead, so a click opens Script Editor. Allow terminal-notifier in System Settings > Notifications"
+	return "no sender with a working click posted the macOS notification (" + termsafe.SafeLineMax(cause.Error(), deskSignalErrMax) +
+		"); osascript posted it instead, so a click opens Script Editor. For a click that works, open herdr-app or install terminal-notifier, and allow it in System Settings > Notifications"
 }
 
 // failureHint says what to try. For macOS the runner's error is only an exit
@@ -215,7 +220,7 @@ func fallbackNotice(cause error) string {
 // carries herdr's refusal or its own stderr (forgectl#1181).
 func failureHint(setting string, err error) string {
 	if setting == "notify_macos" {
-		return "no sender posted it; check System Settings > Notifications for terminal-notifier and Script Editor"
+		return "no sender posted it; check System Settings > Notifications for herdr-app, terminal-notifier and Script Editor"
 	}
 	return termsafe.SafeLineMax(err.Error(), deskSignalErrMax)
 }
@@ -245,7 +250,9 @@ func (s deskSignal) attach(d *desk.Desk) {
 	// claim path, so a "run all" must not wait on a dead herdr N times. Any
 	// other error (a pane that closed since it queued) says nothing about the
 	// next pane, so it does not trip.
+	// The banner client does the same for each of its senders.
 	var gaveUp atomic.Bool
+	banners := notify.New(s.deps.Runner)
 	refresh := func(m desk.Meta, releaseWhenNone bool) {
 		if m.SignalPane == "" || gaveUp.Load() {
 			return
@@ -271,7 +278,7 @@ func (s deskSignal) attach(d *desk.Desk) {
 	}
 	d.OnLeavePending(func(m desk.Meta) {
 		refresh(m, true)
-		s.clearBanner(m)
+		s.clearBanner(banners, m)
 	})
 	// Re-raising is a new signal, so the setting gates it; clearing is not.
 	d.OnReturnPending(func(m desk.Meta) {
@@ -283,16 +290,16 @@ func (s deskSignal) attach(d *desk.Desk) {
 
 // clearBanner removes the macOS banner raised for an item that has left
 // pending/. Like the pane release it ignores the settings (turning
-// notify_macos off must not strand a banner from before) and drops its
-// failure: the banner is a courtesy, and the sender may be gone.
-func (s deskSignal) clearBanner(m desk.Meta) {
+// notify_macos off must not strand a banner from before). Its failure is
+// dropped: the banner is a courtesy, and the sender may be gone.
+func (s deskSignal) clearBanner(c *notify.Client, m desk.Meta) {
 	group := deskBannerGroup(m.SHA256)
 	if group == "" || !deskMacSupported(s.deps) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), deskSignalTimeout)
 	defer cancel()
-	_ = deskMacRemove(ctx, s.deps, group)
+	_ = deskMacRemove(ctx, c, group)
 }
 
 // deskStatusID is the dashboard's OSC 7501 record id. It is a sibling of the
