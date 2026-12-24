@@ -557,15 +557,20 @@ func matchFragment(kind RootKind, doc *Doc, fragment string, budget *fragmentBud
 			rendered = fragmentText(last)
 		}
 		textKey, colonKey := foldHeadingKey(rendered), foldHeadingColons(rendered)
-		if colonKey == "" {
+		if textKey == "" {
 			return "", false
 		}
+		// Most links have no colon and render as written, so skip the
+		// comparisons that cannot match: the first pass already tried
+		// rawKey, and without a colon the colon key is the text key.
+		hasColon := strings.Contains(rendered, ":")
 		colonSlug, colonHit := "", false
 		for _, h := range doc.Headings {
-			if foldHeadingKey(h.Text) == textKey {
+			if textKey != rawKey && foldHeadingKey(h.Text) == textKey {
 				return h.Slug, true
 			}
-			if !colonHit && foldHeadingColons(h.Text) == colonKey {
+			if !colonHit && colonKey != "" && (hasColon || strings.Contains(h.Text, ":")) &&
+				foldHeadingColons(h.Text) == colonKey {
 				colonSlug, colonHit = h.Slug, true
 			}
 		}

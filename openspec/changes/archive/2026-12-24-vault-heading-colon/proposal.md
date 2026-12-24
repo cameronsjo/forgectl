@@ -6,7 +6,7 @@ Obsidian's published API types document the rule: `stripHeadingForLink` "prepare
 
 ## What Changes
 
-- In a vault root, a heading link that matches no heading as written or as rendered also matches a heading that differs only by a colon where the link has a space.
+- In a vault root, a heading link that matches no heading as written or as rendered also matches a heading that differs only by a colon where the other has a space.
 - All other punctuation, and every link in a docs root, matches as before.
 
 ## Capabilities

@@ -30,6 +30,8 @@ func TestMatchFragment_VaultColonIsSpace(t *testing.T) {
 		{"markup in the heading", "## Run: ==now==\n", "Run now", "run-now"},
 		{"markup in the link", "## Run: ==now==\n", "Run ==now==", "run-now"},
 		{"markup byte that renders as written", "## Set: snake_case\n", "Set snake_case", "set-snake-case"},
+		{"colon only in the link", "## Step 1 Install\n", "Step 1: Install", "step-1-install"},
+		{"heading that renders as colons", "## `::`\n", "`::`", "heading"},
 		{"first of two colon matches", "## a:b\n\n## a: b\n", "a b", "ab"},
 		{"written match wins", "## a: b\n\n## a b\n", "a b", "a-b-1"},
 		{"rendered match wins", "## a: b\n\n## a b\n", "==a== b", "a-b-1"},
