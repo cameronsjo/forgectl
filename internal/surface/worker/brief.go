@@ -261,13 +261,18 @@ func Compose(text, marker, via string) string {
 	return LaunchPreamble + "\n\n" + text + "\n\n" + WorkerRules + "\n\n" + instruction
 }
 
-// ComposeReadOnly is Compose for a read-only worker's launch brief:
-// ReadOnlyRules in place of WorkerRules, and a report instruction that asks
-// for no branch or commit.
-func ComposeReadOnly(text, marker string) string {
-	return LaunchPreamble + "\n\n" + strings.TrimRight(text, " \t\n") + "\n\n" + ReadOnlyRules + "\n\n" +
-		"When you finish, end your final message with one line: the word REPORT, a space, the code " +
+// ComposeReadOnly is Compose for a read-only worker: ReadOnlyRules in place
+// of WorkerRules in a launch brief, and a report instruction that asks for no
+// branch or commit. The instruction must be no longer than Compose's, which
+// is the one CheckBrief measures a typed brief with.
+func ComposeReadOnly(text, marker, via string) string {
+	instruction := "When you finish, end your final message with one line: the word REPORT, a space, the code " +
 		marker + ", a colon, then a one-line summary of what you found and whether it needs attention."
+	text = strings.TrimRight(text, " \t\n")
+	if via == ViaTyped {
+		return text + " " + instruction
+	}
+	return LaunchPreamble + "\n\n" + text + "\n\n" + ReadOnlyRules + "\n\n" + instruction
 }
 
 // LaunchPreamble opens every launch brief, inside forgectl's envelope and

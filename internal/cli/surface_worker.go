@@ -145,6 +145,13 @@ func runWorkerSteps(ctx context.Context, led workerLedger, name, branch string, 
 	if s.readOnlyDir != "" && !built.ReadOnly {
 		return fail(errNotReadOnly)
 	}
+	// Recorded before the start, so no read-only session exists that resume
+	// would reopen with every tool.
+	if s.readOnlyDir != "" {
+		if err := worker.RecordReadOnlySession(built.SessionID); err != nil {
+			return fail(fmt.Errorf("record the read-only session, so that forgectl resume refuses it: %w", err))
+		}
+	}
 	if err := led.Update(name, func(r *worker.Row) {
 		r.Harness = built.Invocation.Harness
 		r.Posture = postureSettings(built.WorkerPosture)
@@ -792,7 +799,7 @@ func composeLaunchBrief(text string, readOnly bool, now func() time.Time) (strin
 	}
 	b := &worker.Brief{Marker: marker, Count: 1, SentAt: now().UTC(), Via: worker.ViaLaunch}
 	if readOnly {
-		return worker.ComposeReadOnly(text, marker), b, nil
+		return worker.ComposeReadOnly(text, marker, worker.ViaLaunch), b, nil
 	}
 	return worker.Compose(text, marker, worker.ViaLaunch), b, nil
 }

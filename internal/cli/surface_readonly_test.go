@@ -15,9 +15,14 @@ import (
 	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/launch"
 	"github.com/cameronsjo/forgectl/internal/module"
+	"github.com/cameronsjo/forgectl/internal/resume"
 	"github.com/cameronsjo/forgectl/internal/surface/backend"
+	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
 	"github.com/cameronsjo/forgectl/internal/surface/worker"
 )
+
+// readOnlySID is the session id readOnlySteps' build gives the worker.
+const readOnlySID = "0a1b2c3d-0000-4000-8000-00000000abcd"
 
 func readOnlySteps(t *testing.T) workerSteps {
 	steps := goodSteps(t)
@@ -27,7 +32,7 @@ func readOnlySteps(t *testing.T) workerSteps {
 		return worker.Worktree{}, errors.New("no")
 	}
 	steps.build = func(cwd string) (launch.BuiltInvocation, error) {
-		return launch.BuiltInvocation{Invocation: launch.Invocation{Harness: "claude", CWD: cwd}, Worker: true, ReadOnly: true}, nil
+		return launch.BuiltInvocation{Invocation: launch.Invocation{Harness: "claude", CWD: cwd}, Worker: true, ReadOnly: true, SessionID: readOnlySID}, nil
 	}
 	return steps
 }
@@ -224,5 +229,162 @@ func TestReadOnlyBriefCarriesItsOwnRules(t *testing.T) {
 	}
 	if err := worker.CheckBrief(prompt, worker.ViaLaunch); err != nil {
 		t.Errorf("the composed brief fails its own check: %v", err)
+	}
+}
+
+// TestReadOnlyBriefFollowUp: a later surface brief asks a read-only worker for
+// what it found, not for the branch, commit and PR it cannot make.
+func TestReadOnlyBriefFollowUp(t *testing.T) {
+	line := briefComposer(true)("Look again.", testBriefMarker)
+	if !strings.Contains(line, "Look again. ") || !strings.Contains(line, testBriefMarker+", a colon") || !strings.Contains(line, "what you found") {
+		t.Errorf("follow-up brief = %q", line)
+	}
+	if strings.Contains(line, "branch") || strings.Contains(line, "\n") {
+		t.Errorf("follow-up brief asks for a branch or is not one line: %q", line)
+	}
+	if ordinary := briefComposer(false)("Look again.", testBriefMarker); !strings.Contains(ordinary, "(branch, commit, PR)") || len(line) > len(ordinary) {
+		t.Errorf("the read-only line (%d bytes) must fit the cap measured with the ordinary one: %q", len(line), ordinary)
+	}
+}
+
+// TestHcBriefUsesTheRowsReportWording: the brief sent takes its report wording
+// from the worker's own ledger row.
+func TestHcBriefUsesTheRowsReportWording(t *testing.T) {
+	for _, readOnly := range []bool{false, true} {
+		led := testWorkerLedger(t)
+		opened := launchedLedgerRow(t, led, time.Unix(1e9, 0))
+		if err := led.Update(opened.Name, func(r *worker.Row) { r.ReadOnly = readOnly }); err != nil {
+			t.Fatal(err)
+		}
+		f := hcBriefFake{statuses: []hcadapter.Worker{{Live: true, Status: "idle", Turn: 3}}, sendRes: hcadapter.SendResult{Status: "working", Turn: 4}}
+		res := hcBriefLocked(t.Context(), led.LockBrief, opened, f.steps(), "Look again.", testBriefMarker)
+		if res.Outcome != briefSent || len(f.sent) != 1 {
+			t.Fatalf("readOnly=%t: result %+v, sent %q", readOnly, res, f.sent)
+		}
+		if got := strings.Contains(f.sent[0], "(branch, commit, PR)"); got == readOnly {
+			t.Errorf("readOnly=%t: sent %q", readOnly, f.sent[0])
+		}
+	}
+}
+
+// launchReadOnly runs a read-only launch to its end and returns the ledger.
+func launchReadOnly(t *testing.T) *worker.Ledger {
+	t.Helper()
+	led := testWorkerLedger(t)
+	if _, err := runWorkerSteps(t.Context(), led, "watch", "", readOnlySteps(t)); err != nil {
+		t.Fatalf("runWorkerSteps: %v", err)
+	}
+	return led
+}
+
+// TestResumeRefusesAReadOnlyWorker: a resume, a fork and a dry run of a
+// read-only worker's session are refused, while its row exists and after close
+// has removed it. An ordinary session still resumes.
+func TestResumeRefusesAReadOnlyWorker(t *testing.T) {
+	led := launchReadOnly(t)
+	fakeClaudeBin(t)
+	pinResumePaths(t)
+	pinCwd(t)
+	installUsageProbe(t)
+	attempt := func(id string, live bool, flags resumeFlags) error {
+		cmd, _, _ := newTestCmd()
+		return resumeSessionWith(cmd, usageResumeConfig(false), nil, resume.Session{ID: id, Cwd: t.TempDir(), Live: live, Pid: 42}, flags)
+	}
+	refused := func(when string) {
+		t.Helper()
+		for name, flags := range map[string]resumeFlags{
+			"resume": {}, "fork": {fork: true}, "dry run": {dryRun: true}, "restart's relaunch": {keepMode: true},
+		} {
+			for _, live := range []bool{false, true} {
+				if err := attempt(readOnlySID, live, flags); ExitCode(err) != exitUsage || !strings.Contains(err.Error(), "read-only worker") {
+					t.Errorf("%s, %s, live=%t: exit %d (%v), want a read-only refusal", when, name, live, ExitCode(err), err)
+				}
+			}
+		}
+	}
+	refused("open")
+
+	row := onlyRow(t, led)
+	f := fakeClose{result: backend.NewCloseClosed()}
+	steps := f.steps()
+	steps.forget = func() error { return led.RemoveIf(row.Name, worker.SameRow(row)) }
+	if got := closeWorker(t.Context(), row, false, time.Unix(1e9, 0), steps); !got.Forgotten {
+		t.Fatalf("close = %+v", got)
+	}
+	if rows, err := led.Rows(); err != nil || len(rows) != 0 {
+		t.Fatalf("rows after close = %+v, %v", rows, err)
+	}
+	refused("closed")
+
+	if err := attempt("0a1b2c3d-0000-4000-8000-00000000ffff", false, resumeFlags{}); err != nil {
+		t.Errorf("an ordinary session was refused: %v", err)
+	}
+}
+
+// TestResumeRefusesWhenTheRecordCannotBeRead: an unreadable record is not
+// taken as "not read-only".
+func TestResumeRefusesWhenTheRecordCannotBeRead(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	if err := os.Mkdir(filepath.Join(state, "forgectl"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(state, "forgectl", "surface")); err != nil {
+		t.Fatal(err)
+	}
+	if err := refuseReadOnlySession(readOnlySID); ExitCode(err) != exitUsage || !strings.Contains(err.Error(), "cannot tell") {
+		t.Fatalf("exit %d (%v), want a refusal", ExitCode(err), err)
+	}
+}
+
+// TestReadOnlyLaunchNeedsItsSessionRecorded: with no record a resume could not
+// be refused, so the worker does not start.
+func TestReadOnlyLaunchNeedsItsSessionRecorded(t *testing.T) {
+	led := testWorkerLedger(t)
+	steps := readOnlySteps(t)
+	steps.build = func(cwd string) (launch.BuiltInvocation, error) {
+		return launch.BuiltInvocation{Invocation: launch.Invocation{Harness: "claude", CWD: cwd}, Worker: true, ReadOnly: true}, nil
+	}
+	steps.launch = func(context.Context, launch.Invocation) (backend.Ref, error) {
+		t.Error("a read-only worker started with no session record")
+		return testHerdrRef(t), nil
+	}
+	if _, err := runWorkerSteps(t.Context(), led, "watch", "", steps); !errors.Is(err, worker.ErrBadSessionID) {
+		t.Fatalf("err = %v, want ErrBadSessionID", err)
+	}
+}
+
+// TestResumeRestartLeavesAReadOnlyWorkerRunning: restart would stop the worker
+// and then have its relaunch refused, so it never signals one, with or without
+// a pane, and suggests no by-hand resume.
+func TestResumeRestartLeavesAReadOnlyWorkerRunning(t *testing.T) {
+	for name, c := range map[string]struct {
+		noPane bool
+		err    error
+		want   string
+	}{
+		"in a pane":  {want: "read-only worker"},
+		"no pane":    {noPane: true, want: "read-only worker"},
+		"unreadable": {err: errors.New("disk"), want: "cannot tell whether"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := &cliRestartEnv{}
+			restartFixture(t, env)
+			if c.noPane {
+				env.pane = ""
+			}
+			stub := restartOverride
+			restartOverride = func(r *resume.RestartRequest) {
+				stub(r)
+				r.ReadOnly = func(id string) (bool, error) { return id == restartSID && c.err == nil, c.err }
+			}
+			out, err := runRestartCmd(t, "--outdated")
+			if err != nil || !strings.Contains(out, c.want) || strings.Contains(out, "forgectl resume") {
+				t.Errorf("err %v, output:\n%s", err, out)
+			}
+			if env.terminated != 0 || env.relaunched != 0 {
+				t.Errorf("terminated %d, relaunched %d, want 0 and 0", env.terminated, env.relaunched)
+			}
+		})
 	}
 }

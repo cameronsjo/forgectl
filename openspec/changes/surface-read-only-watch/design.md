@@ -11,11 +11,13 @@ A read-only worker reads text from outside the repository and runs in the operat
 - **`[launch.worker] tools` narrows.** The worker gets the overlap of the two lists. An empty overlap is refused, since a worker with no tool can do nothing.
 - **A mode cap of `default` as well.** The tools are the control. The cap keeps the modes that approve edits off a session that should make none.
 - **A ledger flag, not an empty path.** Close finds a worktree by the worker's name. A row that says `read_only` lets it skip git, so a worktree of the same name that belongs to someone else is never touched.
+- **Resume refuses, it does not reapply.** `forgectl resume` builds its flags from the launch profile, so a resumed watcher would have every tool in the same checkout, with the outside text already in its transcript. Refusing needs one check, where reapplying would need a second copy of the read-only build. `resume restart` skips the session before it signals, since its relaunch would be refused after the stop.
+- **The session id is recorded outside the ledger row.** Close removes the row, and the transcript outlives it. The launch writes one empty file per session beside the ledgers before the worker starts, and nothing removes it. A record that cannot be read refuses the resume.
 
 ## Limits
 
 - The operator's hooks run, and a hook can write.
 - Reading is not confined to the repository by the tools. In `default` mode Claude Code asks before it reads elsewhere, unless the operator's rules allow it.
-- A resumed session is not read-only. `forgectl resume` builds its flags from the launch profile, so resuming a watcher brings back every tool in the same checkout, with the outside text already in its transcript. An ordinary worker's worktree is usually gone by then; this directory never is.
+- Only `forgectl resume` refuses the session. `claude --resume` or `--continue`, run directly or through `forgectl launch`, brings back every tool. A `/clear` in the worker starts a session with an id forgectl did not record.
 - With an enterprise `managed-mcp.json`, Claude Code 2.1.357 refuses `--strict-mcp-config` and exits, so the worker does not start.
 - From inside a linked worktree, the repository root is the main checkout, so the worker reads the branch checked out there.

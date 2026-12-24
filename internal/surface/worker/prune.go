@@ -143,8 +143,11 @@ func (in PruneInput) ledgerRowGoes(id LedgerID, r Row, at, cutoff time.Time) (bo
 // keptWorktreeReason returns why the closed row r of the ledger id must
 // stay because its worktree is not proven gone, or "" when it is. A row that
 // recorded no worktree path is judged by the path forgectl would have used for
-// its name (WorktreePath).
+// its name (WorktreePath). A read-only row has no worktree to keep it.
 func (in PruneInput) keptWorktreeReason(id LedgerID, r Row) string {
+	if r.ReadOnly {
+		return "" // it never had one, and one under its name is not its own
+	}
 	what, path, unrecorded := "its kept worktree", r.Worktree, ""
 	if r.ClosedAt == nil {
 		what = "its worktree"

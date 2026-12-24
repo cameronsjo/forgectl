@@ -31,7 +31,7 @@ A read-only worker's only tools MUST be `Read`, `Grep` and `Glob`, no MCP tool S
 - **THEN** the worker is not started and its ledger row records the failure
 
 ### Requirement: Read-only worker verbs
-`surface list`, `close` and `forget` MUST NOT inspect, report or remove a worktree for a read-only worker, even when one exists under its name. `close` SHALL report the worktree as `none` and remove the row. `surface status` MUST exit 2, because the worker has no branch.
+`surface list`, `close` and `forget` MUST NOT inspect, report or remove a worktree for a read-only worker, even when one exists under its name. `close` SHALL report the worktree as `none` and remove the row. `surface status` MUST exit 2, because the worker has no branch. `surface prune` MUST NOT keep a closed row for a worktree under its name, and `surface brief` SHALL ask for a report of what the worker found, not for a branch, commit or pull request.
 
 #### Scenario: Worktree of the same name
 - **WHEN** `surface close watch` runs on a read-only worker and `.claude/worktrees/watch` exists

@@ -170,9 +170,10 @@ take one of the three away and never add one. It has no shell and no web
 tool, so it cannot fetch what it watches or run surface send: give it the
 text with --brief or surface brief, or as a file to read, and take its answer
 with surface read --report. codex and pi are refused, because forgectl cannot
-take every tool that writes from them. Do not resume its session with forgectl resume: that brings it
-back with every tool. list, read, ready, wait, brief, usage,
-close and forget work on it; status exits 2, since it has no pull request.
+take every tool that writes from them. forgectl resume refuses its session,
+also after close, because a resume would bring every tool back. list, read,
+ready, wait, brief, usage, close and forget work on it; status exits 2, since
+it has no pull request.
 
 --brief gives a worker its first brief as the harness's prompt argument, so
 the harness starts its first turn with it and nothing is typed into the pane.
@@ -314,7 +315,7 @@ row whose terminal hc proves gone, such as one on a core whose state was wiped.
 	cmd.Flags().BoolVar(&here, "here", false,
 		"start claude in the target itself, not at its repository root when the .claude settings live there (claude only; no effect on workers or codex)")
 	cmd.Flags().StringVar(&brief, "brief", "",
-		"a worker's first brief, text or @file, passed as the harness's prompt argument; without --worktree, @file only, a handoff launch's first prompt (--surface hc, --name required)")
+		"a worker's first brief, text or @file, passed as the harness's prompt argument; without --worktree or --read-only, @file only, a handoff launch's first prompt (--surface hc, --name required)")
 	cmd.Flags().StringVar(&profile, "profile", "",
 		"run the worker under this [surface.profiles] entry's config_dir as CLAUDE_CONFIG_DIR; main is the launcher's own (--worktree or --read-only, claude)")
 	cmd.Flags().StringVar(&model, "model", "",
