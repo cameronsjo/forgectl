@@ -190,7 +190,7 @@
   // TestChromeClasses_MermaidInitMirrorsGoList keeps the two in step.
   var CHROME_CLASS_FAMILIES = [
     "appbar", "content-grid", "doc-body", "docs-nav", "empty-state", "home",
-    "live-dot", "live-status", "nav-toggle", "outline", "sidenav",
+    "live-dot", "live-status", "nav-toggle", "outline", "search-hits", "sidenav",
     "skip-link", "status-item", "status-spacer", "statusbar",
     "surface-document", "surface-tool", "theme-toggle", "wordmark",
     "trust-badge", "status-chip",

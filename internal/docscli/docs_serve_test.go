@@ -685,8 +685,14 @@ func (s *servedDocs) stop(t *testing.T, label string) {
 // the test agree with whatever discovery currently reports, including nothing.
 func startDocsServer(t *testing.T, label string) *servedDocs {
 	t.Helper()
+	return startDocsServerWith(t, label, &exec.FakeRunner{})
+}
+
+// startDocsServerWith is startDocsServer with the runner the command gets.
+func startDocsServerWith(t *testing.T, label string, runner exec.Runner) *servedDocs {
+	t.Helper()
 	idx := testDocsIndex(t)
-	deps := module.Deps{Runner: &exec.FakeRunner{}}
+	deps := module.Deps{Runner: runner}
 
 	out := &lockedBuffer{}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -849,3 +855,25 @@ func TestRunDocsServe_OlderShutdownPreservesNewerDiscovery(t *testing.T) {
 // when both were 5s and net/http's own five-second StateNew rule sat on the
 // same number.
 const shutdownWaitBudget = shutdownGrace + 5*time.Second
+
+// TestRunDocsServe_WiresSearch: the search route exists only when docs serve
+// passes it in. A request without its header is refused before any search, so
+// 403 here means the route is there; 404 would mean it is not.
+func TestRunDocsServe_WiresSearch(t *testing.T) {
+	isolateDocsDiscoveryState(t)
+	// FakeRunner cannot stream, so search would be off. Nothing runs here.
+	srv := startDocsServerWith(t, "search", exec.OSRunner{})
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+srv.addr+"/api/search?q=x", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("status = %d, want 403", resp.StatusCode)
+	}
+	srv.stop(t, "search")
+}
