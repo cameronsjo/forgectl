@@ -19,7 +19,7 @@ import (
 //	watch.json           which sessions watch which PRs
 //	state.json           the last snapshot of each PR, and the last Seq
 //	log.jsonl            every event, for the machine
-//	feed.<session>.jsonl the events for one session's PRs
+//	feed.<session>.jsonl the events for one session's PRs and workers
 const (
 	leafName  = "events"
 	lockName  = "lock"

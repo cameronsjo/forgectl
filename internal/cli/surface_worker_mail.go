@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/events"
 	"github.com/cameronsjo/forgectl/internal/launch"
 	"github.com/cameronsjo/forgectl/internal/surface"
 	"github.com/cameronsjo/forgectl/internal/surface/mail"
@@ -33,6 +34,9 @@ type workerMail struct {
 	// launch is this launch's id, on the roster row and in the worker's
 	// environment.
 	launch string
+	// owner is the launching session's id, or "" when it is unknown. The
+	// worker's transitions go to that session's event feed.
+	owner string
 }
 
 // checkWorkerMailName refuses a worker name the mail roster reserves: the
@@ -81,7 +85,11 @@ func newWorkerMail(name string, getenv func(string) string) (*workerMail, error)
 	if err != nil {
 		return nil, err
 	}
-	return &workerMail{ledger: ledger, name: name, coordinator: coordinator, launch: mail.NewLaunchID()}, nil
+	owner := getenv(claudeSessionIDEnv)
+	if !events.ValidSession(owner) {
+		owner = ""
+	}
+	return &workerMail{ledger: ledger, name: name, coordinator: coordinator, launch: mail.NewLaunchID(), owner: owner}, nil
 }
 
 // env is what the worker needs to find the ledger and name itself in it.
@@ -154,7 +162,7 @@ func (m *workerMail) register(inv launch.Invocation, warn io.Writer) {
 	if m == nil {
 		return
 	}
-	w := mail.Worker{Name: m.name, Harness: mail.Harness(inv.Harness), Worktree: inv.CWD, Launch: m.launch}
+	w := mail.Worker{Name: m.name, Harness: mail.Harness(inv.Harness), Worktree: inv.CWD, Launch: m.launch, OwnerSession: m.owner}
 	if err := mail.RegisterLaunch(m.ledger, m.coordinator, w, time.Now()); err != nil {
 		noteWorkerMail(warn, err)
 	}

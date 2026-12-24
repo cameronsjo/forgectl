@@ -27,7 +27,7 @@ A verb whose 2 already means something else keeps usage errors at 1, so a 2 neve
 | --- | --- | --- |
 | `env check` | 1 (`check_failed`) | 2 is "file absent", part of its documented contract. |
 | `resume snapshot` | 1 | Wired as a Claude Code `Stop` hook. A `Stop` hook that exits 2 blocks the session from stopping, so `resume snapshot` never exits 2: not on a bad flag, an unresolvable `$HOME`, or a config that does not parse. |
-| `surface event` | 1 | Wired as a Claude Code `Stop` and `UserPromptSubmit` hook. Exit 2 blocks the stop or erases the prompt, so `surface event` never exits 2, on the same terms as `resume snapshot`. |
+| `surface event` | 1 | Wired as a Claude Code `Stop`, `UserPromptSubmit`, `StopFailure` and `Notification` hook. Exit 2 blocks the stop or erases the prompt, so `surface event` never exits 2, on the same terms as `resume snapshot`. |
 | `k8s` | kubectl's code, else 1 | Pass-through. |
 
 Setup failures raised before any verb starts (an unresolvable `$HOME`, a relative `$XDG_CONFIG_HOME`) follow the same exceptions, read from the command line. A config that does not parse exits 2 for every verb, `env check` included (unchanged from the previous release). `resume snapshot` never exits 2 when the command line names it exactly; a mistyped verb (`resume snapshott`) is an unknown flag on the `resume` group and exits 2, so the Stop hook must spell it exactly.

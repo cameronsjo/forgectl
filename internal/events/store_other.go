@@ -20,6 +20,9 @@ func (s *Store) State(Ref) (PRState, bool, error) {
 }
 func (s *Store) serialPoll(func() error) error                { return privdir.ErrUnsupported }
 func (s *Store) Record(time.Time, []PRState) ([]Event, error) { return nil, privdir.ErrUnsupported }
+func (s *Store) RecordWorker(time.Time, string, string, string) (Event, error) {
+	return Event{}, privdir.ErrUnsupported
+}
 func (s *Store) Feed(string, int64) ([]Event, int64, int, error) {
 	return nil, 0, 0, privdir.ErrUnsupported
 }

@@ -12,9 +12,16 @@ import (
 // event normally ends by itself.
 const TurnHookTimeoutSeconds = 45
 
-// turnHookEvents are the Claude Code hooks that bound a turn:
-// UserPromptSubmit starts one and Stop ends it (mail.ParseClaudeHook).
-var turnHookEvents = []string{"UserPromptSubmit", "Stop"}
+// turnHookEvents are the Claude Code hooks a worker's turns are read from
+// (mail.ParseClaudeHook), with the matcher of each: UserPromptSubmit starts a
+// turn, Stop ends it, StopFailure is a turn an API error ended, and
+// Notification says a dialog waits for a person.
+var turnHookEvents = map[string]string{
+	"UserPromptSubmit": "",
+	"Stop":             "",
+	"StopFailure":      "",
+	"Notification":     "permission_prompt|elicitation_dialog|elicitation_url_dialog",
+}
 
 // withTurnHook adds command to the worker settings JSON as the hook of each
 // turnHookEvents event. Claude Code runs the hooks of every settings layer, so
@@ -30,10 +37,14 @@ func withTurnHook(settings, command string) (string, error) {
 		return "", fmt.Errorf("launch: worker settings do not parse: %w", err)
 	}
 	hooks := make(map[string]any, len(turnHookEvents))
-	for _, event := range turnHookEvents {
-		hooks[event] = []any{map[string]any{"hooks": []any{map[string]any{
+	for event, matcher := range turnHookEvents {
+		group := map[string]any{"hooks": []any{map[string]any{
 			"type": "command", "command": command, "timeout": TurnHookTimeoutSeconds,
-		}}}}
+		}}}
+		if matcher != "" {
+			group["matcher"] = matcher
+		}
+		hooks[event] = []any{group}
 	}
 	doc["hooks"] = hooks
 	// termsafe:allow-raw-json harness --settings argument, never printed

@@ -18,6 +18,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/projects"
 	"github.com/cameronsjo/forgectl/internal/surface"
 	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
+	"github.com/cameronsjo/forgectl/internal/surface/mail"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -769,11 +770,16 @@ func validPaneIdentity(v string) bool {
 // every REX_ variable too: through exec.UnsetRexHandles in the hc adapter,
 // and through exec.RunStreamingScrubbed for the event stream. Only the
 // launch keeps the two rexServerEnv names.
+//
+// A worker's launch id (mail.EnvLaunch) goes as well. It says which process a
+// turn event or an exit belongs to, and a session a worker launches is not that
+// worker: with the id, its end would be recorded as the worker's
+// (forgectl#1613). A worker launch sets its own afterwards.
 func surfaceLaunchEnvironment(base []string) []string {
 	out := make([]string, 0, len(base))
 	for _, entry := range base {
 		key, _, _ := strings.Cut(entry, "=")
-		if exec.IsLaunchStripKey(key) || (exec.IsRexBlockKey(key) && !slices.Contains(rexServerEnv, key)) {
+		if key == mail.EnvLaunch || exec.IsLaunchStripKey(key) || (exec.IsRexBlockKey(key) && !slices.Contains(rexServerEnv, key)) {
 			continue
 		}
 		out = append(out, entry)
