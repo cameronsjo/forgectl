@@ -23,9 +23,11 @@ The heading above an item picks the bucket: `Now`, `When you have 10 minutes` (s
 
 ## Running it again
 
-An ask's first link is `ISSUE-URL#ask-KEY`. It opens the issue, and `KEY` identifies the item. The key is made from the item's own line, so moving an item to another section or editing its nested lines keeps it. Rewording the line, or changing a link in it, makes a new ask, and the old one stays until it is answered or withdrawn. Two items with the same text are two asks. Boxes nested under another box are counted apart, so adding or removing one never changes the key of an item that is not nested.
+An ask's first link is `ISSUE-URL#ask-KEY`. It opens the issue, and `KEY` identifies the item. The key is made only from the text of the item's own line, link targets included. The item's section, order, nesting, nested lines and ticked boxes play no part, so moving an item keeps its key. Rewording the line, or changing a link in it, makes a new ask, and the old one stays until it is answered or withdrawn.
 
-An item counts as imported whether its ask is open, answered or withdrawn. Ticking an item in Linear does not close its ask, and answering the ask does not tick the item.
+Items with the same text share a key. The first that has a bucket is imported, and the others are listed on stderr as skipped. Word them differently to ask each.
+
+An item counts as imported whether its ask is open, answered or withdrawn. Such items are listed on stderr as already asked; reword one to ask it again. Ticking an item in Linear does not close its ask, and answering the ask does not tick the item.
 
 The [open-ask limits](desk.md) hold. Items past them are reported as `left`, and a later run adds them.
 
@@ -37,7 +39,7 @@ The [open-ask limits](desk.md) hold. Items past them are reported as `left`, and
 | `--bucket BUCKET` | the bucket for items under no bucket heading |
 | `--from NAME` | who is asking, as for `desk ask` |
 | `--dry-run` | print what would be imported; records and creates nothing |
-| `--json` | one object: `{issue, dry_run, added: [{id, bucket, title}], known, left: [{bucket, title}], skipped: [{heading, title}], empty}`; `empty` counts unchecked items with no text |
+| `--json` | one object: `{issue, dry_run, added: [{id, bucket, title}], known: [{bucket, title}], left: [{bucket, title}], skipped: [{heading, title, reason}], empty}`; `reason` is `no_bucket` or `repeat`, and `empty` counts unchecked items with no text |
 
 With `FORGECTL_DESK_ASKS_HOST` set, the import runs on that host, as `desk ask` does. That host needs a forgectl with this verb.
 

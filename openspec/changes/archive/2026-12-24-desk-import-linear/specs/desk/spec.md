@@ -23,7 +23,7 @@ The nearest heading above an item that names a bucket, by its label or its name,
 - **THEN** no ask is recorded for it, and the output lists it with its heading
 
 ### Requirement: Import does not repeat an ask
-Each imported ask SHALL carry a link to the issue whose fragment identifies the item. An item whose link is already on an ask in the log MUST NOT be recorded again, whatever that ask's state.
+Each imported ask SHALL carry a link to the issue whose fragment is the item's key. The key SHALL be made only from the text of the item's own line, link targets included, and MUST NOT depend on its bucket, order, nesting or any ticked box. An item whose key is already on an ask in the log MUST NOT be recorded again, whatever that ask's state. The output SHALL say it was already asked and that rewording asks again.
 
 #### Scenario: Import twice
 - **WHEN** the same text is imported again after one of its asks was answered
@@ -33,9 +33,16 @@ Each imported ask SHALL carry a link to the issue whose fragment identifies the 
 - **WHEN** an item's own line changes and the text is imported again
 - **THEN** the item is recorded as a new ask
 
-#### Scenario: Nested item removed
-- **WHEN** a nested item is removed and a later item that is not nested has the same text
-- **THEN** no ask is recorded for the later item again
+#### Scenario: Moved item
+- **WHEN** an imported item moves under another bucket's heading and the text is imported again
+- **THEN** no ask is recorded, and the output lists the item as already asked
+
+### Requirement: Import asks a repeated text once
+When several items that have a bucket share a text, `desk import-linear` SHALL import the first and list the others as skipped, saying to word them differently.
+
+#### Scenario: Repeated text
+- **WHEN** `- [ ] Review PR` sits under both `## Now` and `## Coming`
+- **THEN** one ask is recorded, in the `now` bucket, and the output lists the other item as skipped
 
 ### Requirement: Import keeps the open-ask limits
 An import SHALL stop adding asks at the limits `desk ask` has, report the items left and exit 1. A later import SHALL add them.

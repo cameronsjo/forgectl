@@ -85,92 +85,61 @@ func TestParseChecklist(t *testing.T) {
 	}
 }
 
-func TestParseChecklist_KeysSurviveEdits(t *testing.T) {
-	key := func(doc, title string, nth int) string {
+// An item's key comes from its text alone.
+func TestParseChecklist_KeyIsTheText(t *testing.T) {
+	keys := func(doc, title string) []string {
 		t.Helper()
+		var ks []string
 		for _, it := range ParseChecklist(doc).Items {
 			if it.Title == title {
-				if nth == 0 {
-					return it.Key
-				}
-				nth--
+				ks = append(ks, it.Key)
 			}
 		}
-		t.Fatalf("no %q in %q", title, doc)
-		return ""
-	}
-	base := key("## Now\n- [ ] Approve the key\n", "Approve the key", 0)
-	for name, doc := range map[string]string{
-		"moved to another section": "## Optional\n- [ ] Other\n- [ ] Approve the key\n",
-		"new steps":                "## Now\n- [ ] Approve the key\n  - see the page\n",
-		"respaced":                 "## Now\n* [ ]  Approve   the key  \n",
-	} {
-		if got := key(doc, "Approve the key", 0); got != base {
-			t.Errorf("%s: key changed", name)
+		if len(ks) == 0 {
+			t.Fatalf("no %q in %q", title, doc)
 		}
+		return ks
 	}
-	if key("## Now\n- [ ] Approve the keys\n", "Approve the keys", 0) == base {
-		t.Error("a reworded item kept its key")
-	}
-	// Two like items are two asks, and ticking the first keeps the second's key.
-	two := "- [ ] Sign in\n- [ ] Sign in\n"
-	second := key(two, "Sign in", 1)
-	if key(two, "Sign in", 0) == second {
-		t.Error("two like items share a key")
-	}
-	// So does ticking a parent whose nested box has the same text.
-	if key("- [ ] P\n  - [ ] Sign in\n- [ ] Sign in\n", "Sign in", 0) != key("- [x] P\n  - [ ] Sign in\n- [ ] Sign in\n", "Sign in", 1) {
-		t.Error("ticking a parent changed a later like item's key")
-	}
-	// Boxes under another box count apart, whether that box is ticked or not,
-	// so adding or removing one changes no outer item's key.
-	alone := key("- [ ] P\n- [ ] Sign in\n", "Sign in", 0)
+	base := keys("## Now\n- [ ] Sign in\n", "Sign in")[0]
 	for name, tc := range map[string]struct {
 		doc string
-		nth int
+		n   int
 	}{
-		"nested":                       {"- [ ] P\n  - [ ] Sign in\n- [ ] Sign in\n", 0},
-		"nested, ticked":               {"- [ ] P\n  - [x] Sign in\n- [ ] Sign in\n", 0},
-		"nested under a ticked parent": {"- [x] P\n  - [ ] Sign in\n- [ ] Sign in\n", 1},
-		"nested past a paragraph":      {"- [x] P\n\n  text\n\n  - [ ] Sign in\n- [ ] Sign in\n", 1},
-		"nested past a fence":          {"- [x] P\n  ```\n  x\n  ```\n  - [ ] Sign in\n- [ ] Sign in\n", 1},
-		"nested past a heading":        {"- [x] P\n  # H\n  - [ ] Sign in\n- [ ] Sign in\n", 1},
+		"moved to another bucket":      {"## Optional\n- [ ] Other\n- [ ] Sign in\n", 1},
+		"new steps":                    {"## Now\n- [ ] Sign in\n  - see the page\n", 1},
+		"respaced":                     {"## Now\n* [ ]  Sign   in  \n", 1},
+		"emphasized":                   {"- [ ] *Sign* in\n", 1},
+		"repeated":                     {"- [ ] Sign in\n- [ ] Sign in\n", 2},
+		"repeated across buckets":      {"## Now\n- [ ] Sign in\n## Coming\n- [ ] Sign in\n", 2},
+		"after a ticked repeat":        {"- [x] Sign in\n- [ ] Sign in\n", 1},
+		"after a nested repeat":        {"- [ ] P\n  - [ ] Sign in\n- [ ] Sign in\n", 1},
+		"the nested repeat's P ticked": {"- [x] P\n  - [ ] Sign in\n- [ ] Sign in\n", 2},
 	} {
-		if key(tc.doc, "Sign in", tc.nth) != alone {
-			t.Errorf("%s: a box under another one changed an outer like item's key", name)
+		got := keys(tc.doc, "Sign in")
+		if len(got) != tc.n {
+			t.Errorf("%s: %d items, want %d", name, len(got), tc.n)
 		}
-	}
-	under := "- [x] P\n  - [ ] Sign in\n- [ ] Sign in\n"
-	if key(under, "Sign in", 0) == key(under, "Sign in", 1) {
-		t.Error("a nested item and an outer like item share a key")
-	}
-	// Ticking a parent keeps a later box outer or nested, as it was.
-	for name, rest := range map[string]string{
-		"after a paragraph": "\ntext\n\n  - [ ] Sign in\n- [ ] Sign in\n",
-		"after a heading":   "# H\n  - [ ] Sign in\n- [ ] Sign in\n",
-		"after a fence":     "```\n```\n  - [ ] Sign in\n- [ ] Sign in\n",
-		"after a bullet":    "- q\n  - [ ] Sign in\n- [ ] Sign in\n",
-	} {
-		if key("- [ ] P\n"+rest, "Sign in", 0) != alone {
-			t.Errorf("%s: an indented box after the item ended counts as nested in it", name)
-		}
-		for nth := range 2 {
-			if key("- [ ] P\n"+rest, "Sign in", nth) != key("- [x] P\n"+rest, "Sign in", nth) {
-				t.Errorf("%s: ticking the item above changed like item %d's key", name, nth)
+		for _, k := range got {
+			if k != base {
+				t.Errorf("%s: key changed", name)
 			}
 		}
 	}
-	if key("- [ ] See [PR](https://x.test/a_(1))\n", "See PR", 0) == key("- [ ] See [PR](https://x.test/a_(2))\n", "See PR", 0) {
-		t.Error("an item that links another page in parentheses kept its key")
+	if keys("## Now\n- [ ] Sign in now\n", "Sign in now")[0] == base {
+		t.Error("a reworded item kept its key")
 	}
-	if key("- [ ] See [PR](<https://x.test/1>)\n", "See PR", 0) != key("- [ ] See [PR](https://x.test/1)\n", "See PR", 0) {
+	link := func(target string) string { return keys("- [ ] See [PR]("+target+")\n", "See PR")[0] }
+	if link("<https://x.test/1>") != link("https://x.test/1") {
 		t.Error("angle brackets around a link target changed the key")
 	}
-	if key("- [ ] See [PR](https://x.test/1)\n", "See PR", 0) == key("- [ ] See [PR](https://x.test/2)\n", "See PR", 0) {
-		t.Error("an item that links another page kept its key")
-	}
-	if key("- [x] Sign in\n- [ ] Sign in\n", "Sign in", 0) != second {
-		t.Error("ticking the first like item changed the second's key")
+	for _, two := range [][2]string{
+		{"https://x.test/1", "https://x.test/2"},
+		{"https://x.test/a_(1)", "https://x.test/a_(2)"},
+		{"https://x.test/_a_/", "https://x.test/a/"},
+	} {
+		if link(two[0]) == link(two[1]) {
+			t.Errorf("links to %s and %s share a key", two[0], two[1])
+		}
 	}
 }
 
@@ -221,6 +190,9 @@ func TestParseChecklist_Structure(t *testing.T) {
 		"comment opener in a fence":      {"```\n<!--\n```\n- [ ] A\n", "A"},
 		"parentheses in a link target":   {"- [ ] Read [Go](https://x.test/Go_(language)) and [b](https://x.test/b)\n", "Read Go and b"},
 		"parentheses around a link":      {"- [ ] Read (see [Go](https://x.test/go)) now\n", "Read (see Go) now"},
+		"single emphasis":                {"- [ ] *Right* *now* _or_ *never* _see snake_case_, (*x*) ***y***\n", "Right now or never see snake_case, (x) y"},
+		"emphasis around code":           {"- [ ] *run `a_*b*_c` now*\n", "run a_*b*_c now"},
+		"marks that are not emphasis":    {"- [ ] snake_case_name _x 2*3*4 5 * 6 * 7 *.go \\*z\\*\n", "snake_case_name _x 2*3*4 5 * 6 * 7 *.go \\*z\\*"},
 		"underscores in code and a name": {"- [ ] run `__init__.py` and a__b__c then __stop__\n", "run __init__.py and a__b__c then stop"},
 	} {
 		var titles []string

@@ -26,11 +26,12 @@ type deskImportJSON struct {
 	Issue  string           `json:"issue"`
 	DryRun bool             `json:"dry_run"`
 	Added  []deskImportItem `json:"added"`
-	// Known counts the items imported before.
-	Known int `json:"known"`
+	// Known are the items whose key is already on an ask.
+	Known []deskImportItem `json:"known"`
 	// Left are the items an open-ask limit or a failed write kept out.
 	Left []deskImportItem `json:"left"`
-	// Skipped are the items under no bucket heading.
+	// Skipped are the items under no bucket heading, and the repeats of an
+	// earlier item's text.
 	Skipped []deskImportSkip `json:"skipped"`
 	// Empty counts the unchecked items with no text.
 	Empty int `json:"empty"`
@@ -45,7 +46,14 @@ type deskImportItem struct {
 type deskImportSkip struct {
 	Heading string `json:"heading"`
 	Title   string `json:"title"`
+	// Reason is skipNoBucket or skipRepeat.
+	Reason string `json:"reason"`
 }
+
+const (
+	skipNoBucket = "no_bucket"
+	skipRepeat   = "repeat"
+)
 
 func runDeskImportLinear(cmd *cobra.Command, dirFlag, rawIssue string, o deskImportOpts) error {
 	issue, err := ask.ParseLinearIssue(rawIssue)
@@ -83,17 +91,23 @@ func runDeskImportLinear(cmd *cobra.Command, dirFlag, rawIssue string, o deskImp
 	if len(list.Items)+list.Checked+list.Empty == 0 {
 		return errors.New(`desk import-linear: the text holds no checklist item ("- [ ] …"); pass the issue's description as markdown`)
 	}
-	out := deskImportJSON{Issue: issue.URL, DryRun: o.dryRun, Empty: list.Empty, Added: []deskImportItem{}, Left: []deskImportItem{}, Skipped: []deskImportSkip{}}
+	out := deskImportJSON{Issue: issue.URL, DryRun: o.dryRun, Empty: list.Empty, Added: []deskImportItem{}, Known: []deskImportItem{}, Left: []deskImportItem{}, Skipped: []deskImportSkip{}}
 	var asks []ask.Ask
+	taken := map[string]bool{} // the keys of the items in asks
 	for _, it := range list.Items {
 		bucket := it.Bucket
 		if bucket == "" {
 			bucket = fallback
 		}
 		if bucket == "" {
-			out.Skipped = append(out.Skipped, deskImportSkip{Heading: it.Heading, Title: it.Title})
+			out.Skipped = append(out.Skipped, deskImportSkip{Heading: it.Heading, Title: it.Title, Reason: skipNoBucket})
 			continue
 		}
+		if taken[it.Key] {
+			out.Skipped = append(out.Skipped, deskImportSkip{Heading: it.Heading, Title: it.Title, Reason: skipRepeat})
+			continue
+		}
+		taken[it.Key] = true
 		asks = append(asks, ask.Ask{
 			Title: it.Title, Steps: it.Steps, Bucket: bucket, From: from, Asker: asker,
 			Links: []ask.Link{issue.SourceLink(it.Key)},
@@ -104,7 +118,9 @@ func runDeskImportLinear(cmd *cobra.Command, dirFlag, rawIssue string, o deskImp
 	if errors.Is(importErr, ask.ErrInvalid) {
 		return deskUsage("desk import-linear: %w", importErr)
 	}
-	out.Known = len(res.Known)
+	for _, a := range res.Known {
+		out.Known = append(out.Known, deskImportItem{Bucket: a.Bucket, Title: a.Title})
+	}
 	for _, a := range res.Added {
 		out.Added = append(out.Added, deskImportItem{ID: a.ID, Bucket: a.Bucket, Title: a.Title})
 	}
@@ -167,22 +183,38 @@ func writeDeskImport(cmd *cobra.Command, out deskImportJSON) error {
 	if out.DryRun {
 		verb = "would_add"
 	}
-	w.printf("%s=%d\nknown=%d\nleft=%d\nskipped=%d\n", verb, len(out.Added), out.Known, len(out.Left), len(out.Skipped))
+	w.printf("%s=%d\nknown=%d\nleft=%d\nskipped=%d\n", verb, len(out.Added), len(out.Known), len(out.Left), len(out.Skipped))
 	e := &stickyWriter{w: cmd.ErrOrStderr()}
-	if len(out.Skipped) > 0 {
-		e.printf("note: %s under no bucket heading; pass --bucket to import:\n", plural(len(out.Skipped), "item is", "items are"))
-		for _, s := range out.Skipped {
-			heading := "(no heading)"
-			if s.Heading != "" {
-				heading = safeLabel(s.Heading)
-			}
-			e.printf("  %s: %s\n", heading, safeText(s.Title))
+	if len(out.Known) > 0 {
+		e.printf("note: %s already asked; reword an item to ask it again:\n", plural(len(out.Known), "item was", "items were"))
+		for _, k := range out.Known {
+			e.printf("  %s\n", safeText(k.Title))
 		}
 	}
+	writeDeskImportSkips(e, out.Skipped, skipNoBucket, "under no bucket heading; pass --bucket to import")
+	writeDeskImportSkips(e, out.Skipped, skipRepeat, "a repeat of an earlier item's text; word them differently to ask each")
 	if out.Empty > 0 {
 		e.printf("note: %s no text and cannot be an ask\n", plural(out.Empty, "unchecked item has", "unchecked items have"))
 	}
 	return errors.Join(w.err, e.err)
+}
+
+// writeDeskImportSkips lists the skipped items that have one reason.
+func writeDeskImportSkips(e *stickyWriter, skipped []deskImportSkip, reason, why string) {
+	var lines []string
+	for _, s := range skipped {
+		if s.Reason != reason {
+			continue
+		}
+		heading := "(no heading)"
+		if s.Heading != "" {
+			heading = safeLabel(s.Heading)
+		}
+		lines = append(lines, fmt.Sprintf("  %s: %s\n", heading, safeText(s.Title)))
+	}
+	if len(lines) > 0 {
+		e.printf("note: %s %s:\n%s", plural(len(lines), "item is", "items are"), why, strings.Join(lines, ""))
+	}
 }
 
 // readChecklist reads the issue text from path, or stdin for "-".

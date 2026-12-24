@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/url"
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -27,9 +26,9 @@ type ChecklistItem struct {
 	// Steps is what the item holds beyond its title: its full text when the
 	// title dropped any of it, then the lines nested under it.
 	Steps string
-	// Key identifies the item within its checklist. It is taken from the
-	// item's own line, so it survives a move to another section and a change
-	// to the lines under it. A reworded item is a new one.
+	// Key identifies the item within its checklist. It is made from the text
+	// of the item's own line and nothing else, so items with the same text
+	// share a key wherever they sit, and a reworded item is a new one.
 	Key string
 }
 
@@ -52,7 +51,11 @@ var (
 	fenceRe = lazyregexp.New("^((?:\\s*(?:[-*+]|\\d{1,9}[.)])\\s+(?:\\[[ xX]\\]\\s+)?)*)\\s*(`{3,}|~{3,})(.*)$")
 	// commentRe is a line that starts an HTML comment, after any list markers.
 	commentRe = lazyregexp.New(`^((?:\s*(?:[-*+]|\d{1,9}[.)])\s+)*)\s*<!--`)
-	strongRe  = lazyregexp.New(`(^|[^\pL\pN_])__([^_](?:.*?[^_])?)__($|[^\pL\pN_])`)
+	strongRe  = lazyregexp.New(`(^|[^\pL\pN_])__([^_](?:.*?[^_])??)__($|[^\pL\pN_])`)
+	// emStarRe and emUnderRe are single emphasis. The marks must sit outside a
+	// word and against the text they hold, so "2*3*4" and snake_case stay.
+	emStarRe  = lazyregexp.New(`(^|[^\pL\pN*\\])\*([^\s*\\](?:.*?[^\s*\\])??)\*($|[^\pL\pN*])`)
+	emUnderRe = lazyregexp.New(`(^|[^\pL\pN_\\])_([^\s_\\](?:.*?[^\s_\\])??)_($|[^\pL\pN_])`)
 	// mdLinkRe is an inline link. Group 2 or 3 is its target, in angle
 	// brackets or bare; a bare one may hold one level of parentheses.
 	mdLinkRe = lazyregexp.New(`!?\[([^\]]*)\]\(\s*(?:<([^\s>]+)>|((?:[^\s()]|\([^\s()]*\))+))(?:\s+"[^"]*")?\s*\)`)
@@ -89,8 +92,6 @@ func ParseChecklist(src string) Checklist {
 		fenceIn int    // the indent of the list item holding the fence or comment, or -1
 		lazy    bool   // the last line can continue as a paragraph
 		top     = -1   // the indent of the outermost checkbox lines are under, ticked or not, or -1
-		ordinal = map[string]int{}
-		keys    []string
 	)
 	for _, line := range strings.Split(cleanText(src), "\n") {
 		line = strings.TrimRight(expandTabs(line), " ")
@@ -148,18 +149,10 @@ func ParseChecklist(src string) Checklist {
 			continue
 		}
 		if isItem != nil {
-			// Every checkbox counts toward its text's ordinal, ticked ones
-			// too, so ticking an item leaves the key of a later item with the
-			// same text alone. Boxes under another box, ticked or not, count
-			// apart, so adding or removing one leaves the outer ones alone.
 			text := strings.TrimSpace(isItem[3])
-			norm := keyText(text)
-			if child {
-				norm = "nested\x00" + norm
-			} else {
+			if !child {
 				top = indent
 			}
-			ordinal[norm]++
 			if nested {
 				cur.body, lazy = append(cur.body, line), true
 				continue
@@ -188,7 +181,6 @@ func ParseChecklist(src string) Checklist {
 			}
 			cur = it
 			items = append(items, it)
-			keys = append(keys, itemKey(norm, ordinal[norm]))
 			continue
 		}
 		switch {
@@ -206,8 +198,8 @@ func ParseChecklist(src string) Checklist {
 			cur.body = append(cur.body, line)
 		}
 	}
-	for i, r := range items {
-		it := ChecklistItem{Heading: r.heading, Bucket: r.bucket, Key: keys[i]}
+	for _, r := range items {
+		it := ChecklistItem{Heading: r.heading, Bucket: r.bucket, Key: itemKey(r.text)}
 		plain := plainText(r.text)
 		it.Title = clip(plain, MaxTitle)
 		body := dedent(r.body)
@@ -259,8 +251,15 @@ func headingBucket(h string) Bucket {
 	return ""
 }
 
-func itemKey(norm string, n int) string {
-	sum := sha256.Sum256([]byte("forgectl desk checklist item\x00" + strconv.Itoa(n) + "\x00" + norm))
+// itemKey is the key of an item whose own line is text: a hash of its plain
+// text and its link targets, so an item that links another page is another item.
+func itemKey(text string) string {
+	norm := plainText(text)
+	for _, at := range mdLinkRe.FindAllStringIndex(text, -1) {
+		m := mdLinkRe.FindStringSubmatch(text[at[0]:at[1]])
+		norm += "\x00" + m[2] + m[3]
+	}
+	sum := sha256.Sum256([]byte("forgectl desk checklist item\x00" + strings.ToLower(norm)))
 	return hex.EncodeToString(sum[:8])
 }
 
@@ -295,24 +294,36 @@ func closesFence(line, fence string) bool {
 	return m != nil && m[1] == "" && strings.HasPrefix(m[2], fence) && strings.TrimSpace(m[3]) == ""
 }
 
-// keyText is the text an item's key is made from: its plain text with its
-// link targets, so an item that links another page is another item.
-func keyText(s string) string {
-	return strings.ToLower(plainText(mdLinkRe.ReplaceAllString(s, "$1 $2$3")))
-}
-
 // plainText is one markdown line without its link targets and emphasis. Text
 // in a code span keeps its characters.
 func plainText(s string) string {
 	parts := strings.Split(mdLinkRe.ReplaceAllString(s, "$1"), "`")
+	// A NUL stands in for each code span while emphasis around it is stripped;
+	// cleanText left none in the text.
+	var text strings.Builder
+	var code []string
 	for i, p := range parts {
 		if i%2 == 1 && i < len(parts)-1 {
-			continue
+			code = append(code, p)
+			p = "\x00"
 		}
-		p = strings.NewReplacer("**", "", "~~", "").Replace(p)
-		parts[i] = strongRe.ReplaceAllString(p, "$1$2$3")
+		text.WriteString(p)
 	}
-	return strings.Join(strings.Fields(strings.Join(parts, "")), " ")
+	out := strings.NewReplacer("**", "", "~~", "").Replace(text.String())
+	// A match takes in the character after it, so "*a* *b*" needs a second pass.
+	for range 2 {
+		for _, re := range []*lazyregexp.Regexp{strongRe, emStarRe, emUnderRe} {
+			out = re.ReplaceAllString(out, "$1$2$3")
+		}
+	}
+	text.Reset()
+	for i, p := range strings.Split(out, "\x00") {
+		if i > 0 {
+			text.WriteString(code[i-1])
+		}
+		text.WriteString(p)
+	}
+	return strings.Join(strings.Fields(text.String()), " ")
 }
 
 // cleanText is s with \n line ends and no other control or format
