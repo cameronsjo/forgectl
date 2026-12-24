@@ -330,8 +330,15 @@ func (c *Cache) Read(ctx context.Context, run exec.Runner, q Query) (string, Fre
 	// answer will do when it is fresh, or, for a refresh, when that fetch
 	// began after this call did. So will its failure: asking again at once
 	// would queue every waiter behind the same timeout.
+	before := e.FetchedAt
 	e = c.read(st, q)
 	now := c.stamp()
+	if !q.Refresh && e.hasData() && e.LastError == nil && e.FetchedAt.After(before) && !e.FetchedAt.After(now) {
+		// It arrived during this call, so it is current even when the fetch
+		// took longer than a short TTL. Judging it by the TTL would make every
+		// waiter ask again in turn.
+		return e.Output, Freshness{FetchedAt: e.FetchedAt}, nil
+	}
 	switch {
 	case !q.Refresh && e.fresh(now, q.TTL),
 		q.Refresh && e.hasData() && e.LastError == nil && during(e.FetchedAt, start, now),

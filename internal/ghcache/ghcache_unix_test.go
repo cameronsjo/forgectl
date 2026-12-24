@@ -561,3 +561,37 @@ func TestRead_ATimeoutAfterALockWaitIsNotRecorded(t *testing.T) {
 		t.Fatalf("next reader = %q %+v, want the holder's result, fresh", out, f)
 	}
 }
+
+// A lifetime can be configured below the length of a gh call, so the answer a
+// process waited for can be past it on arrival. It is still used: otherwise
+// every waiter would ask again, one after another.
+func TestRead_AWaiterUsesTheAnswerItWaitedForHoweverShortTheLifetime(t *testing.T) {
+	r := newRig(t)
+	r.now = time.Now
+	started := make(chan struct{}, 2)
+	r.gh.answer = func(context.Context) (string, error) {
+		started <- struct{}{}
+		time.Sleep(300 * time.Millisecond)
+		return `["one"]`, nil
+	}
+	c := r.WithTTL("prs", time.Millisecond)
+	first := make(chan error, 1)
+	go func() {
+		_, _, err := c.Read(t.Context(), r.gh, query())
+		first <- err
+	}()
+	<-started
+	out, f, err := c.Read(t.Context(), r.gh, query())
+	if err != nil || out != `["one"]` || f.Stale || f.LastError != nil {
+		t.Errorf("waiter got %q, %+v, %v; want the first process's answer, not stale", out, f, err)
+	}
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	if got := r.gh.calls.Load(); got != 1 {
+		t.Errorf("GitHub was asked %d times, want once", got)
+	}
+	if _, _, err := c.Read(t.Context(), r.gh, query()); err != nil || r.gh.calls.Load() != 2 {
+		t.Errorf("a later read = %v after %d calls, want a new call", err, r.gh.calls.Load())
+	}
+}

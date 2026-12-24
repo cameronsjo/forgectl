@@ -8,7 +8,7 @@ forgectl projects list --json            # machine-readable JSON (safe to pipe; 
 forgectl projects list --json --strict   # same, but exit 1 when any host degraded (output still written)
 forgectl projects list --json --limit 50 # first 50 rows in a {truncated,total,shown,limit,hint,notes,github,items} document
 forgectl projects list --json --fields host,owner,name  # only those row fields
-forgectl projects list --refresh         # ask GitHub now, not a listing up to 5 minutes old
+forgectl projects list --refresh         # ask GitHub now, not a recent saved listing
 forgectl projects list --host github.com   # filter to one hostname (or "local")
 forgectl projects list --host git.example.com forge  # host filter + name substring
 forgectl projects pick [query]           # print the chosen project's path, cloning it if needed (aliases: p, open)

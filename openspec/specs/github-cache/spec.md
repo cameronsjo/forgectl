@@ -77,6 +77,10 @@ When the directory, a lock or an entry cannot be used, the verb SHALL ask GitHub
 - **WHEN** `pr_ttl_seconds = 600` is set and `pr dash` runs five minutes after another `pr dash`
 - **THEN** it makes no GitHub search and its rows are not marked stale
 
+#### Scenario: Lifetime shorter than a GitHub call
+- **WHEN** `pr_ttl_seconds = 1` is set, nothing is saved, and two `pr dash` runs overlap on searches that take two seconds
+- **THEN** the second uses the first's answers and searches nothing itself
+
 #### Scenario: One key set
 - **WHEN** only `repo_ttl_seconds` is set
 - **THEN** pull-request searches are still reused for one minute

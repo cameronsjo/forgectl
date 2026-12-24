@@ -86,7 +86,7 @@ func ageCacheEntries(t *testing.T, glob string, age time.Duration) {
 		t.Fatalf("entries matching %s = %v, %v; want some", glob, paths, err)
 	}
 	for _, path := range paths {
-		b, err := os.ReadFile(path)
+		b, err := os.ReadFile(path) //nolint:gosec // G304: a cache entry under t.TempDir
 		if err != nil {
 			t.Fatal(err)
 		}
