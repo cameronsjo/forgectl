@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -302,7 +303,7 @@ const reportPrefix = `^[ \t]*(?:[⏺•●][ \t]*)?[*_` + "`" + `]*`
 
 // reportLead matches the part of a report line before its text column: the
 // indentation and the optional assistant-message bullet.
-var reportLead = regexp.MustCompile(`^[ \t]*(?:[⏺•●][ \t]*)?`)
+var reportLead = lazyregexp.New(`^[ \t]*(?:[⏺•●][ \t]*)?`)
 
 // continuesReport reports whether l is a wrapped continuation of a report
 // line whose text starts at column col. A harness wraps a message onto lines

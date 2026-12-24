@@ -1,11 +1,12 @@
 package worker
 
 import (
-	"regexp"
 	"strings"
 	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // forgectl wraps all conversation text it puts into an agent session in an
@@ -50,7 +51,7 @@ const maxSenderLen = 32
 // be written into the from attribute: hc ids ("t1k") and herdr pane ids
 // ("w1-p2") both fit. Anything else, a quote or a space included, is not
 // written.
-var senderShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]*$`)
+var senderShape = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9._:-]*$`)
 
 // validSender reports whether from may be written into the envelope's from
 // attribute: a plain id of at most maxSenderLen bytes that is not forgectl's
@@ -90,7 +91,7 @@ const hcElement = "hc"
 // NFKC leaves alone. NFKC has already turned fullwidth letters, brackets and
 // slashes, and the compatibility spaces, into ASCII. The word boundary keeps
 // <html> and the like.
-var envelopeTagLike = regexp.MustCompile(`(?i)[<〈‹˂⟨]` + `[\s\p{Zs}]*[/⁄∕]?[\s\p{Zs}]*(?:` + EnvelopeElement + `|` + hcElement + `)\b`)
+var envelopeTagLike = lazyregexp.New(`(?i)[<〈‹˂⟨]` + `[\s\p{Zs}]*[/⁄∕]?[\s\p{Zs}]*(?:` + EnvelopeElement + `|` + hcElement + `)\b`)
 
 // neutralizeEnvelope rewrites each tag-like run of body so it cannot close an
 // envelope early or open a forged one: the bracket becomes "&lt;", which no

@@ -107,6 +107,12 @@ func checkTabSession(deps module.Deps, s resume.Session, flags resumeFlags) erro
 // until every session has passed its checks, so a refusal never leaves half a
 // batch behind.
 func resumeInHerdr(cmd *cobra.Command, deps module.Deps, sessions []resume.Session, flags resumeFlags) error {
+	_, err := openInHerdr(cmd, deps, sessions, flags)
+	return err
+}
+
+// openInHerdr is resumeInHerdr, also returning the sessions whose tab opened.
+func openInHerdr(cmd *cobra.Command, deps module.Deps, sessions []resume.Session, flags resumeFlags) ([]resume.Session, error) {
 	out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
 	ctx := cmd.Context()
 	if ctx == nil {
@@ -122,7 +128,7 @@ func resumeInHerdr(cmd *cobra.Command, deps module.Deps, sessions []resume.Sessi
 
 	forgectl, err := tabForgectl()
 	if err != nil {
-		return WithExitCode(termsafe.Error(err), exitFailed)
+		return nil, WithExitCode(termsafe.Error(err), exitFailed)
 	}
 
 	refused, code := 0, exitFailed
@@ -147,45 +153,45 @@ func resumeInHerdr(cmd *cobra.Command, deps module.Deps, sessions []resume.Sessi
 		_, _ = fmt.Fprintf(errOut, "forgectl: refused %s: %s\n", safeName(s), safeText(refusal.Error()))
 	}
 	if refused > 0 {
-		return WithExitCode(fmt.Errorf("%d of %d session(s) cannot be resumed, so no tab was opened — each is named above", refused, len(sessions)), code)
+		return nil, WithExitCode(fmt.Errorf("%d of %d session(s) cannot be resumed, so no tab was opened — each is named above", refused, len(sessions)), code)
 	}
 
 	app := herdr.NewApp(deps.Runner)
 	if err := herdr.CheckOpenTab(ctx, deps.Runner); err != nil {
-		return WithExitCode(fmt.Errorf("opening sessions in tabs needs herdr-app: %w; without it, resume one session at a time", termsafe.Error(err)), exitFailed)
+		return nil, WithExitCode(fmt.Errorf("opening sessions in tabs needs herdr-app: %w; without it, resume one session at a time", termsafe.Error(err)), exitFailed)
 	}
 	// Read once, so a person who changes space while the tabs open does not
 	// scatter them.
 	space, err := app.LocalSpace(ctx)
 	if errors.Is(err, herdr.ErrRemoteSpace) {
-		return WithExitCode(fmt.Errorf("%w; select a space on this computer first", termsafe.Error(err)), exitFailed)
+		return nil, WithExitCode(fmt.Errorf("%w; select a space on this computer first", termsafe.Error(err)), exitFailed)
 	}
 	if err != nil {
-		return WithExitCode(fmt.Errorf("read the herdr-app window (is it open?): %w", termsafe.Error(err)), exitFailed)
+		return nil, WithExitCode(fmt.Errorf("read the herdr-app window (is it open?): %w", termsafe.Error(err)), exitFailed)
 	}
 	if flags.dryRun {
-		return nil
+		return nil, nil
 	}
 
-	opened := 0
+	var opened []resume.Session
 	for _, s := range sessions {
 		argv := tabArgv(forgectl, s.ID, flags)
 		err := app.OpenTab(ctx, herdr.NewTab{
 			Name: safeTitle(s.Name), Space: space, Folder: s.Cwd, Argv: argv,
 			// The first tab that opens, so a failed first one does not leave
 			// the person looking at the old tab.
-			Focus: opened == 0,
+			Focus: len(opened) == 0,
 		})
 		if err != nil {
 			_, _ = fmt.Fprintf(errOut, "forgectl: could not open a tab for %s: %s\n", safeName(s), safeText(termsafe.Error(err).Error()))
 			_, _ = fmt.Fprintf(errOut, "forgectl: check herdr-app for it, then run: %s\n", termsafe.QuoteArgv(argv))
 			continue
 		}
-		opened++
+		opened = append(opened, s)
 		_, _ = fmt.Fprintf(out, "opened  %s  %s\n", safeLabel(s.ID), safeName(s))
 	}
-	if opened < len(sessions) {
-		return WithExitCode(fmt.Errorf("opened %d of %d session(s)", opened, len(sessions)), exitFailed)
+	if len(opened) < len(sessions) {
+		return opened, WithExitCode(fmt.Errorf("opened %d of %d session(s)", len(opened), len(sessions)), exitFailed)
 	}
-	return nil
+	return opened, nil
 }

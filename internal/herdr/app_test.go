@@ -297,6 +297,28 @@ func TestAppLocateTerminalReadsLsOnlyAndRunsTheNamedBinary(t *testing.T) {
 	}
 }
 
+func TestAppTerminalPaneAndClosePane(t *testing.T) {
+	r := appRunner(t, nil, "{}")
+	app, ctx := NewApp(r), context.Background()
+	if pane, agents, err := app.TerminalPane(ctx, "t4y"); err != nil || pane != "p47ca8bfc67e5cadbb2a51f27df3c26d7" || agents != 1 {
+		t.Errorf("t4y = %q, %d, %v", pane, agents, err)
+	}
+	if pane, agents, err := app.TerminalPane(ctx, "t-none"); err != nil || pane != "" || agents != 0 {
+		t.Errorf("unknown terminal = %q, %d, %v", pane, agents, err)
+	}
+	if err := app.ClosePane(ctx, "p1"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"do", "pane.close", `{"pane":"p1"}`}
+	if got := r.Calls[len(r.Calls)-1].Args; !reflect.DeepEqual(got, want) {
+		t.Errorf("args = %q, want %q", got, want)
+	}
+	n := len(r.Calls)
+	if err := app.ClosePane(ctx, ""); err == nil || len(r.Calls) != n {
+		t.Error("an empty pane id reached herdr-app, which would close the focused pane")
+	}
+}
+
 func TestAppOpenTab(t *testing.T) {
 	r := appRunner(t, nil, `{"tab":"tb9"}`)
 	app := NewApp(r)

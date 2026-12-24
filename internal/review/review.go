@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/pr"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
@@ -96,7 +97,7 @@ func gitHubWorkURLRe(effectiveHost string) *regexp.Regexp {
 
 // reGitHubSlug matches the unqualified default-host slug form: owner/repo#N
 // (exactly two slash-delimited segments before the '#').
-var reGitHubSlug = regexp.MustCompile(`^([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)#([0-9]+)$`)
+var reGitHubSlug = lazyregexp.New(`^([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)#([0-9]+)$`)
 
 // hostSeg is the host-segment pattern shared by reHostSlug and
 // reHostWorkURL: a bare hostname plus an OPTIONAL ":port", matching what
@@ -108,13 +109,13 @@ const hostSeg = `[A-Za-z0-9._-]+(?::[0-9]{1,5})?`
 // reHostSlug matches a host-qualified slug form: host[:port]/owner/repo#N
 // (three segments before the '#'). Distinct from reGitHubSlug by segment
 // count, so the two never collide on the same input.
-var reHostSlug = regexp.MustCompile(`^(` + hostSeg + `)/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)#([0-9]+)$`)
+var reHostSlug = lazyregexp.New(`^(` + hostSeg + `)/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)#([0-9]+)$`)
 
 // reHostWorkURL matches a fully-qualified issue/pull(s) URL against ANY host
 // — github.com's "pull" and Gitea's "pulls" are both accepted by the regex;
 // the allowlist check happens after extraction, in ParseWorkRefForHosts, not
 // in the pattern itself.
-var reHostWorkURL = regexp.MustCompile(`^https://(` + hostSeg + `)/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/(?:issues|pulls?)/([0-9]+)/?$`)
+var reHostWorkURL = lazyregexp.New(`^https://(` + hostSeg + `)/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)/(?:issues|pulls?)/([0-9]+)/?$`)
 
 // ParseWorkRef normalizes a user-typed work reference for the DEFAULT GitHub
 // host, github.com — "owner/repo#N" or a full github.com issue/pull URL — to

@@ -1,10 +1,11 @@
 package merge
 
 import (
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // Actor is a GitHub actor as GraphQL gives it. DatabaseID is 0 when the
@@ -79,7 +80,7 @@ type Facts struct {
 
 // markerPattern is a cadence-review marker: the whole first line of a
 // review body, no byte-order mark, no leading space.
-var markerPattern = regexp.MustCompile(`^<!-- cadence-review: ([a-z0-9-]{1,40}) head=([0-9a-f]{40}) crit=(0|[1-9][0-9]{0,3}) imp=(0|[1-9][0-9]{0,3}) -->$`)
+var markerPattern = lazyregexp.New(`^<!-- cadence-review: ([a-z0-9-]{1,40}) head=([0-9a-f]{40}) crit=(0|[1-9][0-9]{0,3}) imp=(0|[1-9][0-9]{0,3}) -->$`)
 
 // Marker is a parsed cadence-review marker.
 type Marker struct {

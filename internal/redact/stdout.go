@@ -3,8 +3,9 @@ package redact
 import (
 	"bytes"
 	"encoding/base64"
-	"regexp"
 	"strings"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // Stdout returns a child's stdout, when that stdout is itself what the
@@ -151,7 +152,7 @@ func withholdLines(s string, withheld func(line string) bool) string {
 // digits and one of them, which is a port and a path
 // (http://registry:4873/@scope/pkg). It is matched only on a line holding an
 // '@' and a ':'.
-var stdoutUserinfo = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*:+/*` +
+var stdoutUserinfo = lazyregexp.New(`[A-Za-z][A-Za-z0-9+.-]*:+/*` +
 	`(?:[^\s/?#@]{3}[^\s/?#@]+|[^\s/?#@]{1,2}|[^\s/?#@g][^\s/?#@]{2}|g[^\s/?#@i][^\s/?#@]|gi[^\s/?#@t]` +
 	`|[^\s/?#@:]+:(?:[^\s@0-9]|[0-9]+[^\s@/?#0-9])[^\s@]*)@`)
 
@@ -159,7 +160,7 @@ var stdoutUserinfo = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*:+/*` +
 // '{"'), 7 or more base64url bytes of header, a '.', 4 or more of
 // payload, and a second '.' (the signature may be empty, alg none). JWE's
 // five segments start the same way.
-var stdoutJWT = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{7,}\.[A-Za-z0-9_-]{4,}\.`)
+var stdoutJWT = lazyregexp.New(`\beyJ[A-Za-z0-9_-]{7,}\.[A-Za-z0-9_-]{4,}\.`)
 
 // stdoutHeaders are the HTTP credential header names, lowercase. A name
 // matches as the end of the hyphenated word before a ':', so Proxy-
@@ -1233,8 +1234,8 @@ func isBearerByte(c byte) bool {
 // pemBegin and pemEnd are a PEM private-key block's armor lines (PKCS#1,
 // PKCS#8, EC, DSA, OpenSSH, encrypted, and PGP's PRIVATE KEY BLOCK).
 var (
-	pemBegin = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----`)
-	pemEnd   = regexp.MustCompile(`-----END [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----`)
+	pemBegin = lazyregexp.New(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----`)
+	pemEnd   = lazyregexp.New(`-----END [A-Z0-9 ]*PRIVATE KEY[A-Z ]*-----`)
 )
 
 // pemScan carries state from one line to the next: whether the line being
@@ -1426,7 +1427,7 @@ func credentialAssignment(line string, deliverable bool) bool {
 
 // diffstatRow is one row of git's diffstat: a path with no whitespace, then
 // " | " and a change count with its +/- bar, or Bin and the sizes.
-var diffstatRow = regexp.MustCompile(`^\s*\S+\s+\|\s+(?:[0-9]+(?: [-+]+)?|Bin(?: [0-9]+ -> [0-9]+ bytes)?)\s*$`)
+var diffstatRow = lazyregexp.New(`^\s*\S+\s+\|\s+(?:[0-9]+(?: [-+]+)?|Bin(?: [0-9]+ -> [0-9]+ bytes)?)\s*$`)
 
 // diffstatPath reports whether a diffstatRow line's path reads as a file
 // path rather than an assignment that only looks like a row

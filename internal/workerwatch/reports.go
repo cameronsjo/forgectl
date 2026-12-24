@@ -8,10 +8,11 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // CompleteMarker is the last line a finished chief-of-staff report carries.
@@ -30,7 +31,7 @@ const (
 
 // reportNameRe matches the report files a brief owes: report.md, or
 // report-<topic>.md for a fix round (the chief-of-staff convention).
-var reportNameRe = regexp.MustCompile(`^report(?:-[A-Za-z0-9._-]{1,64})?\.md$`)
+var reportNameRe = lazyregexp.New(`^report(?:-[A-Za-z0-9._-]{1,64})?\.md$`)
 
 // ReportFile is one report file in a brief dir.
 type ReportFile struct {
