@@ -87,6 +87,10 @@ When a `--json` verb fails before emitting its verdict, stdout MUST stay empty a
 - **WHEN** `forgectl status --bogus --json` is run
 - **THEN** the failure is still reported as the JSON object, even though parsing stopped before `--json`
 
+#### Scenario: Missing setup found by the verb
+- **WHEN** `forgectl surface list --json` runs with no `hc` on `PATH`
+- **THEN** the object's `code` is `usage_error` and the exit status is 2
+
 ### Requirement: --json as another flag's value does not count
 When the token `--json` is consumed as the value of a flag that takes a value, the failure SHALL be reported as human text, not as the JSON object. A `--json` after a `--` terminator MUST NOT count either.
 

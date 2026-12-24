@@ -51,6 +51,6 @@ Setup failures raised before any verb starts (an unresolvable `$HOME`, a relativ
 | `pr prs` when every gh query failed (no list; under `--json` one failure object) | 0 | 1 |
 | `pr dash` when both gh queries failed (the dashboard is still written) | 0 | 1 |
 
-`desk show a/b --json` now reports `code: "usage_error"` instead of `failed`. Its exit status is unchanged by the code string (2).
+`desk show a/b --json` now reports `code: "usage_error"` instead of `failed`. Its exit status is unchanged by the code string (2). Since forgectl#1150 the same holds for every verb that refuses a call or its setup with exit 2, such as `surface list` with no `hc` on `PATH`.
 
 A script that tests `$? -eq 1` for "bad call" breaks. A script that tests non-zero is unaffected.

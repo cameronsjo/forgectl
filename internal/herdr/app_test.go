@@ -296,3 +296,50 @@ func TestAppLocateTerminalReadsLsOnlyAndRunsTheNamedBinary(t *testing.T) {
 		t.Errorf("unknown terminal: err = %v, want one naming it", err)
 	}
 }
+
+func TestAppOpenTab(t *testing.T) {
+	r := appRunner(t, nil, `{"tab":"tb9"}`)
+	app := NewApp(r)
+	ctx := context.Background()
+	space, err := app.LocalSpace(ctx)
+	if err != nil || space != "sp8a41fc22e40d665646f4384830f2ff26" {
+		t.Fatalf("LocalSpace = %q, %v", space, err)
+	}
+	if err := CheckOpenTab(ctx, r); err != nil {
+		t.Fatalf("CheckOpenTab: %v", err)
+	}
+	err = app.OpenTab(ctx, NewTab{Name: "n", Space: "sp1", Folder: "/w/a b", Argv: []string{"/bin/x", "a; b"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"do", "tab.new", `{"argv":["/bin/x","a; b"],"focus":false,"folder":"/w/a b","name":"n","space":"sp1"}`}
+	if got := r.Calls[len(r.Calls)-1].Args; !reflect.DeepEqual(got, want) {
+		t.Errorf("args = %q, want %q", got, want)
+	}
+
+	n := len(r.Calls)
+	for name, bad := range map[string]NewTab{
+		"relative folder":  {Folder: "w", Argv: []string{"/bin/x"}},
+		"non-UTF-8 folder": {Folder: "/w\xff", Argv: []string{"/bin/x"}},
+		"no argv":          {Folder: "/w"},
+		"relative program": {Folder: "/w", Argv: []string{"x"}},
+		"flag as space":    {Folder: "/w", Argv: []string{"/bin/x"}, Space: "--help"},
+	} {
+		if app.OpenTab(ctx, bad) == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if len(r.Calls) != n {
+		t.Error("a refused tab still reached herdr-app")
+	}
+}
+
+// herdr-app exits 1 with its reason on stdout, which a runner error's own text
+// leaves out.
+func TestAppOpenTabReportsTheReason(t *testing.T) {
+	failed := &exec.CommandError{Name: AppBinary, ExitCode: 1, Output: `{"error":"no space \"sp1\""}`}
+	err := NewApp(appRunner(t, failed, "")).OpenTab(context.Background(), NewTab{Folder: "/w", Argv: []string{"/bin/x"}})
+	if err == nil || !strings.Contains(err.Error(), "no space") {
+		t.Errorf("err = %v", err)
+	}
+}

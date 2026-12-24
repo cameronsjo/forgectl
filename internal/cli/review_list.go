@@ -81,7 +81,7 @@ func runReviewList(cmd *cobra.Command, srcs []review.Source, reviewedPath string
 	return nil
 }
 
-// failureWithNotes is an all-sources-failed error with the per-source notes
+// failureWithNotes is a listing error with the per-source notes
 // folded into its text, so the cause and its fix travel in the --json failure
 // object's error field. The notes are categorical (ghfail): they never carry a
 // subprocess's own output.

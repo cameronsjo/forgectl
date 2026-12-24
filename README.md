@@ -108,12 +108,12 @@ forgectl init --dry-run     # list the sections init would add; write nothing
 forgectl status                          # a "what needs you" verdict, then one glyph-led line per section
 forgectl status --json                   # every section and row; a failed source is a per-section error
 forgectl status --json --strict          # same, but exit 1 when any section degraded or failed
-forgectl status --refresh                # ask GitHub for the prs section now, not a result up to a minute old
+forgectl status --refresh                # ask GitHub for the prs section now, not a recent saved result
 
 # projects — cross-host project inventory (alias: proj)
 forgectl projects list [query]           # list all projects: local clones + your GitHub repos + your Gitea repos
 forgectl projects list --json            # machine-readable JSON (safe to pipe; degradation notes go to stderr)
-forgectl projects list --refresh         # ask GitHub now, not a listing up to 5 minutes old (see docs/github-cache.md)
+forgectl projects list --refresh         # ask GitHub now, not a recent saved listing (see docs/github-cache.md)
 forgectl projects list --host github.com # filter to one hostname (or "local")
 forgectl projects list --host git.example.com forge  # host filter + name substring
 forgectl projects pick [query]           # print the chosen project's path, cloning it if needed; with no terminal, candidates on stderr + exit 1 (aliases: p, open)
@@ -130,7 +130,7 @@ forgectl pr <ref> --dry-run              # resolve + print the plan, create noth
 forgectl pr prs                          # cross-repo open PRs (authored, assigned, review-requested); reviewed rows dimmed
 forgectl pr prs --json                   # machine-readable JSON (safe to pipe; notes go to stderr)
 forgectl pr dash                         # dashboard: active reviews, PRs awaiting you, your open PRs
-forgectl pr dash --refresh               # same, asking GitHub now, not a result up to a minute old
+forgectl pr dash --refresh               # same, asking GitHub now, not a recent saved result
 forgectl pr pick                         # multiselect with both descriptors TTY; otherwise sanitized owner/repo#N rows on stdout + exit 1
 forgectl pr reviewed mark <ref>          # mark a PR reviewed (dims it until the PR sees new activity)
 forgectl pr reviewed unmark <ref>        # clear a PR's reviewed mark
@@ -170,6 +170,8 @@ forgectl launch doctor             # check harness availability + launch config 
 # resume — get back into a Claude Code session after a terminal restart
 forgectl resume                    # pick from recent sessions across every repo, then resume in place
 forgectl resume forgectl           # filter by repo, name, cwd, or id; one hit resumes it, several list the candidates
+forgectl resume <id> <id> <id>     # resume several at once, each in its own herdr-app tab
+forgectl resume --herdr forgectl   # open one session in a herdr-app tab instead of here
 forgectl resume --fork             # branch a new session off the transcript — the only way into a still-running one
 forgectl resume --dry-run forge    # resolve and print the cwd + claude argv, exec nothing (never prompts)
 forgectl resume ls                 # list without acting (every subcommand returns; only bare `resume` execs)
