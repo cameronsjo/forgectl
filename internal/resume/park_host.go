@@ -55,7 +55,7 @@ func (e SystemParkEnv) Locate(ctx context.Context, s OutdatedSession) (ParkHost,
 	}
 	hcProblem := ""
 	if addr := envValue(env, "HC_TERMINAL_ID"); hcadapter.ValidAddress(addr) {
-		host := hcParkHost{hc: e.hc, panes: e.panes}
+		host := hcParkHost{hc: e.hc, panes: boundedPanes{e.panes}}
 		switch {
 		case e.hc == nil:
 			hcProblem = "no hc core answers here"
@@ -65,9 +65,11 @@ func (e SystemParkEnv) Locate(ctx context.Context, s OutdatedSession) (ParkHost,
 			st, err := host.Pane(ctx, addr)
 			if err == nil && slices.Contains(st.ForegroundPIDs, s.Pid) {
 				// Agents started under this terminal can end with it.
-				switch _, agents, err := e.panes.TerminalPane(ctx, addr); {
+				switch shown, agents, err := host.panes.TerminalPane(ctx, addr); {
 				case err != nil:
 					return nil, "", fmt.Errorf("herdr-app could not say whether agents run under it: %w", err)
+				case shown == "":
+					return nil, "", errors.New("no herdr-app tab shows it, so whether agents run under it is unknown")
 				case agents > 0:
 					return nil, "", fmt.Errorf("%d agent terminal(s) run under it", agents)
 				}
@@ -165,6 +167,23 @@ func (h herdrParkHost) Close(ctx context.Context, pane string, shellPID int) err
 	return nil
 }
 
+// boundedPanes gives each herdr-app call HerdrCallTimeout. A cancel no longer
+// reaches a call made after the stop, so a hung one would hold the run, and
+// the lock restart needs, for good.
+type boundedPanes struct{ HCPanes }
+
+func (b boundedPanes) TerminalPane(ctx context.Context, terminal string) (string, int, error) {
+	ctx, cancel := context.WithTimeout(ctx, HerdrCallTimeout)
+	defer cancel()
+	return b.HCPanes.TerminalPane(ctx, terminal)
+}
+
+func (b boundedPanes) ClosePane(ctx context.Context, pane string) error {
+	ctx, cancel := context.WithTimeout(ctx, HerdrCallTimeout)
+	defer cancel()
+	return b.HCPanes.ClosePane(ctx, pane)
+}
+
 // hcParkHost is an hc terminal, shown by herdr-app.
 type hcParkHost struct {
 	hc    HCReader
@@ -178,6 +197,8 @@ var errReviewTerminal = errors.New("it is a forgectl review; end it with `forgec
 // Pane implements ParkHost from `hc get`. ErrPaneGone also covers a terminal
 // whose program has exited.
 func (h hcParkHost) Pane(ctx context.Context, addr string) (PaneState, error) {
+	ctx, cancel := context.WithTimeout(ctx, HerdrCallTimeout)
+	defer cancel()
 	raw, err := h.hc.GetJSON(ctx, addr)
 	if errors.Is(err, hcadapter.ErrNoTerminal) {
 		return PaneState{}, ErrPaneGone
@@ -222,6 +243,8 @@ func (h hcParkHost) Pane(ctx context.Context, addr string) (PaneState, error) {
 
 // Screen implements ParkHost. The text is parsed, never printed.
 func (h hcParkHost) Screen(ctx context.Context, addr string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, HerdrCallTimeout)
+	defer cancel()
 	text, complete, err := h.hc.ReadText(ctx, addr)
 	if err != nil {
 		return "", err
@@ -234,7 +257,8 @@ func (h hcParkHost) Screen(ctx context.Context, addr string) (string, error) {
 
 func (h hcParkHost) Close(ctx context.Context, addr string, shellPID int) error {
 	// A terminal whose program exited can still have a pane showing it.
-	if _, err := paneUnused(ctx, h, addr, shellPID); err != nil {
+	ended, err := paneUnused(ctx, h, addr, shellPID)
+	if err != nil {
 		return err
 	}
 	pane, agents, err := h.panes.TerminalPane(ctx, addr)
@@ -243,8 +267,10 @@ func (h hcParkHost) Close(ctx context.Context, addr string, shellPID int) error 
 		return err
 	case agents > 0:
 		return fmt.Errorf("%d agent terminal(s) run under it", agents)
+	case pane == "" && ended:
+		return nil
 	case pane == "":
-		return nil // no window shows it
+		return errors.New("no herdr-app tab shows it, and its shell still runs")
 	}
 	return h.panes.ClosePane(ctx, pane)
 }

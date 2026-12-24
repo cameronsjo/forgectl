@@ -945,6 +945,10 @@ guard for a following resume.`,
 			if err != nil {
 				return err
 			}
+			if parked && len(sessions) == 0 && !asJSON {
+				_, err := fmt.Fprintln(cmd.OutOrStdout(), "no parked sessions")
+				return err
+			}
 			return printSessions(cmd.OutOrStdout(), cmd.ErrOrStderr(), sessions, asJSON)
 		},
 	}

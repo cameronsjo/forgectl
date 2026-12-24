@@ -24,6 +24,10 @@ type ParkedMark struct {
 	ID       string    `json:"id"`
 	Cwd      string    `json:"cwd"`
 	ParkedAt time.Time `json:"parked_at"`
+	// Pid and ProcStart name the process that was stopped, so any other one
+	// running the session is a resume.
+	Pid       int    `json:"pid"`
+	ProcStart string `json:"proc_start"`
 }
 
 // ParkedPath is the file that holds a session's parked mark.
@@ -90,12 +94,12 @@ func Unmark(storeDir, id string) error {
 	return nil
 }
 
-// unmarkResumed drops the mark of a session that a process started after the
-// park now runs. The process being parked started before its mark, so a
-// snapshot that still sees it changes nothing.
+// unmarkResumed drops the mark of a session that a process other than the
+// parked one now runs. A snapshot that still sees the parked process, because
+// it began before the stop, changes nothing.
 func unmarkResumed(storeDir string, e RegistryEntry) error {
 	m, ok := loadParkedMark(storeDir, e.SessionID)
-	if !ok || !time.UnixMilli(e.StartedAt).After(m.ParkedAt) {
+	if !ok || (e.Pid == m.Pid && e.ProcStart == m.ProcStart) {
 		return nil
 	}
 	return Unmark(storeDir, e.SessionID)
@@ -105,16 +109,21 @@ func unmarkResumed(storeDir string, e RegistryEntry) error {
 func LockSessions(p Paths) (release func(), err error) { return lockRestart(p.StoreDir) }
 
 // WaitUnparked waits until a process runs each session and takes it off the
-// parked list, and returns the ones that did not start within limit.
-func WaitUnparked(ctx context.Context, p Paths, sessions []Session, limit time.Duration) []Session {
+// parked list. It returns the ones that did not start within limit, and an
+// error for each that runs but could not be taken off.
+func WaitUnparked(ctx context.Context, p Paths, sessions []Session, limit time.Duration) ([]Session, error) {
 	deadline := time.Now().Add(limit)
+	var errs []error
 	for {
 		sessions = slices.DeleteFunc(slices.Clone(sessions), func(s Session) bool {
 			_, live := LiveSession(p, s.ID)
-			return live && Unmark(p.StoreDir, s.ID) == nil
+			if live {
+				errs = append(errs, Unmark(p.StoreDir, s.ID))
+			}
+			return live
 		})
 		if len(sessions) == 0 || !time.Now().Before(deadline) || SleepContext(ctx, DefaultRestartTick) != nil {
-			return sessions
+			return sessions, errors.Join(errs...)
 		}
 	}
 }

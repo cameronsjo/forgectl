@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -128,12 +129,12 @@ func Park(ctx context.Context, req ParkRequest) ([]ParkEvent, error) {
 		signal.Ignore(syscall.SIGPIPE)
 		defer signal.Reset(syscall.SIGPIPE)
 	}
-	ancestors, holders := req.Ancestors(), liveHolders(req.Paths)
+	ancestors := req.Ancestors()
 	events := make([]ParkEvent, 0, len(selected))
 	for _, s := range selected {
 		ev := ParkEvent{Session: s, State: ParkLeft, Detail: "the run was cancelled before it was checked; still running"}
 		if ctx.Err() == nil {
-			ev = req.parkOne(ctx, s, ancestors, holders)
+			ev = req.parkOne(ctx, s, ancestors)
 		}
 		req.Progress(ev)
 		events = append(events, ev)
@@ -219,26 +220,33 @@ func (r *ParkRequest) lastActivity(s Session) time.Time {
 	if fi, err := os.Stat(path); err == nil && fi.ModTime().After(last) {
 		last = fi.ModTime()
 	}
-	if t := lastSubagentWrite(path); t.After(last) {
+	// An unreadable directory refuses the session later (unresumable).
+	if t, _ := lastSubagentWrite(path); t.After(last) {
 		last = t
 	}
 	return last
 }
 
-// lastSubagentWrite is when a subagent of the session last wrote its
-// transcript, <id>/subagents/*.jsonl beside the session's own.
-func lastSubagentWrite(transcript string) time.Time {
+// lastSubagentWrite is when an agent of the session last wrote its transcript.
+// They are under <id>/subagents beside the session's own, a workflow's agents
+// some folders deeper. It is zero when there are none.
+func lastSubagentWrite(transcript string) (time.Time, error) {
 	var last time.Time
-	entries, err := os.ReadDir(filepath.Join(strings.TrimSuffix(transcript, ".jsonl"), "subagents"))
-	if err != nil {
-		return last
-	}
-	for _, e := range entries {
-		if fi, err := e.Info(); err == nil && strings.HasSuffix(e.Name(), ".jsonl") && fi.ModTime().After(last) {
+	root := filepath.Join(strings.TrimSuffix(transcript, ".jsonl"), "subagents")
+	err := filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(d.Name(), ".jsonl") {
+			return err
+		}
+		fi, err := d.Info()
+		if err == nil && fi.ModTime().After(last) {
 			last = fi.ModTime()
 		}
+		return err
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil // none, or one removed during the walk
 	}
-	return last
+	return last, err
 }
 
 // CheckTranscript reports why `claude --resume` could not reopen a session: it
@@ -254,8 +262,8 @@ func resumableTranscript(p Paths, id, cwd string) (string, error) {
 		return "", errors.New("it has no usable session id or working directory")
 	}
 	dirs := []string{cwd}
-	if real, err := filepath.EvalSymlinks(cwd); err == nil && real != cwd {
-		dirs = append(dirs, real)
+	if target, err := filepath.EvalSymlinks(cwd); err == nil && target != cwd {
+		dirs = append(dirs, target)
 	}
 	for _, dir := range dirs {
 		path := filepath.Join(p.projectsDir(), claudeproject.Slug(dir), id+".jsonl")
@@ -284,8 +292,12 @@ func resumableTranscript(p Paths, id, cwd string) (string, error) {
 }
 
 // parkOne parks s, or says why not.
-func (r *ParkRequest) parkOne(ctx context.Context, s Session, ancestors map[int]bool, holders map[string]int) ParkEvent {
+func (r *ParkRequest) parkOne(ctx context.Context, s Session, ancestors map[int]bool) ParkEvent {
 	skip := func(format string, a ...any) ParkEvent {
+		// A read the cancel cut short says nothing about the session.
+		if ctx.Err() != nil {
+			return ParkEvent{Session: s, State: ParkLeft, Detail: "the run was cancelled while it was checked; still running"}
+		}
 		return ParkEvent{Session: s, State: ParkSkipped, Detail: fmt.Sprintf(format, a...)}
 	}
 	entry, ok := r.Env.ReadEntry(s.Pid)
@@ -296,9 +308,6 @@ func (r *ParkRequest) parkOne(ctx context.Context, s Session, ancestors map[int]
 
 	if ancestors[s.Pid] {
 		return skip("this run is inside it")
-	}
-	if n := holders[s.ID]; n > 1 {
-		return skip("%d processes run it", n)
 	}
 	if IsBusy(entry.Status) {
 		return skip("its status is %q, not idle", entry.Status)
@@ -357,18 +366,25 @@ func (r *ParkRequest) parkOne(ctx context.Context, s Session, ancestors map[int]
 	if ctx.Err() != nil {
 		return ParkEvent{Session: s, State: ParkLeft, Detail: "the run was cancelled before the stop; still running"}
 	}
-	return r.stopAndRecord(context.WithoutCancel(ctx), s, host, pane, obs.Pane.ShellPID)
+	return r.stopAndRecord(context.WithoutCancel(ctx), s, want.ProcStart, host, pane, obs.Pane.ShellPID)
 }
 
 // unresumable says why stopping s now could lose it or its work, as far as
 // files on disk can tell; "" when nothing does.
 func (r *ParkRequest) unresumable(s Session) string {
+	if n := liveHolders(r.Paths)[s.ID]; n > 1 {
+		return fmt.Sprintf("%d processes run it", n)
+	}
 	transcript, err := resumableTranscript(r.Paths, s.ID, s.Cwd)
 	if err != nil {
 		return err.Error()
 	}
 	now := r.Options.Now()
-	if last := lastSubagentWrite(transcript); now.Sub(last) < subagentQuiet {
+	last, err := lastSubagentWrite(transcript)
+	if err != nil {
+		return "cannot tell whether a subagent is working (" + clipDetail(termsafe.Error(err).Error()) + ")"
+	}
+	if now.Sub(last) < subagentQuiet {
 		return "one of its subagents wrote in the last few minutes, so it may still be working"
 	}
 	if r.Idle > 0 && now.Sub(r.lastActivity(s)) < r.Idle {
@@ -385,7 +401,7 @@ func (r *ParkRequest) unresumable(s Session) string {
 // stopAndRecord stops a session that just passed every check. The mark is
 // written only after the process is gone, and the pane is closed last, so a
 // failure in between leaves a session that `forgectl resume` still finds.
-func (r *ParkRequest) stopAndRecord(ctx context.Context, s Session, host ParkHost, pane string, shellPID int) ParkEvent {
+func (r *ParkRequest) stopAndRecord(ctx context.Context, s Session, procStart string, host ParkHost, pane string, shellPID int) ParkEvent {
 	fail := func(format string, a ...any) ParkEvent {
 		return ParkEvent{Session: s, State: ParkFailed, Detail: fmt.Sprintf(format, a...), Manual: ManualResume(s.ID)}
 	}
@@ -395,7 +411,7 @@ func (r *ParkRequest) stopAndRecord(ctx context.Context, s Session, host ParkHos
 	if !waitUntil(r.Options, r.Options.StopWait, func() bool { return !r.Env.Alive(s.Pid) }) {
 		return fail("sent SIGTERM, but pid %d did not exit within %s; not recorded as parked", s.Pid, r.Options.StopWait)
 	}
-	if err := MarkParked(r.Paths.StoreDir, ParkedMark{ID: s.ID, Cwd: s.Cwd, ParkedAt: r.Options.Now()}); err != nil {
+	if err := MarkParked(r.Paths.StoreDir, ParkedMark{ID: s.ID, Cwd: s.Cwd, ParkedAt: r.Options.Now(), Pid: s.Pid, ProcStart: procStart}); err != nil {
 		return fail("stopped, but not recorded as parked (%s)", clipDetail(err.Error()))
 	}
 	detail := "pane " + pane + " closed"
@@ -405,13 +421,14 @@ func (r *ParkRequest) stopAndRecord(ctx context.Context, s Session, host ParkHos
 	return ParkEvent{Session: s, State: ParkParked, Detail: detail}
 }
 
-// IsWorker implements ParkEnv from the variable every worker launch sets.
+// IsWorker implements ParkEnv. Every worker launch sets the drain variable; the
+// name is set only when a Claude session launched it.
 func (e SystemParkEnv) IsWorker(pid int) (bool, error) {
 	env, err := processEnv(pid)
 	if err != nil {
 		return false, err
 	}
-	return envValue(env, mail.EnvWorker) != "", nil
+	return envValue(env, mail.EnvWorker) != "" || envValue(env, mail.EnvDrainWorker) != "", nil
 }
 
 // Capture implements ParkEnv. The record must be from this pass: an older one

@@ -84,7 +84,7 @@ forgectl resume unpark --all               # bring them all back
 - a session it could not bring back: no transcript with a turn in its folder's project directory, or any reason `forgectl resume <id>` would refuse it, such as a deleted folder;
 - a session whose name and tasks could not be saved first;
 - a session with a subagent transcript written in the last two minutes. The status of a session with a background subagent has not been measured, so a subagent that writes nothing for longer is not detected;
-- a session with agent terminals under it in herdr-app, which can end with it;
+- a session with agent terminals under it in herdr-app, which can end with it, or in an hc terminal that no herdr-app tab shows, where that cannot be told;
 - a forgectl worker, a `forgectl pr` review, a session two processes run, and the session the command runs in;
 - a session in neither a herdr pane nor an hc terminal, since its input line cannot be read.
 
@@ -94,7 +94,7 @@ Park does not wait for a session to become idle. Each one it refuses is printed 
 
 **The pane** is closed when its shell is back in front with nothing running under it. If the shell still has a background job, or it cannot be checked, the pane stays open and the line says so. The session is parked either way.
 
-**Unpark** opens tabs as [several sessions at once](#several-sessions-at-once) does, in the space that is selected, not the one the session came from. It needs herdr-app; without it, run `forgectl resume <id>` in a terminal. A session leaves the parked list only once its claude runs again: unpark waits up to 30 seconds for that, and the next `resume snapshot` that sees it running clears it too. One that cannot be resumed is reported and stays parked.
+**Unpark** opens tabs as [several sessions at once](#several-sessions-at-once) does, in the space that is selected, not the one the session came from. It needs herdr-app; without it, run `forgectl resume <id>` in a terminal. A session leaves the parked list only once its claude runs again: unpark waits up to 30 seconds for that, and the next `resume snapshot` that sees it running clears it too. One that cannot be resumed is reported and stays parked, and unpark prints the file to delete to drop it from the list.
 
 The list is one file per session under `parked/` in the snapshot store. Claude Code deletes old transcripts after `cleanupPeriodDays`, and a parked session cannot come back after that.
 

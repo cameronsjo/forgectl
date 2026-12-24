@@ -24,7 +24,7 @@ Before the signal, park runs every check `forgectl resume <id>` makes, and requi
 
 One file per session under `parked/` in the snapshot store's directory, not a field in the snapshot record. Every Stop hook rewrites the records of live sessions, and one that started before the stop could overwrite the field. The file is written after the process has exited. A crash between the two leaves the session stopped and unmarked; `forgectl resume` still lists it.
 
-A mark is dropped when its session runs again: by `unpark` once the session registers, or by the next snapshot that sees a process for it started after it was parked.
+A mark is dropped when its session runs again: by `unpark` once the session registers, or by the next snapshot that sees another process than the parked one run it.
 
 ### Closing the pane
 

@@ -160,6 +160,15 @@ func TestPark_NeverStopsAnUnsafeSession(t *testing.T) {
 		"subagent at work": {func(c *parkCase) {
 			c.write(filepath.Join(strings.TrimSuffix(c.transcriptFile(), ".jsonl"), "subagents", "agent-1.jsonl"), "{}\n")
 		}, "subagents"},
+		"workflow agent at work": {func(c *parkCase) {
+			c.write(filepath.Join(strings.TrimSuffix(c.transcriptFile(), ".jsonl"), "subagents", "workflows", "wf_1", "agent-1.jsonl"), "{}\n")
+		}, "subagents"},
+		"second process starts during the capture": {func(c *parkCase) {
+			c.env.onCapture = func() {
+				pinPids(c.t, map[int]bool{testPid: true, 7: true})
+				c.registryFile(7, testSID, c.cwd, "")
+			}
+		}, "2 processes"},
 		"turns busy during the capture": {func(c *parkCase) {
 			c.env.onCapture = func() { c.env.obs.Entry.Status = "busy" }
 		}, `"busy"`},
@@ -247,6 +256,34 @@ func TestPark_CancelBetweenSessions(t *testing.T) {
 	}
 }
 
+// TestPark_CancelDuringACheckIsNotASkip: a skip would let an interrupted
+// --idle run exit 0.
+func TestPark_CancelDuringACheckIsNotASkip(t *testing.T) {
+	c := newParkCase(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	c.env.onPane = func(int) { cancel() }
+	got, err := Park(ctx, c.req)
+	if err != nil || len(got) != 1 || got[0].State != ParkLeft || c.env.terminated != 0 {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+}
+
+func TestSystemParkEnv_IsWorker(t *testing.T) {
+	for name, tc := range map[string]struct {
+		env  []string
+		want bool
+	}{
+		"launched by a session":          {[]string{"FORGECTL_WORKER=x"}, true},
+		"launched from a plain terminal": {[]string{"FORGECTL_DRAIN_WORKER=1"}, true},
+		"not a worker":                   {[]string{"HOME=/h"}, false},
+	} {
+		pinProc(t, tc.env, nil)
+		if got, err := (SystemParkEnv{}).IsWorker(1); err != nil || got != tc.want {
+			t.Errorf("%s: %v, %v; want %v", name, got, err, tc.want)
+		}
+	}
+}
+
 func TestPark_Selection(t *testing.T) {
 	c := newParkCase(t)
 	c.req.Filters = []string{"no-such"}
@@ -266,24 +303,21 @@ func TestPark_Selection(t *testing.T) {
 	}
 }
 
-// TestSnapshot_UnmarksAResumedSession: the snapshot that sees a later process
-// drops the mark, and one that still sees the parked process keeps it.
+// TestSnapshot_UnmarksAResumedSession: a snapshot that sees another process
+// drops the mark, even one older than the park (/resume typed in it), and one
+// that still sees the parked process keeps it.
 func TestSnapshot_UnmarksAResumedSession(t *testing.T) {
 	c := newParkCase(t)
 	now := time.Now()
-	if err := MarkParked(c.Paths.StoreDir, ParkedMark{ID: testSID, Cwd: c.cwd, ParkedAt: now}); err != nil {
+	if err := MarkParked(c.Paths.StoreDir, ParkedMark{ID: testSID, Cwd: c.cwd, ParkedAt: now, Pid: testPid}); err != nil {
 		t.Fatal(err)
 	}
-	entry := func(started time.Time) {
-		c.write(filepath.Join(c.Paths.registryDir(), itoa(testPid)+".json"),
-			`{"pid":`+itoa(testPid)+`,"sessionId":"`+testSID+`","cwd":"`+c.cwd+`","startedAt":`+itoa(int(started.UnixMilli()))+`}`)
-	}
-	entry(now.Add(-time.Hour))
 	Snapshot(c.Paths, now)
 	if len(LoadParked(c.Paths.StoreDir)) != 1 {
 		t.Fatal("a snapshot of the process being parked dropped its mark")
 	}
-	entry(now.Add(time.Minute))
+	pinPids(t, map[int]bool{7: true})
+	c.registryFile(7, testSID, c.cwd, "")
 	Snapshot(c.Paths, now)
 	if len(LoadParked(c.Paths.StoreDir)) != 0 {
 		t.Fatal("a resumed session is still marked")
@@ -319,11 +353,15 @@ func (f *fakeHCReader) ReadText(context.Context, string) ([]byte, bool, error) {
 }
 
 type fakeHCPanes struct {
-	agents int
-	closed []string
+	unlisted bool
+	agents   int
+	closed   []string
 }
 
 func (f *fakeHCPanes) TerminalPane(_ context.Context, term string) (string, int, error) {
+	if f.unlisted {
+		return "", 0, nil
+	}
 	return "pane-" + term, f.agents, nil
 }
 func (f *fakeHCPanes) ClosePane(_ context.Context, pane string) error {
@@ -352,10 +390,12 @@ func TestLocate(t *testing.T) {
 		hc       HCReader
 		list     string
 		agents   int
+		unlisted bool
 		wantPane string
 		wantErr  string
 	}{
 		"hc foreground":   {env: hcEnv, hc: &fakeHCReader{get: hcGet(5, testPid, "live", "")}, list: paneList, wantPane: "t7"},
+		"in no tab":       {env: hcEnv, hc: &fakeHCReader{get: hcGet(5, testPid, "live", "")}, unlisted: true, wantErr: "no herdr-app tab"},
 		"agents under it": {env: hcEnv, hc: &fakeHCReader{get: hcGet(5, testPid, "live", "")}, agents: 1, wantErr: "agent terminal"},
 		"nested in hc":    {env: hcEnv, hc: &fakeHCReader{get: hcGet(5, 999999, "live", "")}, wantErr: "foreground of t7"},
 		"no core":         {env: hcEnv, wantErr: "no hc core"},
@@ -371,7 +411,7 @@ func TestLocate(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			pinProc(t, tc.env, nil)
 			run := &exec.FakeRunner{RunFunc: func(string, []string) (string, error) { return tc.list, nil }}
-			env := NewSystemParkEnv(Paths{}, run, tc.hc, &fakeHCPanes{agents: tc.agents})
+			env := NewSystemParkEnv(Paths{}, run, tc.hc, &fakeHCPanes{agents: tc.agents, unlisted: tc.unlisted})
 			_, pane, err := env.Locate(context.Background(), testSession())
 			if pane != tc.wantPane || (err == nil) != (tc.wantErr == "") || (err != nil && !strings.Contains(err.Error(), tc.wantErr)) {
 				t.Errorf("Locate = %q, %v; want %q, error %q", pane, err, tc.wantPane, tc.wantErr)
@@ -430,6 +470,18 @@ func TestHCClose(t *testing.T) {
 				t.Errorf("closed %v, err %v; want closed %v", panes.closed, err, tc.closed)
 			}
 		})
+	}
+}
+
+// TestHCClose_NoTab: nothing was closed while the shell runs, so it must not
+// read as closed; a terminal that ended needs nothing.
+func TestHCClose_NoTab(t *testing.T) {
+	pinProc(t, nil, nil)
+	for state, wantErr := range map[string]bool{"live": true, "finished": false} {
+		h := hcParkHost{hc: &fakeHCReader{get: hcGet(5, 5, state, "")}, panes: &fakeHCPanes{unlisted: true}}
+		if err := h.Close(context.Background(), "t7", 5); (err != nil) != wantErr {
+			t.Errorf("%s: err = %v", state, err)
+		}
 	}
 }
 

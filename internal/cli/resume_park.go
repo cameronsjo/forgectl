@@ -257,6 +257,7 @@ func runResumeUnpark(cmd *cobra.Command, deps module.Deps, filters []string, fla
 		}
 		if refusal != nil {
 			_, _ = fmt.Fprintf(errOut, "forgectl: %s stays parked: %s\n", safeName(s), safeText(termsafe.Error(refusal).Error()))
+			_, _ = fmt.Fprintf(errOut, "forgectl: to drop it from the list, delete %s\n", safeColumnPath(resume.ParkedPath(paths.StoreDir, s.ID)))
 			continue
 		}
 		ready = append(ready, s)
@@ -272,12 +273,15 @@ func runResumeUnpark(cmd *cobra.Command, deps module.Deps, filters []string, fla
 		}
 		return openErr
 	}
-	waiting := resume.WaitUnparked(cmdContext(cmd), paths, opened, unparkWait)
+	waiting, unmarkErr := resume.WaitUnparked(cmdContext(cmd), paths, opened, unparkWait)
 	for _, s := range waiting {
 		_, _ = fmt.Fprintf(errOut, "forgectl: %s is still listed as parked: claude did not start in its tab within %s; check the tab before trying again\n", safeName(s), unparkWait)
 	}
 	if openErr != nil {
 		return openErr
+	}
+	if unmarkErr != nil {
+		return WithExitCode(fmt.Errorf("the sessions run, but the parked list was not updated: %w", termsafe.Error(unmarkErr)), exitFailed)
 	}
 	if still := refused + len(waiting); still > 0 {
 		return WithExitCode(fmt.Errorf("%d of %d session(s) are still parked", still, len(picked)), exitFailed)
