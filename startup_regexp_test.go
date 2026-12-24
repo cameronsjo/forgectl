@@ -39,18 +39,23 @@ func eagerPatternAllowed(path string) bool {
 
 // initPatterns returns the position of every regexp.Compile, MustCompile or
 // POSIX variant that file runs in package init: in a package-level var, or in
-// an init function. One inside a function literal runs when that is called, so
-// it does not count.
+// an init function. One inside a function literal counts only when the literal is
+// called on the spot. It does not follow calls to named functions, so a pattern
+// built by a helper that package init calls is missed.
 func initPatterns(file *ast.File) []token.Pos {
 	aliases := importAliases(file, "regexp")
 	var found []token.Pos
-	inspect := func(n ast.Node) bool {
+	var inspect func(n ast.Node) bool
+	inspect = func(n ast.Node) bool {
 		if _, ok := n.(*ast.FuncLit); ok {
 			return false
 		}
 		call, ok := n.(*ast.CallExpr)
 		if !ok {
 			return true
+		}
+		if lit, ok := call.Fun.(*ast.FuncLit); ok {
+			ast.Inspect(lit.Body, inspect)
 		}
 		sel, ok := call.Fun.(*ast.SelectorExpr)
 		if !ok {
@@ -142,6 +147,8 @@ var (
 func init() { _, _ = re.Compile("e") }
 
 func use() { re.MustCompile("f") }
+
+var called = func() *re.Regexp { return re.MustCompile("g") }()
 `
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "p.go", src, 0)
@@ -152,7 +159,7 @@ func use() { re.MustCompile("f") }
 	for _, pos := range initPatterns(file) {
 		lines = append(lines, fset.Position(pos).Line)
 	}
-	if want := []int{5, 8, 13}; !slices.Equal(lines, want) {
+	if want := []int{5, 8, 13, 17}; !slices.Equal(lines, want) {
 		t.Errorf("initPatterns found lines %v, want %v", lines, want)
 	}
 }
