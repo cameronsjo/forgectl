@@ -90,10 +90,13 @@ type Row struct {
 	// Bucket is an ask row's bucket: now, soon, optional or coming.
 	Bucket string `json:"bucket,omitempty"`
 	// Hash is a desk item's sha256, first 12 hex characters.
-	Hash   string    `json:"hash,omitempty"`
-	At     time.Time `json:"at"`
-	Cost   int       `json:"cost"`
-	Origin string    `json:"origin"`
+	Hash string    `json:"hash,omitempty"`
+	At   time.Time `json:"at"`
+	// ResurfacedAt is when an ask row's last snooze ended; At stays the time
+	// it was first asked. Never part of the key or the order.
+	ResurfacedAt time.Time `json:"resurfaced_at,omitzero"`
+	Cost         int       `json:"cost"`
+	Origin       string    `json:"origin"`
 }
 
 // Agent is one `herdr agent list` row, reduced to what the queue uses.
@@ -268,6 +271,8 @@ type AskItem struct {
 	// From is who the ask says asked: a label, never proof.
 	From string
 	At   time.Time
+	// ResurfacedAt is when the ask's last snooze ended, or zero.
+	ResurfacedAt time.Time
 }
 
 // Input is everything Build merges.
@@ -503,6 +508,11 @@ func askRow(a AskItem, isWorker func(...string) bool, coreByWorker map[string]Co
 	r := Row{Kind: RowAsk, Tag: a.ID, Text: Clean(a.Title, MaxText), At: a.At.UTC(), Cost: CostAsk, Origin: OriginOwn}
 	if r.Text == "" {
 		r.Text = a.ID
+	}
+	// The store never writes a snooze that ends before the ask was made, so
+	// one that does is a hand edit and says nothing.
+	if a.ResurfacedAt.After(a.At) {
+		r.ResurfacedAt = a.ResurfacedAt.UTC()
 	}
 	switch a.Bucket {
 	case "now", "soon", "optional", "coming":

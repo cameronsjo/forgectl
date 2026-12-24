@@ -499,6 +499,9 @@ type Item struct {
 	Withdrawal *Response `json:"withdrawal,omitempty"`
 	// SnoozedUntil is the end of the current snooze, when snoozed.
 	SnoozedUntil *time.Time `json:"snoozed_until,omitempty"`
+	// ResurfacedAt is when the last snooze ended, on an open ask that was
+	// snoozed. `attention list` reports it; `desk asks --json` does not.
+	ResurfacedAt *time.Time `json:"-"`
 	// Notified lists every notify attempt, in order.
 	Notified []Notified `json:"notified,omitempty"`
 }
@@ -563,6 +566,7 @@ func Fold(records []Record, now time.Time) []Item {
 			if items[i].SnoozedUntil.After(now) {
 				items[i].State = StateSnoozed
 			} else {
+				items[i].ResurfacedAt = items[i].SnoozedUntil
 				items[i].SnoozedUntil = nil
 			}
 		}
