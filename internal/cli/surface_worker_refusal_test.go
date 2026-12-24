@@ -11,7 +11,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/module"
 )
 
-// Inside a launched worker, surface launch, brief, close and forget refuse
+// Inside a launched worker, surface launch, brief, keys, close and forget refuse
 // before doing anything: a worker must not start or drive another worker by
 // accident (security review of cameronsjo/forgectl#1203;
 // cameronsjo/forgectl#1205). Each case fails when its command stops calling
@@ -29,6 +29,9 @@ func TestWorkerStartingCommandsRefuseInADrainWorker(t *testing.T) {
 		// A worker must not type into a sibling worker (cameronsjo/forgectl#1205).
 		"surface brief": func() error {
 			return runSurfaceBrief(cmd, module.Deps{}, briefOptions{Repo: "/nonexistent", Name: "x", Text: "hi", Readback: time.Second, Start: time.Second})
+		},
+		"surface keys": func() error {
+			return runSurfaceKeys(cmd, module.Deps{}, keysOptions{Repo: "/nonexistent", Name: "x", Key: "esc"})
 		},
 		// Nor close or forget a sibling (cameronsjo/forgectl#1215).
 		"surface close": func() error {

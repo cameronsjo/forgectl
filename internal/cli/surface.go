@@ -69,6 +69,10 @@ status shows a worker's PR, its checks and its review markers:
 
   forgectl surface status fix-login --json
 
+keys closes a question a worker is stopped at, so brief can answer it:
+
+  forgectl surface keys fix-login esc
+
 prune removes old closed ledger rows:
 
   forgectl surface prune --dry-run
@@ -88,6 +92,7 @@ reports, PRs, and the selected worker's screen:
 	cmd.AddCommand(newSurfaceLaunchCmd(deps))
 	cmd.AddCommand(newSurfaceReadyCmd(deps))
 	cmd.AddCommand(newSurfaceBriefCmd(deps))
+	cmd.AddCommand(newSurfaceKeysCmd(deps))
 	cmd.AddCommand(newSurfaceWaitCmd(deps))
 	cmd.AddCommand(newSurfaceReadCmd(deps))
 	cmd.AddCommand(newSurfaceListCmd(deps))

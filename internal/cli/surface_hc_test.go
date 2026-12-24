@@ -645,7 +645,7 @@ func TestWorkerVerbsDefaultToHc(t *testing.T) {
 	for name, build := range map[string]func(module.Deps) *cobra.Command{
 		"read": newSurfaceReadCmd, "ready": newSurfaceReadyCmd, "wait": newSurfaceWaitCmd,
 		"brief": newSurfaceBriefCmd, "close": newSurfaceCloseCmd, "forget": newSurfaceForgetCmd,
-		"list": newSurfaceListCmd, "tag": newSurfaceTagCmd,
+		"list": newSurfaceListCmd, "tag": newSurfaceTagCmd, "keys": newSurfaceKeysCmd,
 	} {
 		f := build(deps).Flags().Lookup("surface")
 		if f == nil {
