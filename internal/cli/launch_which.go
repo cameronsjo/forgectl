@@ -438,6 +438,16 @@ func printLaunchProfile(w io.Writer, th theme.Theme, p launch.Profile, cwd, runD
 	case "codex":
 		row("approval", p.ApprovalPolicy)
 		row("sandbox", p.Sandbox)
+	case "claude":
+		// Omitted rather than shown empty when no level resolved: an absent
+		// --effort means Claude Code's own default applies, which is a
+		// different statement from "effort is blank". Matches the conditional
+		// env/add-dir rows below.
+		if p.Effort != "" {
+			row("effort", p.Effort)
+		}
+		row("permission", p.PermissionMode)
+		row("allow danger", fmt.Sprintf("%t", p.AllowDanger))
 	default:
 		// A harness declared in config.toml takes the fields it maps.
 		if p.Custom == nil {
@@ -450,16 +460,6 @@ func printLaunchProfile(w io.Writer, th theme.Theme, p launch.Profile, cwd, runD
 		if fields := launch.UnmappedFields(p); len(fields) > 0 {
 			rowDim("not passed", strings.Join(fields, ", ")+"  ([launch.harnesses."+p.Harness+"] does not map them)")
 		}
-	case "claude":
-		// Omitted rather than shown empty when no level resolved: an absent
-		// --effort means Claude Code's own default applies, which is a
-		// different statement from "effort is blank". Matches the conditional
-		// env/add-dir rows below.
-		if p.Effort != "" {
-			row("effort", p.Effort)
-		}
-		row("permission", p.PermissionMode)
-		row("allow danger", fmt.Sprintf("%t", p.AllowDanger))
 	}
 
 	// Env renders its sorted KEY NAMES only, never its values: this is arbitrary
