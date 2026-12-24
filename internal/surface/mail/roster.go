@@ -49,6 +49,9 @@ type Worker struct {
 	// Reported is the brief marker of the last REPORT line this worker ended
 	// a turn with (ReportMarker), so one report counts once.
 	Reported string `json:"reported,omitempty"`
+	// ReportedLast is set while the worker's latest turn is the one that ended
+	// with a new report. The next prompt or wait clears it; Reported stays.
+	ReportedLast bool `json:"reported_last,omitempty"`
 	// Socket is the claude inbox socket when known directly (the coordinator's
 	// own CLAUDE_CODE_MESSAGING_SOCKET, or a worker's, which its turn hook
 	// reports), or the pi extension's socket.

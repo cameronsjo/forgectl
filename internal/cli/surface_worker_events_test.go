@@ -116,16 +116,44 @@ func TestWorkerTransitionsReachTheOwnersFeed(t *testing.T) {
 	}
 
 	// The program ends: the trampoline that reaps it writes the last event.
-	runTrampoline(t, inv.Env, "exit 42", 42)
-	want = append(want, events.KindWorkerBlocked+" w1")
-	if got := feedOf(t, stateHome, owner); !slices.Equal(got, want) {
-		t.Errorf("after a crash the feed is %q", got)
+	exit := func(when, script string, code int, kind string) {
+		t.Helper()
+		runTrampoline(t, inv.Env, script, code)
+		if kind != "" {
+			want = append(want, kind+" w1")
+		}
+		if got := feedOf(t, stateHome, owner); !slices.Equal(got, want) {
+			t.Errorf("%s the feed is %q, want %q", when, got, want)
+		}
 	}
-	runTrampoline(t, inv.Env, "exit 0", 0)
-	want = append(want, events.KindWorkerDone+" w1")
-	if got := feedOf(t, stateHome, owner); !slices.Equal(got, want) {
-		t.Errorf("after a clean exit the feed is %q", got)
+	exit("after a crash", "exit 42", 42, events.KindWorkerBlocked)
+	exit("after a clean exit from a failed turn", "exit 0", 0, events.KindWorkerBlocked)
+
+	t.Setenv(mail.EnvLaunch, envValue(inv.Env, mail.EnvLaunch))
+	turn := func(payload, kind string) {
+		t.Helper()
+		if _, errOut, code := runSurface(t, payload, "event", "--harness", "claude"); code != 0 {
+			t.Fatalf("%s: exit %d, %s", payload, code, errOut)
+		}
+		if kind != "" {
+			want = append(want, kind+" w1")
+		}
 	}
+	turn(prompt, "")
+	exit("after a clean exit mid-turn", "exit 0", 0, events.KindWorkerDone)
+
+	// Only a report from the latest turn makes the end of the program no news.
+	second, err := worker.NewMarker()
+	if err != nil {
+		t.Fatal(err)
+	}
+	report = "REPORT " + second + ": done"
+	turn(stop(report), events.KindWorkerDone)
+	turn(stop("a Stop hook sent it on"), "")
+	exit("after a crash behind a report", "exit 1", 1, "")
+	turn(prompt, "")
+	turn(stop(report), events.KindWorkerIdle)
+	exit("after a crash behind a repeated report", "exit 1", 1, events.KindWorkerBlocked)
 }
 
 // runTrampoline runs script as a launched harness with env, through the real
@@ -174,7 +202,10 @@ func TestWorkerWithNoOwnerSession(t *testing.T) {
 
 func TestWorkerExitKind(t *testing.T) {
 	busy := mail.Worker{State: mail.StateBusy}
-	reported := mail.Worker{State: mail.StateIdle, Reported: "0123456789ab"}
+	waiting := mail.Worker{State: mail.StateWaiting}
+	reported := mail.Worker{State: mail.StateIdle, Reported: "0123456789ab", ReportedLast: true}
+	// It reported an earlier brief, then ended a later turn with no report.
+	laterTurn := mail.Worker{State: mail.StateIdle, Reported: "0123456789ab"}
 	resumed := mail.Worker{State: mail.StateBusy, Reported: "0123456789ab"}
 	for _, tc := range []struct {
 		w    mail.Worker
@@ -190,6 +221,11 @@ func TestWorkerExitKind(t *testing.T) {
 		{reported, 0, ""},
 		{reported, 1, ""},
 		{resumed, 1, events.KindWorkerBlocked},
+		{laterTurn, 1, events.KindWorkerBlocked},
+		{laterTurn, 0, events.KindWorkerDone},
+		{waiting, 0, events.KindWorkerBlocked},
+		{waiting, 130, events.KindWorkerBlocked},
+		{waiting, 143, ""},
 	} {
 		if got := workerExitKind(tc.w, tc.code); got != tc.want {
 			t.Errorf("%+v exit %d = %q, want %q", tc.w, tc.code, got, tc.want)

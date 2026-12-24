@@ -47,7 +47,7 @@ var kinds = map[string]bool{KindPushed: true, KindChecks: true, KindReview: true
 // pull request's head, checks or reviews: those facts come only from GitHub.
 const (
 	KindWorkerDone    = "worker.done"    // it reported, or its program ended cleanly
-	KindWorkerBlocked = "worker.blocked" // it stopped short: a dialog, a failed turn, or a crash
+	KindWorkerBlocked = "worker.blocked" // it stopped short: a dialog, a failed turn (or quitting at either), or a crash
 	KindWorkerIdle    = "worker.idle"    // its turn ended with no report
 )
 

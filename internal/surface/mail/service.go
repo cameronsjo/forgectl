@@ -365,6 +365,12 @@ func (s *Service) ApplyEvent(ctx context.Context, ev Event) ([]string, error) {
 		}
 		before = *w
 		w.State = ev.State
+		switch {
+		case ev.State != StateIdle:
+			w.ReportedLast = false
+		case ev.Report != "" && ev.Report != w.Reported:
+			w.ReportedLast = true
+		}
 		if ev.Report != "" {
 			w.Reported = ev.Report
 		}

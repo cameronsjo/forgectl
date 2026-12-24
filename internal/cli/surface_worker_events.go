@@ -62,15 +62,19 @@ const (
 )
 
 // workerExitKind is the event kind a worker's program ending makes, or "" for
-// none. exit 0 and 130 are a clean finish, as `surface wait` reads them. A
-// terminal someone closed is not news to the coordinator, which is who closes
-// them, and neither is the end of a worker that sat idle after its report.
+// none. exit 0 and 130 are a clean finish, as `surface wait` reads them, unless
+// the worker was waiting: quitting at a dialog or a failed turn finishes
+// nothing. A terminal someone closed is not news to the coordinator, which is
+// who closes them, and neither is the end of a worker whose latest turn
+// reported.
 func workerExitKind(w mail.Worker, code int) string {
 	switch {
 	case code == exitHangup, code == exitTerminated:
 		return ""
-	case w.State == mail.StateIdle && w.Reported != "":
+	case w.ReportedLast:
 		return ""
+	case w.State == mail.StateWaiting:
+		return events.KindWorkerBlocked
 	case code == 0, code == ExitCancelled:
 		return events.KindWorkerDone
 	}

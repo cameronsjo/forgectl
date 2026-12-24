@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Worker event kinds
-forgectl SHALL record `worker.done` when a worker's turn ends with a REPORT line whose brief marker it has not reported before, or its program exits 0 or 130; `worker.blocked` when the worker waits on a dialog, an API error ends its turn, or its program exits any other way; and `worker.idle` when a turn ends with neither. A program ended by SIGHUP or SIGTERM, and one that ends while the worker is idle after a report, MUST record nothing.
+forgectl SHALL record `worker.done` when a worker's turn ends with a REPORT line whose brief marker it has not reported before, `worker.blocked` when the worker waits on a dialog or an API error ends its turn, and `worker.idle` when a turn ends with neither.
 
 #### Scenario: Worker reports
 - **WHEN** a claude worker `w1` ends a turn whose final message carries its brief's REPORT line
@@ -15,9 +15,20 @@ forgectl SHALL record `worker.done` when a worker's turn ends with a REPORT line
 - **WHEN** a permission prompt in `w1` waits with nobody typing
 - **THEN** a `worker.blocked` event naming `w1` is recorded
 
+### Requirement: Worker exit events
+When a worker's program ends, forgectl SHALL record `worker.done` for exit 0 or 130 and `worker.blocked` for any other exit. A worker still waiting after a dialog or a failed turn MUST record `worker.blocked` for exit 0 and 130 too. A program ended by SIGHUP or SIGTERM, and one whose worker is idle after a latest turn that brought a new report, MUST record nothing.
+
 #### Scenario: Crash
 - **WHEN** `w1`'s program exits 1 in the middle of a turn
 - **THEN** a `worker.blocked` event naming `w1` is recorded
+
+#### Scenario: Crash after a later turn with no report
+- **WHEN** `w1` reported, ended a later turn with no new report, and its program then exits 1
+- **THEN** a `worker.blocked` event naming `w1` is recorded
+
+#### Scenario: Quit while waiting
+- **WHEN** an API error ended `w1`'s turn and its program then exits 0
+- **THEN** a `worker.blocked` event naming `w1` is recorded and no `worker.done`
 
 ### Requirement: Worker events go to the owning coordinator
 A worker event SHALL be written to the machine log and to the feed of the Claude session that launched the worker, and MUST NOT be written to any other feed. The worker's name and that session's id MUST come from the row the launch recorded. An event from another launch of the same name, or from a session the worker itself launched, MUST record nothing. A worker whose launching session is unknown SHALL record nothing.
