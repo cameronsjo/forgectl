@@ -514,6 +514,39 @@ func TestAttentionListShowsOpenAsks(t *testing.T) {
 	}
 }
 
+// A question that was snoozed says when it came back: at is still when it was
+// first asked, so a reader that folds old questions needs the later time.
+func TestAttentionListSaysWhenASnoozedAskCameBack(t *testing.T) {
+	e := newAttnEnv(t)
+	asked := time.Now().UTC().Add(-8 * 24 * time.Hour).Truncate(time.Second)
+	clock := asked
+	ids := addAsks(t, e, &clock, "Pick a name", "Never snoozed")
+	first, last := asked.Add(24*time.Hour), asked.Add(7*24*time.Hour)
+	respondAsk(t, e, clock, ask.Response{Ask: ids[0], Kind: ask.KindSnooze, Until: &first, Via: "ui"})
+	respondAsk(t, e, first.Add(time.Hour), ask.Response{Ask: ids[0], Kind: ask.KindSnooze, Until: &last, Via: "ui"})
+
+	out, _, err := attnRun(t, module.Deps{}, "list", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var l struct {
+		Rows []map[string]any `json:"rows"`
+	}
+	if err := json.Unmarshal([]byte(out), &l); err != nil {
+		t.Fatal(err)
+	}
+	if len(l.Rows) != 2 {
+		t.Fatalf("rows = %v, want both asks", l.Rows)
+	}
+	back, never := l.Rows[0], l.Rows[1]
+	if back["tag"] != ids[0] || back["resurfaced_at"] != last.Format(time.RFC3339) || back["at"] != asked.Format(time.RFC3339) {
+		t.Errorf("row = %v, want resurfaced_at %s and at %s", back, last.Format(time.RFC3339), asked.Format(time.RFC3339))
+	}
+	if v, ok := never["resurfaced_at"]; ok {
+		t.Errorf("an ask that was never snoozed has resurfaced_at %v", v)
+	}
+}
+
 // Ask text is untrusted: a hostile title never reaches the terminal raw, and
 // a line that is not a record is counted, never shown.
 func TestAttentionListCleansAskText(t *testing.T) {

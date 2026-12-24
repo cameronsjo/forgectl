@@ -8,7 +8,7 @@ Every `--json` row that tracks a piece of work carries a `work` object beside it
 
 `work` is computed on read and never stored. The vocabulary and the desk mapping live in `internal/workstate`.
 
-Today `work` is on each item of `desk status --json`.
+Today `work` is on each item of `desk status --json`, and `desk status NAME` prints it as `work_status`, `work_on` and `work_reason` lines.
 
 ## Fields
 

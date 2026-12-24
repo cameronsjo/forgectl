@@ -152,6 +152,41 @@ func TestFold(t *testing.T) {
 	}
 }
 
+// ResurfacedAt is the end of the last snooze, and only on an open ask.
+func TestFoldResurfacedAt(t *testing.T) {
+	a := Ask{ID: "ask-00000001", Title: "one", Bucket: BucketNow, Allow: Kinds}
+	snooze := func(until time.Time) Record {
+		return Record{Response: &Response{Ask: a.ID, Kind: KindSnooze, Until: &until}}
+	}
+	answer := func(k Kind) Record { return Record{Response: &Response{Ask: a.ID, Kind: k}} }
+	early, late, future := t0.Add(-2*time.Hour), t0.Add(-time.Hour), t0.Add(time.Hour)
+	for _, tc := range []struct {
+		name  string
+		recs  []Record
+		state State
+		want  *time.Time
+	}{
+		{"never snoozed", nil, StateOpen, nil},
+		{"snooze ended", []Record{snooze(late)}, StateOpen, &late},
+		{"ends exactly now", []Record{snooze(t0)}, StateOpen, &t0},
+		{"last of two", []Record{snooze(early), snooze(late)}, StateOpen, &late},
+		{"replaced by a shorter one", []Record{snooze(future), snooze(late)}, StateOpen, &late},
+		{"snoozed again", []Record{snooze(late), snooze(future)}, StateSnoozed, nil},
+		{"answered", []Record{snooze(late), answer(KindDone)}, StateAnswered, nil},
+		{"withdrawn", []Record{snooze(late), answer(KindWithdrawn)}, StateWithdrawn, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			it := Fold(append([]Record{{Ask: &a}}, tc.recs...), t0)[0]
+			if it.State != tc.state {
+				t.Errorf("state = %s, want %s", it.State, tc.state)
+			}
+			if got := it.ResurfacedAt; (got == nil) != (tc.want == nil) || got != nil && !got.Equal(*tc.want) {
+				t.Errorf("ResurfacedAt = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestNotifyTextIsOneLine(t *testing.T) {
 	a := Ask{ID: "ask-00000001", Title: "Rotate"}
 	r := Response{Kind: KindReply, Text: "line one\nline two\r\nthree"}
