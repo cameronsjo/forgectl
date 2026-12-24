@@ -7,6 +7,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -621,5 +622,44 @@ func TestDeskAdd_TerminalNotifierAfterHerdrAppIsQuiet(t *testing.T) {
 	wantExit(t, err, 0)
 	if rig.mac != 1 || strings.Contains(errOut, "operator signal") {
 		t.Errorf("%d notifications, stderr = %q; want one and no signal warning", rig.mac, errOut)
+	}
+}
+
+// A banner sender that hangs is asked once per process, so it does not add a
+// timeout to every claim of a "run all"; one that only fails is still asked.
+func TestOpenDeskDirFor_StopsClearingBannersAfterATimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"hung", fmt.Errorf("herdr-app withdraw: %w", context.DeadlineExceeded), 1},
+		{"failed", errors.New("exit status 2"), 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := newDeskDir(t)
+			stubLayout(t, map[string]string{})
+			rig := newSignalRig(t, config.DeskConfig{})
+			for _, n := range []string{"one", "two"} {
+				if _, err := addItem(t, rig, n); err != nil {
+					t.Fatal(err)
+				}
+			}
+			d, err := openDeskDirFor(&cobra.Command{}, rig.deps, dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close() //nolint:errcheck // test
+			calls := 0
+			deskMacRemove = func(context.Context, module.Deps, string) error { calls++; return tc.err }
+			for _, n := range []string{"01-one", "02-two"} {
+				if err := d.Skip(n, desk.SkipOperator); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if calls != tc.want {
+				t.Errorf("%d removals asked for, want %d", calls, tc.want)
+			}
+		})
 	}
 }

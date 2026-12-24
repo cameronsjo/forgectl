@@ -6,6 +6,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync/atomic"
 	"time"
@@ -211,7 +212,7 @@ func signalFailure(what, setting string, err error) string {
 // being closed is ordinary, and that banner's click still works.
 func fallbackNotice(cause error) string {
 	return "no sender with a working click posted the macOS notification (" + termsafe.SafeLineMax(cause.Error(), deskSignalErrMax) +
-		"); osascript posted it instead, so a click opens Script Editor. Allow terminal-notifier (or herdr-app) in System Settings > Notifications"
+		"); osascript posted it instead, so a click opens Script Editor. For a click that works, open herdr-app or install terminal-notifier, and allow it in System Settings > Notifications"
 }
 
 // failureHint says what to try. For macOS the runner's error is only an exit
@@ -249,7 +250,8 @@ func (s deskSignal) attach(d *desk.Desk) {
 	// claim path, so a "run all" must not wait on a dead herdr N times. Any
 	// other error (a pane that closed since it queued) says nothing about the
 	// next pane, so it does not trip.
-	var gaveUp atomic.Bool
+	// The banner senders have their own switch, for the same reason.
+	var gaveUp, bannerGaveUp atomic.Bool
 	refresh := func(m desk.Meta, releaseWhenNone bool) {
 		if m.SignalPane == "" || gaveUp.Load() {
 			return
@@ -275,7 +277,9 @@ func (s deskSignal) attach(d *desk.Desk) {
 	}
 	d.OnLeavePending(func(m desk.Meta) {
 		refresh(m, true)
-		s.clearBanner(m)
+		if !bannerGaveUp.Load() && errors.Is(s.clearBanner(m), context.DeadlineExceeded) {
+			bannerGaveUp.Store(true)
+		}
 	})
 	// Re-raising is a new signal, so the setting gates it; clearing is not.
 	d.OnReturnPending(func(m desk.Meta) {
@@ -287,16 +291,17 @@ func (s deskSignal) attach(d *desk.Desk) {
 
 // clearBanner removes the macOS banner raised for an item that has left
 // pending/. Like the pane release it ignores the settings (turning
-// notify_macos off must not strand a banner from before) and drops its
-// failure: the banner is a courtesy, and the sender may be gone.
-func (s deskSignal) clearBanner(m desk.Meta) {
+// notify_macos off must not strand a banner from before). Its failure is only
+// for attach to stop calling a sender that hangs: the banner is a courtesy,
+// and the sender may be gone.
+func (s deskSignal) clearBanner(m desk.Meta) error {
 	group := deskBannerGroup(m.SHA256)
 	if group == "" || !deskMacSupported(s.deps) {
-		return
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), deskSignalTimeout)
 	defer cancel()
-	_ = deskMacRemove(ctx, s.deps, group)
+	return deskMacRemove(ctx, s.deps, group)
 }
 
 // deskStatusID is the dashboard's OSC 7501 record id. It is a sibling of the

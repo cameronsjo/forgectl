@@ -22,7 +22,7 @@ Each sender gets an equal part of the time left for those still to run, so one t
 
 ### Remove asks both senders
 
-A banner does not record who posted it: herdr-app may have been closed when an item was queued and open when it runs.
+A banner does not record who posted it: herdr-app may have been closed when an item was queued and open when it runs. A sender that hangs is asked once per process, so running many items does not wait on it for each one.
 
 ### osascript stays for now
 

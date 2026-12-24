@@ -376,6 +376,26 @@ var appNeeded = []string{"tab.move", "space.move", "tab.select", "space.select"}
 // lookPath finds a binary on PATH; tests replace it.
 var lookPath = osexec.LookPath
 
+// AppCommands is the names of the commands the herdr-app at bin has built in.
+// It needs no open window.
+func AppCommands(ctx context.Context, r exec.Runner, bin string) ([]string, error) {
+	out, err := r.Run(ctx, bin, "commands")
+	if err != nil {
+		return nil, fmt.Errorf("cannot run %s commands: %w", AppBinary, err)
+	}
+	var list []struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal([]byte(out), &list); err != nil {
+		return nil, fmt.Errorf("%s commands: not a JSON list: %w", AppBinary, err)
+	}
+	names := make([]string, 0, len(list))
+	for _, c := range list {
+		names = append(names, c.Name)
+	}
+	return names, nil
+}
+
 // CheckApp reports whether `hc` is on PATH and herdr-app lists the commands
 // `organize --apply` needs. `herdr-app commands` prints the built-in list without an open window,
 // so this checks the binary, not the window; a window that is closed surfaces
@@ -386,19 +406,9 @@ func CheckApp(ctx context.Context, r exec.Runner) error {
 	if _, err := lookPath(HCBinary); err != nil {
 		return fmt.Errorf("%s is not on PATH, and organize reads each terminal's folder from `%s ls`: %w", HCBinary, HCBinary, err)
 	}
-	out, err := r.Run(ctx, AppBinary, "commands")
+	have, err := AppCommands(ctx, r, AppBinary)
 	if err != nil {
-		return fmt.Errorf("cannot run %s commands: %w", AppBinary, err)
-	}
-	var list []struct {
-		Name string `json:"name"`
-	}
-	if err := json.Unmarshal([]byte(out), &list); err != nil {
-		return fmt.Errorf("%s commands: not a JSON list: %w", AppBinary, err)
-	}
-	var have []string
-	for _, c := range list {
-		have = append(have, c.Name)
+		return err
 	}
 	var missing []string
 	for _, n := range appNeeded {

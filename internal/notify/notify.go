@@ -230,11 +230,15 @@ func (c *Client) Notify(ctx context.Context, m Message) (Sent, error) {
 	}
 	if tn, ok := c.terminalNotifier(); ok {
 		attempts = append(attempts, attempt{SenderTerminalNotifier, func(ctx context.Context) error {
-			return c.runSender(ctx, tn, c.terminalNotifierArgs(title, body, m))
+			args := c.terminalNotifierArgs(title, body, m)
+			// The caller shows a failure in one capped line: without its
+			// argv, the exit status and stderr that say why still fit.
+			return c.runSender(exec.WithOpaqueArgs(ctx, 0, len(args)), tn, args)
 		}})
 	}
 	attempts = append(attempts, attempt{SenderOsascript, func(ctx context.Context) error {
-		return c.runSender(ctx, SenderOsascript, []string{"-e", notifyScript, "--", title, body})
+		args := []string{"-e", notifyScript, "--", title, body}
+		return c.runSender(exec.WithOpaqueArgs(ctx, len(args)-2, 2), SenderOsascript, args)
 	}})
 
 	var failed error
@@ -279,11 +283,17 @@ func (c *Client) share(ctx context.Context, left int) time.Duration {
 	return d
 }
 
-// runBounded runs fn under its own timeout, inside the caller's ctx.
+// runBounded runs fn under its own timeout, inside the caller's ctx. A failure
+// after that time ran out always unwraps to the context's error: a killed
+// child reports only its signal.
 func runBounded(ctx context.Context, d time.Duration, fn func(context.Context) error) error {
 	ctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
-	return fn(ctx)
+	err := fn(ctx)
+	if err != nil && ctx.Err() != nil && !errors.Is(err, ctx.Err()) {
+		return fmt.Errorf("%w: %w", ctx.Err(), err)
+	}
+	return err
 }
 
 func (c *Client) runSender(ctx context.Context, name string, args []string) error {
@@ -372,7 +382,9 @@ func shellQuote(s string) string {
 // each one that has groups: herdr-app, when it has the command, and
 // terminal-notifier. It does nothing off darwin, for a group idPattern
 // rejects, or for an osascript banner, which has no group. Best effort: the
-// caller drops the error or reports it, never fails on it.
+// caller drops the error or reports it, never fails on it. An error that is
+// context.DeadlineExceeded means a sender hung, so a caller with many banners
+// to clear can stop asking.
 func (c *Client) Remove(ctx context.Context, group string) error {
 	if !c.Supported() || !idPattern.MatchString(group) {
 		return nil

@@ -293,6 +293,54 @@ func TestNotify_HerdrAppRealChild(t *testing.T) {
 	}
 }
 
+// The whole Fallback, through real children, fits the 400 runes a desk
+// warning shows, names every cause, and carries no item text.
+func TestNotify_FallbackNamesEveryCauseInOneShortLine(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs /bin/sh")
+	}
+	dir := t.TempDir()
+	stub := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil { //nolint:gosec // G306: an executable stub in the test's temp dir
+			t.Fatal(err)
+		}
+		return p
+	}
+	found := map[string]string{
+		herdrAppBinary:         stub(herdrAppBinary, "[ \"$1\" = commands ] && echo '"+newAppCommands+"' && exit 0\necho 'herdr-app: no Herdr window' >&2; exit 2"),
+		SenderTerminalNotifier: stub(SenderTerminalNotifier, "exit 3"),
+	}
+	stub(SenderOsascript, "exit 0")
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	sent, err := appClient(exec.OSRunner{}, found).Notify(t.Context(), Message{Title: "1 waiting", Body: strings.Repeat("item text ", 20), Group: "g", Terminal: "t1"})
+	if err != nil || sent.Sender != SenderOsascript || sent.Fallback == nil {
+		t.Fatalf("Notify = %+v, %v; want osascript with a Fallback", sent, err)
+	}
+	got := strings.ReplaceAll(sent.Fallback.Error(), dir, "/opt/homebrew/bin")
+	if !strings.Contains(got, "no Herdr window") || !strings.Contains(got, "exit status 3") || strings.Contains(got, "item text") || len(got) > 400 {
+		t.Errorf("Fallback (%d bytes) = %q; want both causes, no item text, at most 400 bytes", len(got), got)
+	}
+}
+
+// A real child killed at its deadline reads as a deadline, which is how a
+// caller knows a sender hung.
+func TestRemove_HungChildIsADeadline(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs /bin/sh")
+	}
+	app := filepath.Join(t.TempDir(), herdrAppBinary)
+	if err := os.WriteFile(app, []byte("#!/bin/sh\nexec sleep 30\n"), 0o700); err != nil { //nolint:gosec // G306: an executable stub in the test's temp dir
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	err := appClient(exec.OSRunner{}, map[string]string{herdrAppBinary: app}).Remove(ctx, "g")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Remove = %v, want a deadline", err)
+	}
+}
+
 func TestRemove_AsksBothSenders(t *testing.T) {
 	down := errors.New("down")
 	for _, tc := range []struct {

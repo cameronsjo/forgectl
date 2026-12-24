@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/herdr"
 	"github.com/cameronsjo/forgectl/internal/redact"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
@@ -66,6 +68,7 @@ func (c *Client) appDo(ctx context.Context, app, command string, args any) error
 	if err := c.appHas(ctx, app, command); err != nil {
 		return err
 	}
+	// termsafe:allow-raw-json one argv element for herdr-app, never command output
 	payload, err := json.Marshal(args)
 	if err != nil {
 		return fmt.Errorf("encode %s arguments: %w", command, err)
@@ -95,22 +98,14 @@ func (c *Client) appDo(ctx context.Context, app, command string, args any) error
 // window, and returns errNoAppCommand when command is not in it. Asking first
 // keeps a herdr-app from before app.notify from failing every notification.
 func (c *Client) appHas(ctx context.Context, app, command string) error {
-	out, err := c.run.Run(ctx, app, "commands")
+	have, err := herdr.AppCommands(ctx, c.run, app)
 	if err != nil {
-		return fmt.Errorf("list commands: %w", err)
+		return err
 	}
-	var list []struct {
-		Name string `json:"name"`
+	if !slices.Contains(have, command) {
+		return errNoAppCommand
 	}
-	if err := json.Unmarshal([]byte(out), &list); err != nil {
-		return fmt.Errorf("list commands: not JSON: %w", err)
-	}
-	for _, e := range list {
-		if e.Name == command {
-			return nil
-		}
-	}
-	return errNoAppCommand
+	return nil
 }
 
 // withAppReason adds the "error" of herdr-app's reply to err. The reply is on
