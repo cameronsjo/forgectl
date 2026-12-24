@@ -140,6 +140,13 @@ const githubScaffold = `
 # host = "" # GitHub hostname, e.g. "github.example.com"; empty = github.com. Needs: gh auth login --hostname <host>
 `
 
+const githubCacheScaffold = `
+# ── github_cache: how long pr dash, status and projects list reuse a GitHub result ──
+[github_cache]
+# pr_ttl_seconds   = 60  # pull-request searches; 1 to 86400
+# repo_ttl_seconds = 300 # an owner's repository list; 1 to 86400
+`
+
 // projectsScaffold is the [projects] section. Commented rather than active:
 // there is no baked owner to mirror any more — an unset list resolves the
 // authenticated GitHub.com login at run time (internal/githubauth) — so
@@ -298,6 +305,7 @@ var initSections = []initSection{
 	{"clean", "clean", cleanScaffold},
 	{"sessions", "sessions", sessionsScaffold},
 	{"github", "github", githubScaffold},
+	{"github_cache", "github_cache", githubCacheScaffold},
 	{"projects", "projects", projectsScaffold},
 	{"review", "review", reviewScaffold},
 	{"docs", "docs", docsScaffold},

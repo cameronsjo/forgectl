@@ -38,9 +38,10 @@ func newProjectsListCmd(client *projects.Client) *cobra.Command {
 			"call is pinned to the deployment's [github] host (default github.com) —\n" +
 			"an ambient GH_HOST is overridden, and a non-default host requires a\n" +
 			"stored `gh auth login --hostname <host>` credential.\n\n" +
-			"A GitHub listing up to five minutes old is reused; --refresh asks\n" +
-			"GitHub now. When GitHub fails and an earlier listing exists, its rows\n" +
-			"are shown with a note naming the cause and their age.\n\n" +
+			"A GitHub listing up to five minutes old is reused ([github_cache] in\n" +
+			"config.toml changes that); --refresh asks GitHub now. When GitHub fails\n" +
+			"and an earlier listing exists, its rows are shown with a note naming the\n" +
+			"cause and their age.\n\n" +
 			"Examples:\n" +
 			"  forgectl projects list                         # human table, all hosts\n" +
 			"  forgectl projects list --json                  # machine-readable, for scripts\n" +

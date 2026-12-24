@@ -72,6 +72,9 @@ const logKeepDays = 7
 //	machine = ""                     # provenance label; default: short hostname
 //	[github]             # deployment-wide GitHub host (spans projects + review)
 //	host = ""                        # GitHub hostname, e.g. "github.example.com"; empty = github.com
+//	[github_cache]       # how long pr dash, status and projects list reuse a GitHub result
+//	pr_ttl_seconds   = 60            # pull-request searches; 1 to 86400
+//	repo_ttl_seconds = 300           # an owner's repository list; 1 to 86400
 //	[projects]           # forgectl projects — GitHub inventory scope
 //	owners = ["your-login"]          # gh repo list scope; unset/[] = authenticated login
 //	[[projects.wings]]   # optional: file these repos under <root>/<name>/<repo>, not the host tree
@@ -132,6 +135,7 @@ type Config struct {
 	Docs      DocsConfig      `toml:"docs"`
 	Pr        PrConfig        `toml:"pr"`
 	Github    GithubConfig    `toml:"github"`
+	GhCache   GhCacheConfig   `toml:"github_cache"`
 	Theme     ThemeConfig     `toml:"theme"`
 	Herdr     HerdrConfig     `toml:"herdr"`
 	Resume    ResumeConfig    `toml:"resume"`
@@ -1393,6 +1397,12 @@ func DecodeStrict(data []byte) (Config, error) {
 	if err := cfg.Surface.Identity.Validate(); err != nil && invalid == nil {
 		invalid = invalidValueError{message: err.Error()}
 	}
+	if _, err := cfg.GhCache.validate(); err != nil {
+		cfg.GhCache = GhCacheConfig{}
+		if invalid == nil {
+			invalid = err
+		}
+	}
 	return cfg, invalid
 }
 
@@ -1410,8 +1420,8 @@ func Validate() error {
 
 // ValidatePath strictly decodes the already-resolved config path, then asks
 // each section that owns a semantic rule to check itself — [docs], [proxy],
-// [herdr.organize], [surface.identity], [resume], and [theme]. log_level is checked
-// by the decode itself. A missing file remains valid and selects built-in defaults.
+// [herdr.organize], [surface.identity], [resume], and [theme]. log_level and
+// [github_cache] are checked by the decode itself. A missing file remains valid and selects built-in defaults.
 //
 // The semantic half is the point for `launch doctor`: a config can decode
 // cleanly and still be one every launch path refuses, and a doctor that only
