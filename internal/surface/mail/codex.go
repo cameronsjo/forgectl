@@ -68,7 +68,9 @@ func (a CodexAdapter) Deliver(ctx context.Context, w Worker, m Message, text str
 	if _, err := a.Runner.Run(ctx, bin, "queue", "--thread="+w.ThreadID, message); err != nil {
 		return "", NotReady("codex queue: %s", oneLine([]byte(err.Error()), 300))
 	}
-	return "queued on codex thread " + w.ThreadID, nil
+	// Codex takes a message for a thread whose TUI has quit, and delivers it
+	// when the thread is resumed (forgectl#1194).
+	return "codex stored it for thread " + w.ThreadID + "; if its TUI has quit, codex delivers it when the thread is resumed", nil
 }
 
 // State is the last state a notify event recorded; Codex has no registry

@@ -103,7 +103,9 @@ func TestClaudeDeliverByWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(detail, "4242") {
+	// Claude Code answers nothing, so the detail must not read as delivered
+	// to the agent (forgectl#1194).
+	if !strings.Contains(detail, "4242") || !strings.Contains(detail, "does not report whether it shows, holds or drops it") {
 		t.Errorf("detail %q", detail)
 	}
 	lines := inbox.next(t)
