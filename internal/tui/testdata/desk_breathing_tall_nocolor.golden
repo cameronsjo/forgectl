@@ -1,25 +1,26 @@
-desk ● 3 waiting                                                                                         19:07
-forgectl 0.0.0-test · host-a · up 4h37m · ~/.local/state/forgectl/desk
+desk ◌ 3 waiting                                                                                         19:07
+up 4h37m · ~/.local/state/forgectl/desk
 
 ╭ waiting ─────────────────────────╮╭ started today ───────────────────╮╭ outcomes ──────────────────────────╮
-│  3                               ││  5                               ││  ✓ 2  ✗ 1                          │
-│  oldest 30h                      ││  median 41s                      ││  1 changed                         │
+│  30h                             ││  5                               ││  ✓ 2  ✗ 1                          │
+│  oldest                          ││  median 41s                      ││  1 changed                         │
 │  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▃▁█        ││  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▃▁▁▁▁█        ││  ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁█          │
 ╰──────────────────────────────────╯╰──────────────────────────────────╯╰────────────────────────────────────╯
 
-╭ queue ─┤ ● 2 running  ◌ 3 waiting  ⌨ 1 tty ├───────────────────────────────────────────────────────────────╮
-│  ▸ ◌ waiting  17 merge-feature-branch                ────────────────  needs you                           │
-│    ◌ waiting  18 refresh-credentials               ⌨ ────────────────  tty                                 │
-│    ◌ waiting  19 old-cleanup                         ────────────────  stale                               │
-│    ● running  14 sync-mirror                         ━━━━━━━─────────  0:50                                │
-│    ● running  16 nightly-batch                       ███████▓▓▓██░░░░  4/7 steps                           │
-│    ✗ failed   12 canary-probe                        ━━━━━━━━━━━━━━━━  exit 1                              │
-│    ✓ done     15 merge-1169                          ━━━━━━━━━━━━━━━━  0:41                                │
-│    ! changed  13 rotate-keys                         ────────────────  changed                             │
+╭ queue ─┤ ● 2 running  ⌨ 1 tty ├────────────────────────────────────────────────────────────────────────────╮
+│  ▸ ◌ waiting  17 merge-feature-branch   Merge the feature branch once checks pass                          │
+│    ◌ waiting  18 refresh-credentials  ⌨ Refresh the sudo ticket                                            │
+│    ◌ waiting  19 old-cleanup            stale · Clear old caches                                           │
+│    ● running  14 sync-mirror            ━━━━━━━─────────  0:50                                             │
+│    ● running  16 nightly-batch          ███████▓▓▓██░░░░  4/7 steps                                        │
+│    ✗ failed   12 canary-probe           ━━━━━━━━━━━━━━━━  exit 1                                           │
+│    ✓ done     15 merge-1169             ━━━━━━━━━━━━━━━━  0:41                                             │
+│    ! changed  13 rotate-keys            Rotate the deploy keys                                             │
 ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
 ╭ focus ─────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│  17 merge-feature-branch · sha256 283128acef14 · unchanged since queued 12m ago                            │
+│  17 merge-feature-branch                                                                                   │
+│  sha256 283128acef14 · unchanged since queued 12m ago                                                      │
 │  what  Merge the feature branch once checks pass                                                           │
 │  why   The review is done; merges are yours                                                                │
 │  ┆ script · the first lines it runs                                                                        │
@@ -43,7 +44,6 @@ forgectl 0.0.0-test · host-a · up 4h37m · ~/.local/state/forgectl/desk
 │             waiting for you · queued 30h ago · stale                                                       │
 │  … 6 more · t to open                                                                                      │
 ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-
 
 
 

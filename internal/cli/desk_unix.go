@@ -228,14 +228,10 @@ func printDeskFrame(out io.Writer, d *desk.Desk, deps module.Deps, home string, 
 		return err
 	}
 	opts := tui.DeskFrameOptions{
-		Version: meta.Version,
 		Dir:     tui.TildePath(d.Path(), home),
 		Steps:   map[string][]desk.StepStatus{},
 		Records: map[string][]byte{},
 		ASCII:   ascii,
-	}
-	if h, err := os.Hostname(); err == nil {
-		opts.Host = h
 	}
 	th := deps.Theme
 	opts.Theme = &th

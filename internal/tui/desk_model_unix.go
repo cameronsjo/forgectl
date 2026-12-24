@@ -37,10 +37,9 @@ var ErrDeskNeedsTerminal = errors.New("desk: the dashboard needs a terminal on s
 
 // DeskOptions configures RunDesk.
 type DeskOptions struct {
-	// Version is forgectl's version, for the header.
+	// Version is forgectl's version, which the check for a newer installed
+	// one compares against.
 	Version string
-	// Host is the machine name for the header; "" means os.Hostname().
-	Host string
 	// Home turns the desk directory's home prefix into "~"; "" shows the
 	// directory as it is.
 	Home  string
@@ -251,13 +250,6 @@ type deskModel struct {
 }
 
 func newDeskModel(ctx context.Context, d deskBackend, opts DeskOptions) deskModel {
-	host := opts.Host
-	if host == "" {
-		// An unknown name leaves the header without one; it is display only.
-		if h, err := os.Hostname(); err == nil {
-			host = h
-		}
-	}
 	notify := opts.Notify
 	if notify == nil {
 		notify = herdrNotify
@@ -283,8 +275,6 @@ func newDeskModel(ctx context.Context, d deskBackend, opts DeskOptions) deskMode
 	m.started = m.now()
 	m.tlSeen = m.started
 	m.frame = DeskFrameOptions{
-		Host:    host,
-		Version: opts.Version,
 		Dir:     TildePath(d.Path(), opts.Home),
 		Started: m.started,
 		ASCII:   opts.ASCII,
@@ -1216,7 +1206,7 @@ func (m deskModel) View() tea.View {
 			n++
 		}
 	}
-	v.WindowTitle = asciiFrame(fmt.Sprintf("desk ● %d waiting", n), m.opts.ASCII)
+	v.WindowTitle = asciiFrame(fmt.Sprintf("desk ◌ %d waiting", n), m.opts.ASCII)
 	return v
 }
 

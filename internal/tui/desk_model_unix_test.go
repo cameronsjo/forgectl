@@ -62,7 +62,7 @@ func newDeskHarness(t *testing.T) *deskHarness {
 	t.Cleanup(func() { _ = d.Close() })
 	h := &deskHarness{t: t, d: d, backend: &fakeLaunch{Desk: d}, clock: &fakeClock{t: deskNow}}
 	m := newDeskModel(context.Background(), h.backend, DeskOptions{
-		Version: "test", Host: "host-a", Home: "/nonexistent", Theme: theme.Default(),
+		Version: "test", Home: "/nonexistent", Theme: theme.Default(),
 		Notify: func(_ context.Context, title, body string) error {
 			h.notes = append(h.notes, notice{title, body})
 			return nil
@@ -462,7 +462,7 @@ func TestDesk_WindowTitleCountsWaiting(t *testing.T) {
 	h.drop("01-alpha.sh", plainScript("alpha"))
 	h.drop("02-beta.sh", plainScript("beta"))
 	h.scan()
-	if got := h.m.View().WindowTitle; got != "desk ● 2 waiting" {
+	if got := h.m.View().WindowTitle; got != "desk ◌ 2 waiting" {
 		t.Errorf("window title = %q", got)
 	}
 }
@@ -1535,10 +1535,8 @@ func TestDesk_TimelineNameReusedIsNotAnotherItemsRun(t *testing.T) {
 // swaps it back; ? lists the key.
 func TestDesk_HToggleSwapsTimelineAndHistory(t *testing.T) {
 	h := newDeskHarness(t)
-	h.drop("01-alpha.sh", plainScript("alpha"))
+	stageRun(t, h, "alpha.sh", "echo hi\n", nil, 0) // a finished run to show
 	h.drop("02-beta.sh", plainScript("beta"))
-	h.scan()
-	h.press("y") // alpha runs and ends: there is a finished run to show
 	h.scan()
 	if f := ansi.Strip(h.m.dashboard().render()); !strings.Contains(f, "╭ timeline") || strings.Contains(f, "╭ history") {
 		t.Fatalf("the dashboard should open on the timeline:\n%s", f)
