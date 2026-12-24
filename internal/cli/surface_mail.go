@@ -493,8 +493,8 @@ func newSurfaceEventCmd(deps module.Deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "event --harness claude|codex|pi [payload]",
 		Short: "Record a worker's turn boundary (called by harness hooks)",
-		Long: `event is what each harness's own turn hook runs: Claude Code's Stop and
-UserPromptSubmit hooks, Codex's notify program, and the forgectl pi
+		Long: `event is what each harness's own turn hook runs: Claude Code's Stop,
+UserPromptSubmit, StopFailure and Notification hooks, Codex's notify program, and the forgectl pi
 extension. surface launch sets the Claude Code hooks on a worker it starts
 from a Claude session; nothing sets the other two yet. It records the
 worker's state, a Codex thread id or a Claude worker's inbox socket, sends
@@ -502,6 +502,13 @@ the one-shot --watch notices, and flushes the queue when the worker goes
 idle. The harness waits for it, so that flush sends notices first and starts
 no delivery after 5 seconds; the rest stays queued. An event from an earlier
 worker of the same name is ignored.
+
+It also writes the worker's transition to the event feed of the session that
+launched it (forgectl events feed): worker.done when the turn's final
+message ends with a new REPORT line or its last paragraph starts with one,
+worker.idle when a turn ends without one, and worker.blocked when a dialog waits or an API error
+ended the turn. A transition whose feed write failed is written by the next
+event or the worker's exit.
 
   claude  reads the hook's JSON from stdin (or the payload argument)
   codex   reads the notify JSON codex passes as the last argument
@@ -543,6 +550,7 @@ func runSurfaceEvent(cmd *cobra.Command, deps module.Deps, getenv func(string) s
 	var (
 		st       mail.WorkerState
 		threadID string
+		report   string
 		parseErr error
 	)
 	switch mail.Harness(harness) {
@@ -564,6 +572,9 @@ func runSurfaceEvent(cmd *cobra.Command, deps module.Deps, getenv func(string) s
 			st, parseErr = mail.ParseClaudeHook(data)
 		} else {
 			st, threadID, parseErr = mail.ParseCodexNotify(data)
+		}
+		if parseErr == nil && st == mail.StateIdle {
+			report = mail.ReportMarker(data)
 		}
 	case mail.HarnessPi:
 		if payload != "" {
@@ -596,11 +607,18 @@ func runSurfaceEvent(cmd *cobra.Command, deps module.Deps, getenv func(string) s
 	if err != nil {
 		return termsafe.Error(err)
 	}
-	ev := mail.Event{Worker: self, State: st, ThreadID: threadID, Launch: getenv(mail.EnvLaunch)}
+	ev := mail.Event{Worker: self, State: st, ThreadID: threadID, Launch: getenv(mail.EnvLaunch), Report: report}
 	if mail.Harness(harness) == mail.HarnessClaude {
 		ev.Socket = mail.ClaudeSocket(getenv)
 	}
+	var feedErr error
+	sess.svc.Transition = workerTransition
+	sess.svc.Recorded = func(after mail.Worker) { feedErr = writeOwedEvents(sess.ledger, after) }
 	notified, err := sess.svc.ApplyEvent(cmd.Context(), ev)
+	// A feed that could not be written fails the event only now, once the
+	// mail has moved. RecordWorker waits a few seconds at most, and what it
+	// did not write stays owed for the next event.
+	err = errors.Join(err, feedErr)
 	if errors.Is(err, mail.ErrNotTurnEvent) {
 		if asJSON {
 			return writeJSON(cmd.OutOrStdout(), eventResult{Ignored: err.Error()})

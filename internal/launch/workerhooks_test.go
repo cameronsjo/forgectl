@@ -18,11 +18,13 @@ func workerSettingsOf(args []string) string {
 }
 
 // turnHookCommands decodes the hooks in a settings document: event to command.
+// Each event must carry the matcher the worker's turns need.
 func turnHookCommands(t *testing.T, settings string) map[string]string {
 	t.Helper()
 	var doc struct {
 		Hooks map[string][]struct {
-			Hooks []struct {
+			Matcher string `json:"matcher"`
+			Hooks   []struct {
 				Type    string `json:"type"`
 				Command string `json:"command"`
 				Timeout int    `json:"timeout"`
@@ -37,6 +39,13 @@ func turnHookCommands(t *testing.T, settings string) map[string]string {
 		if len(groups) != 1 || len(groups[0].Hooks) != 1 {
 			t.Fatalf("%s: %+v, want one hook", event, groups)
 		}
+		wantMatcher := ""
+		if event == "Notification" {
+			wantMatcher = "permission_prompt|elicitation_dialog|elicitation_url_dialog"
+		}
+		if got := groups[0].Matcher; got != wantMatcher {
+			t.Errorf("%s matcher = %q, want %q", event, got, wantMatcher)
+		}
 		h := groups[0].Hooks[0]
 		if h.Type != "command" || h.Timeout != TurnHookTimeoutSeconds {
 			t.Errorf("%s: %+v", event, h)
@@ -47,7 +56,7 @@ func turnHookCommands(t *testing.T, settings string) map[string]string {
 }
 
 // TestWorkerTurnHook: a claude worker given a turn hook runs it when a prompt
-// is submitted and when a turn stops, in every mode, and the document stays
+// is submitted, when a turn stops or fails and when a dialog opens, in every mode, and the document stays
 // one Claude Code's settings schema accepts. A launch that is not a claude
 // worker, or has no hook, sets none.
 func TestWorkerTurnHook(t *testing.T) {
@@ -73,7 +82,7 @@ func TestWorkerTurnHook(t *testing.T) {
 	for _, mode := range []string{"", "acceptEdits", "plan"} {
 		settings := workerSettingsOf(build(t, "claude", mode, hook, true).Invocation.Args)
 		got := turnHookCommands(t, settings)
-		if len(got) != 2 || got["Stop"] != hook || got["UserPromptSubmit"] != hook {
+		if len(got) != 4 || got["Stop"] != hook || got["UserPromptSubmit"] != hook || got["StopFailure"] != hook || got["Notification"] != hook {
 			t.Errorf("mode %q: hooks = %q", mode, got)
 		}
 		var doc any
