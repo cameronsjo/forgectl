@@ -251,7 +251,7 @@ func TestBuildInvocation_WorkerFloor(t *testing.T) {
 			// commit and push unprompted would be looser than its mode.
 			if mode == "acceptEdits" {
 				want[len(want)-1] = `{"useAutoModeDuringPlan":false,"editorMode":"normal","autoMode":{"classifyAllShell":true},"permissions":{` +
-					`"allow":["Bash(go test *)","Bash(go build *)","Bash(make *)","Bash(git add *)","Bash(git commit *)","Bash(git push *)","Bash(gh pr create *)","Bash(gh pr view *)"]}}`
+					`"allow":["Bash(go test *)","Bash(go build *)","Bash(make *)","Bash(git add *)","Bash(git commit *)","Bash(git push *)","Bash(gh pr create *)","Bash(gh pr view *)","Bash(forgectl surface send coordinator *)"]}}`
 			}
 			if args := built.Invocation.Args; len(args) < len(want) || !slices.Equal(args[:len(want)], want) {
 				t.Errorf("worker argv %q, want it to start %q", args, want)
@@ -585,6 +585,7 @@ func TestWorkerClaudeSettingsJSON(t *testing.T) {
 		"Bash(go test *)", "Bash(go build *)", "Bash(make *)",
 		"Bash(git add *)", "Bash(git commit *)", "Bash(git push *)",
 		"Bash(gh pr create *)", "Bash(gh pr view *)",
+		"Bash(forgectl surface send coordinator *)",
 	}
 	for _, tc := range []struct {
 		name, json string
