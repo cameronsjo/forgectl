@@ -14,7 +14,8 @@ import (
 var codexStart = time.Date(2026, 12, 24, 5, 20, 0, 0, time.UTC)
 
 // putRollout writes the captured rollout for cwd, with each old/new pair in
-// edits replaced, and returns its path.
+// edits replaced, and returns its path with symlinks resolved, as
+// FindCodexRollout reports it: on macOS t.TempDir is behind one.
 func putRollout(t *testing.T, home, day, id, cwd string, edits ...string) string {
 	t.Helper()
 	b, err := os.ReadFile("testdata/codex-rollout.jsonl")
@@ -30,7 +31,11 @@ func putRollout(t *testing.T, home, day, id, cwd string, edits ...string) string
 	if err := os.WriteFile(path, []byte(text), 0o600); err != nil { //nolint:gosec // G703: a path under t.TempDir
 		t.Fatal(err)
 	}
-	return path
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resolved
 }
 
 func TestReadCodexRollout(t *testing.T) {

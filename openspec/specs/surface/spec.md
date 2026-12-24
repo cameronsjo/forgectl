@@ -567,7 +567,7 @@ Every worker launch SHALL set `FORGECTL_DRAIN_WORKER=1` in the worker's environm
 - **THEN** `surface status` exits 1
 
 ### Requirement: Worker usage
-`surface usage <name>` SHALL price that worker's session from the transcript its ledger row records, asking nothing of GitHub. Exit 0 priced, 1 not priced with the reason, 2 usage, including no name.
+`surface usage <name>` SHALL price the session of a worker whose ledger row records a transcript, from that transcript. A codex worker's row records none, and the "Codex worker usage" requirement covers it. The command MUST ask nothing of GitHub for any worker. Exit 0 priced, 1 not priced with the reason, 2 usage, including no name.
 
 #### Scenario: No name
 - **WHEN** `surface usage` runs with no worker name

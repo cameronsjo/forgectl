@@ -14,3 +14,12 @@
 #### Scenario: Codex run by the worker
 - **WHEN** the worker itself ran `codex exec` in its worktree
 - **THEN** that session is not read as the worker's
+
+## MODIFIED Requirements
+
+### Requirement: Worker usage
+`surface usage <name>` SHALL price the session of a worker whose ledger row records a transcript, from that transcript. A codex worker's row records none, and the "Codex worker usage" requirement covers it. The command MUST ask nothing of GitHub for any worker. Exit 0 priced, 1 not priced with the reason, 2 usage, including no name.
+
+#### Scenario: No name
+- **WHEN** `surface usage` runs with no worker name
+- **THEN** it exits 2 saying to give one
