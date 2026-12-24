@@ -22,6 +22,10 @@ func TestJudge(t *testing.T) {
 	fresh := JobState{FirstSeen: now, LastStart: now, Outcome: OutcomeOK}
 	working := AgentStatus{Kind: "launchd", Installed: true, Loaded: true}
 	late := JobState{FirstSeen: now.Add(-2 * time.Hour), Outcome: OutcomeOK}
+	// A recorded job carries its schedule.
+	for _, st := range []*JobState{&fresh, &late} {
+		st.Schedule = "every 1h"
+	}
 	for _, tc := range []struct {
 		name         string
 		states       map[string]JobState
@@ -58,6 +62,22 @@ func TestShownArgv(t *testing.T) {
 	want := []string{"curl", "--token", "[redacted-arg]", "https://example.com/ping", "-o", "/tmp/x", "[redacted-arg]"}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q", got)
+	}
+	for _, tc := range []struct {
+		argv []string
+		hide bool
+	}{
+		{[]string{"curl", "-u", "me:s3cretpw"}, true},
+		{[]string{"curl", "-sume:s3cretpw"}, true},
+		{[]string{"/usr/bin/mysqldump", "-phunter2pass"}, true},
+		{[]string{"/bin/sh", "-c", "mysql -u me -phunter2pass db"}, true},
+		{[]string{"rsync", "-u", "host:/a"}, false},
+		{[]string{"mkdir", "-p", "/a"}, false},
+		{[]string{"serve", "-p8080"}, false},
+	} {
+		if last := ShownArgv(tc.argv)[len(tc.argv)-1]; (last == "[redacted-arg]") != tc.hide {
+			t.Errorf("%q shows %q", tc.argv, last)
+		}
 	}
 }
 
@@ -163,7 +183,7 @@ func TestReadPlist(t *testing.T) {
 				}
 				return
 			}
-			want := config.ScheduleJob{Name: "prune-notes", Command: []string{"/usr/local/bin/prune", "--days", "14"}, Every: tc.every, At: tc.at, Dir: "/"}
+			want := config.ScheduleJob{Name: "prune-notes", Command: []string{"/usr/local/bin/prune", "--days", "14"}, Every: tc.every, At: tc.at, Dir: "/", TimeoutSeconds: 86400}
 			if c.Refusal != "" || !reflect.DeepEqual(c.Job, want) {
 				t.Errorf("got %+v (%s)", c.Job, c.Refusal)
 			}
@@ -178,6 +198,7 @@ func TestParseCrontab(t *testing.T) {
 		{"5 4 * * * /usr/bin/prune", "", "04:05", ""},
 		{"*/15 * * * * /usr/bin/prune", "15m", "", ""},
 		{"0 */6 * * * /usr/bin/prune", "6h", "", ""},
+		{"7 */24 * * * /usr/bin/prune", "", "00:07", ""},
 		{"@weekly /usr/bin/prune", "", "sun 00:00", ""},
 		{"*/7 * * * * /usr/bin/prune", "", "", "no equivalent"},
 		{"* * * * * /usr/bin/prune", "", "", "no equivalent"},

@@ -42,7 +42,7 @@ func newScheduleCandidateDTO(c schedule.Candidate) scheduleCandidateDTO {
 	d := scheduleCandidateDTO{ID: c.ID, Source: c.Source, Importable: c.Refusal == "", Reason: c.Refusal,
 		Name: c.Job.Name, Command: schedule.ShownArgv(c.Job.Command), Notes: append([]string{}, c.Notes...)}
 	if d.Importable {
-		d.Schedule = scheduleText(c.Job)
+		d.Schedule = schedule.When(c.Job)
 	}
 	return d
 }
@@ -64,8 +64,8 @@ copy of the plist, or of the whole crontab, under schedule/imported in
 forgectl's config directory. If the original cannot be removed after the job
 is declared, it says so and exits 1; run the same command again.
 
-An entry with a setting a job has no equivalent for is refused. An imported
-job runs as it does today: if it deletes things, consider setting destructive
+An entry with a setting a job has no equivalent for is refused, and a smaller
+difference is a note. An imported job runs for real: if it deletes things, consider setting destructive
 and dry_run_flag on it.
 
 --json prints {"entries": [{"id", "source", "importable", "reason", "name",

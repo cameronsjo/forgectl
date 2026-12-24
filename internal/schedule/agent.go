@@ -106,10 +106,10 @@ func (a Agent) Status(ctx context.Context) AgentStatus {
 	return AgentStatus{Kind: "none"}
 }
 
-// path is the PATH jobs run with. The agent inherits none, and baking in the
+// Path is the PATH jobs run with, from the agent and by hand. The agent inherits none, and baking in the
 // installing shell's would carry over whatever that shell had, so it is the
 // usual places for a user's own tools and then the system's.
-func (a Agent) path() string {
+func (a Agent) Path() string {
 	return resume.AgentPATH(filepath.Join(a.Home, ".local", "bin"), filepath.Join(a.Home, "bin"),
 		"/opt/homebrew/bin", "/usr/local/bin", filepath.Dir(a.Program))
 }
@@ -119,7 +119,7 @@ func (a Agent) launchdSpec() resume.AgentSpec {
 		Label:      AgentLabel,
 		Program:    a.Program,
 		Args:       []string{"schedule", "tick"},
-		Env:        map[string]string{"PATH": a.path()},
+		Env:        map[string]string{"PATH": a.Path()},
 		WorkingDir: a.Store.Dir,
 		LogPath:    a.Store.AgentLogPath(),
 		Interval:   int(config.ScheduleTick.Seconds()),
@@ -149,7 +149,7 @@ func (a Agent) units() ([]File, error) {
 	if err != nil {
 		return nil, err
 	}
-	env := []string{"PATH=" + a.path()}
+	env := []string{"PATH=" + a.Path()}
 	if a.XDGConfigHome != "" {
 		env = append(env, "XDG_CONFIG_HOME="+a.XDGConfigHome)
 	}

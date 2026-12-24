@@ -39,8 +39,9 @@ type ScheduleJob struct {
 }
 
 const (
-	scheduleDefaultTimeout    = time.Hour
-	scheduleMaxTimeoutSeconds = 24 * 60 * 60
+	scheduleDefaultTimeout = time.Hour
+	// ScheduleMaxTimeoutSeconds is the longest a run may take.
+	ScheduleMaxTimeoutSeconds = 24 * 60 * 60
 	// ScheduleTick is how often the installed agent looks for due jobs, and
 	// so the shortest interval a job can ask for.
 	ScheduleTick        = 5 * time.Minute
@@ -52,7 +53,8 @@ var (
 	scheduleDaysRe   = regexp.MustCompile(`^([0-9]{1,4})([dw])$`)
 	scheduleClockRe  = regexp.MustCompile(`^([0-9]{2}):([0-9]{2})$`)
 	scheduleWeekdays = [7]string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
-	scheduleShells   = map[string]bool{"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true}
+	// sh, bash, zsh, dash, ash, ksh, mksh, csh, tcsh, fish, and bash-5.2.
+	scheduleShellRe = regexp.MustCompile(`^(ba|z|da|a|k|mk|pdk|c|tc|fi)?sh[-.0-9]*$`)
 )
 
 // ValidScheduleName reports whether s can name a job, and so a log file.
@@ -103,8 +105,8 @@ func (j ScheduleJob) validate() error {
 	if j.Dir != "" && !filepath.IsAbs(j.Dir) && j.Dir != "~" && !strings.HasPrefix(j.Dir, "~/") || badScheduleText(j.Dir) {
 		return fmt.Errorf("dir %s must be an absolute path or start with ~/", quoteConfigValue(j.Dir))
 	}
-	if j.TimeoutSeconds < 0 || j.TimeoutSeconds > scheduleMaxTimeoutSeconds {
-		return fmt.Errorf("timeout_seconds %d is out of range: use 0 (the default) up to %d", j.TimeoutSeconds, scheduleMaxTimeoutSeconds)
+	if j.TimeoutSeconds < 0 || j.TimeoutSeconds > ScheduleMaxTimeoutSeconds {
+		return fmt.Errorf("timeout_seconds %d is out of range: use 0 (the default) up to %d", j.TimeoutSeconds, ScheduleMaxTimeoutSeconds)
 	}
 	return j.validateDryRun()
 }
@@ -125,15 +127,22 @@ func (j ScheduleJob) validateDryRun() error {
 	// The flag goes last. Where the program would not read it as a flag, the
 	// "dry" run would delete for real, so refuse.
 	const wontReach = "dry_run_flag is added at the end of command, where it would not take effect: "
-	shell := false
+	shell, env := false, false
 	for _, arg := range j.Command {
+		base := filepath.Base(arg)
+		long := strings.HasPrefix(arg, "--")
+		short := strings.HasPrefix(arg, "-") && !long
 		switch {
 		case arg == "--":
 			return errors.New(wontReach + "command holds a --")
-		case scheduleShells[filepath.Base(arg)]:
+		case scheduleShellRe.MatchString(base):
 			shell = true
-		case shell && strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") && strings.Contains(arg, "c"):
+		case base == "env":
+			env = true
+		case shell && (short && strings.Contains(arg, "c") || strings.HasPrefix(arg, "--command")):
 			return errors.New(wontReach + "command runs a shell's -c string; put the script in a file")
+		case env && !shell && (short && strings.Contains(arg, "S") || strings.HasPrefix(arg, "--split-string")):
+			return errors.New(wontReach + "command uses env -S; write the words as separate elements")
 		}
 	}
 	return nil

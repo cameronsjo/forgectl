@@ -35,6 +35,7 @@ func newScheduleFixture(t *testing.T) *scheduleFixture {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("PATH", os.Getenv("PATH")) // a run changes it; this restores it
 	path, err := config.ConfigPath()
 	if err != nil {
 		t.Fatal(err)

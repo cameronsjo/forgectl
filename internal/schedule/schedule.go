@@ -41,9 +41,10 @@ const (
 
 // JobState is what forgectl remembers about one job.
 type JobState struct {
-	// FirstSeen is when a tick first saw the job: its first slot is counted
-	// from here.
+	// FirstSeen is when forgectl first saw the job with this Schedule: its
+	// first slot is counted from here.
 	FirstSeen time.Time `json:"first_seen"`
+	Schedule  string    `json:"schedule"`
 	LastStart time.Time `json:"last_start,omitzero"`
 	LastEnd   time.Time `json:"last_end,omitzero"`
 	Outcome   Outcome   `json:"outcome,omitempty"`
@@ -132,7 +133,13 @@ func (s Store) lock(onWait func(), fn func() error) error {
 // Runner runs jobs.
 type Runner struct {
 	Store Store
-	Jobs  []config.ScheduleJob
+	// Jobs reads the declared jobs. It is called again before each run: the
+	// lock and the jobs ahead can take hours, and a job switched back to dry
+	// runs or removed meanwhile must not run live.
+	Jobs func() ([]config.ScheduleJob, error)
+	// Guard, when set, wraps the context once the lock is held, so a signal
+	// ends a run cleanly but a wait for the lock at once.
+	Guard func(context.Context) (context.Context, context.CancelFunc)
 	// Home is the default working directory and what a leading ~/ expands to.
 	Home string
 	Now  func() time.Time
@@ -144,16 +151,24 @@ type Runner struct {
 // recorded, not returned: the error is for a tick that could not do its work.
 func (r Runner) Tick(ctx context.Context) error {
 	return r.Store.lock(nil, func() error {
-		states, err := r.Store.Load()
+		ctx, stop := r.guard(ctx)
+		defer stop()
+		jobs, states, err := r.load()
 		if err != nil {
 			return err
 		}
-		if r.reconcile(states) {
-			if err := r.Store.save(states); err != nil {
+		if err := r.Store.save(states); err != nil {
+			return err
+		}
+		for _, first := range jobs {
+			now, err := r.Jobs()
+			if err != nil {
 				return err
 			}
-		}
-		for _, job := range r.Jobs {
+			job, ok := find(now, first.Name)
+			if !ok || When(job) != states[job.Name].Schedule {
+				continue // removed or rescheduled since; the next tick sees to it
+			}
 			when, err := job.When()
 			if err != nil {
 				return err
@@ -173,48 +188,100 @@ func (r Runner) Tick(ctx context.Context) error {
 	})
 }
 
-// RunNow runs one job whatever its schedule says.
-func (r Runner) RunNow(ctx context.Context, job config.ScheduleJob, dryRun bool, onWait func()) (JobState, error) {
+// ErrNoFlag reports a dry run asked of a job that has no dry_run_flag.
+var ErrNoFlag = errors.New("it has no dry_run_flag, so it cannot make a dry run")
+
+// ErrNoJob reports a name no declared job has.
+var ErrNoJob = errors.New("no job has this name; `forgectl schedule list` shows them")
+
+// RunNow runs the named job whatever its schedule says. A dry run of a job
+// that is live is not recorded: it must not stand in for the real run, in the
+// schedule or as the last outcome.
+func (r Runner) RunNow(ctx context.Context, name string, dryRun bool, onWait func()) (JobState, error) {
 	var st JobState
 	err := r.Store.lock(onWait, func() error {
-		if ctx.Err() != nil {
-			return ctx.Err() // stopped while waiting for the lock
-		}
-		states, err := r.Store.Load()
+		ctx, stop := r.guard(ctx)
+		defer stop()
+		jobs, states, err := r.load()
 		if err != nil {
 			return err
 		}
-		r.reconcile(states)
-		st, err = r.run(ctx, states, job, dryRun, "manual", r.Out)
+		job, ok := find(jobs, name)
+		switch {
+		case !ok:
+			return ErrNoJob
+		case dryRun && job.DryRunFlag == "":
+			return ErrNoFlag
+		case dryRun && !job.DryRun():
+			st = JobState{DryRun: true}
+			st.Outcome, st.Exit = r.execute(ctx, job, true, "manual", r.Out)
+			return nil
+		}
+		st, err = r.run(ctx, states, job, job.DryRun(), "manual", r.Out)
 		return err
 	})
 	return st, err
 }
 
-// reconcile brings states in line with the declared jobs, and reports a
-// change. The caller holds the lock, so a run still marked running belongs to
-// a process that died.
-func (r Runner) reconcile(states map[string]JobState) (changed bool) {
-	declared := map[string]bool{}
-	for _, job := range r.Jobs {
-		declared[job.Name] = true
-		st, ok := states[job.Name]
-		if !ok {
-			states[job.Name] = JobState{FirstSeen: r.Now().UTC()}
-			changed = true
-		} else if st.Outcome == OutcomeRunning {
-			st.Outcome, st.Exit = OutcomeInterrupted, -1
-			states[job.Name] = st
-			changed = true
+func (r Runner) guard(ctx context.Context) (context.Context, context.CancelFunc) {
+	if r.Guard == nil {
+		return ctx, func() {}
+	}
+	return r.Guard(ctx)
+}
+
+// load reads the jobs and their state, brought in line. The caller holds the
+// lock.
+func (r Runner) load() ([]config.ScheduleJob, map[string]JobState, error) {
+	jobs, err := r.Jobs()
+	if err != nil {
+		return nil, nil, err
+	}
+	states, err := r.Store.Load()
+	if err != nil {
+		return nil, nil, err
+	}
+	r.reconcile(jobs, states)
+	return jobs, states, nil
+}
+
+func find(jobs []config.ScheduleJob, name string) (config.ScheduleJob, bool) {
+	for _, j := range jobs {
+		if j.Name == name {
+			return j, true
 		}
+	}
+	return config.ScheduleJob{}, false
+}
+
+// When words a job's schedule.
+func When(job config.ScheduleJob) string {
+	if job.Every != "" {
+		return "every " + job.Every
+	}
+	return "at " + job.At
+}
+
+// reconcile brings states in line with the declared jobs. The caller holds the
+// lock, so a run still marked running belongs to a process that died.
+func (r Runner) reconcile(jobs []config.ScheduleJob, states map[string]JobState) {
+	for _, job := range jobs {
+		st := states[job.Name]
+		// A new schedule counts from now, as a new job does: its earlier
+		// slots were never promised, so none of them was missed.
+		if when := When(job); st.Schedule != when {
+			st.Schedule, st.FirstSeen = when, r.Now().UTC()
+		}
+		if st.Outcome == OutcomeRunning {
+			st.Outcome, st.Exit = OutcomeInterrupted, -1
+		}
+		states[job.Name] = st
 	}
 	for name := range states {
-		if !declared[name] {
+		if _, ok := find(jobs, name); !ok {
 			delete(states, name)
-			changed = true
 		}
 	}
-	return changed
 }
 
 // run runs one job and records it. The start is saved first: if this process

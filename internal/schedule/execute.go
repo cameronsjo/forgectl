@@ -68,17 +68,17 @@ func (r Runner) wait(ctx context.Context, job config.ScheduleJob, dryRun bool, o
 	ownGroup(cmd)
 	cmd.WaitDelay = stopGrace
 	err := cmd.Run()
-	if ctx.Err() != nil && cmd.Process != nil {
-		killGroup(cmd.Process.Pid) // whatever outlived the SIGTERM
-	}
+	// The command is gone, but what it started may not be. A run is over only
+	// when its whole group is, or runs could overlap.
+	leftOver := cmd.Process != nil && endGroup(cmd.Process.Pid, stopGrace)
 
 	var exit *osexec.ExitError
 	switch {
-	case err == nil:
-		return OutcomeOK, 0, nil
-	case errors.Is(err, osexec.ErrWaitDelay) && ctx.Err() == nil:
-		// It exited 0 and left a background process holding the output.
-		return OutcomeOK, 0, errors.New("a background process kept the output open; its later output is not logged")
+	case err == nil, errors.Is(err, osexec.ErrWaitDelay) && ctx.Err() == nil:
+		if leftOver {
+			err = errors.New("the command exited and left a process running, which was ended")
+		}
+		return OutcomeOK, 0, err
 	case errors.Is(context.Cause(ctx), errTimeout):
 		return OutcomeTimeout, -1, fmt.Errorf("stopped after %s (timeout_seconds)", job.Timeout())
 	case ctx.Err() != nil:

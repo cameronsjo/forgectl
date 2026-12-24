@@ -12,6 +12,7 @@ import (
 	osexec "os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -95,13 +96,33 @@ func scheduleSetup(deps module.Deps) ([]config.ScheduleJob, schedule.Agent, erro
 	return jobs, agent, nil
 }
 
-func findScheduleJob(jobs []config.ScheduleJob, name string) (config.ScheduleJob, error) {
-	for _, j := range jobs {
-		if j.Name == name {
-			return j, nil
-		}
+// scheduleRunner runs jobs with the agent's PATH, so one that works by hand
+// works from the agent too.
+func scheduleRunner(agent schedule.Agent, out io.Writer) (schedule.Runner, error) {
+	if exe, err := scheduleExecutable(); err == nil {
+		agent.Program = exe
 	}
-	return config.ScheduleJob{}, scheduleUsage(fmt.Errorf("no job is named %s; `forgectl schedule list` shows them", termsafe.QuoteArgMax(name, 0)))
+	if err := os.Setenv("PATH", agent.Path()); err != nil {
+		return schedule.Runner{}, err
+	}
+	return schedule.Runner{Store: agent.Store, Jobs: readScheduleJobs, Guard: scheduleSignals, Home: agent.Home, Now: scheduleNow, Out: out}, nil
+}
+
+// readScheduleJobs reads the jobs from config.toml as it is now.
+func readScheduleJobs() ([]config.ScheduleJob, error) {
+	path, err := config.ConfigPath()
+	if err != nil {
+		return nil, scheduleUsage(termsafe.Error(err))
+	}
+	cfg := config.LoadPath(path)
+	if err := cfg.DecodeError(); err != nil {
+		return nil, scheduleUsage(err)
+	}
+	jobs, err := cfg.ScheduleJobs()
+	if err != nil {
+		return nil, scheduleUsage(err)
+	}
+	return jobs, nil
 }
 
 // scheduleSignals ends ctx on a signal that would otherwise kill forgectl and
@@ -128,15 +149,16 @@ recorded, and ` + "`schedule list`" + ` and ` + "`forgectl doctor`" + ` show it.
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			jobs, agent, err := scheduleSetup(deps)
+			_, agent, err := scheduleSetup(deps)
 			if err != nil {
 				return err
 			}
 			rotateHookLog(agent.Store.AgentLogPath())
-			ctx, stop := scheduleSignals(cmd.Context())
-			defer stop()
-			r := schedule.Runner{Store: agent.Store, Jobs: jobs, Home: agent.Home, Now: scheduleNow, Out: cmd.OutOrStdout()}
-			return r.Tick(ctx)
+			r, err := scheduleRunner(agent, cmd.OutOrStdout())
+			if err != nil {
+				return err
+			}
+			return r.Tick(cmd.Context())
 		},
 	}
 }
@@ -147,38 +169,37 @@ func newScheduleRunCmd(deps module.Deps) *cobra.Command {
 		Use:   "run <name>",
 		Short: "Run one job now",
 		Long: `run starts one job now, whatever its schedule says, and prints its output. The
-run counts as the job's last one, so its next slot is counted from now.
+run counts as the job's last one, so its next slot is counted from now. It gets
+the PATH the agent gives, not your shell's.
 
 A destructive job that is not enabled runs as a dry run here too. --dry-run
-makes a dry run of an enabled one. If another job is running, run waits.
+makes a dry run of an enabled one, which does not count as its last run. If
+another job is running, run waits.
 
 Exit 0 when the job succeeds and 1 when it does not; ` + "`schedule list`" + ` has the
 job's own exit code. 2 means nothing ran.`,
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			jobs, agent, err := scheduleSetup(deps)
+			_, agent, err := scheduleSetup(deps)
 			if err != nil {
 				return err
 			}
-			job, err := findScheduleJob(jobs, args[0])
+			r, err := scheduleRunner(agent, cmd.OutOrStdout())
 			if err != nil {
 				return err
 			}
-			if dryRun && job.DryRunFlag == "" {
-				return scheduleUsage(fmt.Errorf("%s has no dry_run_flag, so it cannot make a dry run", job.Name))
-			}
-			ctx, stop := scheduleSignals(cmd.Context())
-			defer stop()
-			r := schedule.Runner{Store: agent.Store, Jobs: jobs, Home: agent.Home, Now: scheduleNow, Out: cmd.OutOrStdout()}
-			st, err := r.RunNow(ctx, job, dryRun || job.DryRun(), func() {
+			st, err := r.RunNow(cmd.Context(), args[0], dryRun, func() {
 				fmt.Fprintln(cmd.ErrOrStderr(), "forgectl schedule: waiting for another job to finish") //nolint:errcheck // a diagnostic
 			})
+			if errors.Is(err, schedule.ErrNoJob) || errors.Is(err, schedule.ErrNoFlag) {
+				return scheduleUsage(fmt.Errorf("%s: %w", termsafe.QuoteArgMax(args[0], 0), err))
+			}
 			if err != nil {
 				return err
 			}
 			if st.Outcome != schedule.OutcomeOK {
-				return WithExitCode(errors.New("job "+schedule.Describe(job.Name, st)), classExit(classFailed))
+				return WithExitCode(errors.New("job "+schedule.Describe(args[0], st)), classExit(classFailed))
 			}
 			return nil
 		},
@@ -219,13 +240,6 @@ func scheduleMode(dryRun bool) string {
 	return "live"
 }
 
-func scheduleText(job config.ScheduleJob) string {
-	if job.Every != "" {
-		return "every " + job.Every
-	}
-	return "at " + job.At
-}
-
 func newScheduleListDTO(s schedule.JobStatus, store schedule.Store) scheduleJobDTO {
 	optional := func(t time.Time) *time.Time {
 		if t.IsZero() {
@@ -235,7 +249,7 @@ func newScheduleListDTO(s schedule.JobStatus, store schedule.Store) scheduleJobD
 		return &t
 	}
 	d := scheduleJobDTO{
-		Name: s.Job.Name, Schedule: scheduleText(s.Job), Mode: scheduleMode(s.Job.DryRun()), Dir: s.Job.Dir,
+		Name: s.Job.Name, Schedule: schedule.When(s.Job), Mode: scheduleMode(s.Job.DryRun()), Dir: s.Job.Dir,
 		Command:   schedule.ShownArgv(s.Job.Argv(s.Job.DryRun())),
 		LastStart: optional(s.State.LastStart), LastEnd: optional(s.State.LastEnd), Next: optional(s.Next),
 		Trigger: s.State.Trigger, Outcome: string(s.State.Outcome), Overdue: s.Overdue, Log: store.LogPath(s.Job.Name),
@@ -373,10 +387,11 @@ like it holds a credential is withheld. The whole log is the file ` + "`schedule
 			if err != nil {
 				return err
 			}
-			job, err := findScheduleJob(jobs, args[0])
-			if err != nil {
-				return err
+			i := slices.IndexFunc(jobs, func(j config.ScheduleJob) bool { return j.Name == args[0] })
+			if i < 0 {
+				return scheduleUsage(fmt.Errorf("%s: %w", termsafe.QuoteArgMax(args[0], 0), schedule.ErrNoJob))
 			}
+			job := jobs[i]
 			text, err := readTail(agent.Store.LogPath(job.Name), scheduleLogTail)
 			if errors.Is(err, fs.ErrNotExist) {
 				return fmt.Errorf("%s has not run yet", job.Name)

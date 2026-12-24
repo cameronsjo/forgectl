@@ -9,6 +9,7 @@ import (
 	"os"
 	osexec "os/exec"
 	"syscall"
+	"time"
 )
 
 // ownGroup starts cmd in its own process group and makes the end of its
@@ -25,4 +26,18 @@ func ownGroup(cmd *osexec.Cmd) {
 	}
 }
 
-func killGroup(pid int) { _ = syscall.Kill(-pid, syscall.SIGKILL) } // already gone is fine
+// endGroup ends what is left of a group whose leader has exited: SIGTERM, then
+// SIGKILL for what is still there after grace. It reports whether anything was
+// left.
+func endGroup(pid int, grace time.Duration) bool {
+	if syscall.Kill(-pid, syscall.SIGTERM) != nil {
+		return false
+	}
+	for deadline := time.Now().Add(grace); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if syscall.Kill(-pid, 0) != nil {
+			return true
+		}
+	}
+	_ = syscall.Kill(-pid, syscall.SIGKILL) // already gone is fine
+	return true
+}

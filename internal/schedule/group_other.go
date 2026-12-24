@@ -4,10 +4,13 @@
 
 package schedule
 
-import osexec "os/exec"
+import (
+	osexec "os/exec"
+	"time"
+)
 
 // Without process groups the command alone is killed. The agent installs only
 // on macOS and Linux.
 func ownGroup(*osexec.Cmd) {}
 
-func killGroup(int) {}
+func endGroup(int, time.Duration) bool { return false }

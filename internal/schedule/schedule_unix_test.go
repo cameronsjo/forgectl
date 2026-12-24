@@ -18,17 +18,18 @@ import (
 
 type fixture struct {
 	Runner
-	now time.Time
-	out *bytes.Buffer
+	jobs []config.ScheduleJob
+	now  time.Time
+	out  *bytes.Buffer
 }
 
 func newFixture(t *testing.T, jobs ...config.ScheduleJob) *fixture {
 	t.Helper()
-	f := &fixture{now: time.Now(), out: &bytes.Buffer{}}
+	f := &fixture{jobs: jobs, now: time.Now(), out: &bytes.Buffer{}}
 	if err := (config.ScheduleConfig{Jobs: jobs}).Validate(nil); err != nil {
 		t.Fatal(err)
 	}
-	f.Runner = Runner{Store: Store{Dir: filepath.Join(t.TempDir(), "schedule")}, Jobs: jobs, Home: t.TempDir(), Now: func() time.Time { return f.now }, Out: f.out}
+	f.Runner = Runner{Store: Store{Dir: filepath.Join(t.TempDir(), "schedule")}, Jobs: func() ([]config.ScheduleJob, error) { return f.jobs, nil }, Home: t.TempDir(), Now: func() time.Time { return f.now }, Out: f.out}
 	return f
 }
 
@@ -38,7 +39,7 @@ func (f *fixture) tickAfter(t *testing.T, d time.Duration) JobState {
 	if err := f.Tick(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	return f.state(t, f.Jobs[0].Name)
+	return f.state(t, f.jobs[0].Name)
 }
 
 func (f *fixture) state(t *testing.T, name string) JobState {
@@ -120,7 +121,7 @@ func TestDestructiveRunsDryUntilEnabled(t *testing.T) {
 	if st := f.tickAfter(t, 24*time.Hour); !st.DryRun || !strings.Contains(f.log(t, "a"), "args: --dry-run") {
 		t.Errorf("%+v\n%s", st, f.log(t, "a"))
 	}
-	f.Jobs[0].Enabled = true
+	f.jobs[0].Enabled = true
 	if st := f.tickAfter(t, 24*time.Hour); st.DryRun || !strings.HasSuffix(strings.TrimSpace(strings.Split(f.log(t, "a"), "live)\n")[1]), "ok, exit 0") {
 		t.Errorf("%+v\n%s", st, f.log(t, "a"))
 	}
@@ -130,7 +131,7 @@ func TestDestructiveRunsDryUntilEnabled(t *testing.T) {
 func TestTick_InterruptedRunWaitsForItsSlot(t *testing.T) {
 	f := newFixture(t, shJob("a", "printf x >> ran"))
 	f.tickAfter(t, 0)
-	if err := f.Store.save(map[string]JobState{"a": {FirstSeen: f.now, LastStart: f.now, Outcome: OutcomeRunning, Exit: -1}, "gone": {}}); err != nil {
+	if err := f.Store.save(map[string]JobState{"a": {FirstSeen: f.now, Schedule: "every 24h", LastStart: f.now, Outcome: OutcomeRunning, Exit: -1}, "gone": {}}); err != nil {
 		t.Fatal(err)
 	}
 	if st := f.tickAfter(t, 5*time.Minute); st.Outcome != OutcomeInterrupted || f.count(t) != 0 {
@@ -151,7 +152,7 @@ func TestRun_TimeoutAndStopEndTheGroup(t *testing.T) {
 	f := newFixture(t, job)
 
 	stopped := func(what string, want Outcome, ctx context.Context) {
-		st, err := f.RunNow(ctx, job, false, nil)
+		st, err := f.RunNow(ctx, "a", false, nil)
 		if err != nil || st.Outcome != want || st.Exit != -1 {
 			t.Errorf("%s: %+v, %v", what, st, err)
 		}
@@ -187,5 +188,86 @@ func TestLoad_CorruptStateRunsNothing(t *testing.T) {
 	}
 	if err := f.Tick(t.Context()); err == nil || !strings.Contains(err.Error(), "state.json") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// Switching a job back to dry runs, or removing it, while a tick is on an
+// earlier job must hold for that same tick.
+func TestTick_RereadsConfigBeforeEachJob(t *testing.T) {
+	del := config.ScheduleJob{Name: "del", Command: []string{"/bin/echo", "DELETING"}, Every: "24h", Destructive: true, DryRunFlag: "--dry-run", Enabled: true}
+	f := newFixture(t, shJob("first", "true"), del, shJob("removed", "printf x >> ran"))
+	f.tickAfter(t, 0)
+	calls := 0
+	f.Jobs = func() ([]config.ScheduleJob, error) {
+		calls++
+		if calls > 2 { // the tick's own read, then the one before "first"
+			del.Enabled = false
+			return []config.ScheduleJob{f.jobs[0], del}, nil
+		}
+		return f.jobs, nil
+	}
+	f.tickAfter(t, 24*time.Hour)
+	if log := f.log(t, "del"); !strings.Contains(log, "DELETING --dry-run") {
+		t.Errorf("a job switched back to dry runs ran live:\n%s", log)
+	}
+	if f.count(t) != 0 {
+		t.Error("a removed job ran")
+	}
+}
+
+func TestTick_NewScheduleMissesNoSlot(t *testing.T) {
+	f := newFixture(t, shJob("a", "printf x >> ran"))
+	f.now = time.Date(2026, 12, 24, 3, 0, 0, 0, time.Local)
+	f.jobs[0].Every, f.jobs[0].At = "", "04:00"
+	f.tickAfter(t, 0)
+	f.tickAfter(t, time.Hour)
+	f.jobs[0].At = "05:00"
+	f.tickAfter(t, 6*time.Hour) // 10:00: 05:00 has passed, but was not the schedule then
+	if n := f.count(t); n != 1 {
+		t.Errorf("ran %d times, want 1", n)
+	}
+	f.tickAfter(t, 19*time.Hour)
+	if n := f.count(t); n != 2 {
+		t.Errorf("ran %d times by the next day's slot, want 2", n)
+	}
+}
+
+func TestRunNow_DryRunOfLiveJobIsNotItsLastRun(t *testing.T) {
+	f := newFixture(t, config.ScheduleJob{Name: "a", Command: []string{"/bin/echo", "go"}, Every: "24h", Destructive: true, Enabled: true, DryRunFlag: "-n"})
+	f.tickAfter(t, 0)
+	f.now = f.now.Add(23 * time.Hour)
+	if st, err := f.RunNow(t.Context(), "a", true, nil); err != nil || st.Outcome != OutcomeOK || !st.DryRun {
+		t.Fatalf("%+v, %v", st, err)
+	}
+	if st := f.state(t, "a"); !st.LastStart.IsZero() {
+		t.Errorf("the dry run was recorded: %+v", st)
+	}
+	if st := f.tickAfter(t, time.Hour); st.Outcome != OutcomeOK || st.DryRun {
+		t.Errorf("the real run did not happen at its slot: %+v", st)
+	}
+}
+
+func TestRun_EndsWhatTheCommandLeft(t *testing.T) {
+	// Output redirected, so nothing but the group shows the child is there.
+	job := shJob("a", `(trap "sleep 0.3; echo clean > cleaned; exit" TERM; while :; do sleep 0.05; done) >/dev/null 2>&1 & sleep 0.2`)
+	f := newFixture(t, job)
+	if st, err := f.RunNow(t.Context(), "a", false, nil); err != nil || st.Outcome != OutcomeOK {
+		t.Fatalf("%+v, %v", st, err)
+	}
+	if _, err := os.Stat(filepath.Join(f.Home, "cleaned")); err != nil {
+		t.Error("the child got no time to clean up")
+	}
+	if !strings.Contains(f.log(t, "a"), "left a process running") {
+		t.Errorf("log = %q", f.log(t, "a"))
+	}
+}
+
+func TestKeepCopy_NeverReplaces(t *testing.T) {
+	dir := t.TempDir()
+	a, err1 := keepCopy(dir, "crontab-x", "", []byte("three lines"))
+	b, err2 := keepCopy(dir, "crontab-x", "", []byte("two lines"))
+	got, _ := os.ReadFile(a) //nolint:gosec // G304: a test temp file
+	if err1 != nil || err2 != nil || a == b || string(got) != "three lines" {
+		t.Errorf("%q %q %q %v %v", a, b, got, err1, err2)
 	}
 }

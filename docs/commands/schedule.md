@@ -38,7 +38,7 @@ dry_run_flag = "--dry-run"
 | `dry_run_flag` | The program's own dry-run flag. forgectl trusts it, so read a dry run's log before enabling the job. |
 | `enabled` | Only for a destructive job. To stop any job, remove its block. |
 
-A job with an unknown key or a bad value stops every job, not only that one, and `forgectl doctor` fails on it: a misspelled `destructive` must not turn a dry run into a real one. A `dry_run_flag` is refused where it would not reach the program: after a `--`, or behind a shell's `-c`. Put such a script in a file.
+A job with an unknown key or a bad value stops every job, not only that one, and `forgectl doctor` fails on it: a misspelled `destructive` must not turn a dry run into a real one. A `dry_run_flag` is refused where it would not reach the program: after a `--`, or behind a shell's `-c` or `env -S`. Put such a script in a file.
 
 Do not put a secret in `command`: other processes can read an argv. `list` withholds an argument that looks like a credential.
 
@@ -46,16 +46,17 @@ Do not put a secret in `command`: other processes can read an argv. `list` withh
 
 - The agent looks every five minutes and runs the due jobs one at a time, in config order. A slow job delays the others, by at most its timeout.
 - A slot missed while the machine was asleep or off gives **one** run when it is back, however many were missed.
-- A job that is new to this machine waits for its first slot. Use `schedule run` to try it sooner.
-- `schedule run` counts as the last run. It waits if another job is running.
-- At `timeout_seconds`, or when forgectl is told to stop, the job's process group gets SIGTERM, and SIGKILL 10 seconds later.
+- A job that is new to this machine, or whose schedule you changed, waits for its next slot. Use `schedule run` to try it sooner.
+- Config is read again before each job runs, so an edit or a removal holds at once.
+- `schedule run` counts as the last run, except a `--dry-run` of an enabled job. It waits if another job is running.
+- At `timeout_seconds`, or when forgectl is told to stop, the job's process group gets SIGTERM, and SIGKILL 10 seconds later. So does a background process the command leaves behind when it exits.
 - A run cut short by a crash or power loss is recorded as `interrupted` and is not repeated before its next slot.
 
 ## The agent
 
 `schedule install` writes `~/Library/LaunchAgents/local.forgectl.schedule.plist` on macOS, or `forgectl-schedule.service` and `forgectl-schedule.timer` under `~/.config/systemd/user` on Linux, and loads it. Run it once per machine, and again if forgectl moves. Changing jobs needs no new install.
 
-Jobs get this `PATH`, not your shell's: `~/.local/bin`, `~/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, forgectl's own directory, then the system's. On Linux a user timer runs only while you are logged in, unless `loginctl enable-linger` is on.
+Jobs get this `PATH`, not your shell's, also from `schedule run`: `~/.local/bin`, `~/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, forgectl's own directory, then the system's. On Linux a user timer runs only while you are logged in, unless `loginctl enable-linger` is on.
 
 On another Unix system, run `forgectl schedule tick` every few minutes from your own scheduler.
 
@@ -72,8 +73,10 @@ Both live in `schedule/` in forgectl's config directory: `state.json`, and `logs
 - `--apply` needs the agent installed and loaded, or the job would stop running.
 - An entry with something a job cannot express is refused, not trimmed: `EnvironmentVariables`, `KeepAlive`, `WatchPaths`, a day of the month, a `%` in a cron command, or a crontab line below a variable setting.
 - A cron command becomes `["/bin/sh", "-c", "<line>"]`.
+- The block sets `timeout_seconds = 86400`, the longest limit, since the original had none.
+- An hourly or stepped entry becomes `every`, which counts from the last start and does not keep the clock times. `import` notes this and other differences, such as a LaunchAgent that is not loaded today.
 - Symlinked plists are refused, since another tool manages them.
-- An imported job runs for real, as it does today. If it deletes things, consider `destructive` and `dry_run_flag`.
+- An imported job runs for real. If it deletes things, consider `destructive` and `dry_run_flag`.
 
 To undo an import, remove the job's block, copy the plist back and load it with `launchctl bootstrap gui/$(id -u) <plist>`, or run `crontab <copy>`.
 

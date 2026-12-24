@@ -19,6 +19,9 @@ func scheduleJobs(t *testing.T, body string) ([]ScheduleJob, error) {
 
 func TestScheduleValidate(t *testing.T) {
 	const ok = "name = \"a\"\ncommand = [\"x\"]\nevery = \"1h\"\n"
+	dry := func(argv string) string {
+		return "name = \"a\"\ncommand = [" + argv + "]\nevery = \"1h\"\ndestructive = true\ndry_run_flag = \"-n\""
+	}
 	for _, tc := range []struct{ name, body, want string }{
 		{"minimal", ok, ""},
 		{"unknown key", ok + "enabeld = true", "unknown key"},
@@ -41,6 +44,10 @@ func TestScheduleValidate(t *testing.T) {
 		{"flag after sh -c", "name = \"a\"\ncommand = [\"/bin/sh\", \"-c\", \"rm x\"]\nevery = \"1h\"\ndestructive = true\ndry_run_flag = \"-n\"", "-c string"},
 		{"flag after env bash -lc", "name = \"a\"\ncommand = [\"env\", \"bash\", \"-lc\", \"rm x\"]\nevery = \"1h\"\ndestructive = true\ndry_run_flag = \"-n\"", "-c string"},
 		{"flag after a shell script", "name = \"a\"\ncommand = [\"bash\", \"/x.sh\"]\nevery = \"1h\"\ndestructive = true\ndry_run_flag = \"-n\"", ""},
+		{"flag after csh -c", dry(`"/bin/csh", "-c", "rm x"`), "-c string"},
+		{"flag after a versioned shell", dry(`"bash-5.2", "-c", "rm x"`), "-c string"},
+		{"flag after fish --command", dry(`"fish", "--command", "rm x"`), "-c string"},
+		{"flag after env -S", dry(`"env", "-S", "sh -c 'rm x'"`), "env -S"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := scheduleJobs(t, tc.body)

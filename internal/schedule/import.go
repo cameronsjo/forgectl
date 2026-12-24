@@ -88,6 +88,9 @@ func (im Importer) launchAgents(ctx context.Context) ([]Candidate, error) {
 			c.Refusal = "plutil cannot convert it to JSON"
 		} else {
 			readPlist(&c, []byte(text))
+			if c.Refusal == "" && !im.Agent.launchctl().Print(ctx, c.ID).Loaded {
+				c.Notes = append(c.Notes, "it is not loaded, so it does not run today; importing it starts it")
+			}
 		}
 		out = append(out, c)
 	}
@@ -253,6 +256,12 @@ func (c *Candidate) check() {
 	if c.Refusal != "" {
 		return
 	}
+	// The original had no limit, so the longest one, and it says so.
+	c.Job.TimeoutSeconds = config.ScheduleMaxTimeoutSeconds
+	c.Notes = append(c.Notes, "a run is ended after 24 hours (timeout_seconds), and programs are looked up on the agent's PATH")
+	if c.Job.Every != "" {
+		c.Notes = append(c.Notes, "it runs every "+c.Job.Every+" counted from its last start, not at the clock times it has now")
+	}
 	if err := (config.ScheduleConfig{Jobs: []config.ScheduleJob{c.Job}}).Validate(nil); err != nil {
 		_, reason, _ := strings.Cut(err.Error(), "): ")
 		if reason == "" {
@@ -368,7 +377,9 @@ func cronWhen(f []string) (at, every, refusal string) {
 	if hour == "*" {
 		return "", "1h", ""
 	}
-	if n, ok := cronStep(hour, 24); ok {
+	if n, ok := cronStep(hour, 24); ok && n == 24 {
+		return fmt.Sprintf("00:%02d", m), "", ""
+	} else if ok {
 		return "", fmt.Sprintf("%dh", n), ""
 	}
 	return "", "", no
@@ -429,6 +440,9 @@ func TOML(job config.ScheduleJob) string {
 			b.WriteString(kv[0] + " = " + tomlString(kv[1]) + "\n")
 		}
 	}
+	if job.TimeoutSeconds != 0 {
+		fmt.Fprintf(&b, "timeout_seconds = %d\n", job.TimeoutSeconds)
+	}
 	return b.String()
 }
 
@@ -436,6 +450,29 @@ func TOML(job config.ScheduleJob) string {
 // characters.
 func tomlString(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
+}
+
+// keepCopy writes data to a new file in dir. It never replaces an earlier
+// copy: two imports in one second each keep theirs.
+func keepCopy(dir, name, ext string, data []byte) (string, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", termsafe.Error(err)
+	}
+	for n := 1; ; n++ {
+		path := filepath.Join(dir, name+ext)
+		if n > 1 {
+			path = filepath.Join(dir, fmt.Sprintf("%s-%d%s", name, n, ext))
+		}
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) //nolint:gosec // G304: a name under forgectl's own directory
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return "", termsafe.Error(err)
+		}
+		_, err = f.Write(data)
+		return path, termsafe.Error(errors.Join(err, f.Sync(), f.Close()))
+	}
 }
 
 // Remove takes the original entry away, once its job is declared, and returns
@@ -452,8 +489,7 @@ func (im Importer) Remove(ctx context.Context, c Candidate) (backup string, err 
 		if string(now) != string(c.plist) {
 			return "", errors.New("the plist changed while it was being imported")
 		}
-		backup = filepath.Join(dir, c.ID+"-"+stamp+".plist")
-		if err := WriteFile(backup, c.plist, 0o600); err != nil {
+		if backup, err = keepCopy(dir, c.ID+"-"+stamp, ".plist", c.plist); err != nil {
 			return "", err
 		}
 		_, err = resume.UninstallAgent(ctx, im.Agent.launchAgentsDir(), c.ID, im.Agent.launchctl())
@@ -468,8 +504,7 @@ func (im Importer) Remove(ctx context.Context, c Candidate) (backup string, err 
 	if at < 0 || slices.Contains(lines[at+1:], c.line) {
 		return "", errors.New("the crontab does not hold this line exactly once")
 	}
-	backup = filepath.Join(dir, "crontab-"+stamp)
-	if err := WriteFile(backup, []byte(text+"\n"), 0o600); err != nil {
+	if backup, err = keepCopy(dir, "crontab-"+stamp, "", []byte(text+"\n")); err != nil {
 		return "", err
 	}
 	rest := strings.Join(slices.Delete(lines, at, at+1), "\n")

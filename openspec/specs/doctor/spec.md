@@ -78,3 +78,18 @@ The `forgectl version` check SHALL be `skip` for a source build, and otherwise S
 #### Scenario: Outdated install
 - **WHEN** the Homebrew tap has a newer forgectl
 - **THEN** the `forgectl version` check is `warn` with a hint naming `forgectl upgrade`
+
+### Requirement: Schedule check
+`doctor` SHALL carry a `schedule` check. It MUST be `skip` when no job is declared, `fail` naming each job whose last run did not succeed, `warn` when the agent is not installed and loaded or a job is overdue, and `ok` otherwise. A `[schedule]` section that does not validate MUST be `fail`.
+
+#### Scenario: Last run failed
+- **WHEN** the job `prune-notes` last exited 3
+- **THEN** the `schedule` check is `fail`, names `prune-notes` and its exit code, and its hint names `forgectl schedule log prune-notes`
+
+#### Scenario: Nothing declared
+- **WHEN** `config.toml` declares no job
+- **THEN** the `schedule` check is `skip`
+
+#### Scenario: Overdue
+- **WHEN** a job's slot passed more than 15 minutes ago and it has not started
+- **THEN** the `schedule` check is `warn` and names the job

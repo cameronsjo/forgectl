@@ -30,22 +30,29 @@ A job with `destructive = true` SHALL run with its `dry_run_flag` appended to it
 - **THEN** the config is refused and nothing runs
 
 ### Requirement: Due jobs run once per slot
-`forgectl schedule tick` SHALL run each due job, one at a time in config order. A job is due when the first slot after its last start has passed. Slots missed while the machine slept MUST produce one run, not one each. The first tick that sees a job MUST record it and not run it. `tick` SHALL exit 0 when it could do its work, whether or not a job failed, since the failure is recorded.
+`forgectl schedule tick` SHALL run each due job, one at a time in config order. A job is due when the first slot after its last start has passed. Slots missed while the machine slept MUST produce one run, not one each. The first tick that sees a job, or a changed schedule on one, MUST record it and not run it. Each job's config MUST be read again just before it runs. `tick` SHALL exit 0 when it could do its work, whether or not a job failed, since the failure is recorded.
 
 #### Scenario: Asleep through three slots
 - **WHEN** a daily job's machine sleeps for three days and then wakes
 - **THEN** the next tick runs the job once
 
+#### Scenario: Switched back to dry runs during a tick
+- **WHEN** `enabled` is removed from a destructive job while the tick runs an earlier job
+- **THEN** that same tick runs the job with its `dry_run_flag`
+
 #### Scenario: Newly declared
 - **WHEN** a job is added and the next tick runs
 - **THEN** the job does not run until its first slot after that tick
 
-### Requirement: Runs are bounded and recorded
-A run SHALL get no terminal input, and SHALL be ended, with every process it started in its process group, when it passes `timeout_seconds` or forgectl is told to stop. Each run's start, end, mode, exit code, trigger and outcome (`ok`, `failed`, `timeout`, `interrupted`) SHALL be recorded, and its output appended to that job's log (mode 0600), cut at 10 MiB a run and rotated past 1 MiB. Runs MUST NOT overlap, whether started by the agent or by hand.
+### Requirement: Runs are bounded
+A run SHALL get no terminal input, and SHALL be ended when it passes `timeout_seconds` or forgectl is told to stop: SIGTERM to its process group, then SIGKILL after 10 seconds. Processes left in that group when the command exits MUST be ended the same way. Runs MUST NOT overlap, whether started by the agent or by hand.
 
 #### Scenario: Timeout
 - **WHEN** a job runs past its `timeout_seconds`
 - **THEN** its process group is ended, its outcome is `timeout`, and the tick goes on to the next job
+
+### Requirement: Runs are recorded
+Each run's start, end, mode, exit code, trigger and outcome (`ok`, `failed`, `timeout`, `interrupted`) SHALL be recorded, and its output appended to that job's log (mode 0600), cut at 10 MiB a run and rotated past 1 MiB.
 
 #### Scenario: Killed mid-run
 - **WHEN** the machine loses power during a run
@@ -53,6 +60,12 @@ A run SHALL get no terminal input, and SHALL be ended, with every process it sta
 
 ### Requirement: Run one job by hand
 `forgectl schedule run NAME` SHALL run the job now, in the mode its config gives, or as a dry run with `--dry-run`. It SHALL print the job's output, exit 0 when the job succeeds, 1 when it does not, and 2 for an unknown name or a `--dry-run` on a job with no `dry_run_flag`.
+
+A `--dry-run` of an enabled job MUST NOT count as its last run.
+
+#### Scenario: Dry run of an enabled job
+- **WHEN** an enabled weekly job is run by hand with `--dry-run` a day before its slot
+- **THEN** its live run still happens at that slot
 
 #### Scenario: Job fails
 - **WHEN** the job exits 3
@@ -80,7 +93,11 @@ A run SHALL get no terminal input, and SHALL be ended, with every process it sta
 - **THEN** it exits 2, names `forgectl schedule install`, and leaves config and the LaunchAgent as they were
 
 ### Requirement: Import refuses what a job cannot express
-An entry with a setting a job cannot express SHALL be listed as not importable, naming the setting and never its value, and `import ID` MUST refuse it.
+An entry with a setting a job cannot express SHALL be listed as not importable, naming the setting and never its value, and `import ID` MUST refuse it. A difference in how or when an importable entry will run SHALL be shown as a note.
+
+#### Scenario: Hourly at a set minute
+- **WHEN** a crontab line runs at `15 * * * *`
+- **THEN** it becomes `every = "1h"`, with a note that the clock times are not kept
 
 #### Scenario: Plist with environment variables
 - **WHEN** a LaunchAgent sets `EnvironmentVariables`

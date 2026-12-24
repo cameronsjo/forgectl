@@ -4,6 +4,7 @@ package schedule
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -19,7 +20,8 @@ const overdueAfter = 3 * config.ScheduleTick
 type JobStatus struct {
 	Job   config.ScheduleJob
 	State JobState
-	// Seen is false until a tick has recorded the job; Next is then zero.
+	// Seen is false until a tick has recorded the job with its present
+	// schedule; Next is then zero.
 	Seen    bool
 	Next    time.Time
 	Overdue bool
@@ -34,17 +36,17 @@ func Statuses(jobs []config.ScheduleJob, states map[string]JobState, now time.Ti
 		if err != nil {
 			return nil, err
 		}
-		st, seen := states[job.Name]
-		js := JobStatus{Job: job, State: st, Seen: seen}
-		if seen {
+		st := states[job.Name]
+		js := JobStatus{Job: job, State: st, Seen: st.Schedule == When(job)}
+		if js.Seen {
 			js.Next = when.Next(st.base().Local())
-			if st.Outcome == OutcomeRunning {
-				if now.Before(st.LastStart.Add(job.Timeout() + 2*stopGrace)) {
-					busy = true
-				} else {
-					// Its process died and no tick has run since to say so.
-					js.State.Outcome = OutcomeInterrupted
-				}
+		}
+		if st.Outcome == OutcomeRunning {
+			if now.Before(st.LastStart.Add(job.Timeout() + 3*stopGrace)) {
+				busy = true
+			} else {
+				// Its process died and no tick has run since to say so.
+				js.State.Outcome = OutcomeInterrupted
 			}
 		}
 		out = append(out, js)
@@ -69,16 +71,23 @@ func (s JobStatus) Failed() bool {
 // looks like a credential, alone or after the flag before it, is withheld.
 func ShownArgv(argv []string) []string {
 	out := make([]string, len(argv))
-	prev := ""
+	prev, line := "", ""
 	for i, arg := range argv {
 		out[i] = arg
-		if withheld(arg) || !withheld(prev) && withheld(prev+" "+arg) {
+		before := line
+		line += " " + arg
+		if withheld(arg) || !withheld(prev) && withheld(prev+" "+arg) ||
+			toolPasswordRe.MatchString(line) && !toolPasswordRe.MatchString(before) {
 			out[i] = redact.ArgMarker
 		}
 		prev = arg
 	}
 	return out
 }
+
+// toolPasswordRe finds the two password spellings redact cannot judge without
+// knowing the program: curl's -u user:password and mysql's -ppassword.
+var toolPasswordRe = regexp.MustCompile(`\bcurl\b.*\s(-\w*u|--user)[ =]?\S+:\S|\b(mysql|mariadb)\S*\s(.*\s)?-p\S`)
 
 func withheld(s string) bool { return redact.Stdout(s) != s }
 
