@@ -5,12 +5,12 @@ package schedule
 import (
 	"fmt"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/redact"
 )
 
@@ -79,7 +79,7 @@ func ShownArgv(argv []string) []string {
 		before := line
 		line += " " + arg
 		if withheld(arg) || !withheld(prev) && withheld(prev+" "+arg) || webhookRe.MatchString(arg) ||
-			slices.ContainsFunc(toolPasswordRes, func(re *regexp.Regexp) bool {
+			slices.ContainsFunc(toolPasswordRes, func(re *lazyregexp.Regexp) bool {
 				return re.MatchString(line) && !re.MatchString(before)
 			}) {
 			out[i] = redact.ArgMarker
@@ -92,16 +92,16 @@ func ShownArgv(argv []string) []string {
 // toolPasswordRes find the password spellings redact cannot judge without
 // knowing the program. Each is matched on its own, so one tool's password does
 // not hide that another's follows it.
-var toolPasswordRes = []*regexp.Regexp{
-	regexp.MustCompile(`\bcurl\b.*\s(-\w*u|--user)[ =]?\S+:\S`),
-	regexp.MustCompile(`\b(mysql|mariadb)\S*\s(.*\s)?-p\S`),
+var toolPasswordRes = []*lazyregexp.Regexp{
+	lazyregexp.New(`\bcurl\b.*\s(-\w*u|--user)[ =]?\S+:\S`),
+	lazyregexp.New(`\b(mysql|mariadb)\S*\s(.*\s)?-p\S`),
 	// Only sshpass's own options may come before its -p: ssh's -p is a port.
-	regexp.MustCompile(`\bsshpass\s+(-v+\s+|-P.*\s)*-v*p\s*\S`),
-	regexp.MustCompile(`\bredis-cli\s(.*\s)?-a\s+\S`),
+	lazyregexp.New(`\bsshpass\s+(-v+\s+|-P.*\s)*-v*p\s*\S`),
+	lazyregexp.New(`\bredis-cli\s(.*\s)?-a\s+\S`),
 }
 
 // webhookRe finds a Slack or Discord webhook URL, whose path is the credential.
-var webhookRe = regexp.MustCompile(`(?i)\b(hooks\.slack(-gov)?\.com/\w+/|discord(app)?\.com/api/(v\d+/)?webhooks/)\w`)
+var webhookRe = lazyregexp.New(`(?i)\b(hooks\.slack(-gov)?\.com/\w+/|discord(app)?\.com/api/(v\d+/)?webhooks/)\w`)
 
 func withheld(s string) bool { return redact.Stdout(s) != s }
 

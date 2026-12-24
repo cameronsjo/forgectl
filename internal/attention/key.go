@@ -6,9 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"regexp"
 	"strconv"
 	"time"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // Tiers: what a row earns on a glanceable surface (the notch). The policy
@@ -26,7 +27,7 @@ const (
 // KeyLen is the length of a row key in hex characters.
 const KeyLen = 16
 
-var keyRe = regexp.MustCompile("^[0-9a-f]{16}$")
+var keyRe = lazyregexp.New("^[0-9a-f]{16}$")
 
 // ValidKey reports whether s is a row key as RowKey writes it.
 func ValidKey(s string) bool { return keyRe.MatchString(s) }

@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -23,6 +22,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 	"github.com/cameronsjo/forgectl/internal/tomlerr"
 )
@@ -907,7 +907,7 @@ var themeRoleSet = func() map[string]bool {
 }()
 
 // hexColorRe matches a strict #rrggbb hex colour — no shorthand, no alpha.
-var hexColorRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+var hexColorRe = lazyregexp.New(`^#[0-9a-fA-F]{6}$`)
 
 // ThemeConfig is the [theme] section: which built-in palette the TUI starts
 // from, which mode it renders in, and any per-role colour overrides. A zero

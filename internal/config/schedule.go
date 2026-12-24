@@ -6,13 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // ScheduleConfig is the [schedule] section: the recurring jobs
@@ -51,9 +52,9 @@ const (
 )
 
 var (
-	scheduleNameRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
-	scheduleDaysRe   = regexp.MustCompile(`^([0-9]{1,4})([dw])$`)
-	scheduleClockRe  = regexp.MustCompile(`^([0-9]{2}):([0-9]{2})$`)
+	scheduleNameRe   = lazyregexp.New(`^[a-z0-9][a-z0-9-]{0,39}$`)
+	scheduleDaysRe   = lazyregexp.New(`^([0-9]{1,4})([dw])$`)
+	scheduleClockRe  = lazyregexp.New(`^([0-9]{2}):([0-9]{2})$`)
 	scheduleWeekdays = [7]string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
 )
 

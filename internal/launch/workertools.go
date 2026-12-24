@@ -3,8 +3,9 @@ package launch
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // ErrWorkerTools reports a [launch.worker] tools list forgectl will not pass
@@ -21,7 +22,7 @@ var ErrWorkerTools = errors.New("launch: [launch.worker] tools")
 // Artifact and DesignSync, the desktop set does not), and a list here would
 // refuse a tool the installed version has. A misspelled capitalized name
 // still drops silently; `forgectl launch which` shows the list to check.
-var workerToolName = regexp.MustCompile(`^[A-Z][A-Za-z0-9]*$`)
+var workerToolName = lazyregexp.New(`^[A-Z][A-Za-z0-9]*$`)
 
 // workerToolsArg checks tools and returns the --tools value, or "" when the
 // key is unset (nil), which keeps every built-in tool.
