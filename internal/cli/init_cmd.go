@@ -275,6 +275,22 @@ const surfaceScaffold = `
 # config_dir = "~/.claude-work"        # absolute, or starting with ~/
 `
 
+// scheduleScaffold is the [schedule] section. Its one job stays commented: a
+// job is a choice, and none runs until `forgectl schedule install`.
+const scheduleScaffold = `
+# ── schedule: recurring jobs (forgectl schedule) ──────────────────────────────
+[schedule]
+# [[schedule.job]]
+# name = "prune-notes"
+# command = ["prune-notes", "/abs/notes"]  # argv, no shell
+# at = "sun 03:00"                         # local time; or every = "7d"
+# dir = "~/"                               # working directory (default: home)
+# timeout_seconds = 0                      # 0 = 3600
+# destructive = true                       # deletes things: runs dry_run instead until enabled
+# dry_run = ["prune-notes", "/abs/notes", "--dry-run"]
+# enabled = false
+`
+
 // initSection is one scaffoldable block: a config.toml section (or, for the
 // empty name, the host-scalar preamble) plus its annotated template.
 type initSection struct {
@@ -317,6 +333,7 @@ var initSections = []initSection{
 	{"attention", "attention", attentionScaffold},
 	{"sweep", "sweep", sweepScaffold},
 	{"surface", "surface", surfaceScaffold},
+	{"schedule", "schedule", scheduleScaffold},
 }
 
 // initModule declares the full-scaffold convenience extension (ADR-0005). It

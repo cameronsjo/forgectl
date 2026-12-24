@@ -56,6 +56,7 @@ Several command groups own their own config section, documented alongside that c
 - [`desk`](commands/desk.md#forgectl-desk-add-file) — `[desk]`, `notify_herdr` and `notify_macos`: whether `desk add` signals the operator through herdr and macOS (both default on)
 - [`attention`](commands/attention.md#config) — `[attention]`, `worker_prefix` (default `cos-`): sessions whose names start with it are tagged `origin: worker`. A refused value exits 2 and names the key
 - [`sweep`](commands/sweep.md#config) — `[sweep]`, `owner`, `since` (YYYY-MM-DD), `briefs` (absolute path) and `reviewers` (cadence-review marker names that count, a claim filter): nothing is defaulted, and a missing key exits 2 and names it; `--owner`, `--since` and `--briefs` override the first three
+- [`schedule`](commands/schedule.md#declaring-a-job) — `[[schedule.job]]`, the recurring jobs one agent runs. An invalid job or an unknown key exits 2 and stops every job until it is fixed
 - [`surface`](#worker-profiles) — `[surface.profiles]`, the named Claude config directories a worker can run under; see [Worker profiles](#worker-profiles). `[surface.identity]`, the GitHub App workers will act as instead of you; see [Worker GitHub identity](#worker-github-identity). The `[surface.rex]`, `[surface.drain]`, `[surface.intake]` and `[surface.merge]` tables belonged to removed features; a config that still holds one loads, whatever the table says, and it does nothing
 
 ## Worker profiles
