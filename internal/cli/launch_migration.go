@@ -479,6 +479,9 @@ func readLockedConfig(path string, readFile func(string) ([]byte, error)) ([]byt
 		return nil, config.Config{}, err
 	}
 	cfg, err := config.DecodeStrict(raw)
+	if err == nil {
+		err = config.CheckScheduleFile(path, cfg.Schedule)
+	}
 	return raw, cfg, err
 }
 

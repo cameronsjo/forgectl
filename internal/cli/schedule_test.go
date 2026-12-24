@@ -240,6 +240,80 @@ func TestScheduleRefusesConfigOthersCanWrite(t *testing.T) {
 	}
 }
 
+// TestConfigWritersKeepUntrustedJobsRefused: every writer leaves a private
+// file, which must not turn jobs another account could have written into
+// trusted ones.
+func TestConfigWritersKeepUntrustedJobsRefused(t *testing.T) {
+	const job = "[[schedule.job]]\nname = \"a\"\ncommand = [\"true\"]\nevery = \"1h\"\n"
+	for name, rewrite := range map[string]func(t *testing.T) error{
+		"init": func(*testing.T) error {
+			cmd := newInitCmd(module.Deps{})
+			cmd.SetArgs(nil)
+			cmd.SetOut(&bytes.Buffer{})
+			return cmd.Execute()
+		},
+		"launch init": func(*testing.T) error {
+			cmd := newLaunchInitCmd(nil)
+			cmd.SetArgs(nil)
+			cmd.SetOut(&bytes.Buffer{})
+			return cmd.Execute()
+		},
+		"launch migrate": func(t *testing.T) error {
+			return migrateLegacyExplicit(scheduleLegacyBoundary(t), nativeMigrationTxnOps()).Err
+		},
+		"automatic merge": func(t *testing.T) error {
+			return migrateLegacyAutomatically(scheduleLegacyBoundary(t), config.Config{}, nativeMigrationTxnOps()).Err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newScheduleFixture(t)
+			f.writeConfig(t, job)
+			if err := os.Chmod(f.configPath, 0o664); err != nil { //nolint:gosec // G302: the test needs a loose mode to prove it is refused
+				t.Fatal(err)
+			}
+			if err := rewrite(t); err == nil || !strings.Contains(err.Error(), "[[schedule.job]]") {
+				t.Errorf("err = %v, want a refusal naming [[schedule.job]]", err)
+			}
+			got, err := os.ReadFile(f.configPath)
+			if err != nil || string(got) != job {
+				t.Errorf("config.toml changed: %q, %v", got, err)
+			}
+			if _, err := f.run("run", "a"); ExitCode(err) != 2 {
+				t.Errorf("the job is trusted after the rewrite: %v", err)
+			}
+			if err := os.Chmod(f.configPath, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := rewrite(t); err != nil {
+				t.Errorf("mode 0600: %v", err)
+			}
+		})
+	}
+}
+
+// scheduleLegacyBoundary adds a claunch.conf beside the fixture's config.toml.
+func scheduleLegacyBoundary(t *testing.T) *config.LegacyMigrationBoundary {
+	t.Helper()
+	path, err := config.ConfigPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Dir(filepath.Dir(path))
+	legacy := filepath.Join(base, "claunch", "claunch.conf")
+	if err := os.MkdirAll(filepath.Dir(legacy), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, []byte("[defaults]\nmodel = \"sonnet\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	boundary, err := config.PrepareLegacyMigrationBoundary(config.EnvSnapshot{Home: os.Getenv("HOME"), XDGConfigHome: base, UserConfigHome: base}, config.NativeMigrationFS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = boundary.Close() })
+	return boundary
+}
+
 func TestScheduleImportLaunchAgent(t *testing.T) {
 	f := newScheduleFixture(t)
 	f.writeConfig(t, "# keep me")

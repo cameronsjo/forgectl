@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -53,9 +54,24 @@ var (
 	scheduleDaysRe   = regexp.MustCompile(`^([0-9]{1,4})([dw])$`)
 	scheduleClockRe  = regexp.MustCompile(`^([0-9]{2}):([0-9]{2})$`)
 	scheduleWeekdays = [7]string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
-	// sh, bash, zsh, dash, ash, ksh, mksh, csh, tcsh, fish, and bash-5.2.
-	scheduleShellRe = regexp.MustCompile(`^(ba|z|da|a|k|mk|pdk|c|tc|fi)?sh[-.0-9]*$`)
 )
+
+// scheduleInterpreter is a program that takes code as an argument: name is the
+// program, inline an option that does it, and value an option whose next word
+// is its value and so not yet the script.
+type scheduleInterpreter struct{ name, inline, value *regexp.Regexp }
+
+var scheduleInterpreters = []scheduleInterpreter{
+	// sh, bash, zsh, dash, ash, ksh, mksh, csh, tcsh, and bash-5.2.
+	{regexp.MustCompile(`^(ba|z|da|a|k|mk|pdk|c|tc)?sh[-.0-9]*$`), regexp.MustCompile(`^(-[^-]*c|--command)`), regexp.MustCompile(`^([-+][^-]*[oO]|--rcfile|--init-file)$`)},
+	{regexp.MustCompile(`^fish[-.0-9]*$`), regexp.MustCompile(`^(-[^-]*c|--command)`), regexp.MustCompile(`^(-[^-]*[CDdfop]|--(init-command|debug|debug-output|debug-stack-frames|features|profile|profile-startup))$`)},
+	// An option letter that takes the rest of its word, as in perl -MList::Util,
+	// ends the search for the code letter.
+	{regexp.MustCompile(`^python[.0-9]*$`), regexp.MustCompile(`^-[^-cmWX]*c`), regexp.MustCompile(`^-[^-cmWX]*[WX]$`)},
+	{regexp.MustCompile(`^perl[.0-9]*$`), regexp.MustCompile(`^-[^-CDFIMVdimx]*[eE]`), regexp.MustCompile(`^-I$`)},
+	{regexp.MustCompile(`^ruby[.0-9]*$`), regexp.MustCompile(`^-[^-CEFIKTWirx]*e`), regexp.MustCompile(`^-[CEIr]$`)},
+	{regexp.MustCompile(`^node(js)?$`), regexp.MustCompile(`^(-e|-p|-pe|--eval|--print)(=|$)`), regexp.MustCompile(`^(-r|--require|--import|-C|--conditions)$`)},
+}
 
 // ValidScheduleName reports whether s can name a job, and so a log file.
 func ValidScheduleName(s string) bool { return scheduleNameRe.MatchString(s) }
@@ -127,21 +143,27 @@ func (j ScheduleJob) validateDryRun() error {
 	// The flag goes last. Where the program would not read it as a flag, the
 	// "dry" run would delete for real, so refuse.
 	const wontReach = "dry_run_flag is added at the end of command, where it would not take effect: "
-	shell, env := false, false
+	interp, env := -1, false // interp indexes scheduleInterpreters
+	options, value := false, false
 	for _, arg := range j.Command {
 		base := filepath.Base(arg)
-		long := strings.HasPrefix(arg, "--")
-		short := strings.HasPrefix(arg, "-") && !long
+		dash := strings.HasPrefix(arg, "-")
+		found := slices.IndexFunc(scheduleInterpreters, func(in scheduleInterpreter) bool { return in.name.MatchString(base) })
 		switch {
 		case arg == "--":
 			return errors.New(wontReach + "command holds a --")
-		case scheduleShellRe.MatchString(base):
-			shell = true
+		case found >= 0:
+			interp, options, value = found, true, false
 		case base == "env":
 			env = true
-		case shell && (short && strings.Contains(arg, "c") || strings.HasPrefix(arg, "--command")):
-			return errors.New(wontReach + "command runs a shell's -c string; put the script in a file")
-		case env && !shell && (short && strings.Contains(arg, "S") || strings.HasPrefix(arg, "--split-string")):
+		case options && scheduleInterpreters[interp].inline.MatchString(arg):
+			return errors.New(wontReach + "command runs a shell's -c string or an interpreter's inline code; put the script in a file")
+		case options:
+			// The first word that is neither an option nor an option's value is
+			// the script, and what follows it is the script's own.
+			options = dash || strings.HasPrefix(arg, "+") || value
+			value = scheduleInterpreters[interp].value.MatchString(arg)
+		case env && interp < 0 && (dash && !strings.HasPrefix(arg, "--") && strings.Contains(arg, "S") || strings.HasPrefix(arg, "--split-string")):
 			return errors.New(wontReach + "command uses env -S; write the words as separate elements")
 		}
 	}
@@ -294,6 +316,24 @@ func (c Config) ScheduleFileError() error {
 		return nil
 	}
 	return fmt.Errorf("[[schedule.job]] is not trusted, so no job runs: %w; make the file yours and run `chmod go-w` on it", c.fileTrust)
+}
+
+// CheckScheduleFile refuses a config file others can write when sc, its
+// [schedule] section, declares a job. Every writer replaces config.toml with a
+// private file, so rewriting such a file would make its jobs trusted at the
+// next load.
+func CheckScheduleFile(path string, sc ScheduleConfig) error {
+	if len(sc.Jobs) == 0 {
+		return nil
+	}
+	_, trust, err := readPathTrust(path)
+	if err != nil {
+		return err
+	}
+	if trust != nil {
+		return fmt.Errorf("not rewriting a config that declares [[schedule.job]] and that others can write: %w; check that the jobs are yours, then make the file yours and run `chmod go-w` on it", trust)
+	}
+	return nil
 }
 
 // ScheduleDir is where forgectl keeps the jobs' state and logs.

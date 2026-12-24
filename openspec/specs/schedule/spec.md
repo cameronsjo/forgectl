@@ -24,22 +24,33 @@ A `[schedule]` section that does not validate, or that holds an unknown key, MUS
 - **THEN** it exits 2 naming the unknown key and starts no job
 
 ### Requirement: A config others can write runs nothing
-`schedule tick`, `schedule run` and `schedule import --apply` MUST exit 2, running and changing nothing, when `config.toml` is not owned by the user or root, or is writable by group or other. `tick` and `run` MUST judge the file again just before each job.
+`schedule tick`, `schedule run` and `schedule import --apply` MUST exit 2, running and changing nothing, when `config.toml` is not owned by the user or root, or is writable by group or other. `tick` and `run` MUST judge the file again just before each job. No forgectl command SHALL rewrite such a file while it declares a job, since the rewritten file is private and its jobs would then run.
 
 #### Scenario: World-writable config
 - **WHEN** `config.toml` declares a due job and has mode 0666
 - **THEN** `schedule tick` exits 2 naming the file and its mode, and starts no job
 
+#### Scenario: Init on a config others can write
+- **WHEN** `config.toml` declares a job and has mode 0664, and `forgectl init` is run
+- **THEN** it fails naming the file, and the file's bytes and mode are unchanged
+
 ### Requirement: Destructive jobs run dry until enabled
-A job with `destructive = true` SHALL run with its `dry_run_flag` appended to its command until it also sets `enabled = true`. A destructive job with neither MUST be refused, as MUST `enabled` or `dry_run_flag` on a job that is not destructive, and a `dry_run_flag` on a command it could not reach (a shell's `-c` string, or arguments after `--`).
+A job with `destructive = true` SHALL run with its `dry_run_flag` appended to its command until it also sets `enabled = true`. A destructive job with neither MUST be refused, as MUST `enabled` or `dry_run_flag` on a job that is not destructive.
 
 #### Scenario: Not enabled yet
 - **WHEN** a job has `command = ["prune", "~/notes"]`, `destructive = true` and `dry_run_flag = "--dry-run"`
 - **THEN** its runs execute `prune ~/notes --dry-run` and `schedule list` shows its mode as `dry-run`
 
+### Requirement: A dry-run flag must reach the program
+A `dry_run_flag` MUST be refused on a command it could not reach: a shell's `-c` string, inline code for python, perl, ruby or node, or arguments after `--`. An option after the shell's or interpreter's script is the script's own and MUST NOT be refused as inline code.
+
 #### Scenario: Flag cannot reach the program
 - **WHEN** a destructive job's command is `["/bin/sh", "-c", "rm -rf x"]` with a `dry_run_flag`
 - **THEN** the config is refused and nothing runs
+
+#### Scenario: A script's own -c
+- **WHEN** a destructive job's command is `["bash", "/opt/prune.sh", "-c", "conf"]` with a `dry_run_flag`
+- **THEN** the config is accepted
 
 ### Requirement: Due jobs run once per slot
 `forgectl schedule tick` SHALL run each due job, one at a time in config order. A job is due when the first slot after its last start has passed. Slots missed while the machine slept MUST produce one run, not one each. The first tick that sees a job, or a changed schedule on one, MUST record it and not run it. Each job's config MUST be read again just before it runs. `tick` SHALL exit 0 when it could do its work, whether or not a job failed, since the failure is recorded.

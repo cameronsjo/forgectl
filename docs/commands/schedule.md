@@ -38,9 +38,9 @@ dry_run_flag = "--dry-run"
 | `dry_run_flag` | The program's own dry-run flag. forgectl trusts it, so read a dry run's log before enabling the job. |
 | `enabled` | Only for a destructive job. To stop any job, remove its block. |
 
-A job with an unknown key or a bad value stops every job, not only that one, and `forgectl doctor` fails on it: a misspelled `destructive` must not turn a dry run into a real one. A `dry_run_flag` is refused where it would not reach the program: after a `--`, or behind a shell's `-c` or `env -S`. Put such a script in a file.
+A job with an unknown key or a bad value stops every job, not only that one, and `forgectl doctor` fails on it: a misspelled `destructive` must not turn a dry run into a real one. A `dry_run_flag` is refused where it would not reach the program: after a `--`, behind a shell's `-c` or `env -S`, or after inline code for python, perl, ruby or node (`python3 -c`, `perl -e`). Put such a script in a file.
 
-`tick` and `run` refuse, with exit 2, to run jobs from a `config.toml` that someone else could have written: one that is not owned by you or root, or is writable by group or other. `import --apply` refuses it too, and `doctor` fails on it. Check that the jobs are yours, then run `chmod go-w` on the file.
+`tick` and `run` refuse, with exit 2, to run jobs from a `config.toml` that someone else could have written: one that is not owned by you or root, or is writable by group or other. `import --apply` refuses it too, and `doctor` fails on it. `forgectl init`, `launch init` and the `claunch.conf` migration will not rewrite such a file while it declares a job, because the rewrite makes it private and so trusted. Check that the jobs are yours, then run `chmod go-w` on the file.
 
 Do not put a secret in `command`: other processes can read an argv. `list` withholds an argument that looks like a credential.
 
