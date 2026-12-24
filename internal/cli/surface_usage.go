@@ -48,10 +48,10 @@ A codex worker's session is read from codex's own file for it, under
 CODEX_HOME/sessions. forgectl has no codex prices, so usage has priced false
 and costUsd 0, and --json adds "tokens" (input_tokens, cached_input_tokens,
 output_tokens, reasoning_output_tokens, total_tokens) and "last_turn"
-(id, state, started_at, ended_at, tokens). state is working, done or aborted:
-done is how to tell that a codex worker's turn ended. A codex that was killed
+(id, state, started_at, ended_at, tokens). state is working, done, failed or
+aborted: anything but working means the turn ended. A codex that was killed
 mid-turn stays "working", so check surface wait or list as well. --turns adds
-"turns", every turn. After /new in the worker, only the newest session
+"turns", every turn. After /new or /fork in the worker, only the newest session
 counts, and "note" says so. A pi worker has no usage here.
 
 Exit 0: read (priced is false when a model had no price, and costUsd then
@@ -92,8 +92,9 @@ type workerUsageResult struct {
 	// The rest is set for a codex worker only.
 	Tokens   *worker.CodexTokens `json:"tokens,omitempty"`
 	LastTurn *worker.CodexTurn   `json:"last_turn,omitempty"`
-	Turns    []worker.CodexTurn  `json:"turns,omitempty"`
-	Note     string              `json:"note,omitempty"`
+	// Turns is set, maybe to an empty list, when --turns asked for it.
+	Turns *[]worker.CodexTurn `json:"turns,omitempty"`
+	Note  string              `json:"note,omitempty"`
 }
 
 // runWorkerUsage reads one worker's usage from its ledger row and transcript.
@@ -177,7 +178,8 @@ func codexWorkerUsage(row worker.Row, top, codexHome string, turns bool) workerU
 		res.LastTurn = &s.Turns[n-1]
 	}
 	if turns {
-		res.Turns = s.Turns
+		list := append([]worker.CodexTurn{}, s.Turns...)
+		res.Turns = &list
 	}
 	if older > 0 {
 		res.Note = fmt.Sprintf("this is the newest of %d codex sessions in the worktree; the others are not counted", older+1)
@@ -249,8 +251,11 @@ func reportCodexUsage(out io.Writer, res workerUsageResult) error {
 		fmt.Fprintf(&b, "; no price for %s", strings.Join(res.Usage.UnpricedModels, ", "))
 	}
 	b.WriteByte('\n')
-	list, label := res.Turns, "turn"
-	if len(list) == 0 && res.LastTurn != nil {
+	var list []worker.CodexTurn
+	label := "turn"
+	if res.Turns != nil {
+		list = *res.Turns
+	} else if res.LastTurn != nil {
 		list, label = []worker.CodexTurn{*res.LastTurn}, "last turn"
 	}
 	for _, t := range list {

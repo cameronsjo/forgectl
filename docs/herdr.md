@@ -264,14 +264,14 @@ Exit 0: pruned or previewed. Exit 1: the state could not be read or written (the
 
 ### Codex turns and tokens
 
-A codex worker takes no session id at launch and has no per-worker hook, so `surface usage` reads the file codex itself writes: `<CODEX_HOME>/sessions/YYYY/MM/DD/rollout-*.jsonl` (shapes captured from codex-cli 0.180.0). The worker's session is the newest one started in its worktree since its launch, leaving out `codex exec` runs and subagents. forgectl has no codex prices, so `usage` is `{costUsd: 0, byModel: [], priced: false, unpricedModels: [<model>]}`, and `--json` adds:
+A codex worker takes no session id at launch and has no per-worker hook, so `surface usage` reads the file codex itself writes: `<CODEX_HOME>/sessions/YYYY/MM/DD/rollout-*.jsonl` (shapes captured from codex-cli 0.180.0; 0.162.1 writes the same line types). The worker's session is the newest one started in its worktree since its launch, leaving out `codex exec` runs and subagents. forgectl has no codex prices, so `usage` is `{costUsd: 0, byModel: [], priced: false, unpricedModels: [<model>]}`, and `--json` adds:
 
-- `tokens`: `{input_tokens, cached_input_tokens, output_tokens, reasoning_output_tokens, total_tokens}` for the session. Cached input is part of the input, and reasoning part of the output. A subagent's tokens are not counted.
-- `last_turn`: `{id, state, started_at, ended_at, tokens}`. `state` is `working`, `done`, or `aborted` (interrupted, or replaced by a new turn with no end recorded).
+- `tokens`: `{input_tokens, cached_input_tokens, output_tokens, reasoning_output_tokens, total_tokens}` for the session. Cached input is part of the input, and reasoning part of the output. They are the sum of what codex records per model response. A subagent's tokens are not counted.
+- `last_turn`: `{id, state, started_at, ended_at, tokens}`. `state` is `working`, `done`, `failed` (codex ended the turn with an error, such as a full context window), or `aborted` (interrupted, or replaced by a new turn with no end recorded).
 - `turns`, with `--turns`: the same object for every turn.
-- `note`: present when an older session of this worker was left out, which happens after `/new`.
+- `note`: present when an older session of this worker was left out, which happens after `/new` or `/fork`. The left-out session's tokens and turns are not in this output, so right after either there may be no `last_turn` yet.
 
-**Telling that a codex turn ended:** note `last_turn.id` before sending a brief, then poll until `last_turn.id` is another id and `state` is not `working`. This needs no codex `notify` slot and no screen reading. The file cannot say that codex was killed mid-turn: that turn stays `working`, so give the poll a deadline and check `surface wait` or `surface list` as well. `CODEX_HOME` is resolved when the command runs, from the matched launch profile's `env` or else the caller's environment, so run it with the value the worker was launched with.
+**Telling that a codex turn ended:** note `last_turn.id` before sending a brief, then poll until `last_turn.id` is another id and `state` is not `working`; go on only when it is `done`. For the launch brief there is no earlier id, and codex may write the file only when the first turn starts, so exit 1 with no session means keep polling. This needs no codex `notify` slot and no screen reading. The file cannot say that codex was killed mid-turn: that turn stays `working`, so give the poll a deadline and check `surface wait` or `surface list` as well. `CODEX_HOME` is resolved when the command runs, from the matched launch profile's `env` or else the caller's environment, so run it with the value the worker was launched with.
 
 ## Status
 

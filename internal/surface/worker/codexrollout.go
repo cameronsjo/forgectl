@@ -19,7 +19,7 @@ import (
 // line, then one line per event. forgectl reads it to learn a codex worker's
 // turns and tokens, since codex takes no session id at launch and has no
 // per-worker hook (forgectl#1241). The shapes here were captured from
-// codex-cli 0.180.0.
+// codex-cli 0.180.0; 0.162.1 writes the same line types.
 
 // maxRolloutLine bounds one rollout line held in memory. A longer line is
 // skipped: the events read here are far smaller, and a line this size is tool
@@ -39,20 +39,21 @@ type CodexTokens struct {
 	Total           int64 `json:"total_tokens"`
 }
 
-func (t CodexTokens) minus(o CodexTokens) CodexTokens {
-	return CodexTokens{
-		Input:           t.Input - o.Input,
-		CachedInput:     t.CachedInput - o.CachedInput,
-		Output:          t.Output - o.Output,
-		ReasoningOutput: t.ReasoningOutput - o.ReasoningOutput,
-		Total:           t.Total - o.Total,
-	}
+func (t *CodexTokens) add(o CodexTokens) {
+	t.Input += o.Input
+	t.CachedInput += o.CachedInput
+	t.Output += o.Output
+	t.ReasoningOutput += o.ReasoningOutput
+	t.Total += o.Total
 }
 
 // The states of a codex turn.
 const (
 	CodexTurnWorking = "working"
 	CodexTurnDone    = "done"
+	// CodexTurnFailed is a turn codex ended with an error, such as a full
+	// context window.
+	CodexTurnFailed = "failed"
 	// CodexTurnAborted is a turn codex says was interrupted, or one with no
 	// end recorded before the next turn started.
 	CodexTurnAborted = "aborted"
@@ -134,6 +135,10 @@ func FindCodexRollout(codexHome, worktree string, since time.Time) (path string,
 // session started at or after since. Codex names the directories by local
 // date, so one day earlier is read too. A missing root is no files.
 func rolloutsSince(root string, since time.Time) ([]string, error) {
+	// WalkDir does not follow a root that is itself a symlink.
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		root = real
+	}
 	first := since.Local().AddDate(0, 0, -1).Format("2006/01/02")
 	var out []string
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
@@ -202,9 +207,10 @@ func sameDir(a, b string) bool {
 // ReadCodexRollout reads a session's turns and tokens. A line it cannot parse
 // is skipped, since the last one may be half written while the worker runs.
 //
-// A turn's tokens are the growth of the session's running total during it.
-// Codex repeats token_count events with the same total, so adding up each
-// event's own count would count some responses twice.
+// Tokens are the sum of the token_usage_record lines, one per model response.
+// The running total in token_count events is not used: codex overwrites it with
+// the window size when the context overflows, and a fork's continues its
+// parent's.
 func ReadCodexRollout(path string) (CodexSession, error) {
 	f, err := os.Open(path) //nolint:gosec // G304: a rollout FindCodexRollout returned
 	if err != nil {
@@ -213,14 +219,13 @@ func ReadCodexRollout(path string) (CodexSession, error) {
 	defer func() { _ = f.Close() }()
 
 	var s CodexSession
-	var before CodexTokens // the session total when the open turn started
 	r := bufio.NewReader(f)
 	for {
 		line, err := readRolloutLine(r)
-		if bytes.Contains(line, []byte(`"event_msg"`)) || bytes.Contains(line, []byte(`"turn_context"`)) {
+		if bytes.Contains(line, []byte(`"event_msg"`)) || bytes.Contains(line, []byte(`"turn_context"`)) || bytes.Contains(line, []byte(`"token_usage_record"`)) {
 			var l rolloutLine
 			if json.Unmarshal(line, &l) == nil {
-				s.apply(l, &before)
+				s.apply(l)
 			}
 		}
 		if errors.Is(err, io.EOF) {
@@ -233,14 +238,13 @@ func ReadCodexRollout(path string) (CodexSession, error) {
 }
 
 // apply folds one line into s.
-func (s *CodexSession) apply(l rolloutLine, before *CodexTokens) {
+func (s *CodexSession) apply(l rolloutLine) {
 	var p struct {
-		Type   string `json:"type"`
-		TurnID string `json:"turn_id"`
-		Model  string `json:"model"`
-		Info   *struct {
-			Total CodexTokens `json:"total_token_usage"`
-		} `json:"info"`
+		Type   string          `json:"type"`
+		TurnID string          `json:"turn_id"`
+		Model  string          `json:"model"`
+		Usage  CodexTokens     `json:"usage"`
+		Error  json.RawMessage `json:"error"`
 	}
 	if json.Unmarshal(l.Payload, &p) != nil {
 		return
@@ -256,6 +260,16 @@ func (s *CodexSession) apply(l rolloutLine, before *CodexTokens) {
 		}
 		return
 	}
+	if l.Type == "token_usage_record" {
+		s.Tokens.add(p.Usage)
+		for i := len(s.Turns) - 1; i >= 0; i-- {
+			if s.Turns[i].ID == p.TurnID {
+				s.Turns[i].Tokens.add(p.Usage)
+				break
+			}
+		}
+		return
+	}
 	if l.Type != "event_msg" {
 		return
 	}
@@ -268,19 +282,7 @@ func (s *CodexSession) apply(l rolloutLine, before *CodexTokens) {
 		if open != nil {
 			open.State = CodexTurnAborted
 		}
-		*before = s.Tokens
 		s.Turns = append(s.Turns, CodexTurn{ID: p.TurnID, State: CodexTurnWorking, StartedAt: l.Timestamp})
-	case "token_count":
-		if p.Info == nil {
-			return
-		}
-		s.Tokens = p.Info.Total
-		if open != nil {
-			if s.Tokens.Total < before.Total {
-				*before = CodexTokens{} // the running total started over
-			}
-			open.Tokens = s.Tokens.minus(*before)
-		}
 	case "task_complete", "turn_complete", "turn_aborted":
 		// An end that names another turn is not this one's.
 		if open == nil || p.TurnID != "" && open.ID != "" && p.TurnID != open.ID {
@@ -288,9 +290,13 @@ func (s *CodexSession) apply(l rolloutLine, before *CodexTokens) {
 		}
 		at := l.Timestamp
 		open.EndedAt = &at
-		open.State = CodexTurnDone
-		if p.Type == "turn_aborted" {
+		switch {
+		case p.Type == "turn_aborted":
 			open.State = CodexTurnAborted
+		case len(p.Error) > 0 && string(p.Error) != "null":
+			open.State = CodexTurnFailed
+		default:
+			open.State = CodexTurnDone
 		}
 	}
 }

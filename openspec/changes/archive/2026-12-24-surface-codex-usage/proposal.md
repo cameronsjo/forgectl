@@ -4,7 +4,7 @@
 
 ## What Changes
 
-- `surface usage` reads a codex worker's session file under `CODEX_HOME/sessions` and reports its tokens and its last turn (`working`, `done` or `aborted`). `--turns` lists every turn.
+- `surface usage` reads a codex worker's session file under `CODEX_HOME/sessions` and reports its tokens and its last turn (`working`, `done`, `failed` or `aborted`). `--turns` lists every turn.
 - `docs/herdr.md` documents polling `last_turn` as the way to tell that a codex turn ended.
 
 ## Capabilities

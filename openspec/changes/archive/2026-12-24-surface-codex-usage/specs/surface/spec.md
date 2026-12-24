@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Codex worker usage
-`surface usage <name>` for a codex worker SHALL read the newest interactive codex session started in the worker's worktree since its launch, from `CODEX_HOME/sessions`, and report its tokens and its last turn as `working`, `done` or `aborted`; `--turns` SHALL list every turn. Usage MUST read `priced: false`, naming the models. Sessions left out MUST be noted. Exit 0 read, 1 no session found or unreadable, 2 usage, including `--turns` for a worker that is not codex.
+`surface usage <name>` for a codex worker SHALL read the newest interactive codex session started in the worker's worktree since its launch, from `CODEX_HOME/sessions`, and report its tokens and its last turn as `working`, `done`, `failed` or `aborted`; `--turns` SHALL list every turn. Usage MUST read `priced: false`, naming the models. Sessions left out MUST be noted. Exit 0 read, 1 no session found or unreadable, 2 usage, including `--turns` for a worker that is not codex.
 
 #### Scenario: Turn ended
 - **WHEN** a codex worker has finished its second turn and `surface usage w1 --json` runs
