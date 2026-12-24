@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"net/url"
 	"strings"
+	"unicode"
 
 	"github.com/microcosm-cc/bluemonday"
 
@@ -64,11 +65,14 @@ func (linkHosts) Transform(doc *ast.Document, reader text.Reader, _ parser.Conte
 		if host == "" {
 			// Not a link the page will show (the sanitizer drops it), or a
 			// host with no safe display form: say so beside the label.
-			host = "unsafe address"
+			host = unsafeHost
 		}
 		insertHost(l, host)
 	}
 }
+
+// unsafeHost stands for a host ask.DisplayHost has no safe form of.
+const unsafeHost = "unsafe address"
 
 // insertHost puts " (host)" after n, or nothing for "".
 func insertHost(n ast.Node, host string) {
@@ -81,17 +85,23 @@ func insertHost(n ast.Node, host string) {
 // URL: "" when the URL's host is the name a browser opens, else that name in
 // punycode, so a look-alike Unicode host is not taken for the real one. It
 // compares the hosts, not the whole URL, so a URL cannot carry the punycode
-// name in its path to hide the difference.
+// name in its path to hide the difference, and folds case for ASCII only,
+// since Unicode folding takes "ſ" for "s". A host with no safe display form is
+// "unsafe address".
 func disguisedHost(raw string) string {
 	host := ask.DisplayHost(raw)
 	if host == "" {
-		return ""
+		return unsafeHost
 	}
 	u, err := url.Parse(raw)
-	if err != nil || strings.EqualFold(u.Host, host) {
+	if err == nil && isASCII(u.Host) && strings.EqualFold(u.Host, host) {
 		return ""
 	}
 	return host
+}
+
+func isASCII(s string) bool {
+	return strings.IndexFunc(s, func(r rune) bool { return r > unicode.MaxASCII }) < 0
 }
 
 // linkText is the plain text of a link's label.

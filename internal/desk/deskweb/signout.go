@@ -24,8 +24,11 @@ import (
 const signOutsName = "web.signouts"
 
 // maxSignOuts caps the list a server reads. An entry is dropped once its
-// session would have expired, so only sign-outs of the last week are in it.
+// session would have expired, so it stays short.
 const maxSignOuts = 1 << 20
+
+// errSignOutsDamaged reports a sign-out list that cannot be trusted to be whole.
+var errSignOutsDamaged = errors.New("deskweb: " + signOutsName + " is damaged; restart desk serve with --rotate-token, which ends every session, then delete the file")
 
 // signOuts is the list of sessions that were signed out before they expired.
 // Cookies are stateless, so without it a copy of a signed-out cookie would
@@ -65,6 +68,10 @@ func (o signOuts) read() (map[string]int64, error) {
 	if len(b) > maxSignOuts {
 		return nil, fmt.Errorf("deskweb: %s is larger than %d KiB", signOutsName, maxSignOuts>>10)
 	}
+	if len(b) == 0 {
+		// add never writes an empty list, so this one lost its entries.
+		return nil, errSignOutsDamaged
+	}
 	list := map[string]int64{}
 	for _, line := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
 		if line == "" {
@@ -73,7 +80,7 @@ func (o signOuts) read() (map[string]int64, error) {
 		until, hash, ok := strings.Cut(line, " ")
 		n, err := strconv.ParseInt(until, 10, 64)
 		if !ok || err != nil || len(hash) != sha256.Size*2 {
-			return nil, fmt.Errorf("deskweb: %s holds a line that is not a sign-out; run desk serve --rotate-token to end every session, then delete the file", signOutsName)
+			return nil, errSignOutsDamaged
 		}
 		list[hash] = n
 	}
@@ -92,13 +99,18 @@ func (o signOuts) has(session string) (bool, error) {
 // add records session as signed out and drops the entries whose sessions
 // have expired.
 func (o signOuts) add(session string, now time.Time) error {
+	until, err := sessionExpiry(session)
+	if err != nil {
+		return err
+	}
 	return config.WithFileLock(o.path, func() error {
 		list, err := o.read()
 		if err != nil {
 			return err
 		}
-		// A session lasts at most sessionTTL from now, whenever it began.
-		list[sessionHash(session)] = now.Add(sessionTTL).Unix()
+		// The cookie's own expiry, not one counted from now: a cookie issued
+		// while the clock was ahead outlives sessionTTL from here.
+		list[sessionHash(session)] = until
 		var b strings.Builder
 		for hash, until := range list {
 			if until >= now.Unix() {

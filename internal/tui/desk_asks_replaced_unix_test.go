@@ -7,6 +7,7 @@ package tui
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/cameronsjo/forgectl/internal/desk/ask"
@@ -22,6 +23,11 @@ func TestDeskAsksFollowsAReplacedLog(t *testing.T) {
 				t.Fatalf("with no log: %d items, %v", len(m.items), err)
 			}
 			if _, err := s.Add(ask.Ask{Title: "new", Bucket: ask.BucketNow}); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"new one is longer": func(t *testing.T, s *ask.Store, _ *deskAsksModel) {
+			if _, err := s.Add(ask.Ask{Title: "new", Steps: strings.Repeat("x", 4000), Bucket: ask.BucketNow}); err != nil {
 				t.Fatal(err)
 			}
 		},

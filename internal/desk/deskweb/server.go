@@ -309,6 +309,12 @@ func (s *Server) handleSignOut(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
+	// Again now that the body is in: a copy of the cookie could otherwise hold
+	// a request open across a sign-out and finish it afterwards.
+	if s.session(r) == "" {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
 	if !s.keys.csrfOK(sess, r.PostForm.Get("csrf")) {
 		http.Error(w, "forbidden: form token", http.StatusForbidden)
 		return
@@ -564,6 +570,12 @@ func (s *Server) handleRespond(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	// Again now that the body is in: a copy of the cookie could otherwise hold
+	// a request open across a sign-out and finish it afterwards.
+	if s.session(r) == "" {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	if !s.keys.csrfOK(sess, r.PostForm.Get("csrf")) {

@@ -3,7 +3,9 @@
 package deskweb
 
 import (
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -102,21 +104,65 @@ func TestSignOut_ClearsTheCookie(t *testing.T) {
 }
 
 func TestSignOut_DropsExpiredEntries(t *testing.T) {
-	o := signOuts{path: filepath.Join(t.TempDir(), signOutsName)}
-	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	if err := o.add("old", now); err != nil {
+	f := newFixture(t)
+	session := func() string {
+		v, err := f.srv.keys.newSession(f.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	old := session()
+	// Issued while the clock was a month ahead, so it expires a month late.
+	start := f.now
+	f.now = start.Add(30 * 24 * time.Hour)
+	ahead := session()
+	f.now = start
+	for _, v := range []string{old, ahead} {
+		if err := f.srv.outs.add(v, f.now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.now = start.Add(sessionTTL + time.Minute)
+	if err := f.srv.outs.add(session(), f.now); err != nil {
 		t.Fatal(err)
 	}
-	if err := o.add("new", now.Add(sessionTTL+time.Second)); err != nil {
-		t.Fatal(err)
+	if list, err := f.srv.outs.read(); err != nil || len(list) != 2 {
+		t.Fatalf("list = %v, %v; want the expired entry dropped and the other two kept", list, err)
 	}
-	list, err := o.read()
-	if err != nil || len(list) != 1 {
-		t.Fatalf("list = %v, %v; want only the new entry", list, err)
+	if ok, _ := f.srv.outs.has(ahead); !ok {
+		t.Error("an entry was dropped before its cookie expires")
 	}
-	if ok, _ := o.has("new"); !ok {
-		t.Error("the new entry is missing")
+}
+
+// A request whose body arrives after the sign-out is refused.
+func TestSignOut_EndsARequestInFlight(t *testing.T) {
+	f := newFixture(t)
+	f.login()
+	form := url.Values{"csrf": {f.csrf()}, "ask": {f.askID}, "kind": {"done"}}.Encode()
+	body := &signOutMidBody{Reader: strings.NewReader(form), do: func() { f.signOut(f.csrf()) }}
+	req := httptest.NewRequestWithContext(t.Context(), "POST", "/respond", body)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Host = testHost
+	req.AddCookie(f.cookie)
+	rec := httptest.NewRecorder()
+	f.h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("a request held open across the sign-out: status %d, want 401", rec.Code)
 	}
+}
+
+type signOutMidBody struct {
+	io.Reader
+	do func()
+}
+
+func (b *signOutMidBody) Read(p []byte) (int, error) {
+	if b.do != nil {
+		b.do()
+		b.do = nil
+	}
+	return b.Reader.Read(p)
 }
 
 // A list that cannot be read refuses every session, and a sign-out that
@@ -124,11 +170,13 @@ func TestSignOut_DropsExpiredEntries(t *testing.T) {
 func TestSignOut_UnreadableListFailsClosed(t *testing.T) {
 	f := newFixture(t)
 	f.login()
-	if err := os.WriteFile(f.signOutsPath(), []byte("garbage\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if rec := f.do("GET", "/", nil, nil, true); rec.Code != http.StatusUnauthorized {
-		t.Errorf("a damaged sign-out list let a session in: %d", rec.Code)
+	for _, content := range []string{"garbage\n", ""} {
+		if err := os.WriteFile(f.signOutsPath(), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if rec := f.do("GET", "/", nil, nil, true); rec.Code != http.StatusUnauthorized {
+			t.Errorf("a damaged sign-out list (%q) let a session in: %d", content, rec.Code)
+		}
 	}
 	if err := os.Remove(f.signOutsPath()); err != nil {
 		t.Fatal(err)
@@ -159,6 +207,15 @@ func TestRender_SelfLabelledLookalikeHosts(t *testing.T) {
 	for _, md := range []string{"See https://github.com/x", "<https://GitHub.com/x>", "[https://github.com/x](https://github.com/x)", "mail <a@example.com>"} {
 		if got := string(renderSteps(md)); strings.Contains(got, "(") {
 			t.Errorf("%q: a plain host is repeated: %s", md, got)
+		}
+	}
+	for md, want := range map[string]string{
+		"<https://\u017facebook.com/x>":     "(sacebook.com)",
+		"<https://a_b.g\u0456thub.com/x>":   "(unsafe address)",
+		"<https://github.com:@evil.test/x>": "(unsafe address)",
+	} {
+		if got := string(renderSteps(md)); !strings.Contains(got, want) {
+			t.Errorf("%q: want %s: %s", md, want, got)
 		}
 	}
 	it := ask.Item{Ask: ask.Ask{Links: []ask.Link{{URL: cyr}, {Label: cyr, URL: cyr}, {URL: "https://github.com/x"}}}}

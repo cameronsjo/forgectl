@@ -4,7 +4,10 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"strings"
 	"time"
 
@@ -120,9 +123,13 @@ type deskAsksModel struct {
 
 	records []ask.Record
 	offset  int64
-	bad     int
-	items   []ask.Item
-	loadErr string
+	// logFile is the log file last read. replacing is set from when another
+	// file took its place until that one is read.
+	logFile   os.FileInfo
+	replacing bool
+	bad       int
+	items     []ask.Item
+	loadErr   string
 
 	scripts   []DeskAskScript
 	scriptErr string
@@ -176,26 +183,52 @@ func (m *deskAsksModel) readLog() error {
 	if m.opts.Store == nil {
 		return nil
 	}
-	recs, next, bad, err := m.opts.Store.ReadFrom(m.offset)
-	if m.offset > 0 && (err != nil || next < m.offset) {
-		// The log is shorter than what was read of it: the operator moved it
-		// aside or replaced it. Start over on the log that is there now, or
-		// its asks would show beside the old log's, which no longer take an
-		// answer. When this read fails too, what is on screen stays.
-		if recs, next, bad, err = m.opts.Store.ReadFrom(0); err == nil {
-			m.records, m.bad = nil, 0
-		}
+	replaced := m.logReplaced()
+	from := m.offset
+	if replaced {
+		from = 0
+	}
+	recs, next, bad, err := m.opts.Store.ReadFrom(from)
+	if from > 0 && (err != nil || next < from) {
+		// The log is shorter than what was read of it.
+		replaced = true
+		recs, next, bad, err = m.opts.Store.ReadFrom(0)
+	}
+	if replaced && err == nil {
+		// The operator moved the log aside. Its asks no longer take an
+		// answer, so show only what the log there now holds. When the read
+		// fails, what is on screen stays.
+		m.records, m.bad = nil, 0
 	}
 	if err != nil {
 		m.loadErr = err.Error()
 		return err
 	}
-	m.loadErr = ""
+	m.loadErr, m.replacing = "", false
 	m.bad += bad
 	m.records = append(m.records, recs...)
 	m.offset = next
 	m.refold()
 	return nil
+}
+
+// logReplaced reports whether the log is another file than at the last read,
+// or gone, for a store that says where its log is. The file is checked before
+// it is read: one swapped in between is seen on the next read.
+func (m *deskAsksModel) logReplaced() bool {
+	p, ok := m.opts.Store.(interface{ LogPath() string })
+	if !ok {
+		return false
+	}
+	fi, err := os.Lstat(p.LogPath())
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist) && m.offset > 0
+	}
+	if m.logFile != nil && !os.SameFile(m.logFile, fi) {
+		m.replacing = true
+	}
+	m.logFile = fi
+	return m.replacing
 }
 
 // refold rebuilds the items and rows, keeping the cursor on the same ask or

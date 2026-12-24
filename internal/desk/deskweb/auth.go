@@ -125,6 +125,12 @@ func writePrivate(p, content string) error {
 		_ = os.Remove(name)
 		return err
 	}
+	// Synced before the rename, so a power loss cannot leave an empty file.
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(name)
+		return err
+	}
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(name)
 		return err
@@ -200,6 +206,15 @@ func (k keys) sessionOK(v string, now time.Time) bool {
 	}
 	exp, err := strconv.ParseInt(parts[2], 10, 64)
 	return err == nil && now.Unix() < exp
+}
+
+// sessionExpiry is the expiry a cookie accepted by sessionOK carries.
+func sessionExpiry(v string) (int64, error) {
+	parts := strings.Split(v, ".")
+	if len(parts) != 5 {
+		return 0, errors.New("deskweb: not a session cookie")
+	}
+	return strconv.ParseInt(parts[2], 10, 64)
 }
 
 // csrfFor is the form token bound to one session cookie.
