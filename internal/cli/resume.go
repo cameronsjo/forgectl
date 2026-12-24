@@ -65,6 +65,8 @@ neither repo nor branch.
   forgectl resume snapshot     capture what a session's exit would destroy
   forgectl resume outdated     list live sessions older than the installed claude
   forgectl resume restart --outdated  restart those sessions in their herdr panes
+  forgectl resume park --idle 2h  stop idle sessions to free their memory
+  forgectl resume unpark --all  bring parked sessions back in herdr-app tabs
   forgectl resume hooks install  restart them automatically when claude updates
 
 In the picker, Space selects a session and Enter confirms; Enter with nothing
@@ -171,7 +173,7 @@ guard; test the ls output instead.`,
 	cmd.Flags().BoolVar(&noDanger, "no-danger", false, "turn allow_danger off for this resume, and refuse one that would still reach bypassPermissions (also "+noDangerEnv+")")
 	cmd.Flags().BoolVar(&keepMode, strings.TrimPrefix(resume.KeepPermissionModeFlag, "--"), false, "resume in the permission mode the session was last in, not the posture's (falls back to the posture's when unknown)")
 
-	cmd.AddCommand(newResumeLsCmd(), newResumeSnapshotCmd(), newResumeOutdatedCmd(deps), newResumeRestartCmd(deps), newResumeHooksCmd(deps))
+	cmd.AddCommand(newResumeLsCmd(), newResumeSnapshotCmd(), newResumeOutdatedCmd(deps), newResumeRestartCmd(deps), newResumeParkCmd(deps), newResumeUnparkCmd(deps), newResumeHooksCmd(deps))
 	return cmd
 }
 
@@ -580,6 +582,8 @@ func sessionRowWidth(s resume.Session, l rowLayout) string {
 	switch {
 	case s.Live:
 		row += fmt.Sprintf("  (running, pid %d)", s.Pid)
+	case !s.ParkedAt.IsZero():
+		row += "  (parked)"
 	case len(s.Tasks) > 0:
 		row += fmt.Sprintf("  (%d tasks)", len(s.Tasks))
 	}
@@ -888,7 +892,7 @@ func forkTaskNote(fork bool) string {
 
 // newResumeLsCmd builds `forgectl resume ls` — the inspection surface.
 func newResumeLsCmd() *cobra.Command {
-	var asJSON bool
+	var asJSON, parked bool
 	var limit int
 
 	cmd := &cobra.Command{
@@ -914,6 +918,9 @@ stderr, so stdout stays pipeable. Fields:
   live         bool; true when the session's process is still running
   pid          absent unless live
   tasks        COUNT of snapshotted task bodies held, not the bodies
+  parked_at    RFC3339 UTC time ` + "`resume park`" + ` stopped it; absent unless parked
+
+--parked lists every parked session and nothing else; --limit does not apply.
 
 Fields marked absent are omitted from the object entirely rather than emitted
 as null. Use live/pid to pre-check before calling the parent command, which
@@ -930,7 +937,11 @@ guard for a following resume.`,
 			if len(args) == 1 {
 				filter = args[0]
 			}
-			sessions, err := scanFor(filter, limit)
+			scan := scanFor
+			if parked {
+				scan = scanParked
+			}
+			sessions, err := scan(filter, limit)
 			if err != nil {
 				return err
 			}
@@ -938,6 +949,7 @@ guard for a following resume.`,
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "emit JSON records instead of a table")
+	cmd.Flags().BoolVar(&parked, "parked", false, "list only the sessions 'resume park' stopped, all of them")
 	cmd.Flags().IntVar(&limit, "limit", resume.DefaultLimit, "how many recent sessions to list")
 	return cmd
 }
@@ -956,6 +968,7 @@ type sessionDTO struct {
 	Live       bool   `json:"live"`
 	Pid        int    `json:"pid,omitempty"`
 	Tasks      int    `json:"tasks"`
+	ParkedAt   string `json:"parked_at,omitempty"`
 }
 
 // printSessions renders `resume ls`.
@@ -972,8 +985,13 @@ func printSessions(out, errOut io.Writer, sessions []resume.Session, asJSON bool
 	if asJSON {
 		dto := make([]sessionDTO, 0, len(sessions))
 		for _, s := range sessions {
+			parkedAt := ""
+			if !s.ParkedAt.IsZero() {
+				parkedAt = s.ParkedAt.UTC().Format(time.RFC3339)
+			}
 			dto = append(dto, sessionDTO{
-				ID: s.ID, Name: s.Name, NameSource: s.NameSource,
+				ParkedAt: parkedAt,
+				ID:       s.ID, Name: s.Name, NameSource: s.NameSource,
 				Repo: s.Repo, Branch: s.Branch, Cwd: s.Cwd,
 				LastActive: s.LastActive.UTC().Format(time.RFC3339), LastPrompt: s.LastPrompt,
 				Version: s.Version, Live: s.Live, Pid: s.Pid, Tasks: len(s.Tasks),

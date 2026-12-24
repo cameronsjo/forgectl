@@ -181,6 +181,8 @@ forgectl resume snapshot --quiet   # same, silent — the form a Stop hook uses
 forgectl resume outdated           # list live sessions running an older claude than the one installed (read-only)
 forgectl resume outdated --json    # stable JSON array for scripts; see `resume outdated --help` for the field table
 forgectl resume restart --outdated # stop + resume those sessions in their herdr panes once each is idle (--dry-run: plan only)
+forgectl resume park --idle 2h     # stop sessions idle that long and close their panes, to free memory (--dry-run: plan only)
+forgectl resume unpark --all       # bring parked sessions back in herdr-app tabs (or name one)
 forgectl resume hooks run          # fire the [[resume.on_update]] hooks if claude changed version (--dry-run: show what would fire)
 forgectl resume hooks install      # install the launchd watcher that runs the hooks when claude updates (macOS)
 forgectl resume hooks status       # watcher installed/loaded, recorded versions, last hook runs (--json)

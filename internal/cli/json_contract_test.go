@@ -56,6 +56,8 @@ var jsonContractExempt = map[string]string{
 	"resume hooks install":   "writes and loads a launchd agent; the exit code is the outcome (`resume hooks status --json` reports the state)",
 	"resume hooks run":       "fires hooks on a version change, one log line per decision and hook; the exit code is the outcome (`resume hooks status --json` reads back the audit trail)",
 	"resume hooks uninstall": "unloads and removes a launchd agent; the exit code is the outcome (`resume hooks status --json` reports the state)",
+	"resume park":            "stops idle sessions, one line per session; the exit code is the outcome (`resume ls --parked --json` lists what is parked)",
+	"resume unpark":          "opens parked sessions in tabs, one line per session; the exit code is the outcome (`resume ls --parked --json` lists what is still parked)",
 	"resume restart":         "stops and resumes sessions in their panes, one progress line per state change; the exit code is the outcome (`resume outdated --json` reports the sessions it acts on)",
 	"resume snapshot":        "writes a snapshot of what a live session's exit would destroy; the exit code is the outcome (`resume ls --json` lists sessions)",
 	"review mark":            "records a reviewed mark; the exit code is the outcome",

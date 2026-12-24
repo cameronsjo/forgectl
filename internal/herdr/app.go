@@ -106,6 +106,8 @@ type appTerminal struct {
 	Pane     string `json:"pane"`
 	App      string `json:"app"`
 	Name     string `json:"name"`
+	// SubAgents are the terminals started under this one.
+	SubAgents []json.RawMessage `json:"sub_agents"`
 }
 
 type hcLS struct {
@@ -298,6 +300,37 @@ func (a *AppClient) LocateTerminal(ctx context.Context, terminal string) (spaceI
 		}
 	}
 	return "", "", fmt.Errorf("%s ls: no tab holds terminal %q", AppBinary, terminal)
+}
+
+// TerminalPane returns the pane that shows a terminal, "" when none does, and
+// how many sub-agents herdr-app lists under it.
+func (a *AppClient) TerminalPane(ctx context.Context, terminal string) (pane string, subAgents int, err error) {
+	if err := checkID("terminal id", terminal); err != nil {
+		return "", 0, err
+	}
+	d, err := a.ls(ctx)
+	if err != nil {
+		return "", 0, err
+	}
+	for _, s := range d.Spaces {
+		for _, t := range s.Tabs {
+			for _, term := range t.Terminals {
+				if term.Terminal == terminal {
+					return term.Pane, len(term.SubAgents), nil
+				}
+			}
+		}
+	}
+	return "", 0, nil
+}
+
+// ClosePane closes a pane, which ends its terminal.
+func (a *AppClient) ClosePane(ctx context.Context, pane string) error {
+	// With no pane named, herdr-app would close the focused one.
+	if err := checkID("pane id", pane); err != nil {
+		return err
+	}
+	return a.do(ctx, "pane.close", map[string]any{"pane": pane})
 }
 
 // FocusNeedsSpace reports that selecting a tab is not known to switch the

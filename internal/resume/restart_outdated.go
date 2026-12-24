@@ -75,8 +75,9 @@ type RestartResult struct {
 // update watcher back for another attempt.
 func (r RestartResult) Incomplete() bool { return r.Failed > 0 || r.Left > 0 || r.PaneGone > 0 }
 
-// ErrRestartBusy reports that another restart run holds the lock.
-var ErrRestartBusy = errors.New("another `forgectl resume restart` is running")
+// ErrRestartBusy reports that another run that stops or starts sessions
+// (restart, park or unpark) holds the lock.
+var ErrRestartBusy = errors.New("another `forgectl resume restart`, `park` or `unpark` is running")
 
 // restartLockName is the run lock, beside the snapshot store: forgectl's own
 // state, never a file inside Claude Code's directories.

@@ -18,6 +18,8 @@ forgectl resume snapshot --quiet   # same, silent — the form a Stop hook uses
 forgectl resume outdated           # list live sessions running an older claude than the one installed (read-only)
 forgectl resume outdated --json    # stable JSON array for scripts; see `resume outdated --help` for the field table
 forgectl resume restart --outdated # stop + resume those sessions in their herdr panes once each is idle (--dry-run: plan only)
+forgectl resume park --idle 2h     # stop sessions idle that long and close their panes (--dry-run: plan only)
+forgectl resume unpark --all       # bring parked sessions back in herdr-app tabs (or name one)
 forgectl resume hooks run          # fire the [[resume.on_update]] hooks if claude changed version (--dry-run: show what would fire)
 forgectl resume hooks install      # install the launchd watcher that runs the hooks when claude updates (macOS)
 forgectl resume hooks status       # watcher installed/loaded, recorded versions, last hook runs (--json)
@@ -25,7 +27,7 @@ forgectl resume hooks status       # watcher installed/loaded, recorded versions
 
 A terminal restart costs three steps otherwise: find the folder, run `claude --resume`, then recognize the session in a picker that shows neither repo nor branch. `forgectl resume` collapses that to one command from a cold terminal — it lists recent sessions across *every* repo with name, repo, branch, and last activity, and lands you back inside the one you pick, in the right directory, with its task list restored.
 
-Like `launch`, it **execs `claude` in place** (via `syscall.Exec`) and never returns; the resumed session is interactive, so there is no `-p`/`--print` form. From a script or an agent tool call, reach for `resume --dry-run` (prints the resolved cwd and argv, execs nothing) or `resume ls --json`. Every subcommand (`ls`, `snapshot`, `outdated`, `restart`, `hooks`) returns; only `resume` itself execs, and only for one session without `--herdr`.
+Like `launch`, it **execs `claude` in place** (via `syscall.Exec`) and never returns; the resumed session is interactive, so there is no `-p`/`--print` form. From a script or an agent tool call, reach for `resume --dry-run` (prints the resolved cwd and argv, execs nothing) or `resume ls --json`. Every subcommand (`ls`, `snapshot`, `outdated`, `restart`, `park`, `unpark`, `hooks`) returns; only `resume` itself execs, and only for one session without `--herdr`.
 
 Against `launch`: `launch` starts or resumes a session in the *current* directory. `resume` is the cross-repo one — it finds a session anywhere on the machine and moves you to it.
 
@@ -63,6 +65,40 @@ Toggle rows in the picker with Space and press Enter, or name each session: `for
 - **A tab that fails to open does not stop the others.** The run prints the command that resumes that session and exits 1.
 - **Each filter must match a session.** A whole session id matches only that session. One that matches nothing exits 1 and resumes nothing. When one matches several, the matches of all the filters go to the picker, or to the candidate list without a terminal.
 - **It needs herdr-app** on `PATH`, with its window open. `--dry-run` prints each session and the argv of its tab, with a `danger` line when `allow_danger` applies in the tab, and opens nothing.
+
+## Park idle sessions to free memory
+
+An idle session still holds its memory. `resume park` stops idle sessions, records them, and closes their panes; `resume unpark` brings them back with their name, folder, tasks and permission mode.
+
+```sh
+forgectl resume park --idle 2h --dry-run   # what would be parked, and why the rest would not
+forgectl resume park --idle 2h             # park everything idle for two hours
+forgectl resume park forgectl              # park the idle sessions a filter matches
+forgectl resume ls --parked                # what is parked
+forgectl resume unpark forgectl            # bring back what a filter matches
+forgectl resume unpark --all               # bring them all back
+```
+
+**What park refuses.** It stops a session only when `resume restart`'s four checks hold right before the signal: the pid is still that claude, its status is exactly `idle`, it is in the foreground of its pane, and its input line is empty. `idle` excludes a running turn, an open prompt and a background shell. Park also refuses:
+
+- a session it could not bring back: no transcript with a turn in its folder's project directory, or any reason `forgectl resume <id>` would refuse it, such as a deleted folder;
+- a session whose name and tasks could not be saved first;
+- a session with a subagent transcript written in the last two minutes. The status of a session with a background subagent has not been measured, so a subagent that writes nothing for longer is not detected;
+- a session with agent terminals under it in herdr-app, which can end with it;
+- a forgectl worker, a `forgectl pr` review, a session two processes run, and the session the command runs in;
+- a session in neither a herdr pane nor an hc terminal, since its input line cannot be read.
+
+Park does not wait for a session to become idle. Each one it refuses is printed as `skipped` with the reason.
+
+**`--idle`** counts from the newest of the transcript's last write, a subagent transcript's last write, and the last status change. It is not the `last_active` that `resume ls` shows, which every snapshot moves for every running session.
+
+**The pane** is closed when its shell is back in front with nothing running under it. If the shell still has a background job, or it cannot be checked, the pane stays open and the line says so. The session is parked either way.
+
+**Unpark** opens tabs as [several sessions at once](#several-sessions-at-once) does, in the space that is selected, not the one the session came from. It needs herdr-app; without it, run `forgectl resume <id>` in a terminal. A session leaves the parked list only once its claude runs again: unpark waits up to 30 seconds for that, and the next `resume snapshot` that sees it running clears it too. One that cannot be resumed is reported and stays parked.
+
+The list is one file per session under `parked/` in the snapshot store. Claude Code deletes old transcripts after `cleanupPeriodDays`, and a parked session cannot come back after that.
+
+Exit codes: `park` exits 1 when a filter matched no running session, a stop failed, the run was interrupted, or a session was skipped without `--idle`; `unpark` exits 1 when a filter matched nothing or a session is still parked; both exit 2 on bad usage.
 
 **Notes:**
 
