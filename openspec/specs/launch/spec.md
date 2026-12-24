@@ -350,11 +350,14 @@ forgectl SHALL build a declared harness's arguments in this order: `default_args
 - **THEN** the argv is `--mode plan --model x task`
 
 ### Requirement: Declared harness modes fail closed
-`permission_modes` SHALL be keyed by forgectl's permission mode names. When the profile's mode has no entry, or there is no table, the launch MUST be refused; an empty list SHALL pass nothing. `allow_danger` MUST add nothing to a declared harness. `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions` and `--permission-mode bypassPermissions` and the arguments declared for `bypassPermissions` MUST be refused anywhere in the table but `permission_modes.bypassPermissions`. `--no-danger` MUST refuse a declared harness whose profile mode is `bypassPermissions`, and operator arguments that hold any of them.
+`permission_modes` SHALL be keyed by forgectl's permission mode names. When the profile's mode has no entry, or there is no table, the launch MUST be refused; an empty list SHALL pass nothing.
 
 #### Scenario: Unmapped mode
 - **WHEN** `agy` maps only `auto` and the profile's mode is `plan`
 - **THEN** the launch is refused naming `plan`
+
+### Requirement: Declared harness bypass is only a mode
+`allow_danger` MUST add nothing to a declared harness. `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions` and `--permission-mode bypassPermissions` and the arguments declared for `bypassPermissions` MUST be refused anywhere in the table but `permission_modes.bypassPermissions`. `--no-danger` MUST refuse a declared harness whose profile mode is `bypassPermissions`, and operator arguments that hold any of them.
 
 #### Scenario: Bypass flag in default_args
 - **WHEN** `default_args` holds `--dangerously-skip-permissions`
