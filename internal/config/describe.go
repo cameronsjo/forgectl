@@ -41,8 +41,8 @@ type Report struct {
 	// the same partial value Load returns after logging its warning.
 	DecodeErr error
 	// InvalidErr is a value the loader refuses in a file that parsed in full:
-	// a log_level the logger does not know. It is not a
-	// DecodeErr, because nothing failed to decode: every key in the file was
+	// a log_level the logger does not know, or a [github_cache] lifetime out of
+	// range. It is not a DecodeErr, because nothing failed to decode: every key in the file was
 	// read, and calling that a parse failure sends the operator looking for a
 	// syntax error that is not there. Commands refuse the file all the same.
 	InvalidErr error
@@ -133,6 +133,12 @@ func describeFile(path string) (Config, Report) {
 				rep.InvalidErr = err
 			}
 			rep.Refused = append(rep.Refused, logLevelKey)
+		}
+		if keys, err := cfg.GhCache.validate(); err != nil {
+			if rep.InvalidErr == nil {
+				rep.InvalidErr = err
+			}
+			rep.Refused = append(rep.Refused, keys...)
 		}
 	}
 	return cfg, rep

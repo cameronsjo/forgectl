@@ -12,8 +12,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/redact"
 )
 
 // Executables the herdr-app client runs. HCBinary supplies only the working
@@ -82,11 +84,14 @@ type appLS struct {
 }
 
 type appSpace struct {
-	ID     string   `json:"id"`
-	Name   string   `json:"name"`
-	Folder string   `json:"folder"`
-	Active bool     `json:"active"`
-	Tabs   []appTab `json:"tabs"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Folder string `json:"folder"`
+	// Machine names the computer the space lives on; null or empty is this
+	// one. Raw, so a shape this client does not know fails only LocalSpace.
+	Machine json.RawMessage `json:"machine"`
+	Active  bool            `json:"active"`
+	Tabs    []appTab        `json:"tabs"`
 }
 
 type appTab struct {
@@ -347,6 +352,96 @@ func (a *AppClient) FocusTab(ctx context.Context, tabID string) error {
 	return a.do(ctx, "tab.select", map[string]any{"id": tabID})
 }
 
+// ErrRemoteSpace means the selected space lives on another machine, where a
+// tab's folder and argv would name that machine's files.
+var ErrRemoteSpace = errors.New("the selected herdr-app space is on another machine")
+
+// LocalSpace returns the id of the selected space, for new tabs to open in. It
+// is empty when no space is selected, which leaves the choice to herdr-app,
+// and [ErrRemoteSpace] when the space is not on this computer.
+func (a *AppClient) LocalSpace(ctx context.Context) (string, error) {
+	d, err := a.ls(ctx)
+	if err != nil {
+		return "", err
+	}
+	for i, s := range d.Spaces {
+		if !s.Active {
+			continue
+		}
+		if m := string(s.Machine); m != "" && m != "null" && m != `""` {
+			return "", fmt.Errorf("%w (%s, on %s)", ErrRemoteSpace, printableMax(spaceLabels(d.Spaces)[i]), printableMax(m))
+		}
+		return s.ID, nil
+	}
+	return "", nil
+}
+
+// NewTab is a tab to open. Folder and Argv are required.
+type NewTab struct {
+	// Name is the tab's name; empty lets herdr-app number it.
+	Name string
+	// Space is the space's id; empty is the selected one.
+	Space string
+	// Folder is the absolute folder its terminal starts in.
+	Folder string
+	// Argv is the program and its arguments. herdr-app runs the array as it
+	// is, so nothing here is quoted for a shell or typed into a terminal.
+	Argv []string
+	// Focus shows the tab. It is always sent: a new tab takes focus otherwise.
+	Focus bool
+}
+
+// CheckTabFolder reports a folder [AppClient.OpenTab] refuses. JSON would
+// replace bytes that are not UTF-8, and so name another folder.
+func CheckTabFolder(folder string) error {
+	if !filepath.IsAbs(folder) || !utf8.ValidString(folder) {
+		return errors.New("herdr-app: a new tab needs an absolute UTF-8 folder")
+	}
+	return nil
+}
+
+// OpenTab opens a tab running t.Argv.
+func (a *AppClient) OpenTab(ctx context.Context, t NewTab) error {
+	if err := CheckTabFolder(t.Folder); err != nil {
+		return err
+	}
+	if len(t.Argv) == 0 || !filepath.IsAbs(t.Argv[0]) {
+		return errors.New("herdr-app: a new tab needs an argv that starts with an absolute path")
+	}
+	args := map[string]any{"folder": t.Folder, "argv": t.Argv, "focus": t.Focus}
+	if t.Name != "" {
+		args["name"] = t.Name
+	}
+	if t.Space != "" {
+		if err := checkID("space id", t.Space); err != nil {
+			return err
+		}
+		args["space"] = t.Space
+	}
+	err := a.do(ctx, "tab.new", args)
+	// herdr-app prints a refusal's reason as {"error": ...} on stdout, which
+	// the runner's error text leaves out.
+	var ce *exec.CommandError
+	if errors.As(err, &ce) {
+		if reason := appRefusal(redact.Text(ce.Output)); reason != "" {
+			return fmt.Errorf("%s do tab.new: refused: %s", AppBinary, reason)
+		}
+	}
+	return err
+}
+
+// CheckOpenTab reports whether herdr-app is on PATH and has tab.new.
+func CheckOpenTab(ctx context.Context, r exec.Runner) error {
+	have, err := AppCommands(ctx, r, AppBinary)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(have, "tab.new") {
+		return fmt.Errorf("%s has no tab.new command", AppBinary)
+	}
+	return nil
+}
+
 // do runs one herdr-app command with its arguments as a single JSON object. A
 // reply that is a JSON object with an "error" member is a refusal even when
 // the exit status was 0. The success reply's shape is not known (no mutation
@@ -361,13 +456,22 @@ func (a *AppClient) do(ctx context.Context, command string, args map[string]any)
 	if err != nil {
 		return err
 	}
+	if reason := appRefusal(out); reason != "" {
+		return fmt.Errorf("%s do %s: refused: %s", AppBinary, command, reason)
+	}
+	return nil
+}
+
+// appRefusal is the terminal-safe "error" member of a herdr-app reply, or
+// empty when the reply has none.
+func appRefusal(out string) string {
 	var reply struct {
 		Error json.RawMessage `json:"error"`
 	}
-	if json.Unmarshal([]byte(out), &reply) == nil && len(reply.Error) > 0 && string(reply.Error) != "null" {
-		return fmt.Errorf("%s do %s: refused: %s", AppBinary, command, printableMax(string(reply.Error)))
+	if json.Unmarshal([]byte(out), &reply) != nil || len(reply.Error) == 0 || string(reply.Error) == "null" {
+		return ""
 	}
-	return nil
+	return printableMax(string(reply.Error))
 }
 
 // appNeeded are the commands organize --apply drives.

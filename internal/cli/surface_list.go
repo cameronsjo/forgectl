@@ -251,7 +251,9 @@ func runSurfaceList(cmd *cobra.Command, deps module.Deps, opts listOptions) erro
 	defer cancel()
 	listed, err := worker.ListedWorktrees(ctx, deps.Runner, w.top)
 	if err != nil {
-		return WithExitCode(err, exitUsage)
+		// git ran and failed, or ran out of listTimeout: not a bad call, so
+		// the code stays "failed" beside the exit status callers know.
+		return withJSONCode(WithExitCode(err, exitUsage), jsonCodeFailed)
 	}
 	now := time.Now()
 	res := listResult{Repo: w.top, Session: w.surface.Session(), Workers: []listRow{}}

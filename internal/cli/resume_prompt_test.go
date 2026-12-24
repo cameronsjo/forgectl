@@ -11,19 +11,21 @@ import (
 	"github.com/cameronsjo/forgectl/internal/resume"
 )
 
-// TestSplitResumeArgs pins the argv shape of `resume [filter] [-- prompt]`:
-// at most one filter before the dash, at most one prompt after it, and a
-// prompt never mistaken for a filter.
+// TestSplitResumeArgs pins the argv shape of `resume [filter...] [-- prompt]`:
+// any number of filters before the dash, at most one prompt after it and only
+// with one filter, and a prompt never mistaken for a filter.
 func TestSplitResumeArgs(t *testing.T) {
 	cases := []struct {
 		name                string
 		args                []string
 		dash                int
-		filter, prompt, err string
+		filter, prompt, err string // filter is the filters joined with "|"
 	}{
 		{name: "nothing", args: nil, dash: -1},
 		{name: "filter only", args: []string{"forgectl"}, dash: -1, filter: "forgectl"},
-		{name: "two filters", args: []string{"a", "b"}, dash: -1, err: "at most one filter"},
+		{name: "two filters", args: []string{"a", "b"}, dash: -1, filter: "a|b"},
+		{name: "an empty filter is no filter", args: []string{""}, dash: -1},
+		{name: "an empty filter among several", args: []string{"a", ""}, dash: -1, err: "empty"},
 		{name: "filter and prompt", args: []string{"abc", "say hi"}, dash: 1, filter: "abc", prompt: "say hi"},
 		{name: "prompt with no filter", args: []string{"say hi"}, dash: 0, err: "needs a filter"},
 		{name: "empty prompt is no prompt", args: []string{"abc", ""}, dash: 1, filter: "abc"},
@@ -32,11 +34,11 @@ func TestSplitResumeArgs(t *testing.T) {
 		{name: "prompt starting with a dash", args: []string{"abc", "--not-a-flag"}, dash: 1, filter: "abc", prompt: "--not-a-flag"},
 		{name: "multi-line prompt", args: []string{"abc", "line one\nline two"}, dash: 1, filter: "abc", prompt: "line one\nline two"},
 		{name: "two words after the dash", args: []string{"abc", "say", "hi"}, dash: 1, err: "one argument"},
-		{name: "two filters before the dash", args: []string{"a", "b", "hi"}, dash: 2, err: "at most one filter"},
+		{name: "two filters before the dash", args: []string{"a", "b", "hi"}, dash: 2, err: "one session"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			filter, prompt, err := splitResumeArgs(tc.args, tc.dash)
+			filters, prompt, err := splitResumeArgs(tc.args, tc.dash)
 			if tc.err != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.err) {
 					t.Fatalf("err = %v, want one containing %q", err, tc.err)
@@ -46,6 +48,7 @@ func TestSplitResumeArgs(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
+			filter := strings.Join(filters, "|")
 			if filter != tc.filter || prompt != tc.prompt {
 				t.Errorf("got filter %q prompt %q, want %q %q", filter, prompt, tc.filter, tc.prompt)
 			}
