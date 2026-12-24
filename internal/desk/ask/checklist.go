@@ -71,7 +71,8 @@ const stepsCut = "\n\n(cut: the rest is in the source issue)"
 // nested under a ticked item, or one with no text, stands alone. Text inside a
 // code fence or a multi-line HTML comment is never an item or a heading. A
 // comment that opens after other text on its line counts only when a later line
-// closes it, and runs to that line whatever list item it opened in.
+// closes it before another opens, and runs to that line whatever list item it
+// opened in. Otherwise a stray "<!--" would drop the items after it unreported.
 // Control and format characters are dropped, since an ask refuses them and
 // issue editors leave invisible ones behind.
 func ParseChecklist(src string) Checklist {
@@ -98,13 +99,21 @@ func ParseChecklist(src string) Checklist {
 		top     = -1   // the indent of the outermost checkbox lines are under, ticked or not, or -1
 	)
 	lines := strings.Split(cleanText(src), "\n")
-	lastEnd := -1 // the last line that can close a comment
-	for i, line := range lines {
-		if strings.Contains(line, commentEnd) {
-			lastEnd = i
+	late := -1 // the line that closes a comment opened after other text, or -1
+	// One search that reaches the end of the text is the last, so many openers
+	// cannot each read the whole of it.
+	searched := false
+	lateEnd := func(i int) int {
+		if searched {
+			return -1
 		}
+		end := lateCommentEnd(lines, i)
+		searched = end == len(lines)
+		if searched {
+			return -1
+		}
+		return end
 	}
-	late := false // the open comment began after other text on its line
 	for i, line := range lines {
 		line = strings.TrimRight(expandTabs(line), " ")
 		indent := len(line) - len(strings.TrimLeft(line, " "))
@@ -113,16 +122,24 @@ func ParseChecklist(src string) Checklist {
 		if fence != "" {
 			// Like any block, a fence or comment ends with the list item that holds it.
 			// A late comment is the exception.
-			if late || line == "" || indent > fenceIn {
+			if late >= 0 || line == "" || indent > fenceIn {
 				if cur != nil {
 					cur.body = append(cur.body, line)
 				}
-				if closesFence(line, fence) {
-					_, rest, _ := strings.Cut(line, commentEnd)
-					late = fence == commentEnd && i < lastEnd && opensLateComment(rest)
-					if !late {
-						fence = ""
-					}
+				if late >= 0 && i < late || !closesFence(line, fence) {
+					continue
+				}
+				_, rest, _ := strings.Cut(line, commentEnd)
+				wasLate := late >= 0
+				late = -1
+				if fence == commentEnd && opensLateComment(rest) {
+					late = lateEnd(i)
+				}
+				if late < 0 {
+					fence = ""
+				}
+				if wasLate {
+					lazy = false
 				}
 				continue
 			}
@@ -154,8 +171,10 @@ func ParseChecklist(src string) Checklist {
 			continue
 		}
 		// The line itself is still read below: only what follows it is hidden.
-		if late = i < lastEnd && opensLateComment(line); late {
-			fence = commentEnd
+		if opensLateComment(line) {
+			if late = lateEnd(i); late >= 0 {
+				fence = commentEnd
+			}
 		}
 		if m := headingRe.FindStringSubmatch(line); m != nil && !nested {
 			cur, lazy = nil, child
@@ -180,7 +199,7 @@ func ParseChecklist(src string) Checklist {
 			}
 			cur, lazy = nil, true
 			if m := openFence(text); m != nil {
-				fence, fenceIn, late = m[2], indent, false
+				fence, fenceIn, late = m[2], indent, -1
 			}
 			if isItem[2] != " " {
 				out.Checked++
@@ -340,6 +359,34 @@ func opensLateComment(line string) bool {
 		}
 	}
 	return false
+}
+
+// lateCommentEnd is the line after i that closes a comment left open on line i,
+// -1 when another comment opens first, or len(lines) when nothing closes it. An
+// arrow inside a code fence closes nothing.
+func lateCommentEnd(lines []string, i int) int {
+	fence := ""
+	for n := i + 1; n < len(lines); n++ {
+		line := lines[n]
+		if fence != "" {
+			if closesFence(line, fence) {
+				fence = ""
+			}
+			continue
+		}
+		if m := openFence(line); m != nil {
+			fence = m[2]
+			continue
+		}
+		before, _, closed := strings.Cut(line, commentEnd)
+		if strings.Contains(before, "<!--") {
+			return -1
+		}
+		if closed {
+			return n
+		}
+	}
+	return len(lines)
 }
 
 // backticks is the length of the run of backticks s starts with.
