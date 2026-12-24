@@ -28,6 +28,7 @@ type scheduleFixture struct {
 	plists           map[string]string // path to plutil's JSON
 	failBootout      bool
 	runner           *exec.FakeRunner
+	stderr           bytes.Buffer // of the last run
 }
 
 func newScheduleFixture(t *testing.T) *scheduleFixture {
@@ -96,7 +97,8 @@ func (f *scheduleFixture) run(args ...string) (string, error) {
 	cmd := newScheduleCmd(module.Deps{Cfg: config.LoadPath(f.configPath), Runner: f.runner})
 	var out bytes.Buffer
 	cmd.SetOut(&out)
-	cmd.SetErr(&bytes.Buffer{})
+	f.stderr.Reset()
+	cmd.SetErr(&f.stderr)
 	cmd.SetArgs(args)
 	err := cmd.Execute()
 	return out.String(), err
@@ -146,7 +148,7 @@ name = "prune"
 command = ["/bin/echo", "pruning"]
 every = "7d"
 destructive = true
-dry_run_flag = "--dry-run"
+dry_run = ["/bin/echo", "would prune"]
 `
 
 func TestScheduleRunListLog(t *testing.T) {
@@ -158,7 +160,7 @@ func TestScheduleRunListLog(t *testing.T) {
 	if _, err := f.run("run", "bad"); ExitCode(err) != 1 {
 		t.Errorf("run bad: %v", err)
 	}
-	if out, err := f.run("run", "prune"); err != nil || !strings.Contains(out, "pruning --dry-run") {
+	if out, err := f.run("run", "prune"); err != nil || !strings.Contains(out, "would prune") || strings.Contains(out, "pruning") {
 		t.Errorf("run prune: %q, %v", out, err)
 	}
 	for _, args := range [][]string{{"run", "nope"}, {"run", "ok", "--dry-run"}, {"log", "nope"}, {"import", "--apply"}} {
@@ -170,7 +172,7 @@ func TestScheduleRunListLog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"not installed", "ok  at sun 03:00  live", "failed (exit 3)", "runs: /bin/echo pruning --dry-run", "ok (exit 0), dry run"} {
+	for _, want := range []string{"not installed", "ok  at sun 03:00  live", "failed (exit 3)", "runs: /bin/echo 'would prune'", "ok (exit 0), dry run"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("list lacks %q:\n%s", want, out)
 		}
@@ -360,6 +362,50 @@ func TestScheduleImportLaunchAgent(t *testing.T) {
 	}
 	if raw, _ := os.ReadFile(f.configPath); !strings.HasPrefix(string(raw), "# keep me\n") {
 		t.Errorf("config = %q", raw)
+	}
+}
+
+// A block with a withheld argument must say so: pasted, it would run a wrong
+// command. --apply writes the real one.
+func TestScheduleImport_NotesWithheldArgument(t *testing.T) {
+	f := newScheduleFixture(t)
+	f.writeConfig(t, "")
+	f.install(t)
+	f.plist(t, "com.example.plain", `{"Label":"com.example.plain","ProgramArguments":["/usr/bin/true"],"StartInterval":3600}`)
+	const label = "com.example.ping"
+	f.plist(t, label, `{"Label":"com.example.ping","ProgramArguments":["/usr/bin/curl","--token","hunter2secret"],"StartInterval":3600}`)
+	if out, err := f.run("import", "com.example.plain"); err != nil || strings.Contains(out, scheduleWithheldNote) {
+		t.Errorf("nothing withheld: %q, %v", out, err)
+	}
+	for _, args := range [][]string{{"import"}, {"import", label}, {"import", label, "--json"}, {"import", label, "--apply"}} {
+		if out, err := f.run(args...); err != nil || strings.Count(out, scheduleWithheldNote) != 1 || strings.Contains(out, "hunter2secret") {
+			t.Errorf("%v: %q, %v", args, out, err)
+		}
+	}
+	if jobs := f.jobs(t); len(jobs) != 1 || jobs[0].Command[2] != "hunter2secret" {
+		t.Errorf("jobs = %+v", jobs)
+	}
+}
+
+// Jobs find their programs in the agent's PATH, so a directory there that
+// others can write is as much a warning as a writable forgectl.
+func TestScheduleInstall_WarnsOfWritablePathDirectory(t *testing.T) {
+	f := newScheduleFixture(t)
+	f.writeConfig(t, "")
+	bin := filepath.Join(f.home, ".local", "bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.install(t)
+	if strings.Contains(f.stderr.String(), bin) {
+		t.Errorf("warned of a private directory: %s", f.stderr.String())
+	}
+	if err := os.Chmod(bin, 0o777); err != nil { //nolint:gosec // G302: the test needs a loose mode to prove it is reported
+		t.Fatal(err)
+	}
+	f.install(t)
+	if !strings.Contains(f.stderr.String(), bin+" can be changed by another user") {
+		t.Errorf("no warning for %s: %s", bin, f.stderr.String())
 	}
 }
 

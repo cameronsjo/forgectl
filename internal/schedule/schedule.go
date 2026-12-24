@@ -188,8 +188,8 @@ func (r Runner) Tick(ctx context.Context) error {
 	})
 }
 
-// ErrNoFlag reports a dry run asked of a job that has no dry_run_flag.
-var ErrNoFlag = errors.New("it has no dry_run_flag, so it cannot make a dry run")
+// ErrNoDryRun reports a dry run asked of a job that has no dry_run.
+var ErrNoDryRun = errors.New("it has no dry_run command, so it cannot make a dry run")
 
 // ErrNoJob reports a name no declared job has.
 var ErrNoJob = errors.New("no job has this name; `forgectl schedule list` shows them")
@@ -210,8 +210,8 @@ func (r Runner) RunNow(ctx context.Context, name string, dryRun bool, onWait fun
 		switch {
 		case !ok:
 			return ErrNoJob
-		case dryRun && job.DryRunFlag == "":
-			return ErrNoFlag
+		case dryRun && len(job.DryRunCommand) == 0:
+			return ErrNoDryRun
 		case dryRun && !job.DryRun():
 			st = JobState{DryRun: true}
 			st.Outcome, st.Exit = r.execute(ctx, job, true, "manual", r.Out)

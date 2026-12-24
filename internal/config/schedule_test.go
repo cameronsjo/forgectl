@@ -19,9 +19,6 @@ func scheduleJobs(t *testing.T, body string) ([]ScheduleJob, error) {
 
 func TestScheduleValidate(t *testing.T) {
 	const ok = "name = \"a\"\ncommand = [\"x\"]\nevery = \"1h\"\n"
-	dry := func(argv string) string {
-		return "name = \"a\"\ncommand = [" + argv + "]\nevery = \"1h\"\ndestructive = true\ndry_run_flag = \"-n\""
-	}
 	for _, tc := range []struct{ name, body, want string }{
 		{"minimal", ok, ""},
 		{"unknown key", ok + "enabeld = true", "unknown key"},
@@ -35,35 +32,14 @@ func TestScheduleValidate(t *testing.T) {
 		{"relative dir", ok + "dir = \"x\"", "dir"},
 		{"negative timeout", ok + "timeout_seconds = -1", "out of range"},
 		{"enabled alone", ok + "enabled = true", "destructive = true"},
-		{"flag alone", ok + "dry_run_flag = \"-n\"", "destructive = true"},
-		{"destructive with no way to run dry", ok + "destructive = true", "dry_run_flag"},
-		{"destructive, enabled, no flag", ok + "destructive = true\nenabled = true", ""},
-		{"destructive with flag", ok + "destructive = true\ndry_run_flag = \"--dry-run\"", ""},
-		{"flag is not a flag", ok + "destructive = true\ndry_run_flag = \"dry\"", "one flag"},
-		{"flag after --", "name = \"a\"\ncommand = [\"x\", \"--\", \"y\"]\nevery = \"1h\"\ndestructive = true\ndry_run_flag = \"-n\"", "holds a --"},
-		{"flag after sh -c", "name = \"a\"\ncommand = [\"/bin/sh\", \"-c\", \"rm x\"]\nevery = \"1h\"\ndestructive = true\ndry_run_flag = \"-n\"", "-c string"},
-		{"flag after env bash -lc", "name = \"a\"\ncommand = [\"env\", \"bash\", \"-lc\", \"rm x\"]\nevery = \"1h\"\ndestructive = true\ndry_run_flag = \"-n\"", "-c string"},
-		{"flag after a shell script", "name = \"a\"\ncommand = [\"bash\", \"/x.sh\"]\nevery = \"1h\"\ndestructive = true\ndry_run_flag = \"-n\"", ""},
-		{"flag after csh -c", dry(`"/bin/csh", "-c", "rm x"`), "-c string"},
-		{"flag after a versioned shell", dry(`"bash-5.2", "-c", "rm x"`), "-c string"},
-		{"flag after fish --command", dry(`"fish", "--command", "rm x"`), "-c string"},
-		{"a script's own -c", dry(`"bash", "/opt/prune.sh", "-c", "conf"`), ""},
-		{"a script's own -c after shell options", dry(`"bash", "-eo", "pipefail", "/opt/prune.sh", "-c", "conf"`), ""},
-		{"flag after bash -eo pipefail -c", dry(`"bash", "-eo", "pipefail", "-c", "rm x"`), "-c string"},
-		{"flag after bash --rcfile F -c", dry(`"bash", "--rcfile", "/x", "-c", "rm x"`), "-c string"},
-		{"flag after bash +O extglob -c", dry(`"bash", "+O", "extglob", "-c", "rm x"`), "-c string"},
-		{"flag after fish -C init -c", dry(`"fish", "-C", "true", "-c", "rm x"`), "-c string"},
-		{"flag after a script that runs sh -c", dry(`"bash", "/lock.sh", "sh", "-c", "rm x"`), "-c string"},
-		{"flag after python -c", dry(`"python3", "-c", "x"`), "inline code"},
-		{"flag after python -X dev -Bc", dry(`"python3.12", "-X", "dev", "-Bc", "x"`), "inline code"},
-		{"python script's own -c", dry(`"python3", "-Wonce", "/x.py", "-c", "conf"`), ""},
-		{"flag after perl -ne", dry(`"perl", "-MList::Util", "-ne", "x"`), "inline code"},
-		{"perl script's own -e", dry(`"perl", "-MFile::Temp", "/x.pl", "-e", "x"`), ""},
-		{"flag after ruby -e", dry(`"ruby", "-r", "json", "-e", "x"`), "inline code"},
-		{"ruby script's own -e", dry(`"ruby", "-rset", "/x.rb", "-e", "x"`), ""},
-		{"flag after node --eval", dry(`"env", "node", "-r", "fs", "--eval=x"`), "inline code"},
-		{"node script's own -e", dry(`"node", "/x.js", "-e", "x"`), ""},
-		{"flag after env -S", dry(`"env", "-S", "sh -c 'rm x'"`), "env -S"},
+		{"dry_run alone", ok + "dry_run = [\"x\", \"-n\"]", "destructive = true"},
+		{"destructive with no dry_run", ok + "destructive = true", "needs dry_run"},
+		{"destructive, enabled, no dry_run", ok + "destructive = true\nenabled = true", ""},
+		{"destructive with dry_run", ok + "destructive = true\ndry_run = [\"other\", \"--\", \"-n\"]", ""},
+		{"dry_run is command", ok + "destructive = true\ndry_run = [\"x\"]", "same as command"},
+		{"dry_run is command, enabled", ok + "destructive = true\nenabled = true\ndry_run = [\"x\"]", "same as command"},
+		{"empty dry_run", ok + "destructive = true\ndry_run = []", "dry_run is empty"},
+		{"relative dry_run program", ok + "destructive = true\ndry_run = [\"bin/x\"]", "dry_run's program"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := scheduleJobs(t, tc.body)

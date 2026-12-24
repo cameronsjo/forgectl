@@ -12,6 +12,6 @@
 - **Jobs run one at a time, under one lock.** Chores do not contend with each other, and `schedule run` cannot overlap the agent. The cost is that a slow job delays the others, by at most its `timeout_seconds`.
 - **The start is saved before the command runs.** A crash then leaves a run marked interrupted, not a job that starts again on every tick.
 - **No shell.** `command` is an argv array. An imported crontab line is a shell string, so it becomes `["/bin/sh", "-c", line]`, visible as such.
-- **A dry run must be a dry run.** `dry_run_flag` is appended to `command`. Where an appended word would not reach the program as a flag (a shell's `-c`, or after `--`) the config is refused, because the job would otherwise delete for real while saying it did not.
+- **A dry run is its own command.** `dry_run` is the whole argv to run instead of `command`. Appending a flag to `command` was tried and dropped: a shell's `-c`, inline code and `npm run` all swallow the flag, so the job deletes for real while saying it did not, and no list of such programs is complete. forgectl never edits a command.
 - **Import refuses what it cannot carry over.** A plist key or cron field with no equivalent (environment, `KeepAlive`, a day of the month) makes the entry not importable, with the reason. It never drops one silently.
 - **Import only removes what will keep running.** `--apply` needs the agent loaded. It writes config first, then unloads the old entry, and keeps a copy under `schedule/imported/`.

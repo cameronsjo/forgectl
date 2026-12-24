@@ -279,8 +279,8 @@ const scheduleScaffold = `
 # at = "sun 03:00"                         # local time; or every = "7d"
 # dir = "~/"                               # working directory (default: home)
 # timeout_seconds = 0                      # 0 = 3600
-# destructive = true                       # deletes things: runs with dry_run_flag until enabled
-# dry_run_flag = "--dry-run"
+# destructive = true                       # deletes things: runs dry_run instead until enabled
+# dry_run = ["prune-notes", "/abs/notes", "--dry-run"]
 # enabled = false
 `
 

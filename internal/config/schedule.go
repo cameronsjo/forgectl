@@ -32,11 +32,12 @@ type ScheduleJob struct {
 	// Dir is absolute or starts with "~/"; empty is the home directory.
 	Dir            string `toml:"dir"`
 	TimeoutSeconds int    `toml:"timeout_seconds"`
-	// Destructive marks a job that deletes. It runs with DryRunFlag appended
-	// until Enabled is true.
-	Destructive bool   `toml:"destructive"`
-	DryRunFlag  string `toml:"dry_run_flag"`
-	Enabled     bool   `toml:"enabled"`
+	// Destructive marks a job that deletes. Until Enabled is true, its runs
+	// execute DryRunCommand, a whole argv, instead of Command. forgectl never
+	// edits either: it cannot know which program would read an added flag.
+	Destructive   bool     `toml:"destructive"`
+	DryRunCommand []string `toml:"dry_run"`
+	Enabled       bool     `toml:"enabled"`
 }
 
 const (
@@ -55,23 +56,6 @@ var (
 	scheduleClockRe  = regexp.MustCompile(`^([0-9]{2}):([0-9]{2})$`)
 	scheduleWeekdays = [7]string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
 )
-
-// scheduleInterpreter is a program that takes code as an argument: name is the
-// program, inline an option that does it, and value an option whose next word
-// is its value and so not yet the script.
-type scheduleInterpreter struct{ name, inline, value *regexp.Regexp }
-
-var scheduleInterpreters = []scheduleInterpreter{
-	// sh, bash, zsh, dash, ash, ksh, mksh, csh, tcsh, and bash-5.2.
-	{regexp.MustCompile(`^(ba|z|da|a|k|mk|pdk|c|tc)?sh[-.0-9]*$`), regexp.MustCompile(`^(-[^-]*c|--command)`), regexp.MustCompile(`^([-+][^-]*[oO]|--rcfile|--init-file)$`)},
-	{regexp.MustCompile(`^fish[-.0-9]*$`), regexp.MustCompile(`^(-[^-]*c|--command)`), regexp.MustCompile(`^(-[^-]*[CDdfop]|--(init-command|debug|debug-output|debug-stack-frames|features|profile|profile-startup))$`)},
-	// An option letter that takes the rest of its word, as in perl -MList::Util,
-	// ends the search for the code letter.
-	{regexp.MustCompile(`^python[.0-9]*$`), regexp.MustCompile(`^-[^-cmWX]*c`), regexp.MustCompile(`^-[^-cmWX]*[WX]$`)},
-	{regexp.MustCompile(`^perl[.0-9]*$`), regexp.MustCompile(`^-[^-CDFIMVdimx]*[eE]`), regexp.MustCompile(`^-I$`)},
-	{regexp.MustCompile(`^ruby[.0-9]*$`), regexp.MustCompile(`^-[^-CEFIKTWirx]*e`), regexp.MustCompile(`^-[CEIr]$`)},
-	{regexp.MustCompile(`^node(js)?$`), regexp.MustCompile(`^(-e|-p|-pe|--eval|--print)(=|$)`), regexp.MustCompile(`^(-r|--require|--import|-C|--conditions)$`)},
-}
 
 // ValidScheduleName reports whether s can name a job, and so a log file.
 func ValidScheduleName(s string) bool { return scheduleNameRe.MatchString(s) }
@@ -102,18 +86,8 @@ func (sc ScheduleConfig) Validate(unknown []string) error {
 }
 
 func (j ScheduleJob) validate() error {
-	if len(j.Command) == 0 || strings.TrimSpace(j.Command[0]) == "" {
-		return errors.New("command is empty: name the program as its first element")
-	}
-	for i, arg := range j.Command {
-		if badScheduleText(arg) {
-			return fmt.Errorf("command element %d holds a control character or is not UTF-8", i+1)
-		}
-	}
-	// A relative path would depend on dir, which is easy to misread; a bare
-	// name is looked up on PATH.
-	if p := j.Command[0]; strings.Contains(p, "/") && !filepath.IsAbs(p) && !strings.HasPrefix(p, "~/") {
-		return errors.New("command's program must be a name on PATH, an absolute path, or start with ~/")
+	if err := validateScheduleArgv("command", j.Command); err != nil {
+		return err
 	}
 	if _, err := j.When(); err != nil {
 		return err
@@ -131,41 +105,32 @@ func (j ScheduleJob) validateDryRun() error {
 	switch {
 	case !j.Destructive && j.Enabled:
 		return errors.New("enabled applies only with destructive = true; remove the job to stop it")
-	case !j.Destructive && j.DryRunFlag != "":
-		return errors.New("dry_run_flag applies only with destructive = true")
-	case j.Destructive && j.DryRunFlag == "" && !j.Enabled:
-		return errors.New("a destructive job needs a dry_run_flag to run until enabled = true")
-	case j.DryRunFlag == "":
+	case !j.Destructive && j.DryRunCommand != nil:
+		return errors.New("dry_run applies only with destructive = true")
+	case j.DryRunCommand == nil && j.Destructive && !j.Enabled:
+		return errors.New("a destructive job needs dry_run, the whole command to run instead until enabled = true")
+	case j.DryRunCommand == nil:
 		return nil
-	case !strings.HasPrefix(j.DryRunFlag, "-") || strings.Trim(j.DryRunFlag, "-") == "" || badScheduleText(j.DryRunFlag):
-		return fmt.Errorf("dry_run_flag %s must be one flag, such as \"--dry-run\"", quoteConfigValue(j.DryRunFlag))
+	case slices.Equal(j.DryRunCommand, j.Command):
+		return errors.New("dry_run is the same as command, so a dry run would delete for real")
 	}
-	// The flag goes last. Where the program would not read it as a flag, the
-	// "dry" run would delete for real, so refuse.
-	const wontReach = "dry_run_flag is added at the end of command, where it would not take effect: "
-	interp, env := -1, false // interp indexes scheduleInterpreters
-	options, value := false, false
-	for _, arg := range j.Command {
-		base := filepath.Base(arg)
-		dash := strings.HasPrefix(arg, "-")
-		found := slices.IndexFunc(scheduleInterpreters, func(in scheduleInterpreter) bool { return in.name.MatchString(base) })
-		switch {
-		case arg == "--":
-			return errors.New(wontReach + "command holds a --")
-		case found >= 0:
-			interp, options, value = found, true, false
-		case base == "env":
-			env = true
-		case options && scheduleInterpreters[interp].inline.MatchString(arg):
-			return errors.New(wontReach + "command runs a shell's -c string or an interpreter's inline code; put the script in a file")
-		case options:
-			// The first word that is neither an option nor an option's value is
-			// the script, and what follows it is the script's own.
-			options = dash || strings.HasPrefix(arg, "+") || value
-			value = scheduleInterpreters[interp].value.MatchString(arg)
-		case env && interp < 0 && (dash && !strings.HasPrefix(arg, "--") && strings.Contains(arg, "S") || strings.HasPrefix(arg, "--split-string")):
-			return errors.New(wontReach + "command uses env -S; write the words as separate elements")
+	return validateScheduleArgv("dry_run", j.DryRunCommand)
+}
+
+// validateScheduleArgv checks the argv set by key.
+func validateScheduleArgv(key string, argv []string) error {
+	if len(argv) == 0 || strings.TrimSpace(argv[0]) == "" {
+		return fmt.Errorf("%s is empty: name the program as its first element", key)
+	}
+	for i, arg := range argv {
+		if badScheduleText(arg) {
+			return fmt.Errorf("%s element %d holds a control character or is not UTF-8", key, i+1)
 		}
+	}
+	// A relative path would depend on dir, which is easy to misread; a bare
+	// name is looked up on PATH.
+	if p := argv[0]; strings.Contains(p, "/") && !filepath.IsAbs(p) && !strings.HasPrefix(p, "~/") {
+		return fmt.Errorf("%s's program must be a name on PATH, an absolute path, or start with ~/", key)
 	}
 	return nil
 }
@@ -179,13 +144,12 @@ func badScheduleText(s string) bool {
 // DryRun reports whether the job's scheduled runs are dry runs.
 func (j ScheduleJob) DryRun() bool { return j.Destructive && !j.Enabled }
 
-// Argv is the command a run executes.
+// Argv is a copy of the command a run executes.
 func (j ScheduleJob) Argv(dryRun bool) []string {
-	argv := append([]string(nil), j.Command...)
 	if dryRun {
-		argv = append(argv, j.DryRunFlag)
+		return slices.Clone(j.DryRunCommand)
 	}
-	return argv
+	return slices.Clone(j.Command)
 }
 
 // Timeout is the longest one run may take.

@@ -60,8 +60,8 @@ machine, instead of a script and a LaunchAgent (or crontab line) per chore:
   name = "prune-notes"
   command = ["prune-notes", "/abs/notes"]   # argv, no shell
   at = "sun 03:00"                          # local time; or every = "7d"
-  destructive = true                        # deletes things, so it runs with
-  dry_run_flag = "--dry-run"                # this flag until enabled = true
+  destructive = true                        # deletes things, so it runs this
+  dry_run = ["prune-notes", "/abs/notes", "--dry-run"]   # until enabled = true
 
   forgectl schedule list         each job: command, last run, exit code, next run
   forgectl schedule run NAME     run one now
@@ -177,7 +177,7 @@ run counts as the job's last one, so its next slot is counted from now. It gets
 the PATH the agent gives, not your shell's.
 
 A destructive job that is not enabled runs as a dry run here too. --dry-run
-makes a dry run of an enabled one, which does not count as its last run. If
+runs the dry_run command of an enabled one, which does not count as its last run. If
 another job is running, run waits.
 
 Exit 0 when the job succeeds and 1 when it does not; ` + "`schedule list`" + ` has the
@@ -196,7 +196,7 @@ job's own exit code. 2 means nothing ran.`,
 			st, err := r.RunNow(cmd.Context(), args[0], dryRun, func() {
 				fmt.Fprintln(cmd.ErrOrStderr(), "forgectl schedule: waiting for another job to finish") //nolint:errcheck // a diagnostic
 			})
-			if errors.Is(err, schedule.ErrNoJob) || errors.Is(err, schedule.ErrNoFlag) {
+			if errors.Is(err, schedule.ErrNoJob) || errors.Is(err, schedule.ErrNoDryRun) {
 				return scheduleUsage(fmt.Errorf("%s: %w", termsafe.QuoteArgMax(args[0], 0), err))
 			}
 			if err != nil {
@@ -208,7 +208,7 @@ job's own exit code. 2 means nothing ran.`,
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "run it with its dry_run_flag even when it is enabled")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "run its dry_run command even when it is enabled")
 	return cmd
 }
 
@@ -276,7 +276,7 @@ func newScheduleListCmd(deps module.Deps) *cobra.Command {
 		Use:   "list",
 		Short: "Show each job: command, schedule, last run, exit code, next run",
 		Long: `list shows the declared jobs and whether the agent that runs them is in place.
-The command is the one that will run, with the dry-run flag when it applies.
+The command is the one that will run: dry_run while that applies.
 An argument that looks like a credential shows as [redacted-arg].
 
 --json prints {"agent": {"kind", "installed", "loaded", "path"}, "jobs": [...]},
@@ -496,7 +496,7 @@ only while you are logged in, unless ` + "`loginctl enable-linger`" + ` is on.
 				}
 				return nil
 			}
-			warnWritable(cmd.ErrOrStderr(), []string{agent.Program})
+			warnWritable(cmd.ErrOrStderr(), append([]string{agent.Program}, filepath.SplitList(agent.Path())...))
 			outcome, err := agent.Install(cmd.Context())
 			if err != nil {
 				return err

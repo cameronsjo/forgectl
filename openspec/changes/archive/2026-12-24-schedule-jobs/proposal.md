@@ -6,12 +6,12 @@ Tracking: cameronsjo/forgectl#1542.
 
 ## What Changes
 
-- **Config.** `[[schedule.job]]` declares a job: `name`, `command` (argv, no shell), exactly one of `every` and `at`, and optionally `dir`, `timeout_seconds`, `destructive`, `dry_run_flag`, `enabled`.
+- **Config.** `[[schedule.job]]` declares a job: `name`, `command` (argv, no shell), exactly one of `every` and `at`, and optionally `dir`, `timeout_seconds`, `destructive`, `dry_run`, `enabled`.
 - **One agent per machine.** `schedule install` loads a single LaunchAgent (a systemd user timer on Linux) that runs `schedule tick` every five minutes; `schedule uninstall` removes it. Both take no job names. `install --dry-run` prints the files.
 - **Running.** `schedule tick` runs the due jobs one after another. `schedule run NAME` runs one now (`--dry-run` forces the dry run).
 - **Visibility.** `schedule list [--json]` shows each job's command, schedule, mode, last run, exit code and next run. `schedule log NAME [-n N]` prints its log. `doctor` gains a `schedule` check.
 - **Adoption.** `schedule import [--json]` lists user LaunchAgents and crontab entries. `schedule import ID` previews a move into config, and `--apply` makes it, keeping a backup of what it removes.
-- **Safety.** A `destructive` job runs with its `dry_run_flag` until it says `enabled = true`.
+- **Safety.** A `destructive` job runs its `dry_run` command instead until it says `enabled = true`.
 
 ## Capabilities
 

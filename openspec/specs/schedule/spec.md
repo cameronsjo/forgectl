@@ -35,22 +35,15 @@ A `[schedule]` section that does not validate, or that holds an unknown key, MUS
 - **THEN** it fails naming the file, and the file's bytes and mode are unchanged
 
 ### Requirement: Destructive jobs run dry until enabled
-A job with `destructive = true` SHALL run with its `dry_run_flag` appended to its command until it also sets `enabled = true`. A destructive job with neither MUST be refused, as MUST `enabled` or `dry_run_flag` on a job that is not destructive.
+While a job with `destructive = true` does not also set `enabled = true`, its runs SHALL execute its `dry_run`, a whole command, instead of `command`. Both MUST be run as written: forgectl never adds to or edits a command. A destructive job with neither `dry_run` nor `enabled = true` MUST be refused, as MUST a `dry_run` equal to `command`, and `enabled` or `dry_run` on a job that is not destructive.
 
 #### Scenario: Not enabled yet
-- **WHEN** a job has `command = ["prune", "~/notes"]`, `destructive = true` and `dry_run_flag = "--dry-run"`
-- **THEN** its runs execute `prune ~/notes --dry-run` and `schedule list` shows its mode as `dry-run`
+- **WHEN** a job has `command = ["npm", "run", "prune"]`, `destructive = true` and `dry_run = ["npm", "run", "prune", "--", "--dry-run"]`
+- **THEN** its runs execute `npm run prune -- --dry-run` and `schedule list` shows its mode as `dry-run`
 
-### Requirement: A dry-run flag must reach the program
-A `dry_run_flag` MUST be refused on a command it could not reach: a shell's `-c` string, inline code for python, perl, ruby or node, or arguments after `--`. An option after the shell's or interpreter's script is the script's own and MUST NOT be refused as inline code.
-
-#### Scenario: Flag cannot reach the program
-- **WHEN** a destructive job's command is `["/bin/sh", "-c", "rm -rf x"]` with a `dry_run_flag`
+#### Scenario: Dry run that is the real command
+- **WHEN** a destructive job's `dry_run` equals its `command`
 - **THEN** the config is refused and nothing runs
-
-#### Scenario: A script's own -c
-- **WHEN** a destructive job's command is `["bash", "/opt/prune.sh", "-c", "conf"]` with a `dry_run_flag`
-- **THEN** the config is accepted
 
 ### Requirement: Due jobs run once per slot
 `forgectl schedule tick` SHALL run each due job, one at a time in config order. A job is due when the first slot after its last start has passed. Slots missed while the machine slept MUST produce one run, not one each. The first tick that sees a job, or a changed schedule on one, MUST record it and not run it. Each job's config MUST be read again just before it runs. `tick` SHALL exit 0 when it could do its work, whether or not a job failed, since the failure is recorded.
@@ -61,7 +54,7 @@ A `dry_run_flag` MUST be refused on a command it could not reach: a shell's `-c`
 
 #### Scenario: Switched back to dry runs during a tick
 - **WHEN** `enabled` is removed from a destructive job while the tick runs an earlier job
-- **THEN** that same tick runs the job with its `dry_run_flag`
+- **THEN** that same tick runs the job's `dry_run`
 
 #### Scenario: Clock was ahead
 - **WHEN** a daily job ran while the clock was a year ahead, and the clock is then put right
@@ -86,7 +79,7 @@ Each run's start, end, mode, exit code, trigger and outcome (`ok`, `failed`, `ti
 - **THEN** the next tick records that run as `interrupted` and does not start the job again before its next slot
 
 ### Requirement: Run one job by hand
-`forgectl schedule run NAME` SHALL run the job now, in the mode its config gives, or as a dry run with `--dry-run`. It SHALL print the job's output, exit 0 when the job succeeds, 1 when it does not, and 2 for an unknown name or a `--dry-run` on a job with no `dry_run_flag`.
+`forgectl schedule run NAME` SHALL run the job now, in the mode its config gives, or as a dry run with `--dry-run`. It SHALL print the job's output, exit 0 when the job succeeds, 1 when it does not, and 2 for an unknown name or a `--dry-run` on a job with no `dry_run`.
 
 A `--dry-run` of an enabled job MUST NOT count as its last run.
 
@@ -103,7 +96,7 @@ A `--dry-run` of an enabled job MUST NOT count as its last run.
 
 #### Scenario: Command is visible
 - **WHEN** a dry-run job is listed
-- **THEN** the row shows the argv that will run, including the appended flag
+- **THEN** the row shows the argv that will run, which is its `dry_run`
 
 ### Requirement: One agent per machine
 `forgectl schedule install` SHALL install one agent that runs `schedule tick` every five minutes: a LaunchAgent on macOS, a systemd user timer on Linux. It MUST be safe to repeat, and MUST refuse a temporary `go run` build. `--dry-run` SHALL print what would be written and change nothing. `uninstall` SHALL unload and remove it and leave the jobs, state and logs. On any other system both MUST exit 2.
@@ -120,7 +113,7 @@ A `--dry-run` of an enabled job MUST NOT count as its last run.
 - **THEN** it exits 2, names `forgectl schedule install`, and leaves config and the LaunchAgent as they were
 
 ### Requirement: Import refuses what a job cannot express
-An entry with a setting a job cannot express SHALL be listed as not importable, naming the setting and never its value, and `import ID` MUST refuse it. A difference in how or when an importable entry will run SHALL be shown as a note.
+An entry with a setting a job cannot express SHALL be listed as not importable, naming the setting and never its value, and `import ID` MUST refuse it. A difference in how or when an importable entry will run, or an argument the printed block withholds, SHALL be shown as a note.
 
 #### Scenario: Hourly at a set minute
 - **WHEN** a crontab line runs at `15 * * * *`

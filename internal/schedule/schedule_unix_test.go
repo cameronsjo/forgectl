@@ -117,14 +117,14 @@ func TestTick_RecordsFailureAndGoesOn(t *testing.T) {
 }
 
 func TestDestructiveRunsDryUntilEnabled(t *testing.T) {
-	job := config.ScheduleJob{Name: "a", Command: []string{"/bin/echo", "args:"}, Every: "24h", Destructive: true, DryRunFlag: "--dry-run"}
+	job := config.ScheduleJob{Name: "a", Command: []string{"/bin/echo", "live run"}, Every: "24h", Destructive: true, DryRunCommand: []string{"/bin/echo", "would delete"}}
 	f := newFixture(t, job)
 	f.tickAfter(t, 0)
-	if st := f.tickAfter(t, 24*time.Hour); !st.DryRun || !strings.Contains(f.log(t, "a"), "args: --dry-run") {
+	if st := f.tickAfter(t, 24*time.Hour); !st.DryRun || !strings.Contains(f.log(t, "a"), "\nwould delete\n") || strings.Contains(f.log(t, "a"), "live run") {
 		t.Errorf("%+v\n%s", st, f.log(t, "a"))
 	}
 	f.jobs[0].Enabled = true
-	if st := f.tickAfter(t, 24*time.Hour); st.DryRun || !strings.HasSuffix(strings.TrimSpace(strings.Split(f.log(t, "a"), "live)\n")[1]), "ok, exit 0") {
+	if st := f.tickAfter(t, 24*time.Hour); st.DryRun || strings.Count(f.log(t, "a"), "\nlive run\n") != 1 || strings.Count(f.log(t, "a"), "would delete") != 1 {
 		t.Errorf("%+v\n%s", st, f.log(t, "a"))
 	}
 }
@@ -196,7 +196,7 @@ func TestLoad_CorruptStateRunsNothing(t *testing.T) {
 // Switching a job back to dry runs, or removing it, while a tick is on an
 // earlier job must hold for that same tick.
 func TestTick_RereadsConfigBeforeEachJob(t *testing.T) {
-	del := config.ScheduleJob{Name: "del", Command: []string{"/bin/echo", "DELETING"}, Every: "24h", Destructive: true, DryRunFlag: "--dry-run", Enabled: true}
+	del := config.ScheduleJob{Name: "del", Command: []string{"/bin/echo", "DELETING"}, Every: "24h", Destructive: true, DryRunCommand: []string{"/bin/echo", "would delete"}, Enabled: true}
 	f := newFixture(t, shJob("first", "true"), del, shJob("removed", "printf x >> ran"))
 	f.tickAfter(t, 0)
 	calls := 0
@@ -209,7 +209,7 @@ func TestTick_RereadsConfigBeforeEachJob(t *testing.T) {
 		return f.jobs, nil
 	}
 	f.tickAfter(t, 24*time.Hour)
-	if log := f.log(t, "del"); !strings.Contains(log, "DELETING --dry-run") {
+	if log := f.log(t, "del"); !strings.Contains(log, "would delete") || strings.Contains(log, "DELETING") {
 		t.Errorf("a job switched back to dry runs ran live:\n%s", log)
 	}
 	if f.count(t) != 0 {
@@ -259,7 +259,7 @@ func TestTick_ClockWasAhead(t *testing.T) {
 }
 
 func TestRunNow_DryRunOfLiveJobIsNotItsLastRun(t *testing.T) {
-	f := newFixture(t, config.ScheduleJob{Name: "a", Command: []string{"/bin/echo", "go"}, Every: "24h", Destructive: true, Enabled: true, DryRunFlag: "-n"})
+	f := newFixture(t, config.ScheduleJob{Name: "a", Command: []string{"/bin/echo", "go"}, Every: "24h", Destructive: true, Enabled: true, DryRunCommand: []string{"/bin/echo", "would go"}})
 	f.tickAfter(t, 0)
 	f.now = f.now.Add(23 * time.Hour)
 	if st, err := f.RunNow(t.Context(), "a", true, nil); err != nil || st.Outcome != OutcomeOK || !st.DryRun {

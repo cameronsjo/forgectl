@@ -346,7 +346,7 @@ forgectl slot ls --json                  # who holds a slot and who waits
 
 # schedule — recurring machine jobs ([[schedule.job]]), run by one launchd agent or systemd user timer
 forgectl schedule list                   # each job: command, schedule, last run, exit code, next run (--json)
-forgectl schedule run NAME               # run one now (--dry-run: with its dry_run_flag); exit 1 when the job fails
+forgectl schedule run NAME               # run one now (--dry-run: its dry_run command); exit 1 when the job fails
 forgectl schedule log NAME -n 50         # the end of what it printed
 forgectl schedule install                # install the agent (--dry-run prints it); uninstall removes it
 forgectl schedule import                 # LaunchAgents and crontab entries, with ids; import ID --apply moves one into config

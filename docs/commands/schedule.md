@@ -4,7 +4,7 @@
 
 ```sh
 forgectl schedule list                    # each job: command, schedule, last run, exit code, next run
-forgectl schedule run NAME                # run one now; --dry-run runs it with its dry_run_flag
+forgectl schedule run NAME                # run one now; --dry-run runs its dry_run command
 forgectl schedule log NAME                # the end of what it printed (-n lines, default 100)
 forgectl schedule install                 # install the one agent that runs due jobs; --dry-run prints it
 forgectl schedule uninstall               # remove the agent; jobs, state and logs stay
@@ -22,7 +22,7 @@ name = "prune-notes"
 command = ["prune-notes", "/abs/notes", "--older-than", "14d"]
 at = "sun 03:00"
 destructive = true
-dry_run_flag = "--dry-run"
+dry_run = ["prune-notes", "/abs/notes", "--older-than", "14d", "--dry-run"]
 # enabled = true          # delete for real, once the dry runs look right
 ```
 
@@ -34,15 +34,15 @@ dry_run_flag = "--dry-run"
 | `at` | `03:00`, or weekdays and a time: `sun 03:00`, `mon,thu 09:30`. Local time. Set exactly one of `every` and `at`. |
 | `dir` | Working directory, absolute or starting with `~/`. Default: your home directory. |
 | `timeout_seconds` | How long one run may take. Default 3600, at most a day. |
-| `destructive` | The job deletes things. It runs with `dry_run_flag` added at the end of `command` until `enabled = true`. |
-| `dry_run_flag` | The program's own dry-run flag. forgectl trusts it, so read a dry run's log before enabling the job. |
+| `destructive` | The job deletes things. Until `enabled = true`, its runs execute `dry_run` instead of `command`. |
+| `dry_run` | The whole command to run while a destructive job is not enabled, under the same rules as `command`. It cannot equal `command`. forgectl runs it as written and cannot tell whether it deletes, so read a dry run's log before enabling the job. |
 | `enabled` | Only for a destructive job. To stop any job, remove its block. |
 
-A job with an unknown key or a bad value stops every job, not only that one, and `forgectl doctor` fails on it: a misspelled `destructive` must not turn a dry run into a real one. A `dry_run_flag` is refused where it would not reach the program: after a `--`, behind a shell's `-c` or `env -S`, or after inline code for python, perl, ruby or node (`python3 -c`, `perl -e`). Put such a script in a file.
+A job with an unknown key or a bad value stops every job, not only that one, and `forgectl doctor` fails on it: a misspelled `destructive` must not turn a dry run into a real one.
 
 `tick` and `run` refuse, with exit 2, to run jobs from a `config.toml` that someone else could have written: one that is not owned by you or root, or is writable by group or other. `import --apply` refuses it too, and `doctor` fails on it. `forgectl init`, `launch init` and the `claunch.conf` migration will not rewrite such a file while it declares a job, because the rewrite makes it private and so trusted. Check that the jobs are yours, then run `chmod go-w` on the file.
 
-Do not put a secret in `command`: other processes can read an argv. `list` withholds an argument that looks like a credential.
+Do not put a secret in `command` or `dry_run`: other processes can read an argv. `list` withholds an argument that looks like a credential.
 
 ## When jobs run
 
@@ -79,7 +79,8 @@ Both live in `schedule/` in forgectl's config directory: `state.json`, and `logs
 - The block sets `timeout_seconds = 86400`, the longest limit, since the original had none.
 - An hourly or stepped entry becomes `every`, which counts from the last start and does not keep the clock times. `import` notes this and other differences, such as a LaunchAgent that is not loaded today.
 - Symlinked plists are refused, since another tool manages them.
-- An imported job runs for real. If it deletes things, consider `destructive` and `dry_run_flag`. A cron import cannot take a `dry_run_flag` as it is: behind `/bin/sh -c` the flag is refused, and that stops every job. First move the command into a script file and make that file the job's `command`.
+- An imported job runs for real. If it deletes things, consider `destructive`, with `dry_run` set to the whole command to run instead.
+- An argument that looks like a credential is printed as `[redacted-arg]`, with a note. `--apply` writes the argument itself, so do not paste such a block.
 
 To undo an import, remove the job's block, copy the plist back and load it with `launchctl bootstrap gui/$(id -u) <plist>`, or run `crontab <copy>`.
 

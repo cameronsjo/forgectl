@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"slices"
 
 	"github.com/spf13/cobra"
 
 	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/module"
+	"github.com/cameronsjo/forgectl/internal/redact"
 	"github.com/cameronsjo/forgectl/internal/schedule"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
@@ -38,11 +40,18 @@ type scheduleImportDTO struct {
 	Backup  string `json:"backup"`
 }
 
+// scheduleWithheldNote tells the reader not to paste a block whose command
+// ShownArgv changed.
+const scheduleWithheldNote = redact.ArgMarker + " stands in for an argument that looks like a credential; --apply writes the argument itself, but a pasted copy of this would not work"
+
 func newScheduleCandidateDTO(c schedule.Candidate) scheduleCandidateDTO {
 	d := scheduleCandidateDTO{ID: c.ID, Source: c.Source, Importable: c.Refusal == "", Reason: c.Refusal,
 		Name: c.Job.Name, Command: schedule.ShownArgv(c.Job.Command), Notes: append([]string{}, c.Notes...)}
 	if d.Importable {
 		d.Schedule = schedule.When(c.Job)
+		if !slices.Equal(d.Command, c.Job.Command) {
+			d.Notes = append(d.Notes, scheduleWithheldNote)
+		}
 	}
 	return d
 }
@@ -66,9 +75,8 @@ is declared, it says so and exits 1; run the same command again.
 
 An entry with a setting a job has no equivalent for is refused, and a smaller
 difference is a note. An imported job runs for real: if it deletes things,
-consider setting destructive and dry_run_flag on it. A cron command is imported
-as /bin/sh -c, where a dry_run_flag is refused and stops every job: first move
-the command into a script file and make that file the job's command.
+consider setting destructive on it, and dry_run to the whole command to run
+instead until you enable it.
 
 --json prints {"entries": [{"id", "source", "importable", "reason", "name",
 "schedule", "command", "notes"}], "notes", "applied", "backup"}.`,
@@ -245,7 +253,7 @@ func printScheduleImport(out io.Writer, c schedule.Candidate, res scheduleImport
 		lines = append(lines, string(line))
 	}
 	lines = append(lines, "")
-	for _, n := range c.Notes {
+	for _, n := range res.Entries[0].Notes {
 		lines = append(lines, "note: "+n)
 	}
 	if res.Applied {

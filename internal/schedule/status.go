@@ -77,7 +77,7 @@ func ShownArgv(argv []string) []string {
 		out[i] = arg
 		before := line
 		line += " " + arg
-		if withheld(arg) || !withheld(prev) && withheld(prev+" "+arg) || slackWebhookRe.MatchString(arg) ||
+		if withheld(arg) || !withheld(prev) && withheld(prev+" "+arg) || webhookRe.MatchString(arg) ||
 			slices.ContainsFunc(toolPasswordRes, func(re *regexp.Regexp) bool {
 				return re.MatchString(line) && !re.MatchString(before)
 			}) {
@@ -99,8 +99,8 @@ var toolPasswordRes = []*regexp.Regexp{
 	regexp.MustCompile(`\bredis-cli\s(.*\s)?-a\s+\S`),
 }
 
-// slackWebhookRe finds a Slack webhook URL, whose path is the credential.
-var slackWebhookRe = regexp.MustCompile(`(?i)\bhooks\.slack(-gov)?\.com/\w+/\w`)
+// webhookRe finds a Slack or Discord webhook URL, whose path is the credential.
+var webhookRe = regexp.MustCompile(`(?i)\b(hooks\.slack(-gov)?\.com/\w+/|discord(app)?\.com/api/(v\d+/)?webhooks/)\w`)
 
 func withheld(s string) bool { return redact.Stdout(s) != s }
 
