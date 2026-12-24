@@ -160,6 +160,11 @@ func TestPark_NeverStopsAnUnsafeSession(t *testing.T) {
 		"subagent at work": {func(c *parkCase) {
 			c.write(filepath.Join(strings.TrimSuffix(c.transcriptFile(), ".jsonl"), "subagents", "agent-1.jsonl"), "{}\n")
 		}, "subagents"},
+		"subagent silent as long as a Bash command may run": {func(c *parkCase) {
+			f := filepath.Join(strings.TrimSuffix(c.transcriptFile(), ".jsonl"), "subagents", "agent-1.jsonl")
+			c.write(f, "{}\n")
+			c.touch(f, time.Now().Add(-11*time.Minute))
+		}, "subagents"},
 		"workflow agent at work": {func(c *parkCase) {
 			c.write(filepath.Join(strings.TrimSuffix(c.transcriptFile(), ".jsonl"), "subagents", "workflows", "wf_1", "agent-1.jsonl"), "{}\n")
 		}, "subagents"},
@@ -209,6 +214,16 @@ func TestPark_IdleCountsRealActivity(t *testing.T) {
 	c.touch(c.transcriptFile(), time.Now().Add(-5*time.Minute))
 	if got := c.park(); len(got) != 0 {
 		t.Fatalf("active 5m ago = %+v, want not selected", got)
+	}
+}
+
+func TestPark_FinishedSubagentDoesNotBlock(t *testing.T) {
+	c := newParkCase(t)
+	f := filepath.Join(strings.TrimSuffix(c.transcriptFile(), ".jsonl"), "subagents", "agent-1.jsonl")
+	c.write(f, "{}\n")
+	c.touch(f, time.Now().Add(-16*time.Minute))
+	if got := c.park(); len(got) != 1 || got[0].State != ParkParked {
+		t.Fatalf("events = %+v, want parked", got)
 	}
 }
 
@@ -333,6 +348,28 @@ func TestSystemParkEnv_CaptureNeedsAFreshRecord(t *testing.T) {
 	pinPids(t, nil) // no longer live, so only the old record is there
 	if err := env.Capture(testSID); err == nil {
 		t.Fatal("a record from an earlier pass was taken as a capture")
+	}
+}
+
+// TestSystemParkEnv_CaptureNeedsEveryTaskFile: Snapshot drops a task file it
+// cannot parse, or keeps an older body, and stopping the session then loses it.
+func TestSystemParkEnv_CaptureNeedsEveryTaskFile(t *testing.T) {
+	c := newParkCase(t)
+	env := NewSystemParkEnv(c.Paths, nil, nil, nil)
+	dir := TaskDirFor(c.Paths, testSID)
+	c.task(dir, "1", "kept")
+	c.task(dir, "2", "also kept")
+	if err := env.Capture(testSID); err != nil {
+		t.Fatalf("readable tasks: %v", err)
+	}
+	c.write(filepath.Join(dir, "3.json"), "{")
+	if err := env.Capture(testSID); err == nil || !strings.HasSuffix(err.Error(), "not saved: 3") {
+		t.Errorf("a new file that does not parse: %v", err)
+	}
+	c.remove(filepath.Join(dir, "3.json"))
+	c.write(filepath.Join(dir, "2.json"), "{")
+	if err := env.Capture(testSID); err == nil || !strings.HasSuffix(err.Error(), "not saved: 2") {
+		t.Errorf("a saved task whose file no longer parses: %v", err)
 	}
 }
 

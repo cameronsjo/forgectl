@@ -946,7 +946,11 @@ guard for a following resume.`,
 				return err
 			}
 			if parked && len(sessions) == 0 && !asJSON {
-				_, err := fmt.Fprintln(cmd.OutOrStdout(), "no parked sessions")
+				msg := "no parked sessions"
+				if filter != "" {
+					msg = "no parked session matched " + safeText(fmt.Sprintf("%q", filter))
+				}
+				_, err := fmt.Fprintln(cmd.OutOrStdout(), msg)
 				return err
 			}
 			return printSessions(cmd.OutOrStdout(), cmd.ErrOrStderr(), sessions, asJSON)

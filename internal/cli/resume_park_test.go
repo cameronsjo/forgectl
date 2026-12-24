@@ -226,3 +226,50 @@ func TestResumeUnpark(t *testing.T) {
 		t.Fatalf("parked = %v, want only the one that could not resume", left)
 	}
 }
+
+func TestResumeLs_ParkedFilterMatchesNone(t *testing.T) {
+	p := pinResumePaths(t)
+	cwd := addTranscript(t, p, parkSID)
+	if out, err := runResumeSub(t, module.Deps{}, "ls", "--parked"); err != nil || out != "no parked sessions\n" {
+		t.Errorf("nothing parked: %v, %q", err, out)
+	}
+	if err := resume.MarkParked(p.StoreDir, resume.ParkedMark{ID: parkSID, Cwd: cwd, ParkedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runResumeSub(t, module.Deps{}, "ls", "--parked", "zzz"); err != nil || out != "no parked session matched \"zzz\"\n" {
+		t.Errorf("filter matches none: %v, %q", err, out)
+	}
+}
+
+// TestResumeUnpark_NotesDanger: the parked mark does not say whether the
+// session ran with --no-danger, so a tab that gets the flag is named.
+func TestResumeUnpark_NotesDanger(t *testing.T) {
+	prev := unparkWait
+	unparkWait = time.Millisecond
+	t.Cleanup(func() { unparkWait = prev })
+	for name, tc := range map[string]struct {
+		allow bool
+		env   string
+		args  []string
+		want  bool
+	}{
+		"allow_danger": {allow: true, want: true},
+		"off":          {},
+		"--no-danger":  {allow: true, args: []string{"--no-danger"}},
+		"variable":     {allow: true, env: "1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			deps, tabs := fakeHerdrApp(t, localLS, 0)
+			deps.Cfg.Launch.Defaults.AllowDanger = &tc.allow
+			t.Setenv(noDangerEnv, tc.env)
+			p := pinResumePaths(t)
+			if err := resume.MarkParked(p.StoreDir, resume.ParkedMark{ID: parkSID, Cwd: addTranscript(t, p, parkSID), ParkedAt: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+			out, _ := runResumeSub(t, deps, append([]string{"unpark", parkSID}, tc.args...)...)
+			if got := strings.Contains(out, "does not record whether it ran with --no-danger"); got != tc.want || len(*tabs) != 1 {
+				t.Errorf("note = %v, want %v; %d tabs\n%s", got, tc.want, len(*tabs), out)
+			}
+		})
+	}
+}

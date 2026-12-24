@@ -6,7 +6,7 @@
 
 ### Idle signal
 
-`idle` in Claude Code's registry already excludes a running turn or tool call (`busy`), an open prompt (`waiting`) and a background shell (`shell`), so no CPU sample is taken. `--idle` is measured from the newest of the transcript's last write, the registry's last update, and any subagent transcript's last write. A subagent transcript written in the last two minutes refuses the session with or without `--idle`, because the status of a session with a background subagent has not been measured.
+`idle` in Claude Code's registry already excludes a running turn or tool call (`busy`), an open prompt (`waiting`) and a background shell (`shell`), so no CPU sample is taken. `--idle` is measured from the newest of the transcript's last write, the registry's last update, and any subagent transcript's last write. A subagent transcript written in the last 15 minutes refuses the session with or without `--idle`, because the status of a session with a background subagent has not been measured.
 
 ### Refuse, do not wait
 

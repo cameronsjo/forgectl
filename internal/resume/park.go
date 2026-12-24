@@ -101,8 +101,11 @@ var ErrNoLiveMatch = errors.New("no running session matched")
 
 // subagentQuiet is how long a session's subagent transcripts must have been
 // still. The status of a session with a background subagent is not measured,
-// so `idle` alone does not rule one out.
-const subagentQuiet = 2 * time.Minute
+// so `idle` alone does not rule one out. A subagent writes nothing while a tool
+// runs, and Claude Code stops a foreground Bash command after 10 minutes by
+// default, so the window is longer than that. Child processes are not used:
+// MCP servers are children of an idle claude too.
+const subagentQuiet = 15 * time.Minute
 
 // Park selects sessions and parks each in turn. It holds the lock restart
 // holds, so the two never act on one session at once.
@@ -385,7 +388,7 @@ func (r *ParkRequest) unresumable(s Session) string {
 		return "cannot tell whether a subagent is working (" + clipDetail(termsafe.Error(err).Error()) + ")"
 	}
 	if now.Sub(last) < subagentQuiet {
-		return "one of its subagents wrote in the last few minutes, so it may still be working"
+		return fmt.Sprintf("one of its subagents wrote in the last %d minutes, so it may still be working", int(subagentQuiet.Minutes()))
 	}
 	if r.Idle > 0 && now.Sub(r.lastActivity(s)) < r.Idle {
 		return "it was active again during this run"
@@ -432,15 +435,43 @@ func (e SystemParkEnv) IsWorker(pid int) (bool, error) {
 }
 
 // Capture implements ParkEnv. The record must be from this pass: an older one
-// left by a failed write would bring back stale tasks.
+// left by a failed write would bring back stale tasks. So would one that lacks
+// a task file the snapshot could not read.
 func (e SystemParkEnv) Capture(sessionID string) error {
 	now := time.Now()
 	res := Snapshot(e.paths, now)
 	rec, ok := Load(e.paths.StoreDir, sessionID)
 	if ok && !rec.LastSeen.Before(now) {
-		return nil
+		return tasksSaved(rec)
 	}
 	return errors.Join(append([]error{errors.New("the snapshot store has no fresh record for it")}, res.Errs...)...)
+}
+
+// tasksSaved reports a task file on disk that rec does not hold. Snapshot skips
+// one it cannot read or parse, and keeps an older body if it has one, so a file
+// that is unreadable now counts as not saved either way.
+func tasksSaved(rec *Record) error {
+	present, err := taskIDsIn(rec.TaskDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("could not list its tasks: %w", termsafe.Error(err))
+	}
+	missing := append(missingFrom(present, taskIDs(rec.Tasks)), missingFrom(present, taskIDs(ReadTaskDir(rec.TaskDir)))...)
+	if len(missing) == 0 {
+		return nil
+	}
+	sortTaskIDs(missing)
+	return fmt.Errorf("task file(s) not saved: %s", strings.Join(slices.Compact(missing), ", "))
+}
+
+func taskIDs(tasks []Task) []string {
+	ids := make([]string, 0, len(tasks))
+	for _, t := range tasks {
+		ids = append(ids, t.ID)
+	}
+	return ids
 }
 
 // envValue returns the first KEY=VALUE entry's value for key, as getenv would.

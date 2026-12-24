@@ -27,14 +27,18 @@ Park MUST signal a session only after checking, immediately before the signal, t
 - **THEN** park does not signal it
 
 ### Requirement: Park refuses sessions in use elsewhere
-Park MUST refuse a session that has a subagent transcript written in the last two minutes, that more than one process runs, that belongs to a forgectl worker or review, that has agent terminals running under it, or that the command itself runs inside.
+Park MUST refuse a session that has a subagent transcript written in the last 15 minutes, that more than one process runs, that belongs to a forgectl worker or review, that has agent terminals running under it, or that the command itself runs inside.
 
 #### Scenario: Run from inside the session
 - **WHEN** an agent runs `forgectl resume park` with a filter that matches its own session
 - **THEN** that session is reported as skipped and keeps running
 
 ### Requirement: Park never stops a session it cannot bring back
-Before the signal, park MUST capture the session's name and tasks, confirm that capture reached the snapshot store, make every check `forgectl resume <id>` makes, and confirm that the session's transcript holds at least one turn in the project folder for its working directory. A failure MUST leave the session running.
+Before the signal, park MUST capture the session's name and tasks, confirm that capture reached the snapshot store, make every check `forgectl resume <id>` makes, and confirm that the session's transcript holds at least one turn in the project folder for its working directory. A capture that lacks a task file present on disk is a failure. A failure MUST leave the session running.
+
+#### Scenario: Unreadable task file
+- **WHEN** one of an idle session's task files does not parse
+- **THEN** park reports it as skipped, naming the task, and does not signal it
 
 #### Scenario: No transcript
 - **WHEN** an idle session has no transcript
@@ -79,6 +83,13 @@ Park SHALL exit 1 when a stop or a record failed, when a signal ended the run ea
 #### Scenario: One folder is gone
 - **WHEN** the operator runs `forgectl resume unpark --all` and one parked session's folder was deleted
 - **THEN** the other sessions open, that one stays parked, and the exit code is 1
+
+### Requirement: Unpark names tabs that allow danger
+The parked list does not record `--no-danger`. When `allow_danger` applies in a session's tab, unpark MUST print a note that names the session.
+
+#### Scenario: Unpark under allow_danger
+- **WHEN** `allow_danger = true` and the operator runs `forgectl resume unpark <id>` without `--no-danger`
+- **THEN** a note on stderr names the session and `--no-danger`
 
 ### Requirement: A session stays parked until it runs
 Unpark MUST take a session off the parked list only once a live process has registered it. One that does not register within the wait SHALL stay parked, and the run SHALL say so and exit 1.

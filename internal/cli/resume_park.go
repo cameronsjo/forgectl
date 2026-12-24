@@ -53,7 +53,7 @@ the stop:
     not in a turn, not waiting on a prompt, no background shell;
   - that claude is in the foreground of a herdr pane or an hc terminal, and its
     input line is empty (a greyed suggestion counts as text);
-  - no subagent wrote to its transcript in the last two minutes;
+  - no subagent wrote to its transcript in the last 15 minutes;
   - its transcript has a turn, and ` + "`forgectl resume <id>`" + ` would accept it.
 
 Workers, reviews, sessions with agent terminals under them, sessions that two
@@ -196,6 +196,9 @@ running ` + "`forgectl resume --keep-permission-mode <id>`" + `. Without herdr-a
 ` + "`forgectl resume <id>`" + ` in a terminal instead; that unparks it too, at the next
 ` + "`resume snapshot`" + `.
 
+Park does not record that a session ran with --no-danger. unpark prints a note
+when allow_danger applies in a tab; pass --no-danger to withhold it.
+
 A session leaves the parked list only once its claude runs again, which unpark
 waits up to 30 seconds for. One that cannot be resumed is reported and stays
 parked, and the others still open.
@@ -262,6 +265,10 @@ func runResumeUnpark(cmd *cobra.Command, deps module.Deps, filters []string, fla
 		}
 		ready = append(ready, s)
 	}
+	// The dry run prints its own danger line per session.
+	if !flags.dryRun {
+		noteUnparkDanger(errOut, deps, ready, flags)
+	}
 	refused := len(picked) - len(ready)
 	if len(ready) == 0 {
 		return WithExitCode(fmt.Errorf("none of %d parked session(s) can be resumed — each is named above", refused), exitFailed)
@@ -287,4 +294,18 @@ func runResumeUnpark(cmd *cobra.Command, deps module.Deps, filters []string, fla
 		return WithExitCode(fmt.Errorf("%d of %d session(s) are still parked", still, len(picked)), exitFailed)
 	}
 	return nil
+}
+
+// noteUnparkDanger names the sessions whose tab gets
+// --allow-dangerously-skip-permissions: the parked mark does not say whether
+// the session ran with --no-danger.
+func noteUnparkDanger(errOut io.Writer, deps module.Deps, sessions []resume.Session, flags resumeFlags) {
+	// A variable that does not parse is warned about by openInHerdr.
+	envNoDanger, _ := noDangerFromEnv(os.LookupEnv)
+	flags.noDanger = flags.noDanger || envNoDanger
+	for _, s := range sessions {
+		if tabAllowsDanger(deps, s, flags) {
+			_, _ = fmt.Fprintf(errOut, "forgectl: %s gets --allow-dangerously-skip-permissions (allow_danger); park does not record whether it ran with --no-danger\n", safeName(s))
+		}
+	}
 }
