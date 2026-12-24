@@ -2,6 +2,7 @@ package ready
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -22,10 +23,14 @@ var (
 	questionHeader = regexp.MustCompile(`^  Ask(?: · |  )\S`)
 	// The last row of the screen. A permission, trust, plan or MCP dialog
 	// ends in a footer of its own, so text it quotes cannot stand in for this.
-	questionFooter = regexp.MustCompile(`^  ↑/↓ to navigate · (?:←/→ to switch · )?(?:enter to select|space to toggle|enter to submit · ctrl\+g to edit in [^·]{1,40}) · esc to cancel$`)
+	questionFooter = regexp.MustCompile(`^  ↑/↓ to navigate · (?:←/→ to switch · )?(?:enter to select|space to toggle|enter to (?:submit|confirm)(?: · ctrl\+g to edit in [^·]{1,40})?) · esc to cancel$`)
 	// The free-text row while nothing is typed in it, or the review page's
 	// submit row. Every untouched page of the dialog has one of the two.
 	questionUntouched = regexp.MustCompile(`^\s+(?:❯ )?\d+\. (?:(?:\[ \] )?Type something else|Submit answers)$`)
+	// A numbered option row, and the row that counts the options a short
+	// terminal hides.
+	questionOption = regexp.MustCompile(`^\s+(?:[❯↑↓] )?(\d+)\. `)
+	questionHidden = regexp.MustCompile(`^\s*\+\d+ more option`)
 )
 
 // questionPicked marks an option someone has toggled, and the tab of a
@@ -37,7 +42,9 @@ const questionPicked = "✔"
 //
 // It knows only Claude Code's dialog. Like every signal here (see the package
 // doc) it reads what the terminal shows, so it catches an honest screen, not
-// one drawn by a process that writes a false dialog over a real one.
+// one drawn by a process that writes a false dialog over a real one. In a
+// dialog of several questions it sees only the page shown and the tabs, which
+// mark an answered question but not text typed on another page.
 func UntouchedQuestion(harness, text string) (reason string, ok bool) {
 	if harness != "claude" {
 		return "only Claude Code's question dialog is recognized, and this worker runs " + harness, false
@@ -65,10 +72,18 @@ func UntouchedQuestion(harness, text string) (reason string, ok bool) {
 	if len(body) == 0 || !questionHeader.MatchString(body[0]) {
 		return none, false
 	}
-	untouched := false
+	untouched, options := false, 0
 	for _, row := range body {
 		if strings.Contains(row, questionPicked) {
-			return "someone has started to answer the question", false
+			return "the question shows a ✔, so someone may have started to answer it", false
+		}
+		// An option out of view may be picked, and nothing else says so.
+		m := questionOption.FindStringSubmatch(row)
+		if m != nil {
+			options++
+		}
+		if questionHidden.MatchString(row) || (m != nil && m[1] != strconv.Itoa(options)) {
+			return "part of the question is scrolled out of view, so an answer may be hidden", false
 		}
 		untouched = untouched || questionUntouched.MatchString(row)
 	}

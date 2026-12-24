@@ -23,7 +23,7 @@
 - **THEN** the brief's own Escape goes out at least one second after that `esc`
 
 ### Requirement: Keys never answer a permission or trust dialog
-`surface keys` SHALL send a key only when hc reports the worker `blocked` and the visible screen ends in Claude Code's question dialog with no option picked and no answer typed. The screen MUST be matched against that dialog's own rows, built into the binary, never accepted for failing to match a known permission dialog.
+`surface keys` SHALL send a key only when hc reports the worker `blocked` and the visible screen ends in Claude Code's question dialog with every option in view and, on the page shown, no option picked and no answer typed. The screen MUST be matched against that dialog's own rows, built into the binary, never accepted for failing to match a known permission dialog.
 
 #### Scenario: Permission prompt showing
 - **WHEN** the worker's screen shows a permission prompt, a folder-trust, plan-approval or MCP server dialog
@@ -34,7 +34,7 @@
 - **THEN** the key is refused, because the screen ends in the permission prompt's footer
 
 #### Scenario: A person is answering
-- **WHEN** an option of the question is picked or its free-text row holds text
+- **WHEN** the page shown has a picked option, text in its free-text row, or an option scrolled out of view
 - **THEN** the key is refused and the answer is left alone
 
 #### Scenario: Codex or pi worker

@@ -143,16 +143,22 @@ func TestPressKeyLocked(t *testing.T) {
 				locked = true
 				return func() { locked = false }, tc.row, nil
 			}
-			res := pressKeyLocked(context.Background(), lock, opened, tc.key, keysSteps{
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			res := pressKeyLocked(ctx, lock, opened, tc.key, keysSteps{
 				press: func(_ context.Context, allow func(hcadapter.Worker) error) error {
 					if err := allow(question); err != nil {
 						return errors.Join(hcadapter.ErrSendRefused, err)
 					}
 					presses++
+					cancel() // the call ends as the key goes out
 					return tc.sendErr
 				},
 				evaluate: func(string) ready.Verdict { return ready.Verdict{} },
-				sleep: func(_ context.Context, d time.Duration) error {
+				sleep: func(ctx context.Context, d time.Duration) error {
+					if ctx.Err() != nil {
+						t.Error("the hold was given a context that already ended, so it would not wait")
+					}
 					if !locked {
 						t.Error("the hold ran without the lock")
 					}

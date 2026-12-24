@@ -10,10 +10,12 @@ import (
 // untouchedQuestions are the captured screens that show a question nobody has
 // started to answer. Every other capture must be refused.
 var untouchedQuestions = map[string]bool{
-	"claude-question":              true,
-	"claude-question-free-text":    true,
-	"claude-question-tabs":         true,
-	"claude-question-multi-select": true,
+	"claude-question":                  true,
+	"claude-question-free-text":        true,
+	"claude-question-tabs":             true,
+	"claude-question-multi-select":     true,
+	"claude-question-multi-free-text":  true,
+	"claude-question-multi-submit-row": true,
 }
 
 // TestUntouchedQuestionOverEveryCapture runs the recognizer over every
@@ -62,6 +64,8 @@ func TestUntouchedQuestionRefusals(t *testing.T) {
 		"no Ask header":          {"claude", strings.Replace(question, "  Ask · Cache", " Bash command", 1)},
 		"no rule above":          {"claude", question[strings.Index(question, "  Ask · Cache"):]},
 		"draft beside option 1":  {"claude", strings.Replace(question, "Type something else", "use tmpfs", 1)},
+		"option 1 hidden":        {"claude", strings.Replace(question, "  ❯ 1. Local disk\n       Fast, per machine\n", "", 1)},
+		"count of hidden rows":   {"claude", strings.Replace(question, "  ↑/↓ to nav", "  +1 more option\n  ↑/↓ to nav", 1)},
 		"permission footer":      {"claude", strings.Replace(question, "  ↑/↓ to navigate · enter to select · esc to cancel", " tab to amend · esc to cancel", 1)},
 	} {
 		if reason, ok := UntouchedQuestion(tc.harness, tc.text); ok || reason == "" {

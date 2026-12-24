@@ -68,7 +68,8 @@ func newSurfaceKeysCmd(deps module.Deps) *cobra.Command {
 
   esc        close the question; the worker goes back to its input prompt
   up, down   move the highlight
-  tab        show the next question, when the dialog holds several
+  tab        show the next question, when the dialog holds several; it does
+             nothing on the free-text row or the last page
 
 Nothing else is accepted, and one call sends one key. enter and space are left
 out on purpose: they pick an option, and enter on a permission prompt picks
@@ -78,16 +79,19 @@ for surface ready, and send the answer with surface brief.
 keys acts only on a worker in this repo's ledger whose terminal still carries
 forgectl's ownership label. It sends a key only when hc reports the worker
 blocked and the screen ends in Claude Code's question dialog with nothing
-picked or typed in it, so it never closes an answer someone has started. It
-refuses a permission prompt, a folder-trust, plan-approval or MCP server
-dialog, any menu, an input prompt, and every Codex and pi screen. A person
-answers those in the worker's terminal.
+picked or typed on the page shown, and every option in view. It refuses a
+permission prompt, a folder-trust, plan-approval or MCP server dialog, any menu,
+an input prompt, and every Codex and pi screen. A person answers those in the
+worker's terminal.
 
-The limit: hc keys cannot be told to press only if the screen is unchanged. A
-dialog drawn in the one hc call between the read and the key gets the key. None
-of the four keys approves anything there; esc would decline it. The check also
-reads the worker's own terminal output, which a process writing to that
-terminal can forge.
+The limits: hc keys cannot be told to press only if the screen is unchanged, so
+the key goes to whatever is drawn in the one hc call after the read. None of
+the four keys approves a dialog drawn there: esc declines it, and up and down
+move the highlight a person's next Enter picks. An esc in that moment also
+closes an answer someone just started, or interrupts a turn that just resumed.
+Text typed on another page of a dialog with several questions is not visible,
+and an esc moves it to the input box. The check reads the worker's own terminal
+output, which a process writing to that terminal can forge.
 
 keys refuses inside a drain worker (FORGECTL_DRAIN_WORKER set).
 
@@ -136,7 +140,7 @@ func runSurfaceKeys(cmd *cobra.Command, deps module.Deps, opts keysOptions) erro
 	res.Name, res.Harness, res.Key = w.row.Name, w.row.Harness, string(key)
 	// The seam logs every hc call by kind alone; the key is one of four
 	// fixed words, so this names it.
-	slog.Info("Pressed a key in a worker's terminal.", "worker", res.Name, "key", res.Key, "outcome", res.Outcome, "blocking", res.Blocking)
+	slog.Info("Finished a key request for a worker's terminal.", "worker", res.Name, "key", res.Key, "outcome", res.Outcome, "blocking", res.Blocking)
 	return reportKeys(cmd, res, opts.JSON)
 }
 
@@ -175,7 +179,9 @@ func pressKeyLocked(ctx context.Context, lock func(context.Context, string) (fun
 		return keysResult{Outcome: keysRefused, Blocking: blocking, Reason: unreadableReason(err)}
 	}
 	if key == hcadapter.KeyEsc {
-		_ = s.sleep(ctx, briefEscapeSpacing) // a canceled hold changes nothing already sent
+		// Not under ctx: a deadline or Ctrl-C is when the esc's fate is least
+		// known, and the hold must still run.
+		_ = s.sleep(context.WithoutCancel(ctx), briefEscapeSpacing)
 	}
 	if err != nil {
 		return keysResult{Outcome: keysUnconfirmed, Reason: unreadableReason(err)}

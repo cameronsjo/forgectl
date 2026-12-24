@@ -63,8 +63,9 @@ func ParseKey(s string) (Key, error) {
 // check: prove the terminal is forgectl's and live, read its screen, ask
 // allow, press. The screen read is the last call before the key, which leaves
 // one hc round trip in which the screen can change. The key set is what makes
-// that window safe: a key that lands on a dialog drawn inside it cannot
-// approve it.
+// that window tolerable: a key that lands on a dialog drawn inside it cannot
+// approve it. An esc there can still decline that dialog, close an answer a
+// person just started, or interrupt a turn that just resumed.
 //
 // allow gets the visible screen alone, with no history, so a dialog in the
 // scrollback is never judged. A screen hc could not return whole is refused.
