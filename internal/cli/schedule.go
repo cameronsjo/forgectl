@@ -178,7 +178,7 @@ job's own exit code. 2 means nothing ran.`,
 				return err
 			}
 			if st.Outcome != schedule.OutcomeOK {
-				return WithExitCode(errors.New("job " + schedule.Describe(job.Name, st)), classExit(classFailed))
+				return WithExitCode(errors.New("job "+schedule.Describe(job.Name, st)), classExit(classFailed))
 			}
 			return nil
 		},
@@ -331,12 +331,20 @@ func printScheduleList(out io.Writer, l scheduleListDTO) error {
 		}
 		lines = append(lines, "",
 			fmt.Sprintf("%s  %s  %s", j.Name, j.Schedule, j.Mode),
-			"  runs: "+termsafe.QuoteArgv(j.Command),
+			scheduleCommandLine(j.Command),
 			"  last: "+last,
 			"  next: "+next)
 	}
+	return printSafeLines(out, lines)
+}
+
+// scheduleCommandLine shows the argv a job runs, whole: the row is how an
+// operator checks what will run unattended, so a cut could hide its end.
+func scheduleCommandLine(argv []string) string { return "  runs: " + termsafe.QuoteArgv(argv) }
+
+// printSafeLines prints each line escaped and, for the same reason, not cut.
+func printSafeLines(out io.Writer, lines []string) error {
 	for _, line := range lines {
-		// Escaped and not cut: a cut could hide the end of a command.
 		if _, err := fmt.Fprintln(out, termsafe.SafeLine(line)); err != nil {
 			return err
 		}
@@ -380,7 +388,7 @@ like it holds a credential is withheld. The whole log is the file ` + "`schedule
 			// above the first line shown is still recognized.
 			all := strings.Split(strings.TrimSuffix(redact.Stdout(text), "\n"), "\n")
 			for _, line := range all[max(0, len(all)-lines):] {
-				if _, err := fmt.Fprintln(cmd.OutOrStdout(), termsafe.SafeLine(line)); err != nil {
+				if _, err := fmt.Fprintln(cmd.OutOrStdout(), safeText(line)); err != nil {
 					return err
 				}
 			}
@@ -463,10 +471,8 @@ only while you are logged in, unless ` + "`loginctl enable-linger`" + ` is on.
 			if dryRun {
 				for _, f := range files {
 					text := "# " + f.Path + "\n" + strings.TrimSuffix(string(f.Data), "\n")
-					for _, line := range strings.Split(text, "\n") {
-						if _, err := fmt.Fprintln(out, termsafe.SafeLine(line)); err != nil {
-							return err
-						}
+					if err := printSafeLines(out, strings.Split(text, "\n")); err != nil {
+						return err
 					}
 				}
 				return nil

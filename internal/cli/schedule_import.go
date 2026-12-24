@@ -215,7 +215,7 @@ func printScheduleCandidates(out io.Writer, res scheduleImportDTO) error {
 	for _, e := range res.Entries {
 		lines = append(lines, e.ID+"  ("+e.Source+")")
 		if len(e.Command) > 0 {
-			lines = append(lines, "  runs: "+termsafe.QuoteArgv(e.Command))
+			lines = append(lines, scheduleCommandLine(e.Command))
 		}
 		if e.Importable {
 			lines = append(lines, "  becomes: "+e.Name+", "+e.Schedule)
@@ -249,13 +249,4 @@ func printScheduleImport(out io.Writer, c schedule.Candidate, res scheduleImport
 		lines = append(lines, "nothing changed; --apply adds this to config.toml and removes the original from "+c.Source)
 	}
 	return printSafeLines(out, lines)
-}
-
-func printSafeLines(out io.Writer, lines []string) error {
-	for _, line := range lines {
-		if _, err := fmt.Fprintln(out, termsafe.SafeLine(line)); err != nil {
-			return err
-		}
-	}
-	return nil
 }

@@ -68,6 +68,8 @@ var uncappedAllowlist = map[string]struct {
 	"internal/cli/workflow.go:quoteEach":             {1, "workflow run --dry-run is the review before blessing (#782, #816): args and globs print whole, each quoted"},
 	"internal/cli/resume.go:resumeSessionWith":       {1, "resume --dry-run's exec line is the review of what resume would run (#782's rule): the binary and argv print whole, each item shell-quoted (QuoteArgv)"},
 	"internal/cli/resume_hooks.go:printHooksPreview": {1, "the hooks preview names the hook commands that would fire (#782's rule): each prints whole"},
+	"internal/cli/schedule.go:scheduleCommandLine":   {1, "schedule list and import show the argv a job runs unattended (#782's rule): it prints whole, each item shell-quoted (QuoteArgv)"},
+	"internal/cli/schedule.go:printSafeLines":        {1, "the lines around that argv, the config block import would add, and the agent files install --dry-run would write (#782's rule): each prints whole"},
 
 	// Whole paths (#832): QuotePathIfUnsafe leaves an ordinary path verbatim
 	// and escapes the rest uncut. pr list, findings and queue print columns a
