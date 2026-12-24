@@ -393,10 +393,11 @@ const workerClaudeSettings = `{"useAutoModeDuringPlan":false,"editorMode":"norma
 
 // workerClaudeEditSettings is workerClaudeSettings plus an allow list, for an
 // acceptEdits worker only. The list pre-approves the commands a worker runs on
-// every task (atelier P2 autonomy decision, 2026-10-07). The operator's own
+// every task (atelier P2 autonomy decision, 2026-10-07), and a message to the
+// session that launched it (2026-12-24 amendment). The operator's own
 // allow rules load too, and usually reach further (ADR-0010, 2026-10-08).
 const workerClaudeEditSettings = `{"useAutoModeDuringPlan":false,"editorMode":"normal","autoMode":{"classifyAllShell":true},"permissions":{` +
-	`"allow":["Bash(go test *)","Bash(go build *)","Bash(make *)","Bash(git add *)","Bash(git commit *)","Bash(git push *)","Bash(gh pr create *)","Bash(gh pr view *)"]}}`
+	`"allow":["Bash(go test *)","Bash(go build *)","Bash(make *)","Bash(git add *)","Bash(git commit *)","Bash(git push *)","Bash(gh pr create *)","Bash(gh pr view *)","Bash(forgectl surface send coordinator *)"]}}`
 
 // withWorkerSettings inserts the worker settings right after the posture's
 // leading --permission-mode pair:

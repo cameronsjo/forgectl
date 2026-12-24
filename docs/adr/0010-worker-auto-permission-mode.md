@@ -171,3 +171,11 @@ Cameron's decision (best-practices setup series, cameronsjo/cadence-ecosystem `d
 - **Unchanged:** `useAutoModeDuringPlan = false` for a worker set to `plan`; the `acceptEdits` allow list, which an `acceptEdits` worker still gets; `dontAsk` and `bypassPermissions` stay refused. An operator who wants the old behavior sets `[launch.worker] permission_mode = "acceptEdits"`.
 
 The boundary is still accidents, not adversaries (cameronsjo/cadence-ecosystem ADR-0046). The classifier is the only per-call check on an `auto` worker's shell, as the 2026-10-07 amendment says; this amendment makes that check cover every shell command.
+
+## Amendment 2026-12-24: `acceptEdits` workers message their coordinator without a prompt
+
+An `acceptEdits` worker stopped at a permission prompt each time it reported back, because `forgectl surface send` was not on its allow list (cameronsjo/forgectl#1193). The list now also has `Bash(forgectl surface send coordinator *)`. Workers in other modes are unchanged: `auto` sends the command to the classifier, and `plan` asks.
+
+- **One recipient.** The rule names `coordinator`, the session that launched the worker. A send to any other name still prompts, and worker-to-worker messages stay off.
+- **Files.** `--file` and `@path` let the worker send a file it names to the coordinator, on the same machine. That adds no reach: the worker can already read the file, and the 2026-10-07 list already lets it run any command and push.
+- **What the coordinator receives** is marked as another agent's text, so it cannot approve anything.
