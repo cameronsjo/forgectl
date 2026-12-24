@@ -51,7 +51,6 @@ var (
 	// open after ("1. ```sh").
 	fenceRe = lazyregexp.New("^((?:\\s*(?:[-*+]|\\d{1,9}[.)])\\s+(?:\\[[ xX]\\]\\s+)?)*)\\s*(`{3,}|~{3,})(.*)$")
 	// commentRe is a line that starts an HTML comment, after any list markers.
-	// opensLateComment finds one that opens further along a line.
 	commentRe = lazyregexp.New(`^((?:\s*(?:[-*+]|\d{1,9}[.)])\s+)*)\s*<!--`)
 	strongRe  = lazyregexp.New(`(^|[^\pL\pN_])__([^_](?:.*?[^_])??)__($|[^\pL\pN_])`)
 	// emStarRe and emUnderRe are single emphasis. The marks must sit outside a
@@ -69,10 +68,9 @@ const stepsCut = "\n\n(cut: the rest is in the source issue)"
 // ParseChecklist reads the unchecked items of a markdown checklist. A
 // checkbox nested under an unchecked item is one of that item's steps; one
 // nested under a ticked item, or one with no text, stands alone. Text inside a
-// code fence or a multi-line HTML comment is never an item or a heading. A
-// comment that opens after other text on its line counts only when a later line
-// closes it before another opens, and runs to that line whatever list item it
-// opened in. Otherwise a stray "<!--" would drop the items after it unreported.
+// code fence or a multi-line HTML comment is never an item or a heading. Only
+// a comment that starts its line counts: one that opens after other text ends
+// with its paragraph in markdown, so the items after it stay visible.
 // Control and format characters are dropped, since an ask refuses them and
 // issue editors leave invisible ones behind.
 func ParseChecklist(src string) Checklist {
@@ -98,48 +96,19 @@ func ParseChecklist(src string) Checklist {
 		lazy    bool   // the last line can continue as a paragraph
 		top     = -1   // the indent of the outermost checkbox lines are under, ticked or not, or -1
 	)
-	lines := strings.Split(cleanText(src), "\n")
-	late := -1 // the line that closes a comment opened after other text, or -1
-	// One search that reaches the end of the text is the last, so many openers
-	// cannot each read the whole of it.
-	searched := false
-	lateEnd := func(i int) int {
-		if searched {
-			return -1
-		}
-		end := lateCommentEnd(lines, i)
-		searched = end == len(lines)
-		if searched {
-			return -1
-		}
-		return end
-	}
-	for i, line := range lines {
+	for _, line := range strings.Split(cleanText(src), "\n") {
 		line = strings.TrimRight(expandTabs(line), " ")
 		indent := len(line) - len(strings.TrimLeft(line, " "))
 		nested := cur != nil && indent > cur.indent
 		child := top >= 0 && indent > top
 		if fence != "" {
 			// Like any block, a fence or comment ends with the list item that holds it.
-			// A late comment is the exception.
-			if late >= 0 || line == "" || indent > fenceIn {
+			if line == "" || indent > fenceIn {
 				if cur != nil {
 					cur.body = append(cur.body, line)
 				}
-				if late >= 0 && i < late || !closesFence(line, fence) {
-					continue
-				}
-				_, rest, _ := strings.Cut(line, commentEnd)
-				wasLate := late >= 0
-				late = -1
-				if fence == commentEnd && opensLateComment(rest) {
-					late = lateEnd(i)
-				}
-				if late < 0 {
+				if closesFence(line, fence) {
 					fence = ""
-				}
-				if wasLate {
-					lazy = false
 				}
 				continue
 			}
@@ -170,12 +139,6 @@ func ParseChecklist(src string) Checklist {
 			}
 			continue
 		}
-		// The line itself is still read below: only what follows it is hidden.
-		if opensLateComment(line) {
-			if late = lateEnd(i); late >= 0 {
-				fence = commentEnd
-			}
-		}
 		if m := headingRe.FindStringSubmatch(line); m != nil && !nested {
 			cur, lazy = nil, child
 			if !child {
@@ -199,7 +162,7 @@ func ParseChecklist(src string) Checklist {
 			}
 			cur, lazy = nil, true
 			if m := openFence(text); m != nil {
-				fence, fenceIn, late = m[2], indent, -1
+				fence, fenceIn = m[2], indent
 			}
 			if isItem[2] != " " {
 				out.Checked++
@@ -324,74 +287,6 @@ func openComment(line string) []string {
 		return nil
 	}
 	return append(m, commentEnd)
-}
-
-// opensLateComment reports whether line opens an HTML comment that it does not
-// close, wherever in the line that is. An opener in a code span, or after a
-// backslash, is text.
-func opensLateComment(line string) bool {
-	for i := 0; i < len(line); {
-		switch {
-		case line[i] == '\\':
-			i += 2
-		case line[i] == '`':
-			run := backticks(line[i:])
-			i += run
-			// The span ends at the next run of the same length; with none, the
-			// backticks are text.
-			for j := i; j < len(line); j++ {
-				if n := backticks(line[j:]); n == run {
-					i = j + n
-					break
-				} else if n > 0 {
-					j += n - 1
-				}
-			}
-		case strings.HasPrefix(line[i:], "<!--"):
-			// "<!-->" is a whole comment, so the end may share the opener's dashes.
-			end := strings.Index(line[i+2:], commentEnd)
-			if end < 0 {
-				return true
-			}
-			i += 2 + end + len(commentEnd)
-		default:
-			i++
-		}
-	}
-	return false
-}
-
-// lateCommentEnd is the line after i that closes a comment left open on line i,
-// -1 when another comment opens first, or len(lines) when nothing closes it. An
-// arrow inside a code fence closes nothing.
-func lateCommentEnd(lines []string, i int) int {
-	fence := ""
-	for n := i + 1; n < len(lines); n++ {
-		line := lines[n]
-		if fence != "" {
-			if closesFence(line, fence) {
-				fence = ""
-			}
-			continue
-		}
-		if m := openFence(line); m != nil {
-			fence = m[2]
-			continue
-		}
-		before, _, closed := strings.Cut(line, commentEnd)
-		if strings.Contains(before, "<!--") {
-			return -1
-		}
-		if closed {
-			return n
-		}
-	}
-	return len(lines)
-}
-
-// backticks is the length of the run of backticks s starts with.
-func backticks(s string) int {
-	return len(s) - len(strings.TrimLeft(s, "`"))
 }
 
 // closesFence reports whether line closes the fence or comment opened with fence.

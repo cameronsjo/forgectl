@@ -17,7 +17,7 @@ forgectl does not call Linear and keeps no Linear credential. Whoever can alread
 | lines nested under the item, checkboxes included | the ask's steps |
 | a title over 200 characters, or one with links or emphasis | the full line is also kept at the top of the steps |
 | `- [x] text` | nothing; an unchecked item nested under it is still an ask |
-| text in a code fence or a multi-line HTML comment | never an item or a heading; a comment may open after other text on its line, if a later line closes it before another comment opens |
+| text in a code fence or a multi-line HTML comment | never an item or a heading; a comment that opens after other text on its line ends with that paragraph, so it does not hide the items after it |
 
 The heading above an item picks the bucket: `Now`, `When you have 10 minutes` (soon), `Optional` or `Coming`. The bucket names work too, and a subheading keeps the bucket of the heading above it. Items under any other heading are left out and listed on stderr. `--bucket` imports those into the bucket it names.
 

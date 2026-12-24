@@ -190,21 +190,22 @@ func TestParseChecklist_Structure(t *testing.T) {
 		"unclosed under a ticked item":   {"- [x] P\n  <!--\n  x\n- [ ] A\n", "A"},
 		"comment on one line":            {"<!-- x -->\n- [ ] A\n", "A"},
 		"comment opener in an item":      {"- [ ] Explain <!-- here\n- [ ] B\n", "Explain <!-- here|B"},
-		"comment after an item's text":   {"- [ ] A <!-- old\n- [ ] no\n## Optional\n  - [ ] no\n-->\n- [ ] B\n", "A <!-- old|B"},
-		"comment after a ticked item":    {"- [x] P <!--\n  - [ ] no\n\n- [ ] no\n-->\n- [ ] A\n", "A"},
-		"comment after a nested line":    {"- [ ] A\n  - see <!--\n- [ ] no\n-->\n- [ ] B\n", "A|B"},
-		"comment after a paragraph":      {"Text <!--\n- [ ] no\n-->\n- [ ] A\n", "A"},
-		"comment after a heading":        {"## Now <!--\n- [ ] no\n-->\n- [ ] A\n", "A"},
-		"second comment on a line":       {"- [ ] A <!-- x --> <!--\n- [ ] no\n-->\n- [ ] B\n", "A <!-- x --> <!--|B"},
-		"second comment after a first":   {"<!-- x --> <!--\n- [ ] no\n-->\n- [ ] A\n", "A"},
-		"comment opened as one closes":   {"- [ ] A <!--\n--> <!--\n- [ ] no\n-->\n- [ ] B\n", "A <!--|B"},
+		"comment after an item's text":   {"- [ ] A <!-- old\n- [ ] B\n## Optional\n  - [ ] C\n-->\n- [ ] D\n", "A <!-- old|B|C|D"},
+		"comment after a ticked item":    {"- [x] P <!--\n  - [ ] A\n\n- [ ] B\n-->\n- [ ] C\n", "A|B|C"},
+		"comment after a nested line":    {"- [ ] A\n  - see <!--\n- [ ] B\n-->\n- [ ] C\n", "A|B|C"},
+		"comment after a paragraph":      {"Text <!--\n- [ ] A\n-->\n- [ ] B\n", "A|B"},
+		"comment after a heading":        {"## Now <!--\n- [ ] A\n-->\n- [ ] B\n", "A|B"},
+		"second comment on a line":       {"- [ ] A <!-- x --> <!--\n- [ ] B\n-->\n- [ ] C\n", "A <!-- x --> <!--|B|C"},
+		"second comment after a first":   {"<!-- x --> <!--\n- [ ] A\n-->\n- [ ] B\n", "A|B"},
+		"comment opened as one closes":   {"- [ ] A <!--\n--> <!--\n- [ ] B\n-->\n- [ ] C\n", "A <!--|B|C"},
 		"whole comment after an item":    {"- [ ] A <!-- x -->\n- [ ] B\n<!-- y -->\n", "A <!-- x -->|B"},
 		"comment opener in code":         {"- [ ] Explain `<!--` and ``a`<!--``\n- [ ] B\n<!-- y -->\n", "Explain <!-- and a<!--|B"},
 		"escaped comment opener":         {"- [ ] Explain \\<!-- here\n- [ ] B\n<!-- y -->\n", "Explain \\<!-- here|B"},
-		"comment after a lone backtick":  {"- [ ] A ` <!--\n- [ ] no\n-->\n- [ ] B\n", "A <!--|B"},
+		"comment after a lone backtick":  {"- [ ] A ` <!--\n- [ ] B\n-->\n- [ ] C\n", "A <!--|B|C"},
 		"stray opener before a comment":  {"- [ ] A <!-- x\n- [ ] B\n<!-- y -->\n- [ ] C\n", "A <!-- x|B|C"},
+		"stray opener before an arrow":   {"- [ ] Approve A <!-- x\n- [ ] Rotate key\n- [ ] Move A --> B\n", "Approve A <!-- x|Rotate key|Move A --> B"},
 		"stray opener before a diagram":  {"- [ ] A <!-- x\n- [ ] B\n\n```mermaid\nA --> B\n```\n\n- [ ] C\n", "A <!-- x|B|C"},
-		"fence in a late comment":        {"- [ ] A <!--\n```\nx --> y\n```\n- [ ] no\n-->\n- [ ] B\n", "A <!--|B"},
+		"fence after a late opener":      {"- [ ] A <!--\n```\nx --> y\n```\n- [ ] B\n-->\n- [ ] C\n", "A <!--|B|C"},
 		"code span over two lines":       {"- [ ] Use `a\n  b <!-- c` d\n- [ ] B\n- [ ] C <!-- n -->\n", "Use a|B|C <!-- n -->"},
 		"comment opener in a fence":      {"```\n<!--\n```\n- [ ] A\n", "A"},
 		"parentheses in a link target":   {"- [ ] Read [Go](https://x.test/Go_(language)) and [b](https://x.test/b)\n", "Read Go and b"},
@@ -221,14 +222,6 @@ func TestParseChecklist_Structure(t *testing.T) {
 		if got := strings.Join(titles, "|"); got != tc.want {
 			t.Errorf("%s: items %q, want %q", name, got, tc.want)
 		}
-	}
-}
-
-// A paragraph after a late comment is not one of the item's steps.
-func TestParseChecklist_LateCommentEndsTheParagraph(t *testing.T) {
-	items := ParseChecklist("- [ ] A <!--\n\n-->\npara\n- [ ] B\n").Items
-	if len(items) != 2 || items[0].Steps != "-->" {
-		t.Errorf("items = %+v, want A with only the comment's end as steps, and B", items)
 	}
 }
 
