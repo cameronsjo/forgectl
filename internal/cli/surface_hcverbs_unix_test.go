@@ -37,6 +37,7 @@ type hcVerbFixture struct {
 	stopCore         func()
 	ownershipLabel   string
 	recordedCreateMS int64
+	status           string // file holding the status `hc get` reports
 }
 
 func newHcVerbFixture(t *testing.T) *hcVerbFixture {
@@ -56,7 +57,8 @@ func newHcVerbFixture(t *testing.T) *hcVerbFixture {
 	realPruneRepo(t)
 	f := &hcVerbFixture{t: t, repo: pruneRepo, recordedCreateMS: 1793409108596,
 		history: filepath.Join(dir, "history"), screen: filepath.Join(dir, "screen"), log: filepath.Join(dir, "log"),
-		sock: filepath.Join(dir, "s", "herdr-core", "default", "default.sock")}
+		sock: filepath.Join(dir, "s", "herdr-core", "default", "default.sock"), status: filepath.Join(dir, "status")}
+	f.reports(hcadapter.StatusIdle)
 
 	server, err := backend.FingerprintHcCore("default", "core1")
 	if err != nil {
@@ -92,7 +94,7 @@ func newHcVerbFixture(t *testing.T) *hcVerbFixture {
 echo "$*" >>'` + f.log + `'
 case "$*" in
 "server status --json") echo '{"core":{"id":"core1"}}' ;;
-"get "*) echo '{"address":"t8","created_ms":` + strconv.FormatInt(f.recordedCreateMS, 10) + `,"state":"live","turn":1,"status":{"state":"idle","app":"claude-code"},"labels":{"forgectl.surface":"` + f.ownershipLabel + `"}}' ;;
+"get "*) echo '{"address":"t8","created_ms":` + strconv.FormatInt(f.recordedCreateMS, 10) + `,"state":"live","turn":1,"status":{"state":"'"$(cat '` + f.status + `')"'","app":"claude-code"},"labels":{"forgectl.surface":"` + f.ownershipLabel + `"}}' ;;
 "read --json --lines "*) cat '` + f.history + `' ;;
 "read --json -- t8") cat '` + f.screen + `' ;;
 "send "*) echo '{"status":"working","turn":2}' ;;
@@ -120,6 +122,14 @@ func (f *hcVerbFixture) startCore() {
 	}
 	f.stopCore = func() { _ = l.Close() }
 	f.t.Cleanup(f.stopCore)
+}
+
+// reports sets the status hc reports for the worker.
+func (f *hcVerbFixture) reports(status string) {
+	f.t.Helper()
+	if err := os.WriteFile(f.status, []byte(status), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
 }
 
 func (f *hcVerbFixture) reads(history, screen bool) {
@@ -240,6 +250,7 @@ func TestWorkerVerbsNeverStartACore(t *testing.T) {
 				"wait":  {newSurfaceWaitCmd, []string{"w", "--json"}, `"state": "core-not-running"`, true},
 				"read":  {newSurfaceReadCmd, []string{"w"}, "", true},
 				"brief": {newSurfaceBriefCmd, []string{"w", "carry on", "--json"}, `"outcome": "refused"`, true},
+				"keys":  {newSurfaceKeysCmd, []string{"w", "esc", "--json"}, `"outcome": "refused"`, true},
 				"list":  {newSurfaceListCmd, []string{"--json"}, `"state": "unreadable"`, false},
 				"close": {newSurfaceCloseCmd, []string{"w", "--json"}, `"closed": false`, true},
 			}

@@ -1,0 +1,45 @@
+
+ ▐▛███▛█   Claude Code v2.1.357
+▝▜██████▀  Sonnet · Claude subscription
+ ▝▝   ▝▝   ~/src/project
+
+
+❯ ASK1 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which cache should the build use? (Local disk / Shared bucket)
+
+❯ ASK2 please
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Cache   Targets   Submit
+
+  Which targets should it build?
+  ❯ 1. [ ] linux
+           amd64
+    2. [ ] darwin
+           arm64
+    3. [ ] Type something else
+       Next
+
+  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel

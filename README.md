@@ -194,6 +194,7 @@ forgectl surface launch . --surface hc --worktree feat/x --name x --parent "$HC_
 forgectl surface launch ~/Projects/notes --surface hc --name notes --brief @handoff.md   # handoff: an interactive session in that folder whose first prompt is the file; no worktree, branch or ledger row, never takes focus
 forgectl surface ready x --json    # wait until worker x is at its input prompt; exit 1 naming any blocking dialog (never answers one)
 forgectl surface brief x "Now run the tests."   # send a one-line follow-up and confirm its turn started; exit 1 if it was refused
+forgectl surface keys x esc        # close the question worker x is stopped at, then answer it with brief; esc, up, down or tab only, never at a permission or trust dialog
 forgectl surface wait x --json     # wait until worker x's turn settles at its prompt
 forgectl surface read x --report   # the REPORT line for x's last brief (check it against git before trusting it)
 forgectl surface list --orphans    # this repo's workers: present, gone, or unreadable (--json adds session id, terminal id and transcript path)

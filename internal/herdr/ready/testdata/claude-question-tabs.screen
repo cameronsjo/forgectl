@@ -1,0 +1,45 @@
+
+ ▐▛███▛█   Claude Code v2.1.357
+▝▜██████▀  Sonnet · Claude subscription
+ ▝▝   ▝▝   ~/src/project
+
+
+❯ ASK1 please
+
+● Declined to answer Claude's questions:
+  ⎿  · Which cache should the build use? (Local disk / Shared bucket)
+
+❯ ASK2 please
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Cache   Targets   Submit
+
+  Which cache should the build use?
+  ❯ 1. Local disk
+       Fast, per machine
+    2. Shared bucket
+       Slower, shared
+    3. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

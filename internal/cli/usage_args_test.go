@@ -147,7 +147,7 @@ var jsonShapeVerbs = [][]string{
 	{"projects", "list"},
 	{"review"},
 	{"surface", "brief"}, {"surface", "close"}, {"surface", "list"},
-	{"surface", "read"}, {"surface", "ready"}, {"surface", "wait"},
+	{"surface", "keys"}, {"surface", "read"}, {"surface", "ready"}, {"surface", "wait"},
 }
 
 func TestJSONFlagText_NamesTheShape(t *testing.T) {
