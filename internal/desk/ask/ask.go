@@ -738,7 +738,7 @@ func answeredBy(r Response) string {
 	if r.Via == "web" {
 		return "answered in the desk web page, an operator front end"
 	}
-	return "answered in desk ui, an operator front end"
+	return "answered on the desk dashboard, an operator front end"
 }
 
 // quoteData wraps s in curly double quotes, after turning any curly double

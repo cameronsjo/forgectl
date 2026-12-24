@@ -285,18 +285,18 @@ func TestDeskFrame_RunningBars(t *testing.T) {
 	f := deskFrame{snap: snap, now: deskNow, opts: opts}
 	st := testStyles()
 	// 14-sync-mirror has a 2m history: 50s against it is a partial solid bar.
-	bar, _ := f.rowBar(st, queueRow{rowRunning, snap.Running[0]}, 16)
+	bar, _ := f.rowBar(st, queueRow{kind: rowRunning, item: snap.Running[0]}, 16)
 	if got := plain(bar); got != "━━━━━━━─────────" {
 		t.Errorf("sync bar = %q, want 50s of a 2m median", got)
 	}
 	// With no history the bar is the shimmer, a pure function of elapsed time.
 	snap.Done = nil
-	bar, _ = f.rowBar(st, queueRow{rowRunning, snap.Running[0]}, 16)
+	bar, _ = f.rowBar(st, queueRow{kind: rowRunning, item: snap.Running[0]}, 16)
 	if got, want := plain(bar), plain(BarShimmer(st, 16, 50)); got != want {
 		t.Errorf("no-history bar = %q, want the shimmer %q", got, want)
 	}
 	// The batch is segmented by its step states.
-	bar, detail := f.rowBar(st, queueRow{rowRunning, snap.Running[1]}, 7)
+	bar, detail := f.rowBar(st, queueRow{kind: rowRunning, item: snap.Running[1]}, 7)
 	if got := plain(bar); got != "███▓█░░" {
 		t.Errorf("batch bar = %q", got)
 	}

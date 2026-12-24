@@ -24,7 +24,7 @@ func newDeskAskCmd(dir *string, deps module.Deps) *cobra.Command {
 		Short: "Ask the operator for something that is not a script",
 		Long: `ask queues a request for the operator: a login, a purchase, a device check,
 anything that needs a person and is not a script to run. The operator answers
-it in ` + "`forgectl desk ui`" + ` or ` + "`forgectl desk serve`" + ` with one of the responses you
+it on the dashboard (` + "`forgectl desk`" + `) or ` + "`forgectl desk serve`" + ` with one of the responses you
 allow: done, a free-text reply, a link, or a snooze.
 
 Each response is appended to the desk's asks log. Block on it with
@@ -92,14 +92,14 @@ func newDeskRespondCmd(dir *string, deps module.Deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "respond <ask-id> <done|reply|link|snooze> [<text|url|duration>]",
 		Short: "Answer an ask from the command line",
-		Long: `respond records the operator's answer to an ask, as desk ui and desk serve
+		Long: `respond records the operator's answer to an ask, as the dashboard and desk serve
 do, and tells the asking agent when the ask has a notify address. DURATION is
 a Go duration (90m, 4h) or Nd for days, at most 30 days.
 
 Any local process can run respond, so its answers are recorded with origin
 "agent", and the asking agent is told it did not come through an operator
 front end.
-The operator answers in desk ui or desk serve. Agents must not answer their
+The operator answers on the dashboard or in desk serve. Agents must not answer their
 own asks.`,
 		Example: `  forgectl desk respond ask-1a2b3c4d done
   forgectl desk respond ask-1a2b3c4d reply "Use the staging account"

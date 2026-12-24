@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/cameronsjo/forgectl/internal/desk"
+	"github.com/cameronsjo/forgectl/internal/desk/ask"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 	"github.com/cameronsjo/forgectl/internal/theme"
 )
@@ -50,6 +52,11 @@ type DeskFrameOptions struct {
 	// than the one drawing the frame. When set, a line under the header says
 	// so and how to restart (#1180); "" draws no such line.
 	Newer string
+	// Asks are the open asks, most urgent first: a queue row each (#1481).
+	Asks []ask.Item
+	// AsksNote says what is wrong with the asks log, already inert, on a line
+	// under the header; "" draws no such line.
+	AsksNote string
 }
 
 // RenderDeskFrame draws one frame of the desk at width x height as of now,
@@ -149,6 +156,9 @@ const (
 	// waits on an earlier item, or on a run of the same name. It becomes
 	// waiting on its own.
 	rowHeld
+	// rowAsk is an open ask (queueRow.ask): answered with d, r, l and s, and
+	// never run.
+	rowAsk
 )
 
 // pendingRowKind is the row kind of a pending item.
@@ -166,6 +176,8 @@ func pendingRowKind(it desk.Item) rowKind {
 type queueRow struct {
 	kind rowKind
 	item desk.Item
+	// ask is the ask on a rowAsk row, and nil on every other.
+	ask *ask.Item
 }
 
 // runnable reports whether `y` can run the row.
@@ -180,21 +192,21 @@ func deskRows(snap *desk.Snapshot, now time.Time) []queueRow {
 	}
 	var rows []queueRow
 	for _, it := range snap.Pending {
-		rows = append(rows, queueRow{pendingRowKind(it), it})
+		rows = append(rows, queueRow{kind: pendingRowKind(it), item: it})
 	}
 	for _, it := range snap.Running {
 		k := rowRunning
 		if it.State == desk.StateLost {
 			k = rowLost
 		}
-		rows = append(rows, queueRow{k, it})
+		rows = append(rows, queueRow{kind: k, item: it})
 	}
 	recent := 0
 	for _, it := range snap.Done { // most recent first
 		if recent == deskRecentMax || it.Ended.IsZero() || now.Sub(it.Ended) > deskRecentDone {
 			break
 		}
-		rows = append(rows, queueRow{doneKind(it), it})
+		rows = append(rows, queueRow{kind: doneKind(it), item: it})
 		recent++
 	}
 	changed := 0
@@ -205,7 +217,7 @@ func deskRows(snap *desk.Snapshot, now time.Time) []queueRow {
 		if changed == deskRecentMax {
 			break
 		}
-		rows = append(rows, queueRow{rowChanged, it})
+		rows = append(rows, queueRow{kind: rowChanged, item: it})
 		changed++
 	}
 	return rows
@@ -253,6 +265,9 @@ type deskFrame struct {
 	tight bool
 }
 
+// rows is the queue as this frame draws it.
+func (f deskFrame) rows() []queueRow { return deskQueue(f.snap, f.opts.Asks, f.now) }
+
 func (f deskFrame) styles() (theme.Styles, theme.Theme) {
 	th := theme.Default()
 	if f.opts.Theme != nil {
@@ -286,7 +301,7 @@ func (f deskFrame) focusShown() bool {
 // focusShownFor is focusShown for the item named name: the frame's selected
 // row must be that item, so the gate and the run cannot drift apart.
 func (f deskFrame) focusShownFor(name string) bool {
-	rows := deskRows(f.snap, f.now)
+	rows := f.rows()
 	c := min(max(f.cursor, 0), max(len(rows)-1, 0))
 	return len(rows) > 0 && rows[c].item.Name == name && f.focusShown()
 }
@@ -300,9 +315,25 @@ func (f deskFrame) focusShownFor(name string) bool {
 // and the timeline (down to one line), then queue rows. Below that minimum
 // the frame says it is too small instead of drawing a focus panel with its hash cut off.
 func (f deskFrame) layout() ([]string, bool) {
+	if f.opts.AsksNote != "" {
+		// The note is about asks and can stay for good, so it never costs a
+		// waiting script the rows y needs: without them it is left out.
+		bare := f
+		bare.opts.AsksNote = ""
+		if lines, shown := bare.layout(); shown {
+			if _, still := f.layoutNoted(); !still {
+				return lines, true
+			}
+		}
+	}
+	return f.layoutNoted()
+}
+
+// layoutNoted is layout with every notice drawn.
+func (f deskFrame) layoutNoted() ([]string, bool) {
 	st, _ := f.styles()
 	width := max(f.width, deskMinWidth)
-	rows := deskRows(f.snap, f.now)
+	rows := f.rows()
 	cursor := min(max(f.cursor, 0), max(len(rows)-1, 0))
 
 	// A narrow window draws only the header, the too-small line and the
@@ -517,6 +548,9 @@ func (f deskFrame) tooSmall(st theme.Styles, head, footer []string, rows []queue
 	default:
 		need := len(head) + deskQueueMin + len(f.focusPanel(st, width, rows, cursor, 0)) + 1
 		text = fmt.Sprintf("too small to show the sha256 · make the window %d rows tall to run items", need)
+		if len(rows) > 0 && rows[cursor].kind == rowAsk {
+			text = fmt.Sprintf("too small to show this ask · make the window %d rows tall", need)
+		}
 		if ansi.StringWidth(text) > visible {
 			text = fmt.Sprintf("too small: make it %d rows tall", need)
 		}
@@ -591,9 +625,15 @@ func (f deskFrame) waiting() (n, tty int, oldest time.Time) {
 func (f deskFrame) headline(st theme.Styles) string {
 	n, _, _ := f.waiting()
 	state := st.Dim.Render("○ idle")
+	asks := st.Accent.Render("◇ " + plural(len(f.opts.Asks), "ask", "asks"))
 	switch running := f.runningCount(); {
 	case n > 0:
 		state = st.Accent.Render("◌ " + strconv.Itoa(n) + " waiting")
+		if len(f.opts.Asks) > 0 {
+			state += st.Muted.Render(" · ") + asks
+		}
+	case len(f.opts.Asks) > 0:
+		state = asks
 	case running > 0:
 		// Nothing waits for the operator, but the desk is not idle.
 		state = st.Active.Render("● " + strconv.Itoa(running) + " running")
@@ -633,15 +673,20 @@ func (f deskFrame) headerRoomy(st theme.Styles, width int) []string {
 	return []string{cut(title, width), cut(strings.Join(parts, st.Dim.Render(" · ")), width)}
 }
 
-// notice is the line under the header that says a newer forgectl is
-// installed than the one running (#1180), or nothing. The running desk keeps
-// its old code until it is restarted, so fixes in the new one look missing.
+// notice is the lines under the header: that a newer forgectl is installed
+// than the one running (#1180), and what is wrong with the asks log, each only
+// when it is so. The running desk keeps its old code until it is restarted, so
+// fixes in the new one look missing.
 func (f deskFrame) notice(st theme.Styles, width int) []string {
-	if f.opts.Newer == "" {
-		return nil
+	var out []string
+	if f.opts.Newer != "" {
+		text := "newer forgectl installed (" + deskText(f.opts.Newer) + ") · q then forgectl desk to restart"
+		out = append(out, cut(" "+st.Warn.Render(text), width))
 	}
-	text := "newer forgectl installed (" + deskText(f.opts.Newer) + ") · q then forgectl desk to restart"
-	return []string{cut(" "+st.Warn.Render(text), width)}
+	if f.opts.AsksNote != "" {
+		out = append(out, cut(" "+st.Warn.Render(f.opts.AsksNote), width))
+	}
+	return out
 }
 
 // uptime is a compact duration: 12m, 4h37m, 3d4h.
@@ -798,6 +843,9 @@ func (f deskFrame) tiles(st theme.Styles, width int) []string {
 	widths := [3]int{tw, tw, width - 2*tw}
 	// The header counts what waits; this tile says how long it has waited.
 	oldest, oldestLabel := "-", "nothing waiting"
+	if len(f.opts.Asks) > 0 {
+		oldestLabel = "no scripts waiting"
+	}
 	if s.waiting > 0 {
 		oldestLabel = "oldest"
 		if !s.oldest.IsZero() {
@@ -882,6 +930,8 @@ func rowLook(st theme.Styles, k rowKind) (glyph, label string, style func(...str
 		return "!", "changed", st.Warn.Render
 	case rowSkipped:
 		return "–", "skipped", st.Muted.Render
+	case rowAsk:
+		return "◇", "ask", st.Accent.Render
 	default:
 		return "◌", "waiting", st.Accent.Render
 	}
@@ -913,6 +963,9 @@ func queueWidths(width int, rows []queueRow) (nameW, barW, detailW int) {
 	}
 	longest := 0
 	for _, r := range rows {
+		if r.kind == rowAsk {
+			continue // drawn by askQueueLine, with no name column
+		}
 		longest = max(longest, ansi.StringWidth(itemLabel(r.item.Name)))
 	}
 	room := deskTextW(width) - queueLeadW
@@ -940,7 +993,7 @@ func (f deskFrame) queuePanel(st theme.Styles, width int, rows []queueRow, curso
 	}
 	// The strip counts only what the header does not (#1490).
 	var counts []string
-	if running > 0 && n > 0 {
+	if running > 0 && n+len(f.opts.Asks) > 0 {
 		counts = append(counts, st.Active.Render("●")+" "+strconv.Itoa(running)+" running")
 	}
 	if lost > 0 {
@@ -985,6 +1038,9 @@ func (f deskFrame) queuePanel(st theme.Styles, width int, rows []queueRow, curso
 // for instead (#1490).
 func (f deskFrame) queueLine(st theme.Styles, width int, rows []queueRow, i int, selected bool) string {
 	r := rows[i]
+	if r.ask != nil {
+		return askQueueLine(st, width, r.ask.Ask, selected)
+	}
 	nameW, barW, detailW := queueWidths(width, rows)
 	glyph, label, look := rowLook(st, r.kind)
 	pick := "  "
@@ -1139,6 +1195,9 @@ func (f deskFrame) focusPanel(st theme.Styles, width int, rows []queueRow, curso
 		return strings.Split(deskPanel(st, width, width, "focus", "", []string{st.Muted.Render("the selected item's sha256, what and why show here")}), "\n")
 	}
 	r := rows[cursor]
+	if r.ask != nil {
+		return strings.Split(deskPanel(st, width, width, "focus", "", f.askFocusLines(st, width, *r.ask, body)), "\n")
+	}
 	it := r.item
 	label := itemLabel(it.Name)
 	state := st.Muted.Render(" · " + f.focusState(r))
@@ -1671,12 +1730,17 @@ func (f deskFrame) historyLine(st theme.Styles, width int, it desk.Item, longest
 // hints is the key-hint footer for what is on screen, built by deskKeys.
 // canRun is false in a window too small to show the focus panel.
 func (f deskFrame) hints(st theme.Styles, width int, canRun bool) string {
-	rows := deskRows(f.snap, f.now)
+	rows := f.rows()
 	var sel queueRow
 	if len(rows) > 0 {
 		sel = rows[min(max(f.cursor, 0), len(rows)-1)]
 	}
+	var takes map[string]bool
+	if sel.ask != nil {
+		takes = askTakes(sel.ask.Ask)
+	}
 	return deskKeys(st, width, keyState{
+		ask:     takes,
 		rows:    len(rows) > 0,
 		run:     canRun && len(rows) > 0 && sel.kind == rowWaiting,
 		skip:    len(rows) > 0 && (sel.kind == rowWaiting || sel.kind == rowHeld || sel.kind == rowRefused || sel.kind == rowLost),
@@ -1696,6 +1760,9 @@ func rowHasLog(r queueRow) bool { return tlEntry{row: r}.hasRun() }
 
 // keyState is what the keys can act on now.
 type keyState struct {
+	// ask is which answer keys the selected ask takes; nil when the selected
+	// row is not an ask.
+	ask                   map[string]bool
 	rows, run, skip, undo bool
 	logs, runs            bool
 	// history is true when h has finished runs to show, or is showing them.
@@ -1717,7 +1784,7 @@ var deskBindings = []deskBinding{
 	{"y", "run", "run the selected item at once; check its short sha256 first", 2},
 	{"s", "skip", "skip the selected item (u undoes it), or clear a lost run (asks first)", 3},
 	{"u", "undo", "undo the last skip (repeat for earlier ones)", 7},
-	{"v", "view", "view the selected item's script: the bytes y runs", 5},
+	{"v", "view", "view the selected item's script (the bytes y runs), or the whole ask", 5},
 	{"l", "log", "view the selected run's log", 4},
 	{"r", "run view", "open the run view: flow, events, replay", 8},
 	{"t", "timeline", "open the timeline: what needs you, then everything on the desk by day, in plain words", 8},
@@ -1727,16 +1794,39 @@ var deskBindings = []deskBinding{
 	{"q", "quit", "quit; detached runs keep running", 0},
 }
 
-// deskKeys is the key-hint footer from deskBindings: a key shows only when
-// it can act on what is on screen (#1107), and a narrow window drops the
-// least important first with the shared fitHints: q quit always stays, and
+// deskAskBindings are the keys that answer a selected ask, in footer order.
+// There they replace y, and what r, l and s do on a script.
+var deskAskBindings = []deskBinding{
+	{"d", "done", "mark the ask done; enter confirms", 2},
+	{"r", "reply", "reply with text; enter sends", 3},
+	{"l", "link", "answer with an http or https link; enter sends", 4},
+	{"s", "snooze", "snooze: 1 one hour, 2 four hours, 3 until 9:00 tomorrow, 4 one week", 5},
+}
+
+// deskAskKeysHead introduces deskAskBindings in the ? screen and --help.
+const deskAskKeysHead = "On an ask, y does nothing and these answer it (only what its agent allowed):"
+
+// deskKeys is the key-hint footer from deskBindings; with an ask selected,
+// from deskAskBindings and the keys an ask shares with a script. A key shows
+// only when it can act on what is on screen (#1107), and a narrow window drops
+// the least important first with the shared fitHints: q quit always stays, and
 // ? help until the window is very narrow (#1108). u shows only with a skip
 // to undo, l and r only once something has run.
 func deskKeys(st theme.Styles, width int, s keyState) string {
 	gated := map[string]bool{"y": s.run, "s": s.skip, "u": s.undo, "v": s.rows, "l": s.logs, "r": s.runs, "t": s.rows || s.runs, "h": s.history, "j/k": s.rows}
 	var hints []string
 	var shown []deskBinding
-	for _, b := range deskBindings {
+	bindings := deskBindings
+	if s.ask != nil {
+		maps.Copy(gated, s.ask)
+		bindings = slices.Clone(deskAskBindings)
+		for _, b := range deskBindings {
+			if _, answers := deskAskKinds[b.key]; b.key != "y" && !answers {
+				bindings = append(bindings, b)
+			}
+		}
+	}
+	for _, b := range bindings {
 		if ok, isGated := gated[b.key]; isGated && !ok {
 			continue
 		}
@@ -1758,23 +1848,30 @@ func deskKeys(st theme.Styles, width int, s keyState) string {
 }
 
 // deskKeyLines is the ? screen: every key and what it does, from
-// deskBindings.
+// deskBindings and deskAskBindings.
 func deskKeyLines() []string {
-	lines := make([]string, 0, len(deskBindings))
+	var lines []string
 	for _, b := range deskBindings {
+		lines = append(lines, fmt.Sprintf("%-4s %s", b.key, b.help))
+	}
+	lines = append(lines, "", deskAskKeysHead)
+	for _, b := range deskAskBindings {
 		lines = append(lines, fmt.Sprintf("%-4s %s", b.key, b.help))
 	}
 	return lines
 }
 
-// DeskKeysHelp is the dashboard's keys for `desk --help`, from deskBindings:
-// the table the footer and the ? screen are drawn from, so --help cannot
+// DeskKeysHelp is the dashboard's keys for `desk --help`, from deskBindings
+// and deskAskBindings: the tables the footer and the ? screen are drawn from, so --help cannot
 // drift from them (#1159). Each key starts an indented line, and its text
 // wraps under itself within width columns.
 func DeskKeysHelp(width int) string {
 	const indent = "  "
 	var out []string
-	for _, b := range deskBindings {
+	for i, b := range slices.Concat(deskBindings, deskAskBindings) {
+		if i == len(deskBindings) {
+			out = append(out, indent+deskAskKeysHead)
+		}
 		head := indent + fmt.Sprintf("%-4s ", b.key)
 		pad := strings.Repeat(" ", len(head))
 		for i, l := range strings.Split(ansi.Wordwrap(b.help, max(width-len(head), 20), ""), "\n") {

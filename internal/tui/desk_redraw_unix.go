@@ -95,6 +95,8 @@ func (m deskModel) scanShows(old deskModel) bool {
 		!sameItems(m.snap.Running, old.snap.Running) ||
 		!sameItems(m.snap.Done, old.snap.Done) ||
 		!sameItems(m.snap.Skipped, old.snap.Skipped) ||
+		m.frame.AsksNote != old.frame.AsksNote ||
+		!reflect.DeepEqual(m.frame.Asks, old.frame.Asks) ||
 		!reflect.DeepEqual(m.frame.Steps, old.frame.Steps) ||
 		!reflect.DeepEqual(m.frame.Records, old.frame.Records) ||
 		!reflect.DeepEqual(m.frame.FailTails, old.frame.FailTails)

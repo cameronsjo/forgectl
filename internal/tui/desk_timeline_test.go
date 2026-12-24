@@ -238,7 +238,7 @@ func TestDeskTimeline_WeightFollowsNeedsYou(t *testing.T) {
 	forceTrueColor(t)
 	st := theme.Default().Styles()
 	entry := func(k rowKind, at time.Time) tlEntry {
-		return tlEntry{row: queueRow{k, item("01-x", desk.KindScript, desk.StateDone)}, at: at}
+		return tlEntry{row: queueRow{kind: k, item: item("01-x", desk.KindScript, desk.StateDone)}, at: at}
 	}
 	today, yesterday := ago(time.Hour), ago(26*time.Hour)
 	title := func(e tlEntry) lipgloss.Style { return tlTitleStyle(st, deskNow, e) }

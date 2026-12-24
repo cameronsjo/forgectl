@@ -349,7 +349,7 @@ A claim SHALL record `run_by` in the item's meta: `dashboard` for the dashboard'
 - **THEN** stdout carries a line with `"state":"withdrawn"` and the reason, and the exit code is 79
 
 ### Requirement: Withdrawals are visible
-A withdrawal SHALL show with its reason in `desk asks --all`, `desk asks ASK-ID`, `desk ui` and the `desk serve` history. Withdrawn asks MUST NOT count against the open-ask limits.
+A withdrawal SHALL show with its reason in `desk asks --all`, `desk asks ASK-ID` and the `desk serve` history. Withdrawn asks MUST NOT count against the open-ask limits.
 
 #### Scenario: Limit after withdraw
 - **WHEN** an asker is at its open-ask limit and withdraws one ask
@@ -482,31 +482,16 @@ A forgectl process with `FORGECTL_DESK_ITEM` set MUST NOT write OSC 7501 on a ho
 - **THEN** the `watch=` line is `forgectl desk watch --responses ask-1a2b3c4d --deadline 0`
 - **AND** that watch, with no terminal on stdin, exits 0 once the ask is answered, however long that takes, or 79 when it is withdrawn
 
-### Requirement: Desk ui marks every cut
-`forgectl desk ui` MUST NOT clip a line silently: a line too wide for the window SHALL end in `…`. A script's sha256 SHALL wrap onto further lines and MUST never be cut silently; a details pane too short for its lines SHALL end its last shown line in `…`. The snooze and mark-done prompts SHALL wrap their choices onto further lines so every choice stays on screen.
-
-#### Scenario: Full hash at 66 columns
-- **WHEN** `desk ui` shows a script's details in a window 66 columns wide
-- **THEN** all 64 hex characters of its sha256 appear across consecutive lines, none followed by `…`
-
-#### Scenario: Snooze prompt at 66 columns
-- **WHEN** the operator presses `s` on an open ask in a window 66 columns wide
-- **THEN** the prompt lists `1 one hour`, `2 four hours`, `3 until 9:00 tomorrow` and `4 one week`, wrapping onto a second line
-
-#### Scenario: Long ask title
-- **WHEN** an ask's title is wider than the list column
-- **THEN** its row ends the title in `…`
-
-#### Scenario: Details pane too short for the hash
-- **WHEN** `desk ui` shows a script's details in a window 66 columns wide and so few rows that only the hash's first line fits
-- **THEN** that line ends in `…`
-
 ### Requirement: One waiting count on the dashboard
-The dashboard SHALL count waiting items once, in its header, with the mark the queue rows give a waiting item. The header MUST NOT show the forgectl version or the host name; it SHALL show the desk directory.
+The dashboard SHALL count waiting items once, in its header, with the mark the queue rows give a waiting item, and the open asks beside them. The header MUST NOT show the forgectl version or the host name; it SHALL show the desk directory.
 
 #### Scenario: Items wait while others run
 - **WHEN** three items wait and two run
 - **THEN** the header reads `desk ◌ 3 waiting`, the queue panel's tab reads `● 2 running`, and `3 waiting` appears nowhere else
+
+#### Scenario: Items and asks
+- **WHEN** one item waits and two asks are open
+- **THEN** the header reads `desk ◌ 1 waiting · ◇ 2 asks`
 
 ### Requirement: Hash row in the focus panel
 The focus panel SHALL draw the selected item's short sha256 and state on their own row under its name. When the window has no row to spare for it, the hash SHALL share the name's row, and the hash MUST NOT be the part that is cut.
@@ -550,13 +535,6 @@ The desk SHALL record how many lines an item has when its hash is fixed, and how
 #### Scenario: Queued before the counts existed
 - **WHEN** the item's meta holds no line count
 - **THEN** the panel shows both hashes and no count
-
-### Requirement: Desk ui offers what the row takes
-The `desk ui` footer SHALL list a response key only when the selected ask is open and allows that kind. A script SHALL be named as the dashboard names it.
-
-#### Scenario: Ask that allows only a reply
-- **WHEN** the selected ask allows only `reply`
-- **THEN** the footer lists `r reply` and none of `d done`, `l link` and `s snooze`
 
 ### Requirement: Runs name an item as status does
 `desk runs --json` and `desk show --json` SHALL give each desk item's `state` and `item_kind` with the values `desk status --json` gives as `state` and `kind`. For a log, `state` MUST be `running`, `done` or `unknown` and `item_kind` MUST be `""`. `live` and `kind` SHALL keep their values.
@@ -678,9 +656,68 @@ A link that shows its own URL, in an ask's links or its steps, SHALL show the ho
 - **WHEN** an ask links `https://іthub.com/x`, spelled with a Cyrillic letter, with no label
 - **THEN** the page shows the host's `xn--` name beside the link
 
-### Requirement: Desk ui follows a replaced asks log
-When the asks log is gone, another file, or shorter than what `desk ui` has read, `desk ui` SHALL drop what it read and show the log that is there now.
+### Requirement: Dashboard lists open asks
+The dashboard and `desk --frame` SHALL list every open ask on the local desk in the queue panel, after the pending items and before the running ones, by bucket with the most urgent first. A row SHALL show the ask's bucket and title. Snoozed, answered and withdrawn asks MUST NOT be listed. The focus panel SHALL show a selected ask's title, bucket, asker and age, and the first of its steps and links, and `v` SHALL show the whole ask. Every agent string MUST pass through the terminal-safe renderer.
+
+#### Scenario: One ask and one script
+- **WHEN** one script waits and one ask is open
+- **THEN** the queue lists the script and then the ask, with the script selected when the dashboard opens
+
+#### Scenario: Asks and no queue
+- **WHEN** `desk --frame` runs on a directory that holds an open ask and none of the four protocol subdirectories
+- **THEN** the frame lists the ask and no subdirectory is created
+
+#### Scenario: Unreadable asks log
+- **WHEN** the asks log cannot be read
+- **THEN** a line under the header says so when the window has room for it, and a waiting script can still be run
+
+### Requirement: Dashboard answers an ask
+With an ask selected, `d` (done), `r` (reply), `l` (link) and `s` (snooze) SHALL each open a prompt that names the ask, and record its answer in the asks log with origin `operator`. Only the kinds the ask allows SHALL be offered or accepted. Done MUST be confirmed with `enter`; a further `d` MUST NOT confirm it. The answer MUST go to the ask the prompt opened on, also after a rescan has moved the cursor.
+
+#### Scenario: Held d
+- **WHEN** the operator holds `d` on the first of several asks
+- **THEN** the prompt for that ask stays open and no ask is answered
+
+#### Scenario: Another ask takes the row
+- **WHEN** a rescan, not a key, puts a different ask under the cursor and the operator presses `d`
+- **THEN** that key is refused once, and a second `d` opens the prompt
+
+#### Scenario: Ask withdrawn under the prompt
+- **WHEN** the ask a prompt opened on is withdrawn and the operator then confirms
+- **THEN** nothing is recorded, for that ask or the one now under the cursor
+
+### Requirement: Approval key never acts on an ask
+With an ask selected, `y` MUST do nothing: it runs no item, answers no ask, and neither confirms nor cancels an open done or snooze prompt. In a reply or link being typed it is a letter. When the cursor lands on a waiting item because the operator answered an ask, a `y` within one second SHALL be refused as after a skip. When an ask leaves the queue by itself and a waiting item takes its place under the cursor, the next `y` SHALL be refused once.
+
+#### Scenario: y on an ask
+- **WHEN** an ask is selected, a script waits, and the operator presses `y`
+- **THEN** no item runs and the frame does not change
+
+#### Scenario: Answer, then a quick y
+- **WHEN** the operator answers an ask, the cursor lands on a waiting script, and `y` follows within a second
+- **THEN** nothing runs and the footer says the cursor just moved
+
+#### Scenario: Ask withdrawn under the cursor
+- **WHEN** the selected ask is withdrawn and a waiting script takes its place
+- **THEN** the next `y` refuses once, however long after
+
+### Requirement: Text meant for an ask runs no script
+When `j` or `k` reaches a waiting item in a run of keys, with no one-second pause, that began on an ask, a `y` before such a pause SHALL be refused as after a skip.
+
+#### Scenario: Text typed with no prompt open
+- **WHEN** `r` on an ask is refused, or `enter` has just sent a reply, a script waits above, and the operator types "ok yes" without a pause
+- **THEN** no script runs
+
+### Requirement: Desk ui is the dashboard
+`forgectl desk ui` SHALL open the dashboard, and `desk ui --frame` SHALL print what `desk --frame` prints.
+
+#### Scenario: Same frame
+- **WHEN** `desk ui --frame` and `desk --frame` run on the same desk at the same moment
+- **THEN** their output is identical
+
+### Requirement: Dashboard follows a replaced asks log
+When the asks log is gone, another file, or shorter than what the dashboard has read, the dashboard SHALL drop what it read and show the log that is there now.
 
 #### Scenario: Log moved aside
-- **WHEN** the operator moves `asks/log.jsonl` aside while `desk ui` is open, and a new ask is recorded
-- **THEN** `desk ui` shows only the new ask
+- **WHEN** the operator moves `asks/log.jsonl` aside while the dashboard is open, and a new ask is recorded
+- **THEN** the dashboard lists only the new ask

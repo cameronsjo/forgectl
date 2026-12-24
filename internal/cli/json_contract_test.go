@@ -27,7 +27,7 @@ var jsonContractExempt = map[string]string{
 	"desk":                   "a bare `desk` runs the interactive dashboard (`--frame` prints one frame for the eye); `desk status --json` reports the queue",
 	"desk layout":            "splits herdr panes and starts the desk in one; the exit code is the outcome and the printed pane ids are informational",
 	"desk serve":             "a long-running local web server; it prints the URL to open and serves until interrupted, and `desk asks --json` reports the asks",
-	"desk ui":                "a bare `desk ui` runs the interactive asks view (`--frame` prints one frame for the eye); `desk asks --json` reports the asks",
+	"desk ui":                "an alias of `desk`: the interactive dashboard (`--frame` prints one frame for the eye); `desk asks --json` reports the asks",
 	"env get":                "copies the value to the clipboard and prints nothing by design; there is no print path to wrap",
 	"env redact":             "prints the file with values and comments masked; the redacted text is the payload (`env keys --json` reports key names)",
 	"env set":                "writes a value read from stdin, a prompt or the clipboard; the exit code is the outcome and no value is ever echoed",
