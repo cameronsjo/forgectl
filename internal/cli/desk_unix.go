@@ -1120,7 +1120,7 @@ func stepView(r desk.StepStatus) deskStepJSON {
 	return s
 }
 
-func runDeskWatch(cmd *cobra.Command, deps module.Deps, dirFlag, name string, deadline, skip int) (retErr error) {
+func runDeskWatch(cmd *cobra.Command, deps module.Deps, dirFlag, name string, deadline, skip int, asJSON bool) (retErr error) {
 	if err := checkDeskName(name); err != nil {
 		return err
 	}
@@ -1151,7 +1151,13 @@ func runDeskWatch(cmd *cobra.Command, deps module.Deps, dirFlag, name string, de
 	// re-raise handler is installed here (it would race the resume= line).
 	status := newProgramStatus()
 	finished := false // false at the deferred report means a panic is unwinding
-	defer func() { reportDeskWatchOutcome(status, name, retErr, finished) }()
+	var cause error   // what a --json exit hides: its error carries only the code
+	defer func() {
+		if cause == nil {
+			cause = retErr
+		}
+		reportDeskWatchOutcome(status, name, cause, finished)
+	}()
 	var rc *int
 	printed := 0
 	emit := func(line string) {
@@ -1159,7 +1165,9 @@ func runDeskWatch(cmd *cobra.Command, deps module.Deps, dirFlag, name string, de
 		if w.err != nil {
 			return
 		}
-		w.printf("%s\n", safeText(line))
+		if !asJSON {
+			w.printf("%s\n", safeText(line))
+		}
 		if w.err != nil {
 			// Nobody is reading: stop now rather than watch a run for no one.
 			stopWatch()
@@ -1172,26 +1180,42 @@ func runDeskWatch(cmd *cobra.Command, deps module.Deps, dirFlag, name string, de
 	}
 	state, seen, err := d.WatchNotify(watchCtx, name, skip, deskWatchInterval, emit, func(st desk.WatchState) { reportDeskWatchState(status, name, st) })
 	stopped := deskFollowStopped(ctx, err)
+	// Under --json the verdict goes on stdout and err only sets the exit code.
+	verdict := func(outcome string, rc *int, err error) error {
+		if !asJSON {
+			return err
+		}
+		cause = err
+		return reportDeskWatchJSON(cmd, dirFlag, name, outcome, rc, watchResume(name, seen, deadline, keepZero, dirFlag)+" --json", err)
+	}
 	switch {
 	case w.err != nil:
 		// stdout is gone, so the resume point goes in the error, on stderr.
 		return deskStdoutClosed("desk watch", w.err, watchResume(name, skip+printed, deadline, keepZero, dirFlag))
 	case stopped == deskFollowDeadline:
-		w.printf("resume=%s\n", watchResume(name, seen, deadline, keepZero, dirFlag))
-		return WithExitCode(fmt.Errorf("desk watch: %s did not finish within %ds", name, deadline), deskExitTempFail)
+		if !asJSON {
+			w.printf("resume=%s\n", watchResume(name, seen, deadline, keepZero, dirFlag))
+		}
+		return verdict(deskRunRunning, nil, WithExitCode(fmt.Errorf("desk watch: %s did not finish within %ds", name, deadline), deskExitTempFail))
+	case stopped == deskFollowInterrupted && asJSON:
+		cause = fmt.Errorf("desk watch: interrupted while watching %s", name)
+		return writeDeskRunFailure(cmd, deskRunFailureJSON{
+			Error: cause.Error(), Code: jsonCodeFailed,
+			Resume: watchResume(name, seen, deadline, keepZero, dirFlag) + " --json",
+		}, deskExitInterrupted)
 	case stopped == deskFollowInterrupted:
 		w.printf("resume=%s\n", watchResume(name, seen, deadline, keepZero, dirFlag))
 		return WithExitCode(fmt.Errorf("desk watch: interrupted while watching %s", name), deskExitInterrupted)
 	case errors.Is(err, desk.ErrNotFound):
-		return deskNotFound("desk watch", "item", name, "waiting", waitingNames(d))
+		return verdict(deskRunNotFound, nil, deskNotFound("desk watch", "item", name, "waiting", waitingNames(d)))
 	case err != nil:
 		return err
 	}
 	switch state {
 	case desk.WatchLost:
-		return fmt.Errorf("desk watch: %s is lost: its supervisor is gone with no RUN-END (clear it with forgectl desk skip %s --reason <why>)", name, name)
+		return verdict(deskRunLost, nil, fmt.Errorf("desk watch: %s is lost: its supervisor is gone with no RUN-END (clear it with forgectl desk skip %s --reason <why>)", name, name))
 	case desk.WatchSkipped:
-		return fmt.Errorf("desk watch: %s was skipped and will not run", name)
+		return verdict(deskRunSkipped, nil, fmt.Errorf("desk watch: %s was skipped and will not run", name))
 	case desk.WatchEnded:
 	default:
 		return fmt.Errorf("desk watch: %s stopped in state %s", name, state)
@@ -1209,12 +1233,37 @@ func runDeskWatch(cmd *cobra.Command, deps module.Deps, dirFlag, name string, de
 	}
 	switch {
 	case rc == nil:
-		return fmt.Errorf("desk watch: %s finished with no exit recorded", name)
+		return verdict(deskRunFinished, nil, fmt.Errorf("desk watch: %s finished with no exit recorded", name))
 	case *rc != 0:
-		return fmt.Errorf("desk watch: %s finished with exit %d", name, *rc)
+		return verdict(deskRunFinished, rc, fmt.Errorf("desk watch: %s finished with exit %d", name, *rc))
+	}
+	if err := verdict(deskRunFinished, rc, nil); err != nil {
+		return err
 	}
 	finished = true
 	return nil
+}
+
+// reportDeskWatchJSON prints a stopped watch as desk run's verdict object and
+// returns watchErr's exit code with nothing rendered after it. resume is the
+// command that picks the watch up again; the verdict carries it only for
+// deskRunRunning.
+func reportDeskWatchJSON(cmd *cobra.Command, dirFlag, name, outcome string, rc *int, resume string, watchErr error) error {
+	out := deskRunVerdictJSON{Outcome: outcome, RC: rc}
+	if outcome == deskRunRunning {
+		out.Resume = resume
+	}
+	if outcome != deskRunNotFound {
+		if det, ok := deskRunDetail(dirFlag, name); ok {
+			out.Detail = &det
+		}
+	}
+	if err := writeJSON(cmd.OutOrStdout(), out); err != nil {
+		return writeDeskRunFailure(cmd, deskRunFailureJSON{
+			Error: fmt.Sprintf("desk watch: stdout closed (%v)", err), Code: jsonCodeFailed, Resume: resume,
+		}, deskExitBrokenPipe)
+	}
+	return jsonVerdict(watchErr, true)
 }
 
 // deskWatchDeadline applies desk watch's rule to a --deadline that was not

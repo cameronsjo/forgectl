@@ -245,6 +245,7 @@ Prints the item's event lines as they arrive and exits when the run does. It rea
 |---|---|
 | `--deadline S` | stop after `S` seconds with exit 75 and a `resume=` line. `0` means no deadline, with or without a terminal: the watch waits however long approval takes and ends only with the run, a skip or a signal. Not given: `0` when stdin is a terminal, 540 when it is not |
 | `--skip N` | leave out the first `N` event lines, the resume point an earlier watch printed |
+| `--json` | print one verdict object on stdout when the watch stops, and no event lines (below); refused with `--responses`, which prints JSON lines already |
 
 | Code | Meaning |
 |---|---|
@@ -254,6 +255,8 @@ Prints the item's event lines as they arrive and exits when the run does. It rea
 | 75 | the deadline passed first; the last line is `resume=forgectl desk watch NAME --skip N` (plus `--deadline` when one applied, `--deadline 0` when the watch was given it, and `--dir` when given) |
 | 130 | interrupted by `SIGINT` or `SIGTERM`; the last line is the same `resume=` line |
 | 141 | stdout closed (a write failed, as when the monitor reading it went away); the watch stops at once, and the error on stderr names the `resume` command |
+
+With `--json` the verdict is the object [`desk run --json`](#forgectl-desk-run-name---sha-sha256) prints, `{"outcome", "rc", "resume", "detail"}`, with the exit codes above. `outcome` is `finished` (`rc` holds the script's exit code, `null` if none was recorded), `lost`, `skipped`, `not_found` (`detail` is `null`) or `running` at exit 75 (`resume` holds the command, `--json` included; there is no `resume=` line). A usage error, 130 and 141 write one failure object to stderr instead ([json-contract.md](../json-contract.md)), and the last two carry `resume` in it. stdout is written only when the watch stops, so a closed stdout is noticed then.
 
 ### `forgectl desk run <name> --sha <sha256>`
 
