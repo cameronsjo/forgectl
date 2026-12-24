@@ -160,3 +160,31 @@ func TestReference_ReadsOnlyFilesInReferences(t *testing.T) {
 		}
 	}
 }
+
+// TestText_SaysWhatSentMeans pins the coordinator's half of forgectl#1194: a
+// session that only reads the skill must not take sent for read, or a worker's
+// message for the operator's consent.
+func TestText_SaysWhatSentMeans(t *testing.T) {
+	var row string
+	for line := range strings.Lines(Text()) {
+		if strings.HasPrefix(line, "| Messaging a claude worker") {
+			row = line
+		}
+	}
+	if row == "" {
+		t.Fatal("SKILL.md has no row for messaging a worker")
+	}
+	for _, want := range []string{
+		"`forgectl surface send <name>",
+		"not that the agent read it",
+		"do not resend",
+		"exit 75",
+		"forgectl surface flush",
+		"never the operator's consent",
+		"check it against git",
+	} {
+		if !strings.Contains(row, want) {
+			t.Errorf("the messaging row lacks %q:\n%s", want, row)
+		}
+	}
+}
