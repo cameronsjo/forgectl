@@ -67,7 +67,7 @@ A script that tests `$? -eq 1` for "bad call" breaks. A script that tests non-ze
 | `review`, `pr prs`, `sweep`, `surface status`: `gh` is not on `PATH` | 1 | `failed` | `not_configured` |
 | `branch` with no `git`, `resume outdated` with no `claude`, `upgrade` with no `brew`, and any other verb that fails because a program it runs is not on `PATH` | as before | `failed` or `usage_error` | `not_configured` |
 | `desk ask`, `asks`, `respond`, `withdraw` and `watch` on a remote desk: no local `ssh` (exit 1), or no `forgectl` on the host (exit 127) | 1, 127 | `failed` | `not_configured` |
-| `sessions sync`, `search`, `why`, `last`: the database did not answer (the host did not resolve, the connection was refused, dropped or timed out, or the server is starting or full) | 1 | `failed` | `unavailable` |
+| `sessions sync`, `search`, `why`, `last`: the database did not answer the connect (the host did not resolve, the connection was refused, dropped or timed out, or the server is starting or full). A connection lost during a later query stays `failed` | 1 | `failed` | `unavailable` |
 | `review`, `pr prs`, `sweep`, `surface status`: GitHub was unreachable or timed out, for every query that failed | 1 | `failed` | `unavailable` |
 | `surface read`: the hc core the worker runs on is not running | 1 | `failed` | `unavailable` |
 

@@ -42,7 +42,7 @@ import (
 const (
 	// jsonCodeUsage: nothing was attempted and the caller can fix it. Cobra
 	// rejected a flag or a positional argument, or the verb refused the call
-	// or its setup itself with the usage exit status (runFailureCode).
+	// itself with the usage exit status (runFailureCode).
 	jsonCodeUsage = "usage_error"
 	// jsonCodeNotConfigured: something the verb needs is not set up on this
 	// machine: a required setting is unset, or a program is not on PATH. The
