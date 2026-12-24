@@ -12,17 +12,15 @@ import (
 	fexec "github.com/cameronsjo/forgectl/internal/exec"
 )
 
-// gitRepo makes a repo with one commit and returns its real top. Global and
-// system git config are cut off: a developer's global core.hooksPath would
-// otherwise suppress the hook the control below needs to see run.
+// gitRepo makes a repo with one commit and returns its real top. TestMain
+// cuts off the developer's git config: a global core.hooksPath would otherwise
+// suppress the hook the control below needs to see run.
 func gitRepo(t *testing.T) string {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
 	t.Setenv("XDG_STATE_HOME", t.TempDir()) // RemoveWorktree writes config there
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_AUTHOR_NAME", "t")
 	t.Setenv("GIT_AUTHOR_EMAIL", "t@example.com")
 	t.Setenv("GIT_COMMITTER_NAME", "t")
