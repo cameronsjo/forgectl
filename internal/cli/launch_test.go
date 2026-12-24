@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/cameronsjo/forgectl/internal/gitenv/gitenvtest"
 )
 
 // builtBinPath is the forgectl binary built once by TestMain and reused by
@@ -99,6 +101,14 @@ func TestMain(m *testing.M) {
 		_ = os.RemoveAll(dir)
 		_ = os.RemoveAll(tmp)
 		panic("set XDG_CACHE_HOME: " + err.Error())
+	}
+
+	// Keep the developer's git configuration out of the repositories tests
+	// build. After the go build above, which may need it (safe.directory).
+	if err := gitenvtest.IsolateConfig(filepath.Join(tmp, "config")); err != nil {
+		_ = os.RemoveAll(dir)
+		_ = os.RemoveAll(tmp)
+		panic(err.Error())
 	}
 
 	code := m.Run()

@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/cameronsjo/forgectl/internal/gitenv/gitenvtest"
 )
 
 // TestMain gives every test in this package a host where Claude Code's
@@ -48,6 +50,9 @@ func runInPrivateTempRoot(m *testing.M) int {
 	credentialHome = func() (string, error) { return home, nil }
 	if err := os.Setenv("TMPDIR", root); err != nil {
 		panic("set TMPDIR: " + err.Error())
+	}
+	if err := gitenvtest.IsolateConfig(filepath.Join(root, "config")); err != nil {
+		panic(err.Error())
 	}
 	// A review's private temp dir must stay short (claudeTmpDirMax), and the
 	// root above is too long for it, so it falls back to reviewShortTmpBase:
