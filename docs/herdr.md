@@ -260,7 +260,18 @@ Exit 0: pruned or previewed. Exit 1: the state could not be read or written (the
 
 ## Usage
 
-`surface usage <name> [--repo R] [--json]` prices one worker, with no GitHub call, so a worker in a repository with no GitHub remote gets usage too (forgectl#1241). It reads the worker's ledger row and runs `cadence-hooks metrics price` over the transcript the row records, the same pricing `surface status` uses. `--json` prints `{name, repo, harness, transcript, usage, reason}`, where `usage` is `{costUsd, byModel, priced, unpricedModels}` or `null` with `reason` saying why. A codex or pi worker records no transcript, so it has no usage here, and a transcript file that does not exist yet is `transcript not found` rather than $0.00. Exit 0: priced (`priced` is false when a model had no price). Exit 1: not priced. Exit 2: a usage error, such as no name or no such worker.
+`surface usage <name> [--repo R] [--turns] [--json]` reports one worker, with no GitHub call, so a worker in a repository with no GitHub remote gets usage too (forgectl#1241). It reads the worker's ledger row and runs `cadence-hooks metrics price` over the transcript the row records, the same pricing `surface status` uses. `--json` prints `{name, repo, harness, transcript, usage, reason}`, where `usage` is `{costUsd, byModel, priced, unpricedModels}` or `null` with `reason` saying why. A transcript file that does not exist yet is `transcript not found` rather than $0.00, and a pi worker has no usage here. Exit 0: read (`priced` is false when a model had no price). Exit 1: nothing read. Exit 2: a usage error, such as no name, no such worker, or `--turns` for a worker that is not codex.
+
+### Codex turns and tokens
+
+A codex worker takes no session id at launch and has no per-worker hook, so `surface usage` reads the file codex itself writes: `<CODEX_HOME>/sessions/YYYY/MM/DD/rollout-*.jsonl` (shapes captured from codex-cli 0.180.0). The worker's session is the newest one started in its worktree since its launch, leaving out `codex exec` runs and subagents. forgectl has no codex prices, so `usage` is `{costUsd: 0, byModel: [], priced: false, unpricedModels: [<model>]}`, and `--json` adds:
+
+- `tokens`: `{input_tokens, cached_input_tokens, output_tokens, reasoning_output_tokens, total_tokens}` for the session. Cached input is part of the input, and reasoning part of the output. A subagent's tokens are not counted.
+- `last_turn`: `{id, state, started_at, ended_at, tokens}`. `state` is `working`, `done`, or `aborted` (interrupted, or replaced by a new turn with no end recorded).
+- `turns`, with `--turns`: the same object for every turn.
+- `note`: present when an older session of this worker was left out, which happens after `/new`.
+
+**Telling that a codex turn ended:** note `last_turn.id` before sending a brief, then poll until `last_turn.id` is another id and `state` is not `working`. This needs no codex `notify` slot and no screen reading. The file cannot say that codex was killed mid-turn: that turn stays `working`, so give the poll a deadline and check `surface wait` or `surface list` as well. `CODEX_HOME` is resolved when the command runs, from the matched launch profile's `env` or else the caller's environment, so run it with the value the worker was launched with.
 
 ## Status
 
