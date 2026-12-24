@@ -177,6 +177,15 @@ func (m *deskAsksModel) readLog() error {
 		return nil
 	}
 	recs, next, bad, err := m.opts.Store.ReadFrom(m.offset)
+	if m.offset > 0 && (err != nil || next < m.offset) {
+		// The log is shorter than what was read of it: the operator moved it
+		// aside or replaced it. Start over on the log that is there now, or
+		// its asks would show beside the old log's, which no longer take an
+		// answer. When this read fails too, what is on screen stays.
+		if recs, next, bad, err = m.opts.Store.ReadFrom(0); err == nil {
+			m.records, m.bad = nil, 0
+		}
+	}
 	if err != nil {
 		m.loadErr = err.Error()
 		return err

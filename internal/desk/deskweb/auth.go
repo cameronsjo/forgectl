@@ -100,30 +100,40 @@ func writeToken(p string) (string, error) {
 		return "", err
 	}
 	tok := hex.EncodeToString(b[:])
-	tmp, err := os.CreateTemp(filepath.Dir(p), ".web.token-*")
+	if err := writePrivate(p, tok+"\n"); err != nil {
+		return "", err
+	}
+	return tok, nil
+}
+
+// writePrivate replaces p with a 0600 file holding content, through a temp
+// file and a rename.
+func writePrivate(p, content string) error {
+	base := filepath.Base(p)
+	tmp, err := os.CreateTemp(filepath.Dir(p), "."+base+"-*")
 	if err != nil {
-		return "", fmt.Errorf("deskweb: create the token file: %w", err)
+		return fmt.Errorf("deskweb: create %s: %w", base, err)
 	}
 	name := tmp.Name()
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
 		_ = os.Remove(name)
-		return "", err
+		return err
 	}
-	if _, err := tmp.WriteString(tok + "\n"); err != nil {
+	if _, err := tmp.WriteString(content); err != nil {
 		_ = tmp.Close()
 		_ = os.Remove(name)
-		return "", err
+		return err
 	}
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(name)
-		return "", err
+		return err
 	}
 	if err := os.Rename(name, p); err != nil {
 		_ = os.Remove(name)
-		return "", fmt.Errorf("deskweb: install the token file: %w", err)
+		return fmt.Errorf("deskweb: install %s: %w", base, err)
 	}
-	return tok, nil
+	return nil
 }
 
 // keys holds the secrets derived from the install token. Rotating the token
@@ -155,7 +165,8 @@ func (k keys) tokenOK(presented string) bool {
 
 // newSession returns a signed cookie value: v2.<port>.<expiry>.<random>.<mac>.
 // It is stateless, so a session survives a server restart on the same port
-// and ends when it expires, the token rotates, or the port changes.
+// and ends when it expires, the token rotates, or the port changes. Signing
+// out ends one early (signOuts).
 func (k keys) newSession(now time.Time) (string, error) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
