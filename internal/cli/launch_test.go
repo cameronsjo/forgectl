@@ -44,6 +44,9 @@ func TestMain(m *testing.M) {
 			_ = os.RemoveAll(dir)
 			panic("build forgectl: " + err.Error())
 		}
+		// Not in a re-exec'd child: some of those test how a command dies by
+		// a signal.
+		reportUnexpectedSIGTERM(os.Stderr)
 	}
 
 	// The Claude reviewer refuses to dispatch where Claude Code's sandbox
