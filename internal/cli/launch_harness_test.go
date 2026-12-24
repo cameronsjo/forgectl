@@ -91,6 +91,15 @@ func TestDeclaredHarness_CLI(t *testing.T) {
 		t.Errorf("doctor: %v\n%s%s", err, out, stderr)
 	}
 
+	// A mode the table lacks: which reports the refusal the launch gives.
+	write(strings.Replace(body, "plan = ", "auto = ", 1), 0o600)
+	if _, stderr, err = run("launch", "--", "task"); err == nil || !strings.Contains(stderr, "has no plan") {
+		t.Errorf("an unmapped mode launched: %v\n%s", err, stderr)
+	}
+	if out, _, err = run("launch", "which", "--json"); err != nil || !strings.Contains(out, "has no plan") {
+		t.Errorf("which --json hides the refusal: %v\n%s", err, out)
+	}
+
 	// An invalid table the profile does not use fails doctor, not the launch.
 	write(body+"[launch.harnesses.other]\nbin = \"./other\"\n", 0o600)
 	if out, _, err = run("launch", "doctor"); err == nil || !strings.Contains(out, "[launch.harnesses.other]") {
@@ -104,6 +113,21 @@ func TestDeclaredHarness_CLI(t *testing.T) {
 	write(strings.Replace(body, "bin = "+jsonString(t, stub), "", 1), 0o666)
 	if out, stderr, err = run("launch", "--", "task"); err == nil || !strings.Contains(stderr, "not trusted") {
 		t.Errorf("a config others can write chose a harness: %v\n%s%s", err, out, stderr)
+	}
+
+	// Merging a legacy file rewrites config.toml as a private file, which must
+	// not turn that harness into a trusted one.
+	legacy := filepath.Join(tmp, ".config", "claunch", "claunch.conf")
+	if err := os.MkdirAll(filepath.Dir(legacy), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, []byte("[[project]]\nmatch = \"/elsewhere\"\nmodel = \"opus\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		if out, stderr, err = run("launch", "--", "task"); err == nil || !strings.Contains(stderr, "not trusted") {
+			t.Errorf("launch %d with a legacy file to merge: %v\n%s%s", i+1, err, out, stderr)
+		}
 	}
 }
 

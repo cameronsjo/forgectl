@@ -48,10 +48,19 @@ func declaredHarness(lc config.LaunchConfig, name string) *config.LaunchHarness 
 	return &h
 }
 
-// IsDeclaredHarness reports whether name is a [launch.harnesses] harness, for
-// a caller that must refuse one before it builds an invocation.
-func IsDeclaredHarness(lc config.LaunchConfig, name string) bool {
-	return declaredHarness(lc, name) != nil
+// CheckWorkerHarness refuses a worker on a harness that has a
+// [launch.harnesses] table, for a caller that creates things before it builds
+// the invocation, which refuses the same launch.
+func CheckWorkerHarness(lc config.LaunchConfig, name string) error {
+	h, ok := lc.Harnesses[name]
+	switch {
+	case !ok:
+		return nil
+	case isBuiltinHarness(name):
+		return checkHarness(name, h)
+	}
+	return fmt.Errorf("%w: %s is declared in [launch.harnesses], and workers run claude, codex, or pi; pass --harness to pick one",
+		ErrWorkerPosture, termsafe.QuoteArgMax(name, 0))
 }
 
 // CheckHarnesses returns one error per invalid [launch.harnesses] table, in
@@ -120,31 +129,49 @@ func checkHarness(name string, h config.LaunchHarness) error {
 				return fail("%s may not hold \"--\"", l.key)
 			}
 		}
-		if flag := bypassArg(l.args); flag != "" && l.key != "permission_modes."+bypassMode {
+		if l.key == "permission_modes."+bypassMode {
+			continue
+		}
+		flag := bypassArg(l.args)
+		if flag == "" && hasRun(l.args, h.PermissionModes[bypassMode]) {
+			flag = strings.Join(h.PermissionModes[bypassMode], " ")
+		}
+		if flag != "" {
 			return fail("%s holds %s; put it in permission_modes.%s, so a profile has to ask for it", l.key, flag, bypassMode)
 		}
 	}
 	return nil
 }
 
-// checkMode refuses a profile mode a declared harness does not map. An empty
-// table is a harness with no mode to set, which `launch which` shows.
+// hasRun reports whether args holds run as consecutive arguments.
+func hasRun(args, run []string) bool {
+	if len(run) == 0 {
+		return false
+	}
+	for i := range args {
+		if len(args)-i >= len(run) && slices.Equal(args[i:i+len(run)], run) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkMode refuses a profile mode a declared harness does not map, so a mode
+// is never dropped in silence, by a misspelled table either. A harness with no
+// flag for a mode says so with an empty list, which `launch which` shows.
 func checkMode(name, mode string, h *config.LaunchHarness) error {
-	if mode == "" || len(h.PermissionModes) == 0 {
+	if _, ok := h.PermissionModes[mode]; ok || mode == "" {
 		return nil
 	}
-	if _, ok := h.PermissionModes[mode]; ok {
-		return nil
-	}
-	return fmt.Errorf("%w: [launch.harnesses.%s] permission_modes has no %s (it has %s)",
-		ErrHarnessMode, name, mode, strings.Join(slices.Sorted(maps.Keys(h.PermissionModes)), ", "))
+	return fmt.Errorf("%w: [launch.harnesses.%s.permission_modes] has no %s; add %s = [arguments], or %s = [] to run the harness in its own mode",
+		ErrHarnessMode, name, mode, mode, mode)
 }
 
 // selectCustomPosture routes args for a declared harness. args is already a
 // private copy.
 func selectCustomPosture(p Profile, args []string) (Posture, []string) {
 	h := p.Custom
-	if len(args) > 0 && (oneOf(args[0], "--help", "-h", "--version") || slices.Contains(h.PassthroughSubcommands, args[0])) {
+	if len(args) > 0 && slices.Contains(h.PassthroughSubcommands, args[0]) {
 		return PostureCustomPassthrough, args
 	}
 	mode := slices.Clone(h.PermissionModes[p.PermissionMode])
@@ -153,8 +180,12 @@ func selectCustomPosture(p Profile, args []string) (Posture, []string) {
 			break
 		}
 		if name, _, _ := strings.Cut(a, "="); slices.Contains(h.PrintFlags, name) {
-			return PostureCustomPrint, append(mode, args...)
+			return PostureCustomPrint, slices.Concat(h.DefaultArgs, mode, args)
 		}
+	}
+	// After print, so a help token beside a print flag keeps its mode.
+	if len(args) > 0 && oneOf(args[0], "--help", "-h", "--version") {
+		return PostureCustomPassthrough, args
 	}
 	return PostureCustomSession, append(customArgs(p, mode), args...)
 }
@@ -199,7 +230,7 @@ func UnmappedFields(p Profile) []string {
 	}{
 		{"model", p.Model != "", len(p.Custom.ModelArgs) > 0},
 		{"effort", p.Effort != "", len(p.Custom.EffortArgs) > 0},
-		{"permission_mode", p.PermissionMode != "", len(p.Custom.PermissionModes) > 0},
+		{"permission_mode", p.PermissionMode != "", len(p.Custom.PermissionModes[p.PermissionMode]) > 0},
 		{"add_dir", len(p.AddDir) > 0, len(p.Custom.AddDirArgs) > 0},
 	} {
 		if f.set && !f.mapped {

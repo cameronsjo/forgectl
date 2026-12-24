@@ -86,7 +86,7 @@ allow_danger    = true       # adds --allow-dangerously-skip-permissions (reacha
 # [launch.harnesses.agy]
 # bin                     = "~/.local/bin/agy"   # unset = agy on $PATH
 # passthrough_subcommands = ["mcp", "update"]    # run with nothing added
-# print_flags             = ["-p", "--print"]    # get only the permission mode
+# print_flags             = ["-p", "--print"]    # get default_args and the permission mode
 # model_args              = ["--model", "{value}"]
 # [launch.harnesses.agy.permission_modes]        # a mode missing here refuses the launch
 # plan        = ["--mode", "plan"]

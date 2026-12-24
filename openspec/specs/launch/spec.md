@@ -350,7 +350,7 @@ forgectl SHALL build a declared harness's arguments in this order: `default_args
 - **THEN** the argv is `--mode plan --model x task`
 
 ### Requirement: Declared harness modes fail closed
-`permission_modes` SHALL be keyed by forgectl's permission mode names. When the table is not empty and lacks the profile's mode, the launch MUST be refused. `allow_danger` MUST add nothing to a declared harness. `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions` and `--permission-mode bypassPermissions` MUST be refused anywhere in the table but `permission_modes.bypassPermissions`, and `--no-danger` MUST refuse a declared harness whose profile mode is `bypassPermissions`.
+`permission_modes` SHALL be keyed by forgectl's permission mode names. When the profile's mode has no entry, or there is no table, the launch MUST be refused; an empty list SHALL pass nothing. `allow_danger` MUST add nothing to a declared harness. `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions` and `--permission-mode bypassPermissions` and the arguments declared for `bypassPermissions` MUST be refused anywhere in the table but `permission_modes.bypassPermissions`. `--no-danger` MUST refuse a declared harness whose profile mode is `bypassPermissions`, and operator arguments that hold any of them.
 
 #### Scenario: Unmapped mode
 - **WHEN** `agy` maps only `auto` and the profile's mode is `plan`
@@ -361,7 +361,7 @@ forgectl SHALL build a declared harness's arguments in this order: `default_args
 - **THEN** the launch is refused
 
 ### Requirement: Declared harness print and passthrough
-When the first argument is listed in `passthrough_subcommands`, or is `--help`, `-h` or `--version`, forgectl MUST run the declared harness with exactly the operator's arguments and no banner. When an argument before `--` names one of `print_flags`, forgectl SHALL add only the mode's arguments, with no banner.
+When the first argument is listed in `passthrough_subcommands`, or is `--help`, `-h` or `--version` with no print flag, forgectl MUST run the declared harness with exactly the operator's arguments and no banner. When an argument before `--` names one of `print_flags`, forgectl SHALL add only `default_args` and the mode's arguments, with no banner.
 
 #### Scenario: Administrative subcommand
 - **WHEN** `passthrough_subcommands = ["mcp"]` and the operator runs `forgectl launch mcp list`
@@ -372,7 +372,7 @@ When the first argument is listed in `passthrough_subcommands`, or is `--help`, 
 - **THEN** the argv is the `plan` arguments, then `-p hi`
 
 ### Requirement: Declared harness binary and file trust
-The binary SHALL be `bin` (absolute, or starting with `~/`), else the harness name on `PATH`. A launch MUST be refused when the config file that declares the harness is owned by someone other than the operator or root, or is writable by group or other, whether or not `bin` is set. A legacy `claunch.conf` MUST NOT declare a harness.
+The binary SHALL be `bin` (absolute, or starting with `~/`), else the harness name on `PATH`. A launch MUST be refused when the config file that declares the harness is owned by someone other than the operator or root, or is writable by group or other, whether or not `bin` is set, and forgectl MUST NOT rewrite such a file. A legacy `claunch.conf` MUST NOT declare a harness.
 
 #### Scenario: Group-writable config
 - **WHEN** config.toml is group-writable and the profile's harness is a declared one with no `bin`
@@ -386,10 +386,10 @@ A worker launch and a handoff launch MUST be refused for a declared harness.
 - **THEN** the launch is refused and `launch which` reports the refusal under `worker`
 
 ### Requirement: launch which names fields a declared harness is not passed
-For a declared harness, `forgectl launch which` SHALL name each set profile field among `model`, `effort`, `permission_mode` and `add_dir` that has no mapping, and `--json` SHALL carry them as `unmapped_fields`. The key MUST be absent for a built-in harness or when every field is passed.
+For a declared harness, `forgectl launch which` SHALL name each set profile field among `model`, `effort`, `permission_mode` and `add_dir` that has no mapping or an empty one, and `--json` SHALL carry them as `unmapped_fields`. The key MUST be absent for a built-in harness or when every field is passed. When a launch would refuse the declared harness, both forms SHALL say why (`refused`).
 
-#### Scenario: No mode table
-- **WHEN** a declared harness has no `permission_modes` and the operator runs `forgectl launch which --json`
+#### Scenario: Mode with no flag
+- **WHEN** a declared harness maps the profile's `plan` to `[]` and the operator runs `forgectl launch which --json`
 - **THEN** `unmapped_fields` holds `permission_mode`
 
 ### Requirement: Statistics record a declared harness as custom

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/launch"
 )
 
 // A plain surface launch takes a declared harness; a worker launch refuses it
@@ -25,7 +26,9 @@ func TestSurfaceLaunch_DeclaredHarness(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	deps := dryRunDeps(t)
-	deps.Cfg.Launch.Harnesses = map[string]config.LaunchHarness{"agy": {Bin: stubHarness(t)}}
+	deps.Cfg.Launch.Harnesses = map[string]config.LaunchHarness{"agy": {
+		Bin: stubHarness(t), PermissionModes: map[string][]string{"plan": {"--mode", "plan"}},
+	}}
 	run := func(args ...string) (string, error) {
 		cmd := newSurfaceLaunchCmd(deps)
 		var o, e bytes.Buffer
@@ -41,8 +44,8 @@ func TestSurfaceLaunch_DeclaredHarness(t *testing.T) {
 	}
 	before := repoSnapshot(t, top)
 	for _, extra := range [][]string{{"--worktree", "feat/x"}, {"--worktree", "feat/x", "--dry-run"}} {
-		if _, err := run(extra...); !errors.Is(err, errDeclaredHarnessWorker) {
-			t.Errorf("worker %v: %v, want errDeclaredHarnessWorker", extra, err)
+		if _, err := run(extra...); !errors.Is(err, launch.ErrWorkerPosture) {
+			t.Errorf("worker %v: %v, want ErrWorkerPosture", extra, err)
 		}
 	}
 	if after := repoSnapshot(t, top); after != before {

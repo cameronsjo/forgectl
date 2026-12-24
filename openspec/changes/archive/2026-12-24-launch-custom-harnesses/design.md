@@ -8,9 +8,9 @@ The three built-in harnesses each have an argv builder in Go. A declared harness
 
 **`permission_modes` is a table keyed by forgectl's own mode names**, not a `{value}` template. Each entry holds the arguments for one mode. The profile's `permission_mode` keeps one vocabulary, so the strictness table, `--no-danger`, and a `claude` launch or resume in the same directory still understand it. A template would pass `acceptEdits` to a CLI that spells it `accept-edits`.
 
-**An unmapped mode refuses.** With a non-empty table, a mode it lacks is an error. With no table, the harness has no mode to set; `launch which` lists the field as not passed.
+**An unmapped mode refuses**, with or without a table, so a misspelled table cannot drop a mode. A CLI with no flag for a mode says so with an empty list, and `launch which` lists the field as not passed.
 
-**Bypass is only a mode.** `allow_danger` is on by default and, for claude, only makes bypass reachable. Another CLI's flag may turn it on, so `allow_danger` never adds an argument to a declared harness. The two known bypass flags are refused anywhere but in `permission_modes.bypassPermissions`, which `--no-danger` refuses to use. forgectl cannot recognize another CLI's own spelling of bypass; the docs say so.
+**Bypass is only a mode.** `allow_danger` is on by default and, for claude, only makes bypass reachable. Another CLI's flag may turn it on, so `allow_danger` never adds an argument to a declared harness. The two known bypass flags are refused anywhere but in `permission_modes.bypassPermissions`, which `--no-danger` refuses to use. Whatever the table declares for `bypassPermissions` is treated the same way, so another CLI's spelling is covered once it is declared.
 
 **The whole table is gated on config file trust.** A binary path is already refused from a config file others can write. A declared harness chooses a program and its arguments (`bash -c …`), so the verdict covers the table even when `bin` is unset.
 

@@ -44,12 +44,15 @@ func (p Profile) Validate() error {
 	// An empty permission_mode is a profile that does not set one (doctor's
 	// effort check builds such a profile); only a value Claude Code would not
 	// accept is refused here. The worker floor refuses empty too.
-	if (p.Harness == "claude" || p.Custom != nil) && p.PermissionMode != "" {
+	// Custom is read only under a declared name: a caller that forces Harness to
+	// claude may still carry the table of the profile it started from.
+	declared := !isBuiltinHarness(p.Harness)
+	if (p.Harness == "claude" || declared) && p.PermissionMode != "" {
 		if err := claudePermissionRank.check(p.PermissionMode); err != nil {
 			return err
 		}
 	}
-	if p.Custom != nil {
+	if declared {
 		return checkMode(p.Harness, p.PermissionMode, p.Custom)
 	}
 	if p.Harness == "codex" {

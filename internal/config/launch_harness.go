@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"reflect"
 )
@@ -18,8 +19,8 @@ type LaunchHarness struct {
 	// PassthroughSubcommands are first arguments that start no session, so
 	// they reach the harness with nothing added.
 	PassthroughSubcommands []string `toml:"passthrough_subcommands,omitempty"`
-	// PrintFlags select a non-interactive run, which gets only the permission
-	// mode's arguments.
+	// PrintFlags select a non-interactive run, which gets only
+	// DefaultArgs and the permission mode's arguments.
 	PrintFlags []string `toml:"print_flags,omitempty"`
 	// ModelArgs, EffortArgs and AddDirArgs are templates; "{value}" becomes
 	// the profile's value. AddDirArgs repeats for each directory.
@@ -27,7 +28,8 @@ type LaunchHarness struct {
 	EffortArgs []string `toml:"effort_args,omitempty"`
 	AddDirArgs []string `toml:"add_dir_args,omitempty"`
 	// PermissionModes maps a profile permission_mode to the arguments that
-	// select it. A mode missing from a non-empty table refuses the launch.
+	// select it. A mode with no entry refuses the launch; an empty list passes
+	// nothing.
 	PermissionModes map[string][]string `toml:"permission_modes,omitempty"`
 
 	// fileTrust is why the file that declared this harness cannot be trusted
@@ -45,6 +47,23 @@ var ErrHarnessSource = errors.New("this harness is not the one config.toml held 
 // covers the whole table: a name found on $PATH plus default_args chooses a
 // command as much as bin does.
 func (h LaunchHarness) FileError() error { return h.fileTrust }
+
+// CheckHarnessFile refuses a config file others can write when lc, its
+// [launch] section, declares a harness. Every writer replaces config.toml with a private file,
+// so rewriting such a file would make its harnesses trusted at the next load.
+func CheckHarnessFile(path string, lc LaunchConfig) error {
+	if len(lc.Harnesses) == 0 {
+		return nil
+	}
+	_, trust, err := readPathTrust(path)
+	if err != nil {
+		return err
+	}
+	if trust != nil {
+		return fmt.Errorf("not rewriting a config that declares [launch.harnesses] and that others can write: %w", trust)
+	}
+	return nil
+}
 
 // setFileTrust records one file's verdict on every key in lc that can choose
 // what to run.

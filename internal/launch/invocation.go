@@ -329,6 +329,9 @@ func applyNoDanger(p Profile, args []string) (Profile, string, error) {
 	if a := bypassArg(args); a != "" {
 		return Profile{}, "", fmt.Errorf("%w: argument %s", ErrNoDanger, termsafe.QuoteArgMax(a, 0))
 	}
+	if p.Custom != nil && hasRun(args, p.Custom.PermissionModes[bypassMode]) {
+		return Profile{}, "", fmt.Errorf("%w: the arguments hold [launch.harnesses.%s] permission_modes.%s", ErrNoDanger, p.Harness, bypassMode)
+	}
 	if !p.AllowDanger {
 		return p, "", nil
 	}

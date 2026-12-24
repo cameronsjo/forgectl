@@ -63,11 +63,12 @@ func TestDeclaredHarness_Args(t *testing.T) {
 		{"bypass is a mode", config.LaunchDefaults{PermissionMode: "bypassPermissions"}, nil, PostureCustomSession, "--sandbox --dangerously-skip-permissions"},
 		// An alias that maps for Claude Code's models says nothing about this CLI's.
 		{"effort not derived", config.LaunchDefaults{Model: "opus"}, nil, PostureCustomSession, "--sandbox --mode plan --model opus"},
-		{"print", full, []string{"-p", "hi"}, PostureCustomPrint, "--mode plan -p hi"},
-		{"print, long form with a value", full, []string{"--json", "--print=hi"}, PostureCustomPrint, "--mode plan --json --print=hi"},
+		{"print", full, []string{"-p", "hi"}, PostureCustomPrint, "--sandbox --mode plan -p hi"},
+		{"print, long form with a value", full, []string{"--json", "--print=hi"}, PostureCustomPrint, "--sandbox --mode plan --json --print=hi"},
 		{"print flag after -- is a prompt", config.LaunchDefaults{}, []string{"--", "-p"}, PostureCustomSession, "--sandbox --mode plan -- -p"},
 		{"subcommand", full, []string{"mcp", "list"}, PostureCustomPassthrough, "mcp list"},
 		{"subcommand later is an argument", config.LaunchDefaults{}, []string{"fix", "mcp"}, PostureCustomSession, "--sandbox --mode plan fix mcp"},
+		{"help beside a print flag keeps the mode", config.LaunchDefaults{}, []string{"--version", "-p", "hi"}, PostureCustomPrint, "--sandbox --mode plan --version -p hi"},
 		{"version", full, []string{"--version"}, PostureCustomPassthrough, "--version"},
 	}
 	for _, tc := range tests {
@@ -143,6 +144,14 @@ func TestDeclaredHarness_Refusals(t *testing.T) {
 	}{
 		{"unmapped mode", auto, nil, nil, ErrHarnessMode},
 		{"no-danger over a bypass mode", bypass, nil, func(r *InvocationRequest) { r.NoDanger = true }, ErrNoDanger},
+		{"no mode table", config.LaunchDefaults{}, func(h *config.LaunchHarness) { h.PermissionModes = nil }, nil, ErrHarnessMode},
+		{"no-danger over the declared bypass flag", config.LaunchDefaults{}, func(h *config.LaunchHarness) {
+			h.PermissionModes["bypassPermissions"] = []string{"--mode", "yolo"}
+		}, func(r *InvocationRequest) { r.NoDanger, r.Args = true, []string{"--mode", "yolo", "task"} }, ErrNoDanger},
+		{"declared bypass flag in default_args", config.LaunchDefaults{}, func(h *config.LaunchHarness) {
+			h.PermissionModes["bypassPermissions"] = []string{"--yolo"}
+			h.DefaultArgs = []string{"-v", "--yolo"}
+		}, nil, ErrHarnessTable},
 		{"worker", config.LaunchDefaults{}, nil, func(r *InvocationRequest) { r.Worker = true }, ErrWorkerPosture},
 		{"handoff", config.LaunchDefaults{}, nil, func(r *InvocationRequest) { r.Handoff, r.Prompt = true, "go" }, ErrHandoffPosture},
 		{"claude-only override name", config.LaunchDefaults{}, nil, func(r *InvocationRequest) { r.Harness = "other" }, ErrHarnessOverride},
@@ -203,10 +212,10 @@ func TestDeclaredHarness_Names(t *testing.T) {
 	}
 }
 
-// With no mode table there is nothing to refuse on, so which has to say the
-// mode is not passed.
+// An empty list runs the harness in its own mode, so which has to say the mode
+// is not passed.
 func TestUnmappedFields(t *testing.T) {
-	lc := agyConfig(config.LaunchDefaults{Model: "m"}, config.LaunchHarness{})
+	lc := agyConfig(config.LaunchDefaults{Model: "m"}, config.LaunchHarness{PermissionModes: map[string][]string{"plan": {}}})
 	built, err := buildAgy(t, lc, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -248,6 +257,15 @@ func TestResolveWorkerPosture_DeclaredHarnessRefused(t *testing.T) {
 	w, err := ResolveWorkerPosture(agyConfig(config.LaunchDefaults{}, agy()), projectDir(t))
 	if err != nil || w.Refused == "" {
 		t.Errorf("worker = %+v, %v; want a refusal", w, err)
+	}
+}
+
+// A review forces Harness to claude on a profile resolved for another harness.
+func TestValidate_BuiltinHarnessIgnoresACarriedTable(t *testing.T) {
+	h := agy()
+	delete(h.PermissionModes, "plan")
+	if err := (Profile{Harness: "claude", PermissionMode: "plan", Custom: &h}).Validate(); err != nil {
+		t.Error(err)
 	}
 }
 
