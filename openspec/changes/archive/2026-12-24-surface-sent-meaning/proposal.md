@@ -6,8 +6,9 @@
 
 - The detail of a sent message names what its harness leaves open, in `surface send` and in `surface inbox --json`.
 - The help of `surface send`, `surface inbox` and `surface flush` says what `sent` promises.
+- `docs/herdr.md` and the skill forgectl ships say the same to a coordinator.
 - No status, exit code or JSON key changes.
 
 ## Impact
 
-- `internal/surface/mail`, `internal/cli/surface_mail.go` (help text).
+- `internal/surface/mail`, `internal/cli/surface_mail.go` (help text), `internal/skill`, `docs/herdr.md`.
