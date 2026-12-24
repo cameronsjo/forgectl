@@ -17,6 +17,8 @@
 .respond textarea, .respond input[type=url] { flex: 1; min-width: 0; font: inherit; padding: 0.5rem; border-radius: var(--radius-sm, 4px); border: 1px solid var(--border); background: var(--bg); color: var(--fg); }
 .respond button, .respond select { font: inherit; min-height: 2.75rem; padding: 0 0.9rem; border-radius: var(--radius-sm, 4px); border: 1px solid var(--border); background: var(--bg); color: var(--fg); }
 .respond button.primary { background: var(--accent-fill, var(--accent)); color: var(--on-accent, var(--fg)); border-color: var(--accent); }
+.sign-out { margin-top: 2.5rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+.sign-out button { font: inherit; min-height: 2.75rem; padding: 0 0.9rem; border-radius: var(--radius-sm, 4px); border: 1px solid var(--border); background: var(--bg); color: var(--fg); }
 .flash { background: var(--attention-fill, var(--bg-raised)); border-radius: var(--radius-sm, 4px); padding: 0.5rem 0.75rem; }
 .empty { color: var(--fg-muted); }
 .tag { font-size: 0.8rem; color: var(--fg-muted); font-weight: normal; }

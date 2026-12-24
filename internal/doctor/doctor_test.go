@@ -920,3 +920,44 @@ func TestCheckSchedule_NeverSeenJob(t *testing.T) {
 		t.Errorf("just declared: %+v, want ok", check)
 	}
 }
+
+// Where no agent can be installed, the row must still find a job no tick runs,
+// and must not name `schedule install`, which refuses there.
+func TestCheckSchedule_NoAgentSupport(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	path, err := config.ConfigPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := schedule.WriteFile(path, []byte("[[schedule.job]]\nname = \"a\"\ncommand = [\"x\"]\nevery = \"1h\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	agent := schedule.Agent{GOOS: "freebsd", Runner: &exec.FakeRunner{}, Home: home, ConfigHome: home, Store: schedule.Store{Dir: filepath.Join(home, "schedule")}}
+	d := Deps{Cfg: config.LoadPath(path), ScheduleAgent: func(exec.Runner) (schedule.Agent, error) { return agent, nil }}
+	state := func(firstSeen time.Time) {
+		t.Helper()
+		data := `{"a":{"schedule":"every 1h","first_seen":"` + firstSeen.UTC().Format(time.RFC3339) + `"}}`
+		if err := schedule.WriteFile(filepath.Join(agent.Store.Dir, "state.json"), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := func(what string, state State, detail string) {
+		t.Helper()
+		c := checkSchedule(t.Context(), d)
+		if c.State != state || !strings.Contains(c.Detail, detail) || strings.Contains(c.Detail+c.Hint, "schedule install") || !strings.Contains(c.Detail+c.Hint, "forgectl schedule tick") {
+			t.Errorf("%s: %+v, want %v with %q, and schedule tick named", what, c, state, detail)
+		}
+	}
+	want("just declared", StateOK, "1 job(s)")
+	hourAgo := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(path, hourAgo, hourAgo); err != nil {
+		t.Fatal(err)
+	}
+	want("never ticked", StateWarn, "never seen by a tick: a")
+	state(time.Now())
+	want("ticked", StateOK, "1 job(s)")
+	state(time.Now().Add(-3 * time.Hour))
+	want("overdue", StateWarn, "overdue: a")
+}

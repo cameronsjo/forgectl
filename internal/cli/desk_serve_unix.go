@@ -41,6 +41,11 @@ prints the address to open, with a per-install key after the #. The key lives
 in <desk>/asks/web.token (mode 0600); --rotate-token replaces it and signs out
 every browser.
 
+A browser stays signed in for 7 days. Browsers send the page's cookie to every
+port on its host, so another server on 127.0.0.1 or the same ts.net name can
+see it. The page's Sign out button ends that browser's session on the server,
+and any copy of its cookie stops working too, also after a restart.
+
 From a phone, publish the port on your tailnet:
 
   tailscale serve --bg http://127.0.0.1:PORT

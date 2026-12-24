@@ -39,6 +39,10 @@ func TestScheduleValidate(t *testing.T) {
 		{"dry_run is command", ok + "destructive = true\ndry_run = [\"x\"]", "same as command"},
 		{"dry_run is command, enabled", ok + "destructive = true\nenabled = true\ndry_run = [\"x\"]", "same as command"},
 		{"empty dry_run", ok + "destructive = true\ndry_run = []", "dry_run is empty"},
+		{"withheld argument", "name = \"a\"\ncommand = [\"x\", \"--token\", \"[redacted-arg]\"]\nevery = \"1h\"", "command element 3 holds [redacted-arg]"},
+		{"withheld inside an argument", "name = \"a\"\ncommand = [\"x\", \"--token=[redacted-arg]\"]\nevery = \"1h\"", "command element 2 holds [redacted-arg]"},
+		{"withheld in dry_run", ok + "destructive = true\ndry_run = [\"x\", \"[redacted-arg]\"]", "dry_run element 2 holds [redacted-arg]"},
+		{"withheld in an unused dry_run", ok + "destructive = true\nenabled = true\ndry_run = [\"x\", \"[redacted-arg]\"]", "dry_run element 2 holds [redacted-arg]"},
 		{"relative dry_run program", ok + "destructive = true\ndry_run = [\"bin/x\"]", "dry_run's program"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -117,5 +121,43 @@ func TestScheduleDueSlack(t *testing.T) {
 	at, _ := ScheduleJob{At: "04:00"}.When()
 	if at.Due(base, time.Date(2026, 12, 24, 3, 59, 59, 0, time.UTC)) || !at.Due(base, time.Date(2026, 12, 24, 4, 0, 0, 0, time.UTC)) {
 		t.Error("an at job is due exactly from its slot")
+	}
+}
+
+// A slot the clocks skip runs at the first time after the gap: never before
+// the time the job names, and once.
+func TestScheduleNext_SkippedLocalTime(t *testing.T) {
+	const layout = "2006-01-02 15:04 -0700"
+	for _, tc := range []struct{ zone, at, after, want, then string }{
+		{"America/New_York", "02:30", "2027-03-13 12:00 -0500", "2027-03-14 03:00 -0400", "2027-03-15 02:30 -0400"},
+		{"America/New_York", "02:00", "2027-03-14 01:59 -0500", "2027-03-14 03:00 -0400", "2027-03-15 02:00 -0400"},
+		{"America/New_York", "sun 02:59", "2027-03-14 00:00 -0500", "2027-03-14 03:00 -0400", "2027-03-21 02:59 -0400"},
+		{"America/New_York", "01:59", "2027-03-13 12:00 -0500", "2027-03-14 01:59 -0500", "2027-03-15 01:59 -0400"},
+		{"America/New_York", "03:00", "2027-03-13 12:00 -0500", "2027-03-14 03:00 -0400", "2027-03-15 03:00 -0400"},
+		{"Europe/Berlin", "02:30", "2027-03-27 12:00 +0100", "2027-03-28 03:00 +0200", "2027-03-29 02:30 +0200"},
+		// Half an hour is skipped, from 02:00 to 02:30.
+		{"Australia/Lord_Howe", "02:15", "2026-10-03 12:00 +1030", "2026-10-04 02:30 +1100", "2026-10-05 02:15 +1100"},
+		// Midnight is skipped, so the hour before it is another day's.
+		{"America/Sao_Paulo", "sun 00:30", "2018-11-03 12:00 -0300", "2018-11-04 01:00 -0200", "2018-11-11 00:30 -0200"},
+	} {
+		loc, err := time.LoadLocation(tc.zone)
+		if err != nil {
+			t.Skip("no time zone data")
+		}
+		after, err := time.Parse(layout, tc.after)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, err := ScheduleJob{At: tc.at}.When()
+		if err != nil {
+			t.Fatal(err)
+		}
+		slot := w.Next(after.In(loc))
+		if got := slot.Format(layout); got != tc.want {
+			t.Errorf("%s in %s after %s = %s, want %s", tc.at, tc.zone, tc.after, got, tc.want)
+		}
+		if got := w.Next(slot).Format(layout); got != tc.then {
+			t.Errorf("%s in %s, the slot after %s = %s, want %s", tc.at, tc.zone, tc.want, got, tc.then)
+		}
 	}
 }

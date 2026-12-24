@@ -24,7 +24,10 @@
 // sets an HttpOnly, SameSite=Strict session cookie signed with a key derived
 // from the token, then the script strips the fragment from the address bar.
 // The cookie is stateless, so a restart keeps the session; rotating the token
-// (--rotate-token) ends every session.
+// (--rotate-token) ends every session. The page's Sign out button ends one: the
+// server records the cookie's hash in <desk>/asks/web.signouts and refuses that
+// cookie from then on, so a copy another server on this host received is
+// refused too.
 //
 // Rejected: trusting the tailnet identity header (Tailscale-User-Login).
 // `tailscale serve` sets it, but on a loopback listener any local process, or
@@ -63,6 +66,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -127,6 +131,7 @@ type Options struct {
 type Server struct {
 	opts Options
 	keys keys
+	outs signOuts
 	page *template.Template
 }
 
@@ -154,7 +159,8 @@ func New(opts Options) (*Server, error) {
 	}
 	k := deriveKeys(opts.Token)
 	k.port = strconv.Itoa(opts.Port)
-	return &Server{opts: opts, keys: k, page: page}, nil
+	outs := signOuts{path: filepath.Join(filepath.Dir(opts.Store.LogPath()), signOutsName)}
+	return &Server{opts: opts, keys: k, outs: outs, page: page}, nil
 }
 
 // ReadScripts lists the pending and running items of the desk at dir,
@@ -189,6 +195,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", s.handleIndex)
 	mux.HandleFunc("POST /session", s.handleSession)
 	mux.HandleFunc("POST /respond", s.handleRespond)
+	mux.HandleFunc("POST /sign-out", s.handleSignOut)
 	mux.HandleFunc("GET /api/version", s.handleVersion)
 	mux.HandleFunc("GET /assets/artificer.css", static("text/css; charset=utf-8", css))
 	mux.HandleFunc("GET /assets/desk.css", static("text/css; charset=utf-8", deskCSS))
@@ -266,16 +273,62 @@ func originMatchesHost(origin, host string) bool {
 	return strings.EqualFold(u.Host, host)
 }
 
-// session returns the request's valid session cookie value, or "".
 // cookieName is the session cookie's name for this server's port.
 func (s *Server) cookieName() string { return cookiePrefix + s.keys.port }
 
+// session returns the request's valid session cookie value, or "". When the
+// sign-out list cannot be read no session is valid: a cookie that was signed
+// out must not work again because a file went bad.
 func (s *Server) session(r *http.Request) string {
 	c, err := r.Cookie(s.cookieName())
 	if err != nil || !s.keys.sessionOK(c.Value, s.opts.Now()) {
 		return ""
 	}
+	out, err := s.outs.has(c.Value)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "desk serve: refusing a session: read the sign-out list: %v\n", err)
+		return ""
+	}
+	if out {
+		return ""
+	}
 	return c.Value
+}
+
+// handleSignOut ends the request's session. The cookie is cleared only once
+// the sign-out is recorded, so a failure leaves the button there to press
+// again rather than a page that looks signed out while a copy still works.
+func (s *Server) handleSignOut(w http.ResponseWriter, r *http.Request) {
+	sess := s.session(r)
+	if sess == "" {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	// Again now that the body is in: a copy of the cookie could otherwise hold
+	// a request open across a sign-out and finish it afterwards.
+	if s.session(r) == "" {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if !s.keys.csrfOK(sess, r.PostForm.Get("csrf")) {
+		http.Error(w, "forbidden: form token", http.StatusForbidden)
+		return
+	}
+	if err := s.outs.add(sess, s.opts.Now()); err != nil {
+		fmt.Fprintf(os.Stderr, "desk serve: sign out: %v\n", err)
+		http.Error(w, "could not sign out: this browser is still signed in; see the server's terminal", http.StatusInternalServerError)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // G124: Secure is conditional by design, see handleSession
+		Name: s.cookieName(), Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: secureRequest(r),
+	})
+	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 // secureRequest reports whether the browser reached us over https: directly,
@@ -442,7 +495,7 @@ func view(it ask.Item, now time.Time, loc *time.Location) itemView {
 		}
 		lv := linkView{Label: l.Label, URL: l.URL, Host: host}
 		if lv.Label == "" || lv.Label == l.URL {
-			lv.Label, lv.Host = l.URL, ""
+			lv.Label, lv.Host = l.URL, disguisedHost(l.URL)
 		}
 		v.Links = append(v.Links, lv)
 	}
@@ -517,6 +570,12 @@ func (s *Server) handleRespond(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	// Again now that the body is in: a copy of the cookie could otherwise hold
+	// a request open across a sign-out and finish it afterwards.
+	if s.session(r) == "" {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	if !s.keys.csrfOK(sess, r.PostForm.Get("csrf")) {

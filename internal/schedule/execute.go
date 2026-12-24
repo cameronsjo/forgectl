@@ -3,6 +3,7 @@
 package schedule
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/redact"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -21,6 +23,11 @@ const (
 	maxRunOutput = 10 << 20
 	// rotateAt is the log size past which a run starts a new file.
 	rotateAt = 1 << 20
+	// maxEchoLine bounds the unfinished line echoWriter holds: no more than
+	// `schedule log` reads.
+	maxEchoLine = 1 << 20
+	// echoMaxRunes is where a shown line is cut, as in `schedule log`.
+	echoMaxRunes = 1280
 )
 
 // stopGrace is how long a job has between SIGTERM and SIGKILL. It is well
@@ -44,11 +51,25 @@ func (r Runner) execute(ctx context.Context, job config.ScheduleJob, dryRun bool
 		mode = "dry run"
 	}
 	fmt.Fprintf(log, "=== %s start (%s, %s)\n", r.Now().UTC().Format(time.RFC3339), trigger, mode) //nolint:errcheck // see below
-	out := &cappedWriter{w: log, echo: echo, left: maxRunOutput}
+	out := &cappedWriter{w: log, left: maxRunOutput}
+	var shown *echoWriter
+	if echo != nil {
+		shown = newEchoWriter(echo)
+		out.echo = shown
+	}
 
 	outcome, code, err := r.wait(ctx, job, dryRun, out)
+	if shown != nil {
+		shown.flush()
+	}
 	if err != nil {
-		fmt.Fprintf(out, "forgectl: %v\n", err) //nolint:errcheck // a note beside the recorded outcome
+		// Not through out: the job's last words must not withhold the note.
+		note := "forgectl: " + err.Error()
+		out.endLine()
+		fmt.Fprintln(log, note) //nolint:errcheck // a note beside the recorded outcome
+		if shown != nil {
+			shown.print(note)
+		}
 	}
 	fmt.Fprintf(log, "\n=== %s %s, exit %d\n", r.Now().UTC().Format(time.RFC3339), outcome, code) //nolint:errcheck // the state file is the record
 	return outcome, code
@@ -102,6 +123,7 @@ type cappedWriter struct {
 	w    io.Writer
 	echo io.Writer
 	left int
+	open bool // the last line written to w has no newline yet
 }
 
 func (c *cappedWriter) Write(p []byte) (int, error) {
@@ -114,9 +136,73 @@ func (c *cappedWriter) Write(p []byte) (int, error) {
 		keep := p[:min(len(p), c.left)]
 		c.left -= len(keep)
 		_, _ = c.w.Write(keep)
+		if len(keep) > 0 {
+			c.open = keep[len(keep)-1] != '\n'
+		}
 		if c.left == 0 {
+			c.open = false
 			_, _ = io.WriteString(c.w, "\nforgectl: output cut here; this run printed too much to keep\n")
 		}
 	}
 	return len(p), nil
+}
+
+// endLine ends an unfinished last line in the log. `schedule log` withholds
+// whole lines, so what follows must not share one with a credential.
+func (c *cappedWriter) endLine() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.open {
+		c.open = false
+		_, _ = io.WriteString(c.w, "\n")
+	}
+}
+
+// echoWriter shows a job's output while it runs, a line at a time and as
+// `schedule log` does: credential-shaped lines withheld, control sequences
+// escaped, long lines cut. The log file keeps the output as it was.
+type echoWriter struct {
+	w       io.Writer
+	show    func(line string) string
+	line    []byte // the unfinished last line
+	stopped bool
+}
+
+func newEchoWriter(w io.Writer) *echoWriter {
+	return &echoWriter{w: w, show: redact.StdoutLines()}
+}
+
+func (e *echoWriter) Write(p []byte) (int, error) {
+	for rest := p; len(rest) > 0 && !e.stopped; {
+		line, next, ended := bytes.Cut(rest, []byte("\n"))
+		if len(e.line)+len(line) > maxEchoLine {
+			// Shown in parts, a credential could be split so that neither part
+			// looks like one, and a key block's start could be missed.
+			e.stopped, e.line = true, nil
+			e.print("forgectl: a line too long to check for credentials; the rest of the output is only in the log")
+			break
+		}
+		e.line = append(e.line, line...)
+		if ended {
+			e.flushLine()
+		}
+		rest = next
+	}
+	return len(p), nil
+}
+
+// flush shows an unfinished last line. The job must be over.
+func (e *echoWriter) flush() {
+	if len(e.line) > 0 {
+		e.flushLine()
+	}
+}
+
+func (e *echoWriter) flushLine() {
+	e.print(e.show(string(e.line)))
+	e.line = e.line[:0]
+}
+
+func (e *echoWriter) print(line string) {
+	_, _ = fmt.Fprintln(e.w, termsafe.SafeLineMax(line, echoMaxRunes)) // a closed terminal must not end the job
 }

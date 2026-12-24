@@ -75,6 +75,9 @@ type AgentStatus struct {
 	Path      string `json:"path"`
 }
 
+// Supported reports whether this system can have an agent at all.
+func (s AgentStatus) Supported() bool { return s.Kind != "none" }
+
 // Working reports whether jobs will run by themselves.
 func (s AgentStatus) Working() bool { return s.Installed && s.Loaded }
 
