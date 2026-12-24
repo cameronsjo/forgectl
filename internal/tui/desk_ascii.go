@@ -19,6 +19,8 @@ var deskASCII = strings.NewReplacer(
 	"╭", "+", "╮", "+", "╰", "+", "╯", "+", "─", "-", "│", "|", "┤", "|", "├", "|",
 	// flowchart boxes (desk show --live --layout flow)
 	"┌", "+", "┐", "+", "└", "+", "┘", "+", "┬", "+",
+	// flowchart checks
+	"◆", "?", "◀", "<",
 	// bars: fill, running, empty, shimmer
 	"█", "#", "▓", "=", "░", ".", "▒", "~", "━", "=",
 	// sparkline ramp, lowest first (█ is above)

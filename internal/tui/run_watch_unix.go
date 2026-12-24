@@ -40,6 +40,9 @@ type RunWatchOptions struct {
 	LogOnStdin bool
 	// Flowchart draws the steps as a top-down flowchart (--layout flow).
 	Flowchart bool
+	// LensLayout lets the run's lens choose the flowchart, when no layout was
+	// asked for.
+	LensLayout bool
 }
 
 // RunWatch opens the run view full screen on one run of src, without the
@@ -93,7 +96,7 @@ func newRunWatchModel(ctx context.Context, src runview.Source, opts RunWatchOpti
 	}
 	m := deskModel{ctx: ctx, theme: opts.Theme, poll: poll, runs: src, opts: DeskOptions{ASCII: opts.ASCII}}
 	m.runGen++
-	m.rv = &deskRunView{gen: m.runGen, follow: true, loading: true, ascii: opts.ASCII, want: opts.Name, flowchart: opts.Flowchart}
+	m.rv = &deskRunView{gen: m.runGen, follow: true, loading: true, ascii: opts.ASCII, want: opts.Name, flowchart: opts.Flowchart, lensLayout: opts.LensLayout}
 	return runWatchModel{m: m}
 }
 

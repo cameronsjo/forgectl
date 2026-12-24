@@ -66,6 +66,8 @@ type deskRunView struct {
 	// flowchart draws the steps as a top-down flowchart beside the
 	// timeline (desk show --live --layout flow) rather than the flow above it.
 	flowchart bool
+	// lensLayout draws the flowchart when the run's lens asks for it.
+	lensLayout bool
 	// clock is the time a running step is counted from; nil is time.Now.
 	clock func() time.Time
 	err   error
@@ -306,7 +308,7 @@ func (m deskModel) switchRun(step int) (tea.Model, tea.Cmd) {
 	}
 	idx := (v.idx + step + len(v.refs)) % len(v.refs)
 	m.runGen++
-	m.rv = &deskRunView{refs: v.refs, idx: idx, gen: m.runGen, follow: true, loading: true, ascii: v.ascii, flowchart: v.flowchart}
+	m.rv = &deskRunView{refs: v.refs, idx: idx, gen: m.runGen, follow: true, loading: true, ascii: v.ascii, flowchart: v.flowchart, lensLayout: v.lensLayout}
 	return m, loadRunCmd(m.runs, m.rv.gen, "", m.rv.ref(), nil)
 }
 
@@ -471,7 +473,7 @@ func (v *deskRunView) render(st theme.Styles, width, height int) string {
 		lines = append(lines, st.Muted.Render(" loading…"))
 	case v.err != nil && !v.loaded:
 		lines = append(lines, cut(" "+st.Danger.Render(safeMessage(v.err.Error())), width))
-	case v.flowchart:
+	case v.flowchart || v.lensLayout && v.delta.Layout == runview.LayoutFlow:
 		lines = append(lines, v.flowchartBody(st, g, s, width, max(body, 1))...)
 	default:
 		flowRows := max(min(body/2, 12), 1)
