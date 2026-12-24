@@ -52,15 +52,23 @@ func (r Runner) execute(ctx context.Context, job config.ScheduleJob, dryRun bool
 	}
 	fmt.Fprintf(log, "=== %s start (%s, %s)\n", r.Now().UTC().Format(time.RFC3339), trigger, mode) //nolint:errcheck // see below
 	out := &cappedWriter{w: log, left: maxRunOutput}
+	var shown *echoWriter
 	if echo != nil {
-		shown := newEchoWriter(echo)
-		defer shown.flush()
+		shown = newEchoWriter(echo)
 		out.echo = shown
 	}
 
 	outcome, code, err := r.wait(ctx, job, dryRun, out)
+	if shown != nil {
+		shown.flush()
+	}
 	if err != nil {
-		fmt.Fprintf(out, "forgectl: %v\n", err) //nolint:errcheck // a note beside the recorded outcome
+		// Not through out: the job's last words must not withhold the note.
+		note := "forgectl: " + err.Error()
+		fmt.Fprintln(log, note) //nolint:errcheck // a note beside the recorded outcome
+		if shown != nil {
+			shown.print(note)
+		}
 	}
 	fmt.Fprintf(log, "\n=== %s %s, exit %d\n", r.Now().UTC().Format(time.RFC3339), outcome, code) //nolint:errcheck // the state file is the record
 	return outcome, code

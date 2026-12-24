@@ -172,10 +172,13 @@ func newScheduleRunCmd(deps module.Deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "run <name>",
 		Short: "Run one job now",
-		Long: `run starts one job now, whatever its schedule says, and prints its output as
-` + "`schedule log`" + ` does: a line at a time, with control sequences escaped, a long line
-cut, and a line that looks like it holds a credential withheld. The run counts as the job's last one, so its next slot is counted from now. It gets
-the PATH the agent gives, not your shell's.
+		Long: `run starts one job now, whatever its schedule says. The run counts as the
+job's last one, so its next slot is counted from now. It gets the PATH the
+agent gives, not your shell's.
+
+It prints the job's output as ` + "`schedule log`" + ` does, a line at a time: control
+sequences are escaped, a long line is cut, and a line that looks like it holds
+a credential is withheld. After a line over 1 MiB, the rest is only in the log.
 
 A destructive job that is not enabled runs as a dry run here too. --dry-run
 runs the dry_run command of an enabled one, which does not count as its last run. If

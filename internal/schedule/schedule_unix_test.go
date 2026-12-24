@@ -304,3 +304,22 @@ func TestEchoWriter_LongLineEndsTheEcho(t *testing.T) {
 		t.Errorf("shows %.200q", got)
 	}
 }
+
+// What the job printed last must not hide why forgectl ended it.
+func TestRunNow_NoteSurvivesWithheldOutput(t *testing.T) {
+	for _, script := range []string{"printf 'password=hunter2secret'", "echo '-----BEGIN PRIVATE KEY-----'", "head -c 1100000 /dev/zero | tr '\\0' x"} {
+		job := shJob("a", script+"; sleep 5")
+		job.TimeoutSeconds = 1
+		f := newFixture(t, job)
+		if st, err := f.RunNow(t.Context(), "a", false, nil); err != nil || st.Outcome != OutcomeTimeout {
+			t.Fatalf("%+v, %v", st, err)
+		}
+		const note = "forgectl: stopped after 1s (timeout_seconds)\n"
+		if got := f.out.String(); !strings.Contains(got, "\n"+note) || strings.Contains(got, "hunter2secret") {
+			t.Errorf("%s: shows %.300q", script, got)
+		}
+		if !strings.Contains(f.log(t, "a"), note) {
+			t.Errorf("%s: the log lacks the note", script)
+		}
+	}
+}
