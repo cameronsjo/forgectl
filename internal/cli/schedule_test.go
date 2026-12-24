@@ -494,6 +494,28 @@ func TestScheduleRun_SummaryAfterUnclosedKeyBlock(t *testing.T) {
 	}
 }
 
+// The note on why a run ended must not share a line with a credential the job
+// left unfinished: log withholds whole lines.
+func TestScheduleLog_StopNoteAfterUnfinishedLine(t *testing.T) {
+	for _, tc := range []struct{ name, script, want string }{
+		{"credential, no newline", "printf 'password=hunter2secret'; sleep 5", "[redacted]\nforgectl: stopped after 1s (timeout_seconds)\n"},
+		{"ended line", "echo plain; sleep 5", "plain\nforgectl: stopped after 1s (timeout_seconds)\n"},
+		{"no output", "sleep 5", "live)\nforgectl: stopped after 1s (timeout_seconds)\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newScheduleFixture(t)
+			f.writeConfig(t, "[[schedule.job]]\nname = \"a\"\ncommand = [\"/bin/sh\", \"-c\", \""+tc.script+"\"]\nevery = \"1h\"\ntimeout_seconds = 1\n")
+			if out, err := f.run("run", "a"); err == nil {
+				t.Fatalf("the run did not time out: %q", out)
+			}
+			out, err := f.run("log", "a")
+			if err != nil || !strings.Contains(out, tc.want) || strings.Contains(out, "hunter2secret") {
+				t.Errorf("%q, %v; want %q", out, err, tc.want)
+			}
+		})
+	}
+}
+
 // A block pasted as import prints it must not run with the marker in place of
 // the argument that was withheld.
 func TestScheduleImport_PastedBlockWithMarkerRunsNothing(t *testing.T) {

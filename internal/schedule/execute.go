@@ -65,6 +65,7 @@ func (r Runner) execute(ctx context.Context, job config.ScheduleJob, dryRun bool
 	if err != nil {
 		// Not through out: the job's last words must not withhold the note.
 		note := "forgectl: " + err.Error()
+		out.endLine()
 		fmt.Fprintln(log, note) //nolint:errcheck // a note beside the recorded outcome
 		if shown != nil {
 			shown.print(note)
@@ -122,6 +123,7 @@ type cappedWriter struct {
 	w    io.Writer
 	echo io.Writer
 	left int
+	open bool // the last line written to w has no newline yet
 }
 
 func (c *cappedWriter) Write(p []byte) (int, error) {
@@ -134,11 +136,26 @@ func (c *cappedWriter) Write(p []byte) (int, error) {
 		keep := p[:min(len(p), c.left)]
 		c.left -= len(keep)
 		_, _ = c.w.Write(keep)
+		if len(keep) > 0 {
+			c.open = keep[len(keep)-1] != '\n'
+		}
 		if c.left == 0 {
+			c.open = false
 			_, _ = io.WriteString(c.w, "\nforgectl: output cut here; this run printed too much to keep\n")
 		}
 	}
 	return len(p), nil
+}
+
+// endLine ends an unfinished last line in the log. `schedule log` withholds
+// whole lines, so what follows must not share one with a credential.
+func (c *cappedWriter) endLine() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.open {
+		c.open = false
+		_, _ = io.WriteString(c.w, "\n")
+	}
 }
 
 // echoWriter shows a job's output while it runs, a line at a time and as
