@@ -504,9 +504,9 @@ no delivery after 5 seconds; the rest stays queued. An event from an earlier
 worker of the same name is ignored.
 
 It also writes the worker's transition to the event feed of the session that
-launched it (forgectl events feed): worker.done when the last paragraph of the
-turn's final message starts with a new REPORT line, worker.idle when a turn
-ends without one, and worker.blocked when a dialog waits or an API error
+launched it (forgectl events feed): worker.done when the turn's final
+message ends with a new REPORT line or its last paragraph starts with one,
+worker.idle when a turn ends without one, and worker.blocked when a dialog waits or an API error
 ended the turn. A transition whose feed write failed is written by the next
 event or the worker's exit.
 

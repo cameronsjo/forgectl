@@ -328,6 +328,8 @@ func TestReportMarkerAgreesWithFindReport(t *testing.T) {
 	for _, text := range []string{
 		"REPORT " + marker + ": done",
 		"done\n\n  **REPORT " + marker + "**: done",
+		"done\nREPORT " + marker + ": done",
+		"done\n\nREPORT " + marker + ": done\nand pushed",
 		"`REPORT  " + marker + ":` done",
 		"the REPORT " + marker + ": mid-line",
 		"REPORT " + strings.ToUpper(marker) + "x: other",

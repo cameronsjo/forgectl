@@ -27,7 +27,7 @@ forgectl events state "owner/repo#12" --json               # the last snapshot; 
 | `pr.ready` | draft to ready for review |
 | `pr.citl` | the `CITL` label went on |
 | `pr.merged`, `pr.closed` | the PR is done; it comes off every watch list |
-| `worker.done` | the last paragraph of a worker's final message started with a new REPORT line, or its program exited 0 or 130 while it was not waiting |
+| `worker.done` | a worker's final message ended with a new REPORT line, or its last paragraph started with one; or its program exited 0 or 130 while it was not waiting |
 | `worker.blocked` | a worker stopped short: a permission or MCP dialog has waited about six seconds, an API error ended its turn, its program exited 0 or 130 while still waiting after either, or its program exited any other way |
 | `worker.idle` | a worker's turn ended with no new REPORT line |
 

@@ -53,10 +53,11 @@ var reportLine = lazyregexp.New("^[ \\t]*[*_`]*REPORT[ \\t]+([0-9a-f]{12})[*_`]*
 
 // ReportMarker is the brief marker of the REPORT line in the final message a
 // turn-end payload carries (Claude Code's last_assistant_message, Codex's
-// last-assistant-message), or "". The line counts only as the first line of
-// the last paragraph, where a brief asks for it, so a message that quotes one
-// further up is no report. Only the marker leaves the message: none of its
-// words are kept.
+// last-assistant-message), or "". The line counts as the last line, where a
+// brief asks for it, or as the first line of the last paragraph, so a summary
+// may wrap onto more lines. The last line wins when both are. A message that
+// quotes one further up is no report. Only the marker leaves the message: none
+// of its words are kept.
 func ReportMarker(data []byte) string {
 	var p struct {
 		Claude string `json:"last_assistant_message"`
@@ -70,15 +71,17 @@ func ReportMarker(data []byte) string {
 		text = p.Codex
 	}
 	lines := strings.Split(strings.TrimSpace(text), "\n")
-	first := len(lines) - 1
+	last := len(lines) - 1
+	first := last
 	for first > 0 && strings.TrimSpace(lines[first-1]) != "" {
 		first--
 	}
-	m := reportLine.FindStringSubmatch(lines[first])
-	if m == nil {
-		return ""
+	for _, i := range []int{last, first} {
+		if m := reportLine.FindStringSubmatch(lines[i]); m != nil {
+			return m[1]
+		}
 	}
-	return m[1]
+	return ""
 }
 
 // codexTitlePrompt opens the first input message of the internal thread

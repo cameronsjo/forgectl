@@ -1,10 +1,14 @@
 ## ADDED Requirements
 
 ### Requirement: Worker event kinds
-forgectl SHALL record `worker.done` when a worker's turn ends with a REPORT line whose brief marker is not among the last 32 it reported in this launch, `worker.blocked` when the worker waits on a dialog or an API error ends its turn, and `worker.idle` when a turn ends with neither. A REPORT line SHALL count only as the first line of the last paragraph of the turn's final message, where paragraphs are separated by blank lines.
+forgectl SHALL record `worker.done` when a worker's turn ends with a REPORT line whose brief marker is not among the last 32 it reported in this launch, `worker.blocked` when the worker waits on a dialog or an API error ends its turn, and `worker.idle` when a turn ends with neither. A REPORT line SHALL count only as the last line of the turn's final message, blank lines aside, or as the first line of its last paragraph, where paragraphs are separated by blank lines.
 
 #### Scenario: Worker reports
 - **WHEN** a claude worker `w1` ends a turn whose final message's last paragraph starts with its brief's REPORT line
+- **THEN** one `worker.done` event naming `w1` is recorded
+
+#### Scenario: Report right after other text
+- **WHEN** `w1` ends a turn whose final message's last line is its brief's REPORT line, with no blank line before it
 - **THEN** one `worker.done` event naming `w1` is recorded
 
 #### Scenario: Repeated report
@@ -12,7 +16,7 @@ forgectl SHALL record `worker.done` when a worker's turn ends with a REPORT line
 - **THEN** a `worker.idle` event is recorded and no second `worker.done`
 
 #### Scenario: Quoted brief
-- **WHEN** `w1` ends a turn whose final message quotes a REPORT line anywhere but at the start of its last paragraph
+- **WHEN** `w1` ends a turn whose final message quotes a REPORT line anywhere but as its last line or at the start of its last paragraph
 - **THEN** a `worker.idle` event is recorded and no `worker.done`
 
 #### Scenario: Permission prompt
