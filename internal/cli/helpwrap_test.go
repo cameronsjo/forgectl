@@ -2,6 +2,7 @@ package cli
 
 import (
 	"io"
+	"slices"
 	"strings"
 	"testing"
 
@@ -61,6 +62,17 @@ func TestRootHelpWrapsToTheTerminal(t *testing.T) {
 	}
 	if narrow := rootHelpAt(t, 40); narrow != whole {
 		t.Error("at 40 columns there is no room to wrap, so rows should print whole")
+	}
+}
+
+// TestRootHelpWrapKeepsWordsWhole sweeps the widths that wrap: a break inside
+// a hyphenated word or a flag name ("--" / "install") would change the words.
+func TestRootHelpWrapKeepsWordsWhole(t *testing.T) {
+	want := strings.Fields(rootHelpAt(t, 0))
+	for cols := 54; cols < 120; cols++ {
+		if got := strings.Fields(rootHelpAt(t, cols)); !slices.Equal(got, want) {
+			t.Errorf("at %d columns wrapping split a word", cols)
+		}
 	}
 }
 

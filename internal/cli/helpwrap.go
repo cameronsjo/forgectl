@@ -79,7 +79,10 @@ func wrapHelpRow(line string, width int) string {
 	if desc == "" || width-col < helpWrapMinRoom {
 		return line
 	}
-	body := ansi.Wrap(ansi.TruncateLeft(line, col, ""), width-col, "")
+	// ansi.Wrap also breaks after a hyphen, which would split "--install" and
+	// "dry-run", so hyphens go through it as non-breaking ones.
+	body := strings.ReplaceAll(ansi.TruncateLeft(line, col, ""), "-", "\u2011")
+	body = strings.ReplaceAll(ansi.Wrap(body, width-col, ""), "\u2011", "-")
 	return ansi.Truncate(line, col, "") + strings.ReplaceAll(body, "\n", "\n"+strings.Repeat(" ", col))
 }
 

@@ -6,7 +6,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: menu reads only local state
-The status line SHALL come from the checkout's `.git` files, the PR review store, the desk and the desk's asks log, all read locally under the hub's short time budget. `menu` MUST NOT use the network, and the review store, the desk and the asks log MUST be read only when they already exist, without creating, changing or locking anything.
+The status line SHALL come from the checkout's `.git` files, the PR review store, the desk and the desk's asks log, all read locally under the hub's short time budget. `menu` MUST NOT use the network, and the review store, the desk and the asks log MUST be read only when they already exist, without creating or changing anything. It MUST NOT wait for a lock; a running desk item's lock MAY be tried once, without blocking, to see whether its run is alive.
 
 #### Scenario: No review store yet
 - **WHEN** no review was ever started, so there is no review store
