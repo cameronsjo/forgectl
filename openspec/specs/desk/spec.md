@@ -101,6 +101,17 @@ Every item, including TTY items and batch steps, SHALL start in the user's home 
 - **THEN** status shows it `held` with the reason
 - **AND** approving it is refused
 
+### Requirement: Item detail names the outcome
+`desk status NAME` SHALL print the item's shared status as `work_status`, with `work_on` and `work_reason` when set, matching `--json`'s `work`. When it prints an `events` path whose file does not exist yet, it MUST print `events_exists=false` after it.
+
+#### Scenario: Failed run
+- **WHEN** `desk status NAME` runs on a `done` item that exited 1
+- **THEN** it prints `state=done`, `work_status=blocked` and `work_reason=failed: exit 1`
+
+#### Scenario: Waiting item
+- **WHEN** `desk status NAME` runs on an item that has not started
+- **THEN** the `events=` line is followed by `events_exists=false`
+
 ### Requirement: Watch a run for agents
 `forgectl desk watch <name>` SHALL print the item's event lines as they arrive and exit 0 on `RUN-END rc=0`; 1 on another rc, `RUN-LOST`, a skipped item or no such item; 2 on usage; 75 when `--deadline` passes first; 130 on SIGINT or SIGTERM; and 141 when stdout closes. On 75 and 130 the last line MUST be `resume=forgectl desk watch NAME --skip N ...`. With no `--deadline` and no terminal on stdin it MUST stop after 540 seconds.
 

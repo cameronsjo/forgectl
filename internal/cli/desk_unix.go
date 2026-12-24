@@ -1026,6 +1026,16 @@ func printDeskDetail(out io.Writer, d *desk.Desk, snap *desk.Snapshot, name stri
 	} else if v.State == string(desk.StateDone) {
 		kv("exit", "none recorded")
 	}
+	// state is done whatever the exit was; the shared status says whether it
+	// failed, as the dashboard does (forgectl#1095). Same words as --json's
+	// work object.
+	for _, f := range []struct{ k, v string }{
+		{"work_status", string(v.Work.Status)}, {"work_on", string(v.Work.On)}, {"work_reason", v.Work.Reason},
+	} {
+		if f.v != "" {
+			kv(f.k, f.v)
+		}
+	}
 	if v.Stale {
 		kv("stale", "true")
 	}
@@ -1045,6 +1055,9 @@ func printDeskDetail(out io.Writer, d *desk.Desk, snap *desk.Snapshot, name stri
 	}
 	if showEvents {
 		kv("events", safeText(res.Events))
+		if !res.EventsExists {
+			kv("events_exists", "false")
+		}
 	}
 	if res.Summary != nil {
 		s := res.Summary

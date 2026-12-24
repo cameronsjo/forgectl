@@ -406,7 +406,9 @@ A waiting or running item's line ends in what="...", cut at 72 characters;
 
 With NAME it prints that item in detail as key=value lines, including the full
 sha256 and, for a batch, its steps (the run's summary.json once it has
-finished).
+finished). state=done covers a failed run too: work_status says resolved or
+blocked, and work_reason says why. events_exists=false after an events= path
+means the run has not written that file yet.
 
 status only reads: it creates, moves, chmods and writes nothing. A pending
 item whose bytes changed shows as refused until the dashboard or a run moves

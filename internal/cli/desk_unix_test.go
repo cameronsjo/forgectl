@@ -1047,6 +1047,43 @@ func TestDeskStatus_SkippedItemNamesNoMissingEventsFile(t *testing.T) {
 	}
 }
 
+// TestDeskStatus_DetailSaysWhatTheStateLeavesOut pins forgectl#1095: the text
+// detail says a done item failed, as the dashboard and --json's work do, and
+// says whether the events path it names is there yet.
+func TestDeskStatus_DetailSaysWhatTheStateLeavesOut(t *testing.T) {
+	dir := newDeskDir(t)
+	failed, failedSHA := queueItem(t, "f.sh", "false\n")
+	passed, passedSHA := queueItem(t, "p.sh", "true\n")
+	waiting, _ := queueItem(t, "w.sh", "true\n")
+	d, err := desk.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finishRun(t, d, failed, failedSHA, 1)
+	finishRun(t, d, passed, passedSHA, 0)
+	for _, tt := range []struct {
+		name     string
+		want, no []string
+	}{
+		{failed, []string{"state=done\n", "work_status=blocked\n", "work_on=operator\n", "work_reason=failed: exit 1\n"}, []string{"events_exists=false"}},
+		{passed, []string{"state=done\n", "work_status=resolved\n"}, []string{"work_on=", "work_reason="}},
+		{waiting, []string{"state=waiting\n", "events=" + d.EventsPath(waiting) + "\nevents_exists=false\n"}, nil},
+	} {
+		out, _, err := deskRun(t, deskDeps(), "status", tt.name)
+		wantExit(t, err, 0)
+		for _, w := range tt.want {
+			if !strings.Contains(out, w) {
+				t.Errorf("%s: detail lacks %q:\n%s", tt.name, w, out)
+			}
+		}
+		for _, n := range tt.no {
+			if strings.Contains(out, n) {
+				t.Errorf("%s: detail has %q:\n%s", tt.name, n, out)
+			}
+		}
+	}
+}
+
 // TestDeskReadVerbsLeaveANonDeskDirAlone is the review finding on #1270: a
 // project directory that happens to hold a done/ folder is read, never
 // migrated. Its modes and entries are unchanged after every read verb, and
