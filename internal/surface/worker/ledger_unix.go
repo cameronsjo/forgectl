@@ -157,6 +157,49 @@ func (s fileStore) openLock(suffix string) (*os.File, error) {
 	return openLockFile(dir, s.key+"."+suffix+".lock")
 }
 
+// recordMarkerAt creates the empty file name in the pinned surface directory
+// under stateBase. One already there is not an error.
+func recordMarkerAt(stateBase, name string) error {
+	dir, err := fileStore{stateBase: stateBase}.pin(true)
+	if err != nil {
+		return fmt.Errorf("worker: ledger directory: %w", err)
+	}
+	defer unix.Close(dir) //nolint:errcheck // synced below
+	f, err := openVerified(dir, name, unix.O_RDWR|unix.O_CREAT)
+	if err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("worker: close %s: %w", name, err)
+	}
+	if err := unix.Fsync(dir); err != nil {
+		return fmt.Errorf("worker: sync ledger directory: %w", err)
+	}
+	return nil
+}
+
+// markerExistsAt reports whether the pinned surface directory under stateBase
+// holds the file name.
+func markerExistsAt(stateBase, name string) (bool, error) {
+	dir, err := fileStore{stateBase: stateBase}.pin(false)
+	if errors.Is(err, privdir.ErrAbsent) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("worker: ledger directory: %w", err)
+	}
+	defer unix.Close(dir) //nolint:errcheck // read-only descriptor
+	f, err := openVerified(dir, name, unix.O_RDONLY)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	_ = f.Close() // read-only
+	return true, nil
+}
+
 // listLedgersAt lists the ledger files in the pinned surface directory under
 // stateBase. A directory that does not exist yet holds none.
 func listLedgersAt(stateBase string) ([]LedgerID, []string, error) {

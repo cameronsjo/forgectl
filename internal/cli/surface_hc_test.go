@@ -185,7 +185,7 @@ func TestSendBriefHCEnvelope(t *testing.T) {
 			briefGetenv = func(k string) string { return c.env[k] }
 			f := hcBriefFake{statuses: []hcadapter.Worker{idle}, sendRes: hcadapter.SendResult{Status: "working", Turn: 4}}
 			s := f.steps()
-			s.compose = briefComposer()
+			s.compose = briefComposer(false)
 			if r := sendBriefHC(context.Background(), s, text, testBriefMarker); r.Outcome != briefSent || len(f.sent) != 1 {
 				t.Fatalf("result %+v, sent %q", r, f.sent)
 			}

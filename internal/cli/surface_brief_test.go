@@ -268,10 +268,10 @@ func TestReadBriefArg(t *testing.T) {
 
 func TestLaunchBrief(t *testing.T) {
 	now := func() time.Time { return time.Unix(100, 0) }
-	if p, b, err := launchBrief("", now); p != "" || b != nil || err != nil {
+	if p, b, err := launchBrief("", false, now); p != "" || b != nil || err != nil {
 		t.Fatalf("an empty --brief gave %q, %+v, %v", p, b, err)
 	}
-	p, b, err := launchBrief("Fix the login bug.\nThen open a PR.", now)
+	p, b, err := launchBrief("Fix the login bug.\nThen open a PR.", false, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func TestLaunchBrief(t *testing.T) {
 	if !strings.HasPrefix(p, worker.LaunchPreamble+"\n\nFix the login bug.\nThen open a PR.\n\n") {
 		t.Fatalf("prompt %q lost the brief's own lines", p)
 	}
-	if _, _, err := launchBrief("a\x1b[2Jb", now); !errors.Is(err, worker.ErrInvalidBrief) {
+	if _, _, err := launchBrief("a\x1b[2Jb", false, now); !errors.Is(err, worker.ErrInvalidBrief) {
 		t.Fatalf("an escape sequence passed: %v", err)
 	}
 }
@@ -290,10 +290,10 @@ func TestLaunchBrief(t *testing.T) {
 // not read as a path, and empty text is refused rather than meaning no brief.
 func TestComposeLaunchBrief(t *testing.T) {
 	now := func() time.Time { return time.Unix(100, 0) }
-	if _, _, err := composeLaunchBrief("", now); !errors.Is(err, worker.ErrInvalidBrief) {
+	if _, _, err := composeLaunchBrief("", false, now); !errors.Is(err, worker.ErrInvalidBrief) {
 		t.Fatalf("empty text passed: %v", err)
 	}
-	p, b, err := composeLaunchBrief("@/etc/hosts", now)
+	p, b, err := composeLaunchBrief("@/etc/hosts", false, now)
 	if err != nil {
 		t.Fatal(err)
 	}

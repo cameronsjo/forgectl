@@ -197,6 +197,9 @@ func runSurfaceStatus(cmd *cobra.Command, d statusDeps, opts statusOptions) erro
 	if err != nil {
 		return err
 	}
+	if row.ReadOnly {
+		return WithExitCode(fmt.Errorf("worker %q is read-only, so it has no branch and no pull request; forgectl surface usage %s prices its session", opts.Name, opts.Name), exitUsage)
+	}
 	ctx, cancel := context.WithTimeout(cmd.Context(), statusTimeout)
 	defer cancel()
 	snap, err := d.reader().Read(ctx, prRow(row))

@@ -20,6 +20,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/launch"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/resume"
+	"github.com/cameronsjo/forgectl/internal/surface/worker"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 	"github.com/cameronsjo/forgectl/internal/theme"
 )
@@ -125,8 +126,9 @@ in the posture's (or carried) permission mode and never bypassPermissions.
 
 Exit codes: 0 resumed; 1 no session matched, the filter was ambiguous and there
 was no way to pick; 2 the target is still running
-(recoverable — use --fork), or bad usage (a second filter, an unquoted prompt,
-a prompt with no filter); 130 the pick was cancelled (Esc or Ctrl+C). Note that ` + "`resume ls`" + ` exits 0 with an empty
+(recoverable — use --fork), the session belongs to a read-only worker
+(` + "`surface launch --read-only`" + `; --fork is refused too), or bad usage (a second
+filter, an unquoted prompt, a prompt with no filter); 130 the pick was cancelled (Esc or Ctrl+C). Note that ` + "`resume ls`" + ` exits 0 with an empty
 list when nothing matches, so ` + "`resume ls X && resume X`" + ` is NOT a valid
 guard; test the ls output instead.`,
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -516,6 +518,12 @@ func resumeSessionWith(cmd *cobra.Command, cfg config.Config, boundary *config.L
 	fork, dryRun := flags.fork, flags.dryRun
 	errOut := cmd.ErrOrStderr()
 
+	// First, so the live-session refusal below never suggests --fork for a
+	// session a fork would also give every tool.
+	if err := refuseReadOnlySession(s.ID); err != nil {
+		return err
+	}
+
 	// The one failure mode this feature introduces. Two claude processes
 	// CONTINUING one transcript is corruption, not a resume — so it is
 	// refused rather than warned about, and the pid is named so the session
@@ -724,6 +732,22 @@ func resumeSessionWith(cmd *cobra.Command, cfg config.Config, boundary *config.L
 	recordUsageSilently(cfg.Launch.UsageStats,
 		newLaunchUsageEvent(profile.Harness, profile.Model, sessionMode, launch.UsagePostureDefault))
 	return execHarness("", claudePath, args, env)
+}
+
+// refuseReadOnlySession refuses the session of a `surface launch --read-only`
+// worker, open or closed. A resume takes its flags from the launch profile, so
+// it would have every tool back in the operator's checkout, with text from
+// outside the repository already in its transcript. When the record cannot be
+// read the resume is refused too.
+func refuseReadOnlySession(id string) error {
+	readOnly, err := worker.IsReadOnlySession(id)
+	switch {
+	case err != nil:
+		return WithExitCode(fmt.Errorf("cannot tell whether session %s belongs to a read-only worker, so it is not resumed: %w", safeLabel(id), termsafe.Error(err)), exitUsage)
+	case readOnly:
+		return WithExitCode(fmt.Errorf("session %s belongs to a read-only worker, and a resume or fork would give it every tool; start a new one with `forgectl surface launch --read-only`", safeLabel(id)), exitUsage)
+	}
+	return nil
 }
 
 // transcriptModes reads s's transcript once for the modes a resume carries:

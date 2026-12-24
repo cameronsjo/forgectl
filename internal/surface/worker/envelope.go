@@ -188,7 +188,11 @@ func TypedBrief(text, marker, from string) string {
 // keeps the launcher's HC_TERMINAL_ID and HC_SCOPE
 // (exec.UnsetLauncherSessionHandlesKeepHcSender), so hc may also wrap it in
 // its own <hc from=…> tag; forgectl's envelope is written either way, so
-// the text is never bare whatever hc does (forgectl#1466).
-func BriefLine(text, marker string, getenv func(string) string) string {
+// the text is never bare whatever hc does (forgectl#1466). readOnly is
+// whether the worker is read-only (ComposeReadOnly).
+func BriefLine(text, marker string, readOnly bool, getenv func(string) string) string {
+	if readOnly {
+		return Envelope(Sender(getenv), KindBrief, ComposeReadOnly(text, marker, ViaTyped))
+	}
 	return TypedBrief(text, marker, Sender(getenv))
 }

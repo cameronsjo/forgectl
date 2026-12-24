@@ -64,16 +64,19 @@ type listRow struct {
 	ExitCode *int `json:"exit_code,omitempty"`
 	// Worktree is where the worker's worktree lives, and WorktreePresent
 	// whether git lists it there now.
-	Worktree        string    `json:"worktree"`
-	WorktreePresent bool      `json:"worktree_present"`
-	WorkspaceID     string    `json:"workspace_id,omitempty"`
-	PaneID          string    `json:"pane_id,omitempty"`
-	SessionID       string    `json:"session_id,omitempty"`
-	Transcript      string    `json:"transcript,omitempty"`
-	StartedAt       time.Time `json:"started_at"`
-	Marker          string    `json:"marker,omitempty"`
-	Failure         string    `json:"failure,omitempty"`
-	Recovery        string    `json:"recovery,omitempty"`
+	Worktree        string `json:"worktree"`
+	WorktreePresent bool   `json:"worktree_present"`
+	// ReadOnly marks a --read-only worker, which runs in Repo and has no
+	// worktree or branch: both fields are empty.
+	ReadOnly    bool      `json:"read_only,omitempty"`
+	WorkspaceID string    `json:"workspace_id,omitempty"`
+	PaneID      string    `json:"pane_id,omitempty"`
+	SessionID   string    `json:"session_id,omitempty"`
+	Transcript  string    `json:"transcript,omitempty"`
+	StartedAt   time.Time `json:"started_at"`
+	Marker      string    `json:"marker,omitempty"`
+	Failure     string    `json:"failure,omitempty"`
+	Recovery    string    `json:"recovery,omitempty"`
 	// Posture is the resolved posture the launch recorded: each field, its
 	// value and its source. Absent for a row from before forgectl recorded it.
 	Posture []worker.PostureSetting `json:"posture,omitempty"`
@@ -110,6 +113,9 @@ and a finished terminal is gone. One whose program exited cleanly (exit 0 or
 and adds "finished": true and "exit_code"; it stays an orphan, so --orphans
 lists it and close removes it. --json's terminal_id is the hc address (t7).
 
+A worker launched with --read-only has no branch or worktree: its WORKTREE
+column reads "read-only", and --json adds "read_only": true.
+
 --orphans shows only the rows a coordinator should close: those whose
 workspace is gone, and those at any stage other than launched (failed,
 closed, or a launch that stopped at pending or worktree more than ten
@@ -128,7 +134,7 @@ error, such as a ledger that cannot be read.
 	cmd.Flags().StringVar(&opts.Repo, "repo", ".", "repository the workers were launched from (project name or path)")
 	addWorkerSurfaceFlag(cmd, &opts.Surface)
 	cmd.Flags().BoolVar(&opts.Orphans, "orphans", false, "show only workers whose workspace is gone or whose launch never finished")
-	cmd.Flags().BoolVar(&opts.JSON, "json", false, `print {"repo","session","workers":[{"name","harness","repo","branch","stage","state","reason","orphan","worktree","worktree_present","workspace_id","pane_id","session_id","transcript","started_at","marker","failure","recovery","posture","terminal_id"}]} as JSON`)
+	cmd.Flags().BoolVar(&opts.JSON, "json", false, `print {"repo","session","workers":[{"name","harness","repo","branch","stage","state","reason","orphan","worktree","worktree_present","workspace_id","pane_id","session_id","transcript","started_at","marker","failure","recovery","posture","read_only","terminal_id"}]} as JSON`)
 	return cmd
 }
 
@@ -279,6 +285,9 @@ func reconcileRow(ctx context.Context, probe backend.Prober, r worker.Row, top s
 		SessionID: r.SessionID, Transcript: r.Transcript, StartedAt: r.StartedAt,
 		Failure: r.Failure, Recovery: r.Recovery, Posture: r.Posture,
 	}
+	if r.ReadOnly {
+		row.ReadOnly, row.Worktree, row.WorktreePresent = true, "", false
+	}
 	if r.Brief != nil {
 		row.Marker = r.Brief.Marker
 	}
@@ -406,8 +415,11 @@ func reportList(cmd *cobra.Command, r listResult, asJSON bool) error {
 		return err
 	}
 	for _, w := range r.Workers {
-		wt := "present"
-		if !w.WorktreePresent {
+		wt, branch := "present", w.Branch
+		switch {
+		case w.ReadOnly:
+			wt, branch = "read-only", "-"
+		case !w.WorktreePresent:
 			wt = "none"
 		}
 		note := w.Reason
@@ -420,7 +432,7 @@ func reportList(cmd *cobra.Command, r listResult, asJSON bool) error {
 		}
 		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			termsafe.SafeLineMax(w.Name, 64), state, termsafe.SafeLineMax(string(w.Stage), 16),
-			termsafe.SafeLineMax(w.Harness, 16), termsafe.SafeLineMax(w.Branch, 80), wt,
+			termsafe.SafeLineMax(w.Harness, 16), termsafe.SafeLineMax(branch, 80), wt,
 			termsafe.SafeLineMax(note, 200)); err != nil {
 			return err
 		}

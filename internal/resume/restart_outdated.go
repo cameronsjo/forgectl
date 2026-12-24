@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/surface/worker"
 )
 
 // RestartRequest is one `restart --outdated` run. The zero value of every seam
@@ -44,6 +45,8 @@ type RestartRequest struct {
 	Binary    func() (string, error)
 	Env       func(forgectl string) (RestartEnv, error)
 	Ancestors func() map[int]bool
+	// ReadOnly reports whether a session id belongs to a read-only worker.
+	ReadOnly func(id string) (bool, error)
 }
 
 // PreviewLine is one --dry-run row: the action a run would take now.
@@ -108,7 +111,7 @@ func RestartOutdated(ctx context.Context, req RestartRequest) (RestartResult, er
 			req.Progress(RestartEvent{State: StateNote, Detail: paneListProblem(listErr) + "; each session's pane comes from its environment"})
 		}
 	}
-	plan := SkipAncestors(SkipAmbiguousPanes(PlanRestart(list, req.Only), ambiguous), req.Ancestors())
+	plan := SkipReadOnly(SkipAncestors(SkipAmbiguousPanes(PlanRestart(list, req.Only), ambiguous), req.Ancestors()), req.ReadOnly)
 
 	if req.DryRun {
 		env, err := req.Env("")
@@ -187,6 +190,9 @@ func (r *RestartRequest) fill() {
 	if r.Ancestors == nil {
 		r.Ancestors = AncestorPids
 	}
+	if r.ReadOnly == nil {
+		r.ReadOnly = worker.IsReadOnlySession
+	}
 	if r.Progress == nil {
 		r.Progress = func(RestartEvent) {}
 	}
@@ -202,6 +208,29 @@ func SkipAncestors(plan []RestartPlanItem, ancestors map[int]bool) []RestartPlan
 		if item.Action == ActionRestart && ancestors[item.Session.Pid] {
 			item.Action = ActionSkip
 			item.Reason = reasonAncestor + ManualResume(item.SessionID)
+		}
+		out[i] = item
+	}
+	return out
+}
+
+// SkipReadOnly re-plans every session of a read-only worker as a skip: the
+// relaunch line is `forgectl resume`, which refuses it, so a stop would end
+// the worker for good. A session that cannot be checked is skipped too. The
+// reason names no by-hand resume, because that is refused as well.
+func SkipReadOnly(plan []RestartPlanItem, readOnly func(id string) (bool, error)) []RestartPlanItem {
+	out := make([]RestartPlanItem, len(plan))
+	for i, item := range plan {
+		// An unmatched --session id has no session, and keeps that reason.
+		if item.Session.SessionID != "" {
+			switch ro, err := readOnly(item.SessionID); {
+			case err != nil:
+				item.Action = ActionSkip
+				item.Reason = "cannot tell whether it is a read-only worker (" + clipDetail(err.Error()) + ")"
+			case ro:
+				item.Action = ActionSkip
+				item.Reason = "it is a read-only worker, which a resume would give every tool; close it and launch a new one"
+			}
 		}
 		out[i] = item
 	}

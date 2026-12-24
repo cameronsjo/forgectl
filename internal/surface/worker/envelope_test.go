@@ -63,7 +63,7 @@ func TestEnvelopeUnknownTerminalHasNoFrom(t *testing.T) {
 		if got := Sender(getenv); got != "" {
 			t.Errorf("%s: sender %q, want none", name, got)
 		}
-		line := BriefLine("Run the tests.", testMarker, getenv)
+		line := BriefLine("Run the tests.", testMarker, false, getenv)
 		if !strings.HasPrefix(line, `<forgectl kind="brief">Run the tests. `) || strings.Contains(line, "from=") {
 			t.Errorf("%s: brief line %q, want an envelope with no from", name, line)
 		}
@@ -106,7 +106,7 @@ func TestEnvelopeKnownTerminalUnchanged(t *testing.T) {
 		"hc terminal": {map[string]string{"HC_TERMINAL_ID": "t1k"}, `<forgectl from="t1k" kind="brief">Run the tests. `},
 		"herdr pane":  {map[string]string{"HERDR_PANE_ID": "w1-p2"}, `<forgectl from="w1-p2" kind="brief">Run the tests. `},
 	} {
-		line := BriefLine("Run the tests.", testMarker, func(k string) string { return c.env[k] })
+		line := BriefLine("Run the tests.", testMarker, false, func(k string) string { return c.env[k] })
 		if !strings.HasPrefix(line, c.want) || !strings.HasSuffix(line, "</forgectl>") {
 			t.Errorf("%s: line %q, want it to start %q", name, line, c.want)
 		}
@@ -227,7 +227,7 @@ func TestBriefLineAlwaysWraps(t *testing.T) {
 		"herdr pane":      {"HERDR_PANE_ID": "w1-p2"},
 		"plain shell":     {},
 	} {
-		got := BriefLine("Run the tests.", testMarker, func(k string) string { return env[k] })
+		got := BriefLine("Run the tests.", testMarker, false, func(k string) string { return env[k] })
 		want := `<forgectl kind="brief">Run the tests. `
 		if from := Sender(func(k string) string { return env[k] }); from != "" {
 			want = `<forgectl from="` + from + `" kind="brief">Run the tests. `

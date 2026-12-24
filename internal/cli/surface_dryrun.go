@@ -68,6 +68,9 @@ type workerLaunchPlan struct {
 	// Parent is the hc terminal the worker nests under (--parent). Absent
 	// without --parent.
 	Parent string `json:"parent,omitempty"`
+	// ReadOnly is set for a --read-only launch: it would run in Repo itself,
+	// and worktree, branch and branch_from are empty.
+	ReadOnly bool `json:"read_only,omitempty"`
 	// postureOrder is the text preview's line order (the harness's fields).
 	postureOrder []string
 }
@@ -109,6 +112,9 @@ func renderLaunchPlan(out io.Writer, p launchPlan, asJSON bool) error {
 		w.printf("handoff_brief=%s\n", safeColumnPath(hp.Brief))
 	}
 	if wp := p.Worker; wp != nil {
+		if wp.ReadOnly {
+			w.printf("read_only=true\n")
+		}
 		w.printf("worktree=%s\nbranch=%s\nbranch_from=%s\nledger_row=%s\nbrief=%t\n",
 			safeColumnPath(wp.Worktree), termsafe.SafeLineMax(wp.Branch, 120), wp.BranchFrom, wp.LedgerRow, wp.Brief)
 		for _, field := range wp.postureOrder {
@@ -137,7 +143,8 @@ type closePlan struct {
 	// is not asked: whether it could be read, or still holds the workspace,
 	// is known only when close runs.
 	Workspace string `json:"workspace"`
-	// Worktree is "would-remove", "would-keep", "gone" or "untouched".
+	// Worktree is "would-remove", "would-keep", "gone", "untouched", or
+	// "none" for a read-only worker, which has none.
 	Worktree string `json:"worktree"`
 	// KeptBecause names every removal check that failed, or --keep-worktree.
 	KeptBecause []string `json:"kept_because,omitempty"`
