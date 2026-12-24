@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/resume"
 )
@@ -91,6 +92,24 @@ func TestResumeSession_DryRunCarriesThePrompt(t *testing.T) {
 	// would cut the exec line short: the second half must still be on it.
 	if line := execLine(t, "one\ntwo"); !strings.HasSuffix(line, ` -- "one\ntwo"`) {
 		t.Errorf("a multi-line prompt broke the exec line: %q", line)
+	}
+}
+
+// A resume runs claude, so the model of a harness declared in config.toml must
+// not reach it.
+func TestResumeSession_DeclaredHarnessModelStaysOut(t *testing.T) {
+	fakeClaudeBin(t)
+	pinResumePaths(t)
+	pinCwd(t)
+	cfg := usageResumeConfig(false)
+	cfg.Launch.Defaults.Harness, cfg.Launch.Defaults.Model = "agy", "gemini-x"
+	cfg.Launch.Harnesses = map[string]config.LaunchHarness{"agy": {}}
+	cmd, out, _ := newTestCmd()
+	if err := resumeSessionWith(cmd, cfg, nil, deadSession(t), resumeFlags{dryRun: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); strings.Contains(got, "gemini-x") || !strings.Contains(got, "--model opus") {
+		t.Errorf("claude was given the other harness's model:\n%s", got)
 	}
 }
 

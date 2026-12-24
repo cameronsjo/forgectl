@@ -331,7 +331,7 @@ row whose terminal hc proves gone, such as one on a core whose state was wiped.
 	cmd.Flags().StringVar(&worktree, "worktree", "",
 		"start a worker on this branch in its own git worktree under <repo>/.claude/worktrees/<name> (--surface hc; --name required)")
 	cmd.Flags().StringVar(&harness, "harness", "",
-		"run this harness instead of the one the directory's launch profile names (claude, codex, or pi)")
+		"run this harness instead of the one the directory's launch profile names (claude, codex, pi, or a name from [launch.harnesses])")
 	cmd.Flags().BoolVar(&here, "here", false,
 		"start claude in the target itself, not at its repository root when the .claude settings live there (claude only; no effect on workers or codex)")
 	cmd.Flags().StringVar(&brief, "brief", "",
@@ -543,7 +543,7 @@ func runInteractiveLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaun
 
 	if hc, ok := adapter.(*hcadapter.Adapter); ok {
 		if err := hc.StampAgent(hcadapter.AgentIdentity{
-			Kind:    built.Invocation.Harness,
+			Kind:    agentKind(built.Invocation.Harness),
 			Session: built.SessionID,
 		}); err != nil {
 			return err
@@ -576,6 +576,15 @@ func runInteractiveLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaun
 	// print an invocation, an environment, or a server fingerprint.
 	_, err = fmt.Fprintln(cmd.OutOrStdout(), safeTitle(result.Ref().String()))
 	return err
+}
+
+// agentKind is the agent.kind label for harness, or "" for one declared in
+// config.toml: the label is a closed set its readers match on.
+func agentKind(harness string) string {
+	if hcadapter.ValidAgentKind(harness) {
+		return harness
+	}
+	return ""
 }
 
 const claudeCodeChildSessionEnv = "CLAUDE_CODE_CHILD_SESSION"
@@ -835,7 +844,7 @@ func surfaceInvocationRequest(cfg config.LaunchConfig, cwd string, injected map[
 		BaseEnv:        surfaceLaunchEnvironment(os.Environ()),
 		InjectedEnv:    injected,
 		UnsetEnv:       unset,
-		Resolve:        launch.ResolveBinary,
+		Resolve:        launch.ResolverFor(cfg),
 		Harness:        harness,
 		StdoutTerminal: true,
 	}

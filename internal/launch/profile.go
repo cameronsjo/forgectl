@@ -27,8 +27,13 @@ var EffortLevels = []string{"low", "medium", "high", "xhigh", "max"}
 // a live wrong value the moment a profile flips harness, and `effort` is new
 // enough that no existing config can regress.
 func (p Profile) Validate() error {
-	if p.Harness != "claude" && p.Harness != "codex" && p.Harness != "pi" {
-		return fmt.Errorf("unsupported launch harness %s: want claude, codex, or pi", termsafe.QuoteArgMax(p.Harness, 0))
+	if !isBuiltinHarness(p.Harness) {
+		if p.Custom == nil {
+			return fmt.Errorf("unsupported launch harness %s: want claude, codex, or pi, or a name declared in [launch.harnesses]", termsafe.QuoteArgMax(p.Harness, 0))
+		}
+		if err := checkHarness(p.Harness, *p.Custom); err != nil {
+			return err
+		}
 	}
 	if p.Effort != "" && !oneOf(p.Effort, EffortLevels...) {
 		return fmt.Errorf(
@@ -39,10 +44,16 @@ func (p Profile) Validate() error {
 	// An empty permission_mode is a profile that does not set one (doctor's
 	// effort check builds such a profile); only a value Claude Code would not
 	// accept is refused here. The worker floor refuses empty too.
-	if p.Harness == "claude" && p.PermissionMode != "" {
+	// Custom is read only under a declared name: a caller that forces Harness to
+	// claude may still carry the table of the profile it started from.
+	declared := !isBuiltinHarness(p.Harness)
+	if (p.Harness == "claude" || declared) && p.PermissionMode != "" {
 		if err := claudePermissionRank.check(p.PermissionMode); err != nil {
 			return err
 		}
+	}
+	if declared {
+		return checkMode(p.Harness, p.PermissionMode, p.Custom)
 	}
 	if p.Harness == "codex" {
 		if oneOf(p.Model, "opus", "sonnet", "haiku") || strings.HasPrefix(p.Model, "claude-") {
@@ -106,6 +117,10 @@ type Profile struct {
 	// Claude-only. Codex has no equivalent flag and launchCodex builds a fresh
 	// Profile that never sets this, so it cannot silently no-op there.
 	StrictMCP bool
+
+	// Custom is the [launch.harnesses] table behind Harness, or nil for a
+	// built-in or undeclared one.
+	Custom *config.LaunchHarness
 }
 
 // Built-in fallbacks applied when a value is set neither by a project nor by
@@ -457,7 +472,7 @@ func DefaultsProfile(lc config.LaunchConfig) (Profile, error) {
 
 func defaultsProfileWithHome(lc config.LaunchConfig, userHome func() (string, error)) (Profile, error) {
 	home, err := homeIfNeeded(userHome, usesHome(lc.Defaults.AddDir))
-	return defaultsProfile(lc.Defaults, home), err
+	return withDeclaredHarness(defaultsProfile(lc.Defaults, home), lc, lc.Defaults.Effort), err
 }
 
 // CheckHome reports ErrHomeUnresolved when any home-relative path in lc (a
@@ -555,6 +570,16 @@ func resolveWithWin(lc config.LaunchConfig, home string, win *config.LaunchProje
 		explicitEffort = win.Effort
 	}
 	p.Effort = firstNonEmpty(explicitEffort, EffortForModel(p.Model))
+	return withDeclaredHarness(p, lc, explicitEffort)
+}
+
+// withDeclaredHarness attaches the [launch.harnesses] table p.Harness names,
+// if any. Such a harness gets only an effort the config set: EffortForModel's
+// levels were measured on Claude Code's models.
+func withDeclaredHarness(p Profile, lc config.LaunchConfig, explicitEffort string) Profile {
+	if p.Custom = declaredHarness(lc, p.Harness); p.Custom != nil {
+		p.Effort = explicitEffort
+	}
 
 	return p
 }

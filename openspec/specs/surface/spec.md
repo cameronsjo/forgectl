@@ -748,6 +748,17 @@ A claude worker launched in `acceptEdits` SHALL carry an allow rule for `forgect
 - **WHEN** a claude worker is launched in `auto` or `plan`
 - **THEN** its `--settings` carry no allow rule for `surface send`
 
+### Requirement: Surface launch of a declared harness
+A plain `surface launch` SHALL accept a harness declared in `[launch.harnesses]`, from the profile or `--harness`. forgectl MUST NOT stamp an `agent.kind` label for it, and MUST NOT check folder trust for it. A binary found on `PATH` still needs `--allow-path-binary`.
+
+#### Scenario: Override names a declared harness
+- **WHEN** `agy` is declared with a `bin` and the operator runs `forgectl surface launch . --surface hc --harness agy`
+- **THEN** the terminal starts `agy` with its own mapped posture
+
+#### Scenario: Worker refused
+- **WHEN** the same command adds `--worktree feat/x`
+- **THEN** it is refused and no worktree or ledger row is created
+
 ### Requirement: Codex worker usage
 `surface usage <name>` for a codex worker SHALL read the newest interactive codex session started in the worker's worktree since its launch, from `CODEX_HOME/sessions`, and report its tokens and its last turn as `working`, `done`, `failed` or `aborted`; `--turns` SHALL list every turn. Usage MUST read `priced: false`, naming the models. Sessions left out MUST be noted. Exit 0 read, 1 no session found or unreadable, 2 usage, including `--turns` for a worker that is not codex.
 

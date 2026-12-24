@@ -711,11 +711,13 @@ var errReadOnlyNotClaude = errors.New("--read-only runs claude only: forgectl ha
 
 // checkProfileHarness refuses a --profile for a worker whose harness, after
 // the --harness override or else the launch profile matched at its worktree,
-// is not claude, and a --read-only for the same. It runs before the worktree
+// is not claude, a --read-only for the same, and any worker whose harness is
+// declared in [launch.harnesses]. It runs before the worktree
 // or the ledger row exists; the build step would refuse the same launch only
 // after it.
 func checkProfileHarness(lc config.LaunchConfig, worktree string, spec workerSpec) error {
-	if spec.configDir == "" && !spec.readOnly {
+	claudeOnly := spec.configDir != "" || spec.readOnly
+	if !claudeOnly && len(lc.Harnesses) == 0 {
 		return nil
 	}
 	harness := spec.harness
@@ -726,8 +728,11 @@ func checkProfileHarness(lc config.LaunchConfig, worktree string, spec workerSpe
 		}
 		harness = p.Harness
 	}
+	if err := launch.CheckWorkerHarness(lc, harness); err != nil {
+		return err
+	}
 	switch {
-	case harness == "claude":
+	case harness == "claude" || !claudeOnly:
 		return nil
 	case spec.readOnly:
 		return errReadOnlyNotClaude

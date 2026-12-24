@@ -47,6 +47,7 @@ func resolveLayered(l layered) (ResolvedBinary, error) {
 	// A failed layer returns the zero ResolvedBinary, never a source label over
 	// an empty path: a caller gating on Source must not see a category for a
 	// resolution that did not happen.
+	// A declared harness has no envKey, and Getenv("") is always empty.
 	if env := os.Getenv(l.envKey); env != "" {
 		if err := homeless(env, home, homeErr, l.envKey); err != nil {
 			return ResolvedBinary{}, err

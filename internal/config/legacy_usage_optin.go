@@ -13,8 +13,10 @@ package config
 // lost by adding a fourth one that forgets.
 func stripLegacyUsageOptIn(lc LaunchConfig) LaunchConfig {
 	lc.UsageStats = false
-	// Worker posture and roles are native-only too: a legacy file never sets them.
+	// Worker posture, roles and harnesses are native-only too: a legacy file
+	// never sets them.
 	lc.Worker = LaunchWorker{}
 	lc.Roles = nil
+	lc.Harnesses = nil
 	return lc
 }

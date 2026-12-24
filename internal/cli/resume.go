@@ -582,6 +582,14 @@ func resumeSessionWith(cmd *cobra.Command, cfg config.Config, boundary *config.L
 	if err != nil {
 		return err
 	}
+	if profile.Custom != nil {
+		// A resume always runs claude, and a declared harness's model names
+		// another vendor's. The permission mode carries over: it is spelled
+		// the same for both.
+		profile.Harness, profile.Custom = "claude", nil
+		profile.Model = launch.DefaultModelFor("claude")
+		profile.Effort = launch.EffortForModel(profile.Model)
+	}
 	// claude inherits this stdout through the exec. Off a terminal it runs as
 	// if given --print, so `echo task | forgectl resume <filter> | tee log`
 	// resumes unattended. The resume therefore withholds the one flag print

@@ -1061,7 +1061,7 @@ func TestEmitBanner_ClassifiesEveryPosture(t *testing.T) {
 		t.Fatal("allPostures is empty; the loop below would pass vacuously")
 	}
 
-	silent := map[Posture]bool{PostureClaudeBuilder: true, PostureAgentsPassthrough: true, PostureClaudePassthrough: true, PostureClaudePrint: true}
+	silent := map[Posture]bool{PostureClaudeBuilder: true, PostureAgentsPassthrough: true, PostureClaudePassthrough: true, PostureClaudePrint: true, PostureCustomPassthrough: true, PostureCustomPrint: true}
 	seen := map[Posture]bool{}
 
 	for _, p := range allPostures {
@@ -1120,6 +1120,8 @@ func TestEmitBanner_ByPosture(t *testing.T) {
 		{PostureAgentsPassthrough, ""},
 		{PostureClaudePassthrough, ""},
 		{PostureClaudePrint, ""},
+		{PostureCustomPassthrough, ""},
+		{PostureCustomPrint, ""},
 	}
 
 	for _, tc := range tests {

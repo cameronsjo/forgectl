@@ -34,7 +34,9 @@ const (
 	BinaryCodexConfig  BinarySource = "codex-config"
 	BinaryPiEnv        BinarySource = "pi-env"
 	BinaryPiConfig     BinarySource = "pi-config"
-	BinaryPATH         BinarySource = "path"
+	// BinaryHarnessConfig is a [launch.harnesses.<name>] bin.
+	BinaryHarnessConfig BinarySource = "harness-config"
+	BinaryPATH          BinarySource = "path"
 )
 
 // ResolvedBinary is a harness binary plus the layer that chose it.
@@ -79,6 +81,9 @@ const (
 	PostureCodexExec         Posture = "codex-exec"
 	PosturePiSession         Posture = "pi-session"
 	PosturePiArgs            Posture = "pi-args"
+	PostureCustomSession     Posture = "custom-session"
+	PostureCustomPassthrough Posture = "custom-passthrough" //nolint:gosec // G101: a posture name ("passthrough"), not a credential
+	PostureCustomPrint       Posture = "custom-print"
 )
 
 // BinaryResolver maps a harness name and its config defaults to a binary. The
@@ -111,9 +116,9 @@ type InvocationRequest struct {
 	UnsetEnv []string
 	Resolve  BinaryResolver
 	// Harness, when set, replaces the harness of the profile matched by CWD:
-	// claude, codex or pi. The override changes no posture field: the matched
-	// profile's permission mode, allow_danger, approval policy and sandbox all
-	// stay. Pi takes none of them; a pi launch runs with pi's own config. Those fields are per harness, so a repo block that set only claude
+	// claude, codex, pi or a name declared in Config.Harnesses. The override
+	// changes no posture field: the matched profile's permission mode,
+	// allow_danger, approval policy and sandbox all stay. Pi takes none of them; a pi launch runs with pi's own config. Those fields are per harness, so a repo block that set only claude
 	// fields gives a codex override the codex values from [launch.defaults];
 	// the worker profile (T5) is what compares the two.
 	Harness string
@@ -208,7 +213,7 @@ type InvocationRequest struct {
 
 var (
 	// ErrHarnessOverride reports a --harness value outside the overridable set.
-	ErrHarnessOverride = errors.New("launch: harness override must be claude, codex, or pi")
+	ErrHarnessOverride = errors.New("launch: harness override must be claude, codex, or pi, or a name declared in [launch.harnesses]")
 	// ErrWorkerPosture reports a resolved posture a worker may not start with.
 	ErrWorkerPosture = errors.New("launch: this posture is not allowed for a worker")
 	// ErrNoDanger reports a launch that asked for allow_danger off (NoDanger)
@@ -292,6 +297,17 @@ var noDangerArgs = map[string]bool{
 	"--permission-mode=bypassPermissions":  true,
 }
 
+// bypassArg returns the first argument that reaches bypassPermissions on its
+// own, or "".
+func bypassArg(args []string) string {
+	for i, a := range args {
+		if noDangerArgs[a] || (a == "--permission-mode" && i+1 < len(args) && args[i+1] == bypassMode) {
+			return a
+		}
+	}
+	return ""
+}
+
 // ApplyNoDanger is applyNoDanger for a caller that builds its argv without
 // BuildInvocation (`forgectl resume`). args are passthrough args to scan; pass
 // nil when the caller takes none.
@@ -312,13 +328,14 @@ func ApplyNoDanger(p Profile, args []string) (Profile, string, error) {
 // It never sets AllowDanger, so a profile without allow_danger is returned
 // unchanged with no note.
 func applyNoDanger(p Profile, args []string) (Profile, string, error) {
-	if p.Harness == "claude" && p.PermissionMode == "bypassPermissions" {
+	if (p.Harness == "claude" || p.Custom != nil) && p.PermissionMode == bypassMode {
 		return Profile{}, "", fmt.Errorf("%w: the profile's permission_mode is bypassPermissions", ErrNoDanger)
 	}
-	for i, a := range args {
-		if noDangerArgs[a] || (a == "--permission-mode" && i+1 < len(args) && args[i+1] == "bypassPermissions") {
-			return Profile{}, "", fmt.Errorf("%w: argument %s", ErrNoDanger, termsafe.QuoteArgMax(a, 0))
-		}
+	if a := bypassArg(args); a != "" {
+		return Profile{}, "", fmt.Errorf("%w: argument %s", ErrNoDanger, termsafe.QuoteArgMax(a, 0))
+	}
+	if p.Custom != nil && hasRun(args, p.Custom.PermissionModes[bypassMode]) {
+		return Profile{}, "", fmt.Errorf("%w: the arguments hold [launch.harnesses.%s] permission_modes.%s", ErrNoDanger, p.Harness, bypassMode)
 	}
 	if !p.AllowDanger {
 		return p, "", nil
@@ -567,11 +584,12 @@ func ValidSessionName(name string) bool {
 // the profile's own harness means nothing (or the wrong thing) to another, so a
 // switch takes the target harness's built-in model and re-derives effort from
 // it. An override naming the profile's own harness changes nothing at all.
-func applyHarnessOverride(p Profile, harness string) (Profile, error) {
+func applyHarnessOverride(p Profile, lc config.LaunchConfig, harness string) (Profile, error) {
 	if harness == "" {
 		return p, nil
 	}
-	if harness != "claude" && harness != "codex" && harness != "pi" {
+	custom := declaredHarness(lc, harness)
+	if !isBuiltinHarness(harness) && custom == nil {
 		return Profile{}, ErrHarnessOverride
 	}
 	if harness == p.Harness {
@@ -580,6 +598,7 @@ func applyHarnessOverride(p Profile, harness string) (Profile, error) {
 	p.Harness = harness
 	p.Model = builtinModelForHarness(harness)
 	p.Effort = EffortForModel(p.Model)
+	p.Custom = custom
 	return p, nil
 }
 
@@ -636,7 +655,7 @@ func BuildInvocation(req InvocationRequest) (BuiltInvocation, error) {
 	if err != nil {
 		return BuiltInvocation{}, err
 	}
-	if profile, err = applyHarnessOverride(profile, req.Harness); err != nil {
+	if profile, err = applyHarnessOverride(profile, req.Config, req.Harness); err != nil {
 		return BuiltInvocation{}, err
 	}
 	if req.Model != "" {
@@ -652,6 +671,10 @@ func BuildInvocation(req InvocationRequest) (BuiltInvocation, error) {
 	if req.ConfigDir != "" && (!req.Worker || profile.Harness != "claude" || !filepath.IsAbs(req.ConfigDir)) {
 		return BuiltInvocation{}, fmt.Errorf("launch: a config dir is for a claude worker only, as an absolute path (got %s for harness %s)",
 			termsafe.QuoteArgMax(req.ConfigDir, 0), profile.Harness)
+	}
+	if h, ok := req.Config.Harnesses[profile.Harness]; ok && profile.Custom == nil {
+		// A table under a built-in name would otherwise be ignored in silence.
+		return BuiltInvocation{}, checkHarness(profile.Harness, h)
 	}
 	if err := profile.Validate(); err != nil {
 		return BuiltInvocation{}, err
@@ -966,6 +989,10 @@ func resumesSession(args []string) bool {
 // ran. args is already a private copy, so the passthrough branch can return it
 // without aliasing the caller. stdoutTerminal is InvocationRequest's.
 func selectPosture(p Profile, args []string, stdoutTerminal bool) (Posture, []string, error) {
+	if p.Custom != nil {
+		posture, out := selectCustomPosture(p, args)
+		return posture, out, nil
+	}
 	if p.Harness == "pi" {
 		if len(args) > 0 && args[0] == "agents" {
 			return "", nil, fmt.Errorf(
@@ -1036,10 +1063,10 @@ func selectPosture(p Profile, args []string, stdoutTerminal bool) (Posture, []st
 // Codex launch would leave no record of the argv it ran with — including the
 // approval and sandbox posture, which is the part worth auditing.
 //
-// Four postures stay silent. The builder and print paths are what an operator
-// scripts against, and the agents scripting passthrough and the Claude
-// passthrough (subcommands, help, version) must reach claude byte-clean with no
-// injection and no banner.
+// The builder and print paths stay silent because an operator scripts against
+// them, and the passthroughs (agents scripting, subcommands, help, version)
+// because they must reach the harness byte-clean with no injection and no
+// banner.
 // An unrecognised posture banners rather than falling through silently. A
 // posture added to selectPosture but forgotten here would otherwise suppress
 // the only pre-session record of the argv — including
@@ -1049,10 +1076,10 @@ func selectPosture(p Profile, args []string, stdoutTerminal bool) (Posture, []st
 // stdout. allPostures pins the known set, so the default should stay dead.
 func EmitBanner(w io.Writer, b BuiltInvocation) {
 	switch b.Posture {
-	case PostureClaudeBuilder, PostureAgentsPassthrough, PostureClaudePassthrough, PostureClaudePrint:
+	case PostureClaudeBuilder, PostureAgentsPassthrough, PostureClaudePassthrough, PostureClaudePrint, PostureCustomPassthrough, PostureCustomPrint:
 	case PostureClaudeSession, PostureClaudeAgents:
 		Banner(w, b.Invocation.Args)
-	case PostureCodexSession, PostureCodexExec, PosturePiSession, PosturePiArgs:
+	case PostureCodexSession, PostureCodexExec, PosturePiSession, PosturePiArgs, PostureCustomSession:
 		HarnessBanner(w, b.Invocation.Harness, b.Invocation.Args)
 	default:
 		HarnessBanner(w, b.Invocation.Harness, b.Invocation.Args)
@@ -1074,6 +1101,9 @@ var allPostures = []Posture{
 	PostureCodexExec,
 	PosturePiSession,
 	PosturePiArgs,
+	PostureCustomSession,
+	PostureCustomPassthrough,
+	PostureCustomPrint,
 }
 
 // ResolveBinary resolves a harness binary and reports which layer chose it, in
