@@ -176,7 +176,7 @@ func TestFillTerminalIDs(t *testing.T) {
 	rows := []worker.Row{{Name: "a", Ref: encoded}, {Name: "b", Ref: encoded}, {Name: "c", Ref: encoded}, {Name: "d", Ref: encoded}}
 	out := []listRow{{State: workerPresent}, {State: workerGone}, {State: workerPresent}, {State: workerPresent}}
 	reader := &scriptedTerminals{replies: []error{nil, errors.New("timed out"), nil}}
-	fillTerminalIDs(t.Context(), reader, rows, out)
+	fillTerminalIDs(t.Context(), func(worker.Row) terminalReader { return reader }, rows, out)
 	if out[0].TerminalID != "term-1" || out[1].TerminalID != "" || out[2].TerminalID != "" || out[3].TerminalID != "" {
 		t.Errorf("terminal ids = %q %q %q %q, want only the first", out[0].TerminalID, out[1].TerminalID, out[2].TerminalID, out[3].TerminalID)
 	}
@@ -189,7 +189,7 @@ func TestFillTerminalIDs(t *testing.T) {
 	// An undecodable reference is a failed read, never a herdr call.
 	out = []listRow{{State: workerPresent}}
 	reader = &scriptedTerminals{}
-	fillTerminalIDs(t.Context(), reader, []worker.Row{{Name: "a", Ref: []byte(`{}`)}}, out)
+	fillTerminalIDs(t.Context(), func(worker.Row) terminalReader { return reader }, []worker.Row{{Name: "a", Ref: []byte(`{}`)}}, out)
 	if reader.calls != 0 || out[0].TerminalID != "" {
 		t.Errorf("undecodable ref: calls %d, id %q", reader.calls, out[0].TerminalID)
 	}

@@ -55,6 +55,7 @@ deep-dive get a link here.
 | `sweep` | Chief-of-staff ledger: workers, open PRs and what waits on you, written where `attention list` reads it | [sweep](docs/commands/sweep.md) |
 | `attention` | Per-machine attention queue: what the desk, its asks and the sweep are waiting on you for, by delay cost | [attention](docs/commands/attention.md) |
 | `events` | Event log of the PRs your sessions watch: pushes, checks, reviews, merges as typed events, read by c3 and cadence-hooks | [events](docs/commands/events.md) |
+| `slot` | Machine-wide limit on heavy runs: a test suite or build waits its turn behind other sessions' | [slot](docs/commands/slot.md) |
 | `recipe` | Run small built-in workbench recipes (alias: `r`) | [recipe](docs/commands/recipe.md) |
 | `workflow` | Run declarative workflows composing forgectl's other verbs (alias: `flow`) | [workflow](docs/commands/workflow.md) |
 | `bench` | Discover, health-check, and wire the local dev bench (hearth, chronicle) | [bench](docs/commands/bench.md) |
@@ -107,10 +108,12 @@ forgectl init --dry-run     # list the sections init would add; write nothing
 forgectl status                          # a "what needs you" verdict, then one glyph-led line per section
 forgectl status --json                   # every section and row; a failed source is a per-section error
 forgectl status --json --strict          # same, but exit 1 when any section degraded or failed
+forgectl status --refresh                # ask GitHub for the prs section now, not a result up to a minute old
 
 # projects — cross-host project inventory (alias: proj)
 forgectl projects list [query]           # list all projects: local clones + your GitHub repos + your Gitea repos
 forgectl projects list --json            # machine-readable JSON (safe to pipe; degradation notes go to stderr)
+forgectl projects list --refresh         # ask GitHub now, not a listing up to 5 minutes old (see docs/github-cache.md)
 forgectl projects list --host github.com # filter to one hostname (or "local")
 forgectl projects list --host git.example.com forge  # host filter + name substring
 forgectl projects pick [query]           # print the chosen project's path, cloning it if needed; with no terminal, candidates on stderr + exit 1 (aliases: p, open)
@@ -127,6 +130,7 @@ forgectl pr <ref> --dry-run              # resolve + print the plan, create noth
 forgectl pr prs                          # cross-repo open PRs (authored, assigned, review-requested); reviewed rows dimmed
 forgectl pr prs --json                   # machine-readable JSON (safe to pipe; notes go to stderr)
 forgectl pr dash                         # dashboard: active reviews, PRs awaiting you, your open PRs
+forgectl pr dash --refresh               # same, asking GitHub now, not a result up to a minute old
 forgectl pr pick                         # multiselect with both descriptors TTY; otherwise sanitized owner/repo#N rows on stdout + exit 1
 forgectl pr reviewed mark <ref>          # mark a PR reviewed (dims it until the PR sees new activity)
 forgectl pr reviewed unmark <ref>        # clear a PR's reviewed mark
@@ -333,6 +337,10 @@ forgectl attention list --json           # rows by delay cost; skipped counts ma
 forgectl events watch --session "$ID" "owner/repo#12"   # this session hears about #12
 forgectl events poll --interval 90s      # read watched PRs, record pushes, checks, reviews, merges
 forgectl events state "owner/repo#12" --json  # the last snapshot the merge gate reads
+
+# slot — one limit on heavy runs, shared by every session on the machine (Unix only)
+forgectl slot run -- go test ./...       # wait for a slot, run, exit with the command's code; 75 when --wait (30m) runs out
+forgectl slot ls --json                  # who holds a slot and who waits
 
 # sweep — the chief-of-staff ledger: workers, PRs, what waits on you; feeds `attention list` (Unix only)
 forgectl sweep --json                    # needs [sweep] owner, since, briefs, reviewers (or flags); exit 2 names a missing key

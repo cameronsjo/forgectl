@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/ghcache"
 	"github.com/cameronsjo/forgectl/internal/ghfail"
 	"github.com/cameronsjo/forgectl/internal/gitenv"
 	"github.com/cameronsjo/forgectl/internal/githubauth"
@@ -20,6 +22,7 @@ import (
 // categorical note before anything reaches a human sink.
 type ownerListResult struct {
 	repos []Repo
+	fresh ghcache.Freshness
 	err   error
 }
 
@@ -36,38 +39,47 @@ type ownerListResult struct {
 // and neither the notes nor that error ever carry raw gh output — gh stderr
 // can hold tokens and terminal control sequences, and these strings end up on
 // a terminal.
-func githubList(ctx context.Context, run exec.Runner, configured []string, host string) ([]Repo, []string, error) {
-	owners, err := githubauth.ResolveOwners(ctx, run, configured, host)
+//
+// cache is nil for a live listing; refresh asks GitHub even when the cached
+// listing is fresh. The Freshness covers every owner.
+func githubList(ctx context.Context, run exec.Runner, cache *ghcache.Cache, refresh bool, configured []string, host string) ([]Repo, []string, ghcache.Freshness, error) {
+	owners, err := githubauth.ResolveOwnersCached(ctx, run, cache, refresh, configured, host)
 	if err != nil {
 		slog.Warn("Failed to resolve GitHub owners.", "configured", len(configured), "error", err)
-		return nil, []string{ownersNote(err, host)}, err
+		fresh := ghcache.Freshness{Stale: true, LastError: &ghcache.Failure{Cause: ghfail.Classify(err), At: time.Now().UTC()}}
+		return nil, []string{ownersNote(err, host)}, fresh, err
 	}
 
 	results := fanOut(owners, func(owner string) ownerListResult {
-		repos, err := githubListOrg(ctx, run, owner, host)
-		return ownerListResult{repos: repos, err: err}
+		repos, fresh, err := cachedListOrg(ctx, run, cache, refresh, owner, host)
+		return ownerListResult{repos: repos, fresh: fresh, err: err}
 	})
 
 	var (
 		repos  []Repo
 		notes  []string
+		fresh  ghcache.Freshness
 		failed int
 	)
 	for i, res := range results {
+		fresh = ghcache.Merge(fresh, res.fresh)
 		if res.err != nil {
 			failed++
 			slog.Warn("GitHub owner query degraded.", "owner", owners[i], "error", res.err)
 			notes = append(notes, ghfail.Note("github("+owners[i]+")", res.err, host))
 			continue
 		}
+		if last := res.fresh.LastError; last != nil {
+			notes = append(notes, ghfail.StaleNote("github("+owners[i]+")", last.Err(), host, ghcache.AsOf(res.fresh.FetchedAt, time.Now())))
+		}
 		repos = append(repos, res.repos...)
 	}
 	if failed > 0 && failed == len(owners) {
 		slog.Warn("Every GitHub owner query failed.", "owners", len(owners))
-		return nil, notes, errors.New("github: every owner query failed")
+		return nil, notes, fresh, errors.New("github: every owner query failed")
 	}
 	slog.Info("Successfully fetched GitHub repos across owners.", "owners", len(owners), "failed", failed, "count", len(repos))
-	return repos, notes, nil
+	return repos, notes, fresh, nil
 }
 
 // githubListOrg returns structured records for every repo owned by org (any
@@ -83,33 +95,56 @@ func githubList(ctx context.Context, run exec.Runner, configured []string, host 
 // listing at a GitHub Enterprise instance and have its repos stamped
 // Host: "github".
 func githubListOrg(ctx context.Context, run exec.Runner, org, host string) ([]Repo, error) {
+	repos, _, err := cachedListOrg(ctx, run, nil, false, org, host)
+	return repos, err
+}
+
+// cachedListOrg is githubListOrg read through cache, with how old the listing
+// is.
+func cachedListOrg(ctx context.Context, run exec.Runner, cache *ghcache.Cache, refresh bool, org, host string) (repos []Repo, fresh ghcache.Freshness, err error) {
 	if !githubauth.ValidOwner(org) {
 		// Deliberately value-free: this string can reach a terminal, and org
 		// is exactly the untrusted value that failed validation.
-		return nil, errors.New("GitHub owner is outside the allowed owner charset")
+		return nil, fresh, errors.New("GitHub owner is outside the allowed owner charset")
 	}
 	slog.Debug("Preparing to fetch GitHub repos.", "owner", org)
-	out, err := githubauth.Runner(run, host).Run(ctx, "gh", "repo", "list", org,
-		"--limit", "1000", "--json", "name,sshUrl,isPrivate")
+	type row struct {
+		Name      string `json:"name"`
+		SSHURL    string `json:"sshUrl"`
+		IsPrivate bool   `json:"isPrivate"`
+	}
+	var raw []row
+	parse := func(out string) error {
+		raw = nil
+		if err := json.Unmarshal([]byte(out), &raw); err != nil {
+			return fmt.Errorf("%w: %w", errRepoListJSON, err)
+		}
+		return nil
+	}
+	out, fresh, err := cache.Read(ctx, githubauth.Runner(run, host), ghcache.Query{
+		Kind: "repos", Host: host,
+		Args: []string{"repo", "list", org, "--limit", "1000", "--json", "name,sshUrl,isPrivate"},
+		TTL:  ghcache.RepoListTTL, Refresh: refresh, Validate: parse,
+	})
+	if errors.Is(err, errRepoListJSON) {
+		slog.Error("Failed to parse GitHub JSON.", "owner", org, "error", err)
+		return nil, fresh, err
+	}
 	if err != nil {
 		slog.Error("Failed to fetch GitHub repos.", "owner", org, "error", err)
 		// Categorical (#658): err is an *exec.CommandError whose text is gh's
 		// stderr, which the configured host chooses. The cause stays on the
 		// chain for errors.Is and in the log line above.
-		return nil, termsafe.Categorical("gh repo list failed", err)
+		return nil, fresh, termsafe.Categorical("gh repo list failed", err)
 	}
 
-	var raw []struct {
-		Name      string `json:"name"`
-		SSHURL    string `json:"sshUrl"`
-		IsPrivate bool   `json:"isPrivate"`
-	}
-	if err := json.Unmarshal([]byte(out), &raw); err != nil {
-		slog.Error("Failed to parse GitHub JSON.", "owner", org, "error", err)
-		return nil, fmt.Errorf("parsing gh repo list JSON: %w", err)
+	// Parsed again from what is being returned: Validate can have run on more
+	// than one candidate.
+	if err := parse(out); err != nil {
+		return nil, fresh, err
 	}
 
-	repos := make([]Repo, 0, len(raw))
+	repos = make([]Repo, 0, len(raw))
 	for _, r := range raw {
 		// r.Name is server-supplied and becomes a directory. Drop rather than
 		// repair: a name we cannot file is a row we cannot act on. A leading
@@ -129,8 +164,11 @@ func githubListOrg(ctx context.Context, run exec.Runner, org, host string) ([]Re
 		})
 	}
 	slog.Info("Successfully fetched GitHub repos.", "owner", org, "count", len(repos))
-	return repos, nil
+	return repos, fresh, nil
 }
+
+// errRepoListJSON is a repo list gh answered but that does not decode.
+var errRepoListJSON = errors.New("parsing gh repo list JSON")
 
 // cloneRepo runs `gh repo clone name dest` and returns an error on failure. It
 // keeps gh's credential handling for github.com clones (vs. a bare git clone).

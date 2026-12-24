@@ -23,7 +23,7 @@ import (
 // list to stdout; per-host degradation notes and the human summary go to
 // stderr, so a `--json` pipe is never polluted by progress chatter.
 func newProjectsListCmd(client *projects.Client) *cobra.Command {
-	var asJSON, strict bool
+	var asJSON, strict, refresh bool
 	var host string
 	var bound listBound
 	cmd := &cobra.Command{
@@ -38,6 +38,9 @@ func newProjectsListCmd(client *projects.Client) *cobra.Command {
 			"call is pinned to the deployment's [github] host (default github.com) —\n" +
 			"an ambient GH_HOST is overridden, and a non-default host requires a\n" +
 			"stored `gh auth login --hostname <host>` credential.\n\n" +
+			"A GitHub listing up to five minutes old is reused; --refresh asks\n" +
+			"GitHub now. When GitHub fails and an earlier listing exists, its rows\n" +
+			"are shown with a note naming the cause and their age.\n\n" +
 			"Examples:\n" +
 			"  forgectl projects list                         # human table, all hosts\n" +
 			"  forgectl projects list --json                  # machine-readable, for scripts\n" +
@@ -73,7 +76,9 @@ func newProjectsListCmd(client *projects.Client) *cobra.Command {
 				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "github host: %s\n", safeTitle(gh))
 			}
 
-			repos, notes, err := client.Inventory(ctx)
+			// The bare array has no room to say its rows are stale.
+			bareJSON := asJSON && !bound.set
+			repos, notes, fresh, err := client.CachedInventory(ctx, refresh, bareJSON)
 			// Per-host degradation notes are diagnostics → stderr, never stdout,
 			// and escaped on the way: a note can carry a filesystem path or a
 			// host label built from low-trust config. They render BEFORE the
@@ -107,6 +112,7 @@ func newProjectsListCmd(client *projects.Client) *cobra.Command {
 				}
 			}
 
+			github := newGhFreshnessJSON(fresh, client.GitHubHost())
 			query := ""
 			if len(args) == 1 {
 				query = args[0]
@@ -130,13 +136,16 @@ func newProjectsListCmd(client *projects.Client) *cobra.Command {
 					}
 					rows = projected
 				}
-				if err := emitListJSON(cmd.OutOrStdout(), rows, &bound, w, projectsNarrowFlags, notes); err != nil {
+				if err := emitListJSON(cmd.OutOrStdout(), rows, &bound, w, projectsNarrowFlags, notes, &github); err != nil {
 					return err
 				}
 			} else {
 				w := window(len(repos), bound.tableCap())
 				if err := renderRepoTable(cmd.OutOrStdout(), cmd.ErrOrStderr(), repos[:w.Shown]); err != nil {
 					return err
+				}
+				if s := asOf(github); s != "" {
+					_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "GitHub rows "+s)
 				}
 				if w.Truncated {
 					_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "note: "+w.narrowHint(projectsNarrowFlags))
@@ -159,7 +168,8 @@ func newProjectsListCmd(client *projects.Client) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, `emit [{"host","owner","name","sshUrl","mirror","private","cloned","localPath","status","ssh_url","local_path"}] to stdout (an empty list is []; ssh_url and local_path repeat sshUrl and localPath); with --limit, {"truncated","total","shown","limit","hint","notes","items"} instead`)
+	cmd.Flags().BoolVar(&asJSON, "json", false, `emit [{"host","owner","name","sshUrl","mirror","private","cloned","localPath","status","ssh_url","local_path"}] to stdout (an empty list is []; ssh_url and local_path repeat sshUrl and localPath); with --limit, {"truncated","total","shown","limit","hint","notes","github","items"} instead, where github is {"fetched_at","stale","last_error"}`)
+	cmd.Flags().BoolVar(&refresh, "refresh", false, refreshFlagUsage)
 	cmd.Flags().BoolVar(&strict, "strict", false, "exit 1 when any host produced a degradation note (output is still written)")
 	cmd.Flags().StringVar(&host, "host", "", "filter by hostname (e.g. github.com, git.example.com) or \"local\"")
 	bound.addFlags(cmd, projectsJSONKeys)

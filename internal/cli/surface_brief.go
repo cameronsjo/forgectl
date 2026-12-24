@@ -167,7 +167,7 @@ func runSurfaceBrief(cmd *cobra.Command, deps module.Deps, opts briefOptions) er
 	res := hcBriefLocked(ctx, w.led.LockBrief, w.row, hcBriefSteps{
 		status: func(ctx context.Context) (hcadapter.Worker, error) { return w.hc.WorkerStatus(ctx, w.ref) },
 		screen: func(ctx context.Context) (string, error) {
-			return liveScreenText(w.hc.WorkerScreen(ctx, w.ref))
+			return liveScreenText(w.hc.WorkerPromptScreen(ctx, w.ref))
 		},
 		promptShown: func(text string) ready.Verdict { return w.table.EvaluateText(w.row.Harness, text) },
 		escape: func(ctx context.Context, checked hcadapter.Worker) error {
@@ -176,11 +176,10 @@ func runSurfaceBrief(cmd *cobra.Command, deps module.Deps, opts briefOptions) er
 		send: func(ctx context.Context, s string, checked hcadapter.Worker) (hcadapter.SendResult, error) {
 			return w.hc.SendBrief(ctx, w.ref, s, checked)
 		},
-		record:  w.recordBrief,
-		now:     time.Now,
-		sleep:   resume.SleepContext,
-		start:   opts.Start,
-		compose: briefComposer(),
+		record: w.recordBrief,
+		now:    time.Now,
+		sleep:  resume.SleepContext,
+		start:  opts.Start,
 		// --readback-timeout has no step under hc: hc's send pastes and
 		// submits in one call.
 		interval: briefPollInterval,
@@ -330,9 +329,10 @@ func reportBrief(cmd *cobra.Command, r briefResult, asJSON bool) error {
 }
 
 // briefComposer is the line a brief types or sends on either surface:
-// worker.BriefLine over forgectl's own environment.
-func briefComposer() func(text, marker string) string {
-	return func(text, marker string) string { return worker.BriefLine(text, marker, briefGetenv) }
+// worker.BriefLine over forgectl's own environment, for a worker that is
+// readOnly or not.
+func briefComposer(readOnly bool) func(text, marker string) string {
+	return func(text, marker string) string { return worker.BriefLine(text, marker, readOnly, briefGetenv) }
 }
 
 // briefGetenv reads the environment that names forgectl's own terminal for
@@ -396,6 +396,7 @@ func hcBriefLocked(ctx context.Context, lock func(context.Context, string) (func
 	}
 	s.lastTyped = lastTypedBrief(row)
 	s.name = row.Name
+	s.compose = briefComposer(row.ReadOnly)
 	return sendBriefHC(ctx, s, text, marker)
 }
 

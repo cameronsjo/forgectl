@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"sync/atomic"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -73,8 +74,17 @@ func runStatusCockpit(cmd *cobra.Command, src statusSources, th theme.Theme, rt 
 // refreshes on the cockpit's timer: it reads local clones (projects
 // discovery runs git through gitenv's local posture) and makes no network
 // call. prs runs gh searches, and clean and bench walk the disk or probe
-// services, so those refresh only when the operator asks.
+// services, so those refresh only when the operator asks. The first prs load
+// may reuse a recent saved result; every later one is a key press, so it asks
+// GitHub.
 func statusCockpitSources(src statusSources, timeout time.Duration) []tui.CockpitSource {
+	var prsLoaded atomic.Bool
+	prs := func(ctx context.Context) (prDashJSON, []string, error) {
+		if prsLoaded.Swap(true) {
+			return src.refreshPRs()(ctx)
+		}
+		return src.PRs(ctx)
+	}
 	return []tui.CockpitSource{
 		statusIdxGit: {
 			Name: statusSectionLabels[statusIdxGit],
@@ -85,7 +95,7 @@ func statusCockpitSources(src statusSources, timeout time.Duration) []tui.Cockpi
 		},
 		statusIdxPRs: {
 			Name: statusSectionLabels[statusIdxPRs],
-			Load: statusCockpitLoad(timeout, src.PRs, func(s status.Section[prDashJSON]) tui.CockpitSection {
+			Load: statusCockpitLoad(timeout, prs, func(s status.Section[prDashJSON]) tui.CockpitSection {
 				return cockpitSection(statusReportJSON{PRs: s}, statusIdxPRs)
 			}),
 		},

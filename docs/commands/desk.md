@@ -310,12 +310,14 @@ Every run with its progress, one line each: live runs first, then the most recen
 
 | Flag | Meaning |
 |---|---|
-| `--json` | print `[{source, name, kind, live, exit, steps, done, failed, events, updated, partial}]` |
+| `--json` | print `[{source, name, kind, live, exit, steps, done, failed, events, updated, partial, state, item_kind}]` |
 | `--log FILE` | add a JSONL log as one more run (see `desk show`) |
 
 `runs` never creates a desk either: on a directory that is not one it prints a `note:` on stderr and lists only what `--log` names (`[]` with no `--log`), exit 0.
 
 `live` is `running`, `ended`, `lost`, `skipped` or `changed` (skipped because its bytes changed after it was queued; it never ran) for a desk run; `live` or `ended` for a log read through a lens that can end it; and `unknown` for any other log. Like `status`, `runs` only reads the desk.
+
+`state` and `item_kind`, in `runs --json` and `show --json`, are the item's `state` and `kind` as `desk status` gives them, so one comparison works on every desk verb. `state` is `running`, `done`, `lost` or `skipped` (both `skipped` and `changed` in `live`), and in `show` also `waiting`, `held` or `refused`; for a log it is `running`, `done` or `unknown`. `item_kind` is `script` or `batch`, and `""` for a log. `kind` stays the run's source, `desk` or `log`. With `show --at N`, `state` is the state after the first `N` events; an item with no events keeps its own state.
 
 Exit codes: 0 listed; 1 a source or a run could not be read in full (the rest are still listed, and stderr names each one, with `--json` too: the array has no field for it); 2 a usage error.
 
@@ -343,7 +345,7 @@ record: forgectl desk status 17-nightly
 | `--lens LENS` | with `--log` or `--follow-cmd`: read the log through a lens, which gives it steps and an exit and may be plain text (see [`desk lens`](#forgectl-desk-lens)). Not with the key flags: a lens names its own keys |
 | `--live` | open the dashboard's run view on this run alone, full screen, and follow it as it grows: a line that says how the run is going (what failed and why, or what is running and for how long), the steps as a flow, the event timeline, replay. The keys are the run view's (`r` on the dashboard); `o` shows events as the log wrote them when they are drawn in plain words (a desk run's, or lines a lens rewrote); only `q` (or `ctrl+c`) quits. It needs a terminal (with `--log -`, on stdout; the keys are read from the controlling terminal), and takes no `--json`, `--events` or `--at` |
 | `--layout flow` | with `--live`: draw the steps as a top-down flowchart instead of the flow above the timeline: a box per step toned by its state, with its duration and the lens's `note` beside it and the running step marked `← now`, between a Start and an End that shows how the run finished. The event timeline sits beside the chart in a window 100 columns or wider, else below it. The default is `list` |
-| `--json` | print `{source, name, kind, live, exit, at, events_total, steps, edges, events, counts, partial, held, note}`; `counts` is `{dropped, ignored, dropped_fields, unknown_steps, bad_exits}` |
+| `--json` | print `{source, name, kind, live, exit, at, events_total, steps, edges, events, counts, partial, held, note, state, item_kind}`; `counts` is `{dropped, ignored, dropped_fields, unknown_steps, bad_exits}` |
 
 A log has no step model, so `show --log` lists its events and no steps; with `--lens` it has the lens's. Without a lens, a line that is not one JSON object, or has no event name, is dropped and counted; a float, a nested value or `null` is dropped from its event and counted. With a text lens, a line its pattern does not match becomes an event named by the whole line (see [`desk lens`](#forgectl-desk-lens)). A stream (`--log -`, `--follow-cmd`) is read the same way, held in memory and never written to disk, so a lens that keeps only event names keeps a sensitive log's text from reaching anything else. Its 32 MiB cap is a cliff, as a file's is: once a long-lived stream passes it, what it writes after is discarded and the run reads partial until a restart replaces it. `--log -` refuses a terminal on stdin. The file is opened without following a symlink and only if it is a regular file, and reads stop at 32 MiB per file, 64 KiB per line and 50 000 events. A log whose last line has no newline yet holds that line back (`held` is true, and the text says so), since a writer may still be finishing it. An integer time past the year 9999 (epoch milliseconds, say) is read as no time. At most 256 fields are kept from one line.
 

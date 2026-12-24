@@ -64,16 +64,19 @@ type listRow struct {
 	ExitCode *int `json:"exit_code,omitempty"`
 	// Worktree is where the worker's worktree lives, and WorktreePresent
 	// whether git lists it there now.
-	Worktree        string    `json:"worktree"`
-	WorktreePresent bool      `json:"worktree_present"`
-	WorkspaceID     string    `json:"workspace_id,omitempty"`
-	PaneID          string    `json:"pane_id,omitempty"`
-	SessionID       string    `json:"session_id,omitempty"`
-	Transcript      string    `json:"transcript,omitempty"`
-	StartedAt       time.Time `json:"started_at"`
-	Marker          string    `json:"marker,omitempty"`
-	Failure         string    `json:"failure,omitempty"`
-	Recovery        string    `json:"recovery,omitempty"`
+	Worktree        string `json:"worktree"`
+	WorktreePresent bool   `json:"worktree_present"`
+	// ReadOnly marks a --read-only worker, which runs in Repo and has no
+	// worktree or branch: both fields are empty.
+	ReadOnly    bool      `json:"read_only,omitempty"`
+	WorkspaceID string    `json:"workspace_id,omitempty"`
+	PaneID      string    `json:"pane_id,omitempty"`
+	SessionID   string    `json:"session_id,omitempty"`
+	Transcript  string    `json:"transcript,omitempty"`
+	StartedAt   time.Time `json:"started_at"`
+	Marker      string    `json:"marker,omitempty"`
+	Failure     string    `json:"failure,omitempty"`
+	Recovery    string    `json:"recovery,omitempty"`
 	// Posture is the resolved posture the launch recorded: each field, its
 	// value and its source. Absent for a row from before forgectl recorded it.
 	Posture []worker.PostureSetting `json:"posture,omitempty"`
@@ -99,7 +102,9 @@ func newSurfaceListCmd(deps module.Deps) *cobra.Command {
 		Short: "List a repo's workers, checked against hc and git",
 		Long: `list shows every worker in the repo's ledger for the current hc session
 (hc:<session>), each checked against hc: present, gone, or unreadable. An hc
-error is unreadable, never gone, and close refuses an unreadable worker.
+error is unreadable, never gone, and close refuses an unreadable worker. list
+never starts an hc core: with the worker's core not running, the row is
+unreadable and its reason says so.
 
 Workers are herdr-core (hc) terminals: present means the terminal is live
 and carries forgectl's forgectl.surface label at the recorded creation time,
@@ -107,6 +112,9 @@ and a finished terminal is gone. One whose program exited cleanly (exit 0 or
 130, no signal) reads "finished" in the table, and --json keeps state "gone"
 and adds "finished": true and "exit_code"; it stays an orphan, so --orphans
 lists it and close removes it. --json's terminal_id is the hc address (t7).
+
+A worker launched with --read-only has no branch or worktree: its WORKTREE
+column reads "read-only", and --json adds "read_only": true.
 
 --orphans shows only the rows a coordinator should close: those whose
 workspace is gone, and those at any stage other than launched (failed,
@@ -126,7 +134,7 @@ error, such as a ledger that cannot be read.
 	cmd.Flags().StringVar(&opts.Repo, "repo", ".", "repository the workers were launched from (project name or path)")
 	addWorkerSurfaceFlag(cmd, &opts.Surface)
 	cmd.Flags().BoolVar(&opts.Orphans, "orphans", false, "show only workers whose workspace is gone or whose launch never finished")
-	cmd.Flags().BoolVar(&opts.JSON, "json", false, `print {"repo","session","workers":[{"name","harness","repo","branch","stage","state","reason","orphan","worktree","worktree_present","workspace_id","pane_id","session_id","transcript","started_at","marker","failure","recovery","posture","terminal_id"}]} as JSON`)
+	cmd.Flags().BoolVar(&opts.JSON, "json", false, `print {"repo","session","workers":[{"name","harness","repo","branch","stage","state","reason","orphan","worktree","worktree_present","workspace_id","pane_id","session_id","transcript","started_at","marker","failure","recovery","posture","read_only","terminal_id"}]} as JSON`)
 	return cmd
 }
 
@@ -249,7 +257,7 @@ func runSurfaceList(cmd *cobra.Command, deps module.Deps, opts listOptions) erro
 	res := listResult{Repo: w.top, Session: w.surface.Session(), Workers: []listRow{}}
 	var kept []worker.Row
 	for _, r := range rows {
-		row := reconcileRow(ctx, w.surface, r, w.top, listed, now)
+		row := reconcileRow(ctx, w.hc.ForWorker(r.HcSocket, r.HcSelection), r, w.top, listed, now)
 		if opts.Orphans && !row.Orphan {
 			continue
 		}
@@ -259,7 +267,7 @@ func runSurfaceList(cmd *cobra.Command, deps module.Deps, opts listOptions) erro
 	if opts.JSON {
 		// After every probe, so a slow terminal read cannot starve a later
 		// row's probe into unreadable.
-		fillTerminalIDs(ctx, w.surface, kept, res.Workers)
+		fillTerminalIDs(ctx, func(r worker.Row) terminalReader { return w.hc.ForWorker(r.HcSocket, r.HcSelection) }, kept, res.Workers)
 	}
 	return reportList(cmd, res, opts.JSON)
 }
@@ -276,6 +284,9 @@ func reconcileRow(ctx context.Context, probe backend.Prober, r worker.Row, top s
 		Worktree: path, WorktreePresent: listed[path],
 		SessionID: r.SessionID, Transcript: r.Transcript, StartedAt: r.StartedAt,
 		Failure: r.Failure, Recovery: r.Recovery, Posture: r.Posture,
+	}
+	if r.ReadOnly {
+		row.ReadOnly, row.Worktree, row.WorktreePresent = true, "", false
 	}
 	if r.Brief != nil {
 		row.Marker = r.Brief.Marker
@@ -295,12 +306,12 @@ const terminalReadTimeoutPerRow = 5 * time.Second
 // timeout, and the first failed read ends the pass: a herdr that is slow or
 // failing for one pane is likely so for the next, and the ids are a
 // convenience, so the rest are left out rather than waited on.
-func fillTerminalIDs(ctx context.Context, tr terminalReader, rows []worker.Row, out []listRow) {
+func fillTerminalIDs(ctx context.Context, readerFor func(worker.Row) terminalReader, rows []worker.Row, out []listRow) {
 	for i := range out {
 		if out[i].State != workerPresent {
 			continue
 		}
-		id, err := rowTerminalID(ctx, tr, rows[i])
+		id, err := rowTerminalID(ctx, readerFor(rows[i]), rows[i])
 		if err != nil {
 			return
 		}
@@ -361,8 +372,24 @@ func probeWorkspace(ctx context.Context, probe backend.Prober, r worker.Row, row
 	case backend.ProbeIdentityMismatch:
 		return workerUnreadable, "the workspace cannot be proven to be forgectl's (" + causeText(res) + ")"
 	default:
+		if down := coreDownCause(res); down != "" {
+			return workerUnreadable, down
+		}
 		return workerUnreadable, ref.Kind().String() + " could not be read (" + causeText(res) + ")"
 	}
+}
+
+// coreDownCause is the reason for a result whose cause is an hc core that is
+// not running, and "" for any other.
+func coreDownCause(r interface {
+	Cause() (backend.StartCause, bool)
+}) string {
+	if c, ok := r.Cause(); ok {
+		if down := hcadapter.CoreDown(c); down != nil {
+			return down.Error()
+		}
+	}
+	return ""
 }
 
 func causeText(r interface {
@@ -388,8 +415,11 @@ func reportList(cmd *cobra.Command, r listResult, asJSON bool) error {
 		return err
 	}
 	for _, w := range r.Workers {
-		wt := "present"
-		if !w.WorktreePresent {
+		wt, branch := "present", w.Branch
+		switch {
+		case w.ReadOnly:
+			wt, branch = "read-only", "-"
+		case !w.WorktreePresent:
 			wt = "none"
 		}
 		note := w.Reason
@@ -402,7 +432,7 @@ func reportList(cmd *cobra.Command, r listResult, asJSON bool) error {
 		}
 		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			termsafe.SafeLineMax(w.Name, 64), state, termsafe.SafeLineMax(string(w.Stage), 16),
-			termsafe.SafeLineMax(w.Harness, 16), termsafe.SafeLineMax(w.Branch, 80), wt,
+			termsafe.SafeLineMax(w.Harness, 16), termsafe.SafeLineMax(branch, 80), wt,
 			termsafe.SafeLineMax(note, 200)); err != nil {
 			return err
 		}

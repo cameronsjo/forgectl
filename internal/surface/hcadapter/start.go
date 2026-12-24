@@ -144,7 +144,8 @@ func (a *Adapter) reconcile(ctx context.Context, tag backend.RecoveryTag, server
 
 // readiness runs `hc server status` and fingerprints the core it reports.
 // The status call starts a core when none runs, which `hc run` would do
-// anyway; forgectl never stops or restarts one.
+// anyway; forgectl never stops or restarts one. A read or close of a worker
+// checks that one is running first (ForWorker).
 func (a *Adapter) readiness(ctx context.Context) (backend.ServerID, *backend.StartCause) {
 	res, err := a.run.RunSensitive(ctx, a.command(exec.KindHcReadiness,
 		exec.MustFixed("server"),

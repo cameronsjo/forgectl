@@ -25,6 +25,10 @@ import (
 // A worker launch (`surface launch --worktree <branch>`) starts one agent for
 // a coordinator: its own git worktree, its own hc terminal, and a ledger
 // row that says what was created at each step.
+//
+// A read-only launch (`surface launch --read-only`, forgectl#1438) is the same
+// launch with no worktree and no branch: the agent runs in the repository's
+// own checkout, and the build must have taken every tool that writes away.
 
 // maxLedgerFailureLen bounds the error text kept in a failed row.
 const maxLedgerFailureLen = 240
@@ -55,11 +59,20 @@ type workerSteps struct {
 	// hcSelection is an hc worker's core selection digest, written with the
 	// pending row; empty for herdr.
 	hcSelection string
+	// readOnlyDir, when set, makes this a read-only launch: the worker runs in
+	// that directory, addWorktree is never called, and a build that is not
+	// read-only is refused.
+	readOnlyDir string
+	// hcSocket, when set, finds the socket the worker's hc core listens on. It
+	// runs after the launch, when that core is running, and its result goes on
+	// the launched row.
+	hcSocket func(ctx context.Context) string
 }
 
 // workerLaunched is what a successful worker launch reports.
 type workerLaunched struct {
-	ref      backend.Ref
+	ref backend.Ref
+	// worktree is empty for a read-only launch, which makes none.
 	worktree string
 }
 
@@ -73,7 +86,7 @@ func runWorkerSteps(ctx context.Context, led workerLedger, name, branch string, 
 	}
 	id := s.identify(ctx)
 	if err := led.Begin(worker.Row{Name: name, Branch: branch, StartedAt: s.now().UTC(), Brief: s.brief,
-		GitHubRepo: id.NameWithOwner, GitHubRepoID: id.DatabaseID, HcSelection: s.hcSelection}); err != nil {
+		GitHubRepo: id.NameWithOwner, GitHubRepoID: id.DatabaseID, HcSelection: s.hcSelection, ReadOnly: s.readOnlyDir != ""}); err != nil {
 		return workerLaunched{}, err
 	}
 	// created is a worktree path the attempt made, recorded on failure so the
@@ -98,21 +111,26 @@ func runWorkerSteps(ctx context.Context, led workerLedger, name, branch string, 
 		return workerLaunched{}, err
 	}
 
-	wt, err := s.addWorktree(ctx)
-	if err != nil {
-		created = wt.Path
-		return fail(err)
-	}
-	if err := led.Update(name, func(r *worker.Row) {
-		r.Stage = worker.StageWorktree
-		r.Worktree = wt.Path
-		r.Base = wt.Base
-		r.BranchFrom = wt.BranchFrom
-	}); err != nil {
-		return fail(err)
+	var wt worker.Worktree
+	dir := s.readOnlyDir
+	if dir == "" {
+		var err error
+		if wt, err = s.addWorktree(ctx); err != nil {
+			created = wt.Path
+			return fail(err)
+		}
+		if err := led.Update(name, func(r *worker.Row) {
+			r.Stage = worker.StageWorktree
+			r.Worktree = wt.Path
+			r.Base = wt.Base
+			r.BranchFrom = wt.BranchFrom
+		}); err != nil {
+			return fail(err)
+		}
+		dir = wt.Path
 	}
 
-	built, err := s.build(wt.Path)
+	built, err := s.build(dir)
 	if err != nil {
 		return fail(err)
 	}
@@ -121,6 +139,18 @@ func runWorkerSteps(ctx context.Context, led workerLedger, name, branch string, 
 	// skipped it would launch a worker with the launcher's posture and env.
 	if !built.Worker {
 		return fail(errors.New("forgectl: the worker invocation was not built as a worker launch"))
+	}
+	// With no worktree the worker sits in the operator's checkout, so it may
+	// start only with an argv that has no tool to write with.
+	if s.readOnlyDir != "" && !built.ReadOnly {
+		return fail(errNotReadOnly)
+	}
+	// Recorded before the start, so no read-only session exists that resume
+	// would reopen with every tool.
+	if s.readOnlyDir != "" {
+		if err := worker.RecordReadOnlySession(built.SessionID); err != nil {
+			return fail(fmt.Errorf("record the read-only session, so that forgectl resume refuses it: %w", err))
+		}
 	}
 	if err := led.Update(name, func(r *worker.Row) {
 		r.Harness = built.Invocation.Harness
@@ -145,8 +175,13 @@ func runWorkerSteps(ctx context.Context, led workerLedger, name, branch string, 
 		return workerLaunched{ref: ref, worktree: wt.Path},
 			fmt.Errorf("the worker started but its surface reference could not be recorded: %w", err)
 	}
+	socket := ""
+	if s.hcSocket != nil {
+		socket = s.hcSocket(ctx)
+	}
 	if err := led.Update(name, func(r *worker.Row) {
 		r.Stage = worker.StageLaunched
+		r.HcSocket = socket
 		r.Ref = encoded
 	}); err != nil {
 		// The worker is running; only the bookkeeping failed. Say so rather
@@ -192,11 +227,17 @@ var errParentNeedsHc = errors.New("--parent needs --surface hc; it names the hc 
 // sessionNamer is implemented by the herdr and hc adapters.
 type sessionNamer interface{ Session() string }
 
+// errNotReadOnly refuses to start a worker with no worktree whose invocation
+// could write.
+var errNotReadOnly = errors.New("forgectl: a worker with no worktree must be built read-only, and this one was not")
+
 // workerSpec is one worker launch, built from the CLI's flags.
 type workerSpec struct {
-	target    string // repo, as a project name or path
-	name      string
-	branch    string
+	target string // repo, as a project name or path
+	name   string
+	branch string
+	// readOnly is --read-only: no worktree and no branch.
+	readOnly  bool
 	harness   string
 	allowPATH bool
 	// configDir is the resolved [surface.profiles] config_dir, the worker's
@@ -228,6 +269,15 @@ func (spec workerSpec) surfaceName() string {
 	return spec.surface
 }
 
+// dir is the directory the worker runs in for a repository at top: its
+// worktree, or top itself for a read-only worker.
+func (spec workerSpec) dir(top string) string {
+	if spec.readOnly {
+		return top
+	}
+	return worker.WorktreePath(top, spec.name)
+}
+
 // request is the build request for this worker at cwd: the one a surface
 // launch builds, plus the worker's profile config dir, model, and name as the
 // session name (a claude worker's --name; other harnesses ignore it).
@@ -235,6 +285,7 @@ func (spec workerSpec) request(cfg config.LaunchConfig, cwd string, injected map
 	req := surfaceInvocationRequest(cfg, cwd, injected, unset, spec.harness)
 	req.ConfigDir, req.Model, req.LauncherMode = spec.configDir, spec.model, spec.launcherMode
 	req.SessionName = spec.name
+	req.ReadOnly = spec.readOnly
 	req.Role = spec.role
 	req.AllowUnsafePluginDisable = spec.allowUnsafePluginDisable
 	return req
@@ -347,9 +398,18 @@ func prepareWorker(ctx context.Context, warn io.Writer, deps module.Deps, spec w
 // warn takes base-lookup and build notes.
 func (s workerSetup) steps(deps module.Deps, spec workerSpec, prompt string, brief *worker.Brief, warn io.Writer) workerSteps {
 	service := surface.NewService(s.adapter, surface.Policy{AllowPATHBinary: spec.allowPATH}, "")
-	var builtSessionID string
+	var builtSessionID, readOnlyDir string
+	if spec.readOnly {
+		readOnlyDir = spec.dir(s.top)
+	}
 	return workerSteps{
+		readOnlyDir: readOnlyDir,
 		identify: func(ctx context.Context) repoIdentity {
+			if spec.readOnly {
+				// The identity is recorded to find the worker's pull request,
+				// and a read-only worker has no branch to open one from.
+				return repoIdentity{}
+			}
 			return workerRepoIdentity(ctx, deps.Runner, warn, s.top)
 		},
 		addWorktree: func(ctx context.Context) (worker.Worktree, error) {
@@ -399,6 +459,14 @@ func (s workerSetup) steps(deps module.Deps, spec workerSpec, prompt string, bri
 		now:         time.Now,
 		brief:       brief,
 		hcSelection: hcSelectionOf(s.adapter),
+		hcSocket: func(ctx context.Context) string {
+			sock := hcadapter.ListeningSocket(ctx, os.Getenv)
+			if sock == "" {
+				// A core just started the worker, so it listens somewhere.
+				_, _ = fmt.Fprintln(warn, "forgectl: note: the worker started, but its hc core's socket was not found at any path forgectl knows, so list, read, ready, wait, brief and close will say the core is not running; set HC_SOCKET to its socket for them")
+			}
+			return sock
+		},
 		showName: func(ctx context.Context, ref backend.Ref) {
 			showWorkerName(ctx, s.adapter, ref, spec.name, warn)
 		},
@@ -477,6 +545,16 @@ func attemptWorker(ctx context.Context, led *worker.Ledger, name, branch string,
 // runWorkerLaunch wires the real steps: hc only, a validated name, the repo
 // top as the ledger key, and the worker posture floor on the invocation.
 func runWorkerLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOptions) error {
+	flag := "--worktree"
+	if opts.ReadOnly {
+		flag = "--read-only"
+		if opts.Worktree != "" {
+			return WithExitCode(errors.New("--read-only takes no --worktree: it runs in the repository's own checkout and creates nothing"), exitUsage)
+		}
+		if opts.Harness != "" && opts.Harness != "claude" {
+			return WithExitCode(errReadOnlyNotClaude, exitUsage)
+		}
+	}
 	if opts.Backend != workerSurfaceHc {
 		if opts.Backend == workerSurfaceHerdr {
 			if opts.HerdrSpace != "" {
@@ -485,9 +563,9 @@ func runWorkerLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOpt
 			if opts.Parent != "" {
 				return WithExitCode(errParentNeedsHc, exitUsage)
 			}
-			return WithExitCode(fmt.Errorf("--worktree --surface %s: %w", opts.Backend, errLegacyBackend), exitUsage)
+			return WithExitCode(fmt.Errorf("%s --surface %s: %w", flag, opts.Backend, errLegacyBackend), exitUsage)
 		}
-		return WithExitCode(errors.New("--worktree needs --surface hc; workers run in hc only"), exitUsage)
+		return WithExitCode(errors.New(flag+" needs --surface hc; workers run in hc only"), exitUsage)
 	}
 	if opts.Model != "" {
 		if err := config.CheckModelName(opts.Model); err != nil {
@@ -506,7 +584,7 @@ func runWorkerLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOpt
 	if configDir != "" && opts.Harness != "" && opts.Harness != "claude" {
 		return WithExitCode(errProfileNotClaude, exitUsage)
 	}
-	spec := workerSpec{target: opts.Target, name: opts.DisplayName, branch: opts.Worktree, harness: opts.Harness, allowPATH: opts.AllowPATH,
+	spec := workerSpec{target: opts.Target, name: opts.DisplayName, branch: opts.Worktree, readOnly: opts.ReadOnly, harness: opts.Harness, allowPATH: opts.AllowPATH,
 		configDir: configDir, model: opts.Model, surface: opts.Backend, launcherMode: opts.InheritMode, herdrSpace: opts.HerdrSpace, parent: opts.Parent,
 		role: opts.Role, allowUnsafePluginDisable: opts.AllowUnsafePluginDisable}
 	ctx, warn := cmd.Context(), cmd.ErrOrStderr()
@@ -514,10 +592,10 @@ func runWorkerLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOpt
 	if err != nil {
 		return err
 	}
-	if err := checkProfileHarness(deps.Cfg.Launch, worker.WorktreePath(setup.top, spec.name), spec); err != nil {
+	if err := checkProfileHarness(deps.Cfg.Launch, spec.dir(setup.top), spec); err != nil {
 		return WithExitCode(err, exitUsage)
 	}
-	prompt, brief, err := launchBrief(opts.Brief, time.Now)
+	prompt, brief, err := launchBrief(opts.Brief, spec.readOnly, time.Now)
 	if err != nil {
 		return WithExitCode(err, exitUsage)
 	}
@@ -539,6 +617,7 @@ func runWorkerLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOpt
 	if opts.JSON {
 		res, rerr := workerLaunchResult(ctx, setup.adapter, attempt, spec.name, setup.top)
 		res.Role = opts.Role
+		res.Worker.ReadOnly = spec.readOnly
 		if werr := writeJSON(out, res); werr != nil {
 			return errors.Join(err, werr)
 		}
@@ -550,7 +629,11 @@ func runWorkerLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOpt
 	if _, err := fmt.Fprintln(out, safeTitle(attempt.launched.ref.String())); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintln(out, safePath(attempt.launched.worktree))
+	where := attempt.launched.worktree
+	if spec.readOnly {
+		where = spec.dir(setup.top)
+	}
+	_, err = fmt.Fprintln(out, safePath(where))
 	return err
 }
 
@@ -576,7 +659,7 @@ func runWorkerLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOpt
 // inherited value. A build that fails here refuses nothing: the launch's own
 // build refuses it later with its own error.
 func checkWorkerFolderTrust(ctx context.Context, run worker.GitRunner, lc config.LaunchConfig, top string, spec workerSpec, injected map[string]string, unset []string, baseRefs ...string) error {
-	req := spec.request(lc, worker.WorktreePath(top, spec.name), injected, unset)
+	req := spec.request(lc, spec.dir(top), injected, unset)
 	req.Worker = true
 	built, err := launch.BuildInvocation(req)
 	if err != nil {
@@ -599,12 +682,16 @@ func checkWorkerFolderTrust(ctx context.Context, run worker.GitRunner, lc config
 // errProfileNotClaude refuses --profile for a worker that is not claude.
 var errProfileNotClaude = errors.New("--profile sets CLAUDE_CONFIG_DIR and applies to claude workers only")
 
+// errReadOnlyNotClaude refuses --read-only for a worker that is not claude.
+var errReadOnlyNotClaude = errors.New("--read-only runs claude only: forgectl has no way to take every tool that writes from codex or pi")
+
 // checkProfileHarness refuses a --profile for a worker whose harness, after
 // the --harness override or else the launch profile matched at its worktree,
-// is not claude. It runs before the worktree exists; the build step would
-// refuse the same launch only after it.
+// is not claude, and a --read-only for the same. It runs before the worktree
+// or the ledger row exists; the build step would refuse the same launch only
+// after it.
 func checkProfileHarness(lc config.LaunchConfig, worktree string, spec workerSpec) error {
-	if spec.configDir == "" {
+	if spec.configDir == "" && !spec.readOnly {
 		return nil
 	}
 	harness := spec.harness
@@ -615,10 +702,14 @@ func checkProfileHarness(lc config.LaunchConfig, worktree string, spec workerSpe
 		}
 		harness = p.Harness
 	}
-	if harness != "claude" {
+	switch {
+	case harness == "claude":
+		return nil
+	case spec.readOnly:
+		return errReadOnlyNotClaude
+	default:
 		return errProfileNotClaude
 	}
-	return nil
 }
 
 // buildWorkerInvocation marks req as a worker launch, which is what turns on
@@ -642,8 +733,9 @@ func buildWorkerInvocation(req launch.InvocationRequest, prompt string, newID fu
 		rebuild = true
 	}
 	// The producer-tuple values forgectl knows go after the brief, so the
-	// worker never computes them in the shell (cameronsjo/forgectl#1220).
-	if note := worker.ProvenanceNote(req.SessionID, workerMachineDigest()); prompt != "" && note != "" {
+	// worker never computes them in the shell (cameronsjo/forgectl#1220). A
+	// read-only worker commits nothing, so it gets none.
+	if note := worker.ProvenanceNote(req.SessionID, workerMachineDigest()); prompt != "" && note != "" && !req.ReadOnly {
 		req.Prompt = prompt + "\n\n" + note
 		rebuild = true
 	}
@@ -684,7 +776,7 @@ func workerMachineDigest() string {
 // launchBrief turns --brief into the prompt argument and its ledger record:
 // the checked text with the report instruction under a fresh marker. An empty
 // flag is no brief.
-func launchBrief(arg string, now func() time.Time) (string, *worker.Brief, error) {
+func launchBrief(arg string, readOnly bool, now func() time.Time) (string, *worker.Brief, error) {
 	if arg == "" {
 		return "", nil, nil
 	}
@@ -692,12 +784,12 @@ func launchBrief(arg string, now func() time.Time) (string, *worker.Brief, error
 	if err != nil {
 		return "", nil, err
 	}
-	return composeLaunchBrief(text, now)
+	return composeLaunchBrief(text, readOnly, now)
 }
 
 // composeLaunchBrief checks brief text and composes it with the report
 // instruction under a fresh marker. Empty text is refused by the check.
-func composeLaunchBrief(text string, now func() time.Time) (string, *worker.Brief, error) {
+func composeLaunchBrief(text string, readOnly bool, now func() time.Time) (string, *worker.Brief, error) {
 	if err := worker.CheckBrief(text, worker.ViaLaunch); err != nil {
 		return "", nil, err
 	}
@@ -706,6 +798,9 @@ func composeLaunchBrief(text string, now func() time.Time) (string, *worker.Brie
 		return "", nil, err
 	}
 	b := &worker.Brief{Marker: marker, Count: 1, SentAt: now().UTC(), Via: worker.ViaLaunch}
+	if readOnly {
+		return worker.ComposeReadOnly(text, marker, worker.ViaLaunch), b, nil
+	}
 	return worker.Compose(text, marker, worker.ViaLaunch), b, nil
 }
 
@@ -736,16 +831,21 @@ func planWorkerLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOp
 		// The launch refuses it in Begin, with this error and no exit code.
 		return fmt.Errorf("%w (--name %q); close it first or pick another name", worker.ErrNameTaken, opts.DisplayName)
 	}
-	plan, err := worker.PlanWorktree(cmd.Context(), deps.Runner, top, opts.DisplayName, opts.Worktree)
-	if err != nil {
-		return err
+	var plan worker.WorktreePlan
+	if !in.spec.readOnly {
+		if plan, err = worker.PlanWorktree(cmd.Context(), deps.Runner, top, opts.DisplayName, opts.Worktree); err != nil {
+			return err
+		}
 	}
-	built, err := buildWorkerInvocation(in.spec.request(deps.Cfg.Launch, plan.Path, in.injected, in.unset), in.prompt, worker.NewSessionID, cmd.ErrOrStderr())
+	built, err := buildWorkerInvocation(in.spec.request(deps.Cfg.Launch, in.spec.dir(top), in.injected, in.unset), in.prompt, worker.NewSessionID, cmd.ErrOrStderr())
 	if err != nil {
 		return err
 	}
 	if !built.Worker {
 		return errors.New("forgectl: the worker invocation was not built as a worker launch")
+	}
+	if in.spec.readOnly && !built.ReadOnly {
+		return errNotReadOnly
 	}
 	// The service refuses an unaccepted binary when it launches; ask the same
 	// policy here so the preview refuses too.
@@ -771,6 +871,7 @@ func planWorkerLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOp
 			postureOrder: order,
 			SessionName:  sessionNameArg(built.Invocation.Args),
 			Parent:       in.spec.parent,
+			ReadOnly:     in.spec.readOnly,
 		},
 	}, opts.JSON)
 }

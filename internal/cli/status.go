@@ -18,6 +18,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/bench"
 	cleanpkg "github.com/cameronsjo/forgectl/internal/clean"
 	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/ghcache"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/pr"
 	"github.com/cameronsjo/forgectl/internal/projects"
@@ -58,6 +59,18 @@ type statusSources struct {
 	PRs   status.Source[prDashJSON]
 	Clean status.Source[statusCleanJSON]
 	Bench status.Source[bench.Report]
+
+	// PRsRefresh is PRs asking GitHub now rather than reusing a recent saved
+	// result: --refresh, and the cockpit's r and R. Nil means PRs.
+	PRsRefresh status.Source[prDashJSON]
+}
+
+// refreshPRs is the source for a prs read the operator asked to be current.
+func (s statusSources) refreshPRs() status.Source[prDashJSON] {
+	if s.PRsRefresh != nil {
+		return s.PRsRefresh
+	}
+	return s.PRs
 }
 
 // statusReportJSON is the `status --json` wire shape: one status.Section per
@@ -192,6 +205,19 @@ func newStatusCmd(deps module.Deps) *cobra.Command {
 // defaultStatusSources wires each section to the read path its own verb
 // uses, so the overview reports what the individual commands report.
 func defaultStatusSources(deps module.Deps) statusSources {
+	prs := func(load func(*pr.Client, context.Context) (pr.Dashboard, []string, error)) status.Source[prDashJSON] {
+		return func(ctx context.Context) (prDashJSON, []string, error) {
+			client := newPrClient(deps.Runner, prGitHubHostOption(deps.Runner, deps.Cfg.Github.Host), pr.WithDashCache(ghcache.Default()))
+			dash, notes, err := load(client, ctx)
+			if err != nil {
+				return prDashJSON{}, nil, err
+			}
+			// err discarded: "" degrades to an empty store on read, as in pr dash.
+			reviewedPath, _ := config.PrReviewedPath()
+			store := pr.LoadReviewed(reviewedPath, pr.WithDefaultHost(client.GitHubHost()))
+			return buildPrDashJSON(dash, store, client.GitHubHost()), notes, nil
+		}
+	}
 	return statusSources{
 		Git: func(ctx context.Context) (statusGitJSON, []string, error) {
 			client := projects.New(deps.Runner)
@@ -201,17 +227,8 @@ func defaultStatusSources(deps module.Deps) statusSources {
 			}
 			return newStatusGit(client.ProjectsDir(), found), nil, nil
 		},
-		PRs: func(ctx context.Context) (prDashJSON, []string, error) {
-			client := newPrClient(deps.Runner, prGitHubHostOption(deps.Runner, deps.Cfg.Github.Host))
-			dash, notes, err := client.Dash(ctx)
-			if err != nil {
-				return prDashJSON{}, nil, err
-			}
-			// err discarded: "" degrades to an empty store on read, as in pr dash.
-			reviewedPath, _ := config.PrReviewedPath()
-			store := pr.LoadReviewed(reviewedPath, pr.WithDefaultHost(client.GitHubHost()))
-			return buildPrDashJSON(dash, store), notes, nil
-		},
+		PRs:        prs((*pr.Client).Dash),
+		PRsRefresh: prs((*pr.Client).RefreshedDash),
 		Clean: func(ctx context.Context) (statusCleanJSON, []string, error) {
 			client := cleanpkg.New(deps.Runner, cleanpkg.WithCleanConfig(deps.Cfg.Clean))
 			// Preview is the scan-and-classify pair `clean --json` runs, behind
@@ -240,6 +257,7 @@ func newStatusCmdWith(src statusSources, th theme.Theme, rt statusTUIRuntime) *c
 	var (
 		asJSON  bool
 		strict  bool
+		refresh bool
 		asTUI   bool
 		timeout time.Duration
 		limit   int
@@ -265,6 +283,7 @@ the command. --strict exits 1 after the report when any section is not ok.
   forgectl status --json --limit 20  each list cut to 20 rows; "bound" says what was cut
   forgectl status --limit 30       the text view lists up to 30 rows per list, not 10 and 5
   forgectl status --timeout 5s     give each section five seconds
+  forgectl status --refresh        ask GitHub now, not a result up to a minute old
   forgectl status --tui            the cockpit: the same sections, refreshing in place
 
 --tui needs a terminal on stdin and stdout. git refreshes itself every
@@ -289,6 +308,9 @@ minute; prs, clean and bench refresh when you press r or R.`,
 			}
 			if asTUI && limitSet {
 				return usageFailure(cmd, errors.New("--limit sizes the JSON lists and the text view; the --tui cockpit has its own layout, so drop --limit"), asJSON)
+			}
+			if refresh {
+				src.PRs = src.refreshPRs()
 			}
 			if asTUI {
 				return runStatusCockpit(cmd, src, th, rt, timeout)
@@ -320,6 +342,7 @@ minute; prs, clean and bench refresh when you press r or R.`,
 	cmd.Flags().IntVar(&limit, "limit", 0, `keep at most N rows of each list. With --json: git.projects, prs.active_reviews, prs.awaiting_you and prs.your_open are cut, and a top-level "bound":{limit,truncated,cut:[{list,total,shown}],hint} says what was cut. Without --json: replaces the text view's 10-project and 5-PR caps. 0 = every row, and with --json "bound" is still written (limit 0, truncated false), so a call that passes --limit always gets one shape. git.projects is sorted attention-first when --limit is given. --fields exists only on review and projects list. Not valid with --tui`)
 	cmd.Flags().BoolVar(&strict, "strict", false, "exit 1 when any section is degraded or failed (the report is still written)")
 	cmd.Flags().DurationVar(&timeout, "timeout", statusDefaultTimeout, "deadline for each section; a section that misses it is reported as failed")
+	cmd.Flags().BoolVar(&refresh, "refresh", false, "prs: "+refreshFlagUsage)
 	cmd.Flags().BoolVar(&asTUI, "tui", false, "open the cockpit: the sections on one screen, refreshing in place (needs a terminal)")
 	return cmd
 }
@@ -596,6 +619,15 @@ func noteReason(note string) string {
 		}
 		return reason
 	}
+	// ghfail.StaleNote: "<label>: refresh failed (<reason>; <fix>); showing …".
+	if _, rest, ok := strings.Cut(note, ": refresh failed ("); ok {
+		reason, _, _ := strings.Cut(rest, ";")
+		reason = strings.TrimSuffix(reason, ")")
+		if strings.HasPrefix(reason, "run forgectl doctor") {
+			return "refresh failed"
+		}
+		return reason
+	}
 	if strings.HasSuffix(note, ": query failed") {
 		return "query failed"
 	}
@@ -635,10 +667,23 @@ func statusGitHeadline(g statusGitJSON) string {
 		g.Total, termsafe.QuotePath(g.Root), g.Clean, g.Dirty, g.Ahead, g.Unknown)
 }
 
-// statusPRsHeadline is the prs section's headline: the three dash counts.
+// statusPRsHeadline is the prs section's headline: the three dash counts,
+// and how old the GitHub ones are.
 func statusPRsHeadline(d prDashJSON) string {
-	return fmt.Sprintf("%d active review(s), %d awaiting you, %d open by you",
-		len(d.ActiveReviews), len(d.AwaitingYou), len(d.YourOpen))
+	// A list that never loaded has no count: 0 would read as an empty inbox.
+	count := func(n int, f ghFreshnessJSON, what string) string {
+		if f.FetchedAt == nil && f.LastError != nil {
+			return what + " not loaded"
+		}
+		return fmt.Sprintf("%d %s", n, what)
+	}
+	s := fmt.Sprintf("%d active review(s), %s, %s", len(d.ActiveReviews),
+		count(len(d.AwaitingYou), d.Freshness.AwaitingYou, "awaiting you"),
+		count(len(d.YourOpen), d.Freshness.YourOpen, "open by you"))
+	if age := asOf(d.Freshness.AwaitingYou, d.Freshness.YourOpen); age != "" {
+		s += " (" + age + ")"
+	}
+	return s
 }
 
 // statusCleanHeadline is the clean section's headline: the dry-run total.

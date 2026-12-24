@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/gitenv"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
@@ -258,14 +260,33 @@ func RemoveWorktree(ctx context.Context, run GitRunner, top, path string) error 
 	if filepath.Dir(path) != filepath.Join(append([]string{top}, worktreeDirs...)...) {
 		return fmt.Errorf("%w: %s is not directly under %s", ErrUnsafeWorktreeRoot, path, filepath.Join(append([]string{top}, worktreeDirs...)...))
 	}
-	// worktree remove runs its own dirty check in path, so path's filter
-	// drivers are blanked too. RunUnfilteredAlso pins hooks off. The listing
-	// for path stays unpinned on purpose: git's own check runs with
-	// GIT_DIR=<path>/.git after validating that gitfile itself, and a pinned
-	// listing could read a different repository than that check does (#1304).
-	// That check also obeys status.showUntrackedFiles, so it is pinned here as
+	gitDirs, err := removalGitDirs(ctx, run, top, path)
+	if err != nil {
+		return err
+	}
+	// git's own dirty check enters every populated submodule and reads
+	// path/.git again, whatever forgectl passes; confine makes it die in any
+	// repository but the two checked here (#1340).
+	confine, cleanup, err := confineArgs(gitDirs...)
+	if err != nil {
+		return fmt.Errorf("worker: confine git worktree remove %s: %w", path, err)
+	}
+	defer cleanup()
+	// That check runs in path, so path's filter drivers are blanked too.
+	// RunUnfilteredAlso pins hooks off. The listing for path stays unpinned:
+	// a gitfile swapped before it is listed, and git then refuses to run
+	// there (#1304).
+	// The check also obeys status.showUntrackedFiles, so it is pinned here as
 	// InspectWorktree's status pins it: no would let git delete untracked files.
-	if _, err := gitenv.RunUnfilteredAlso(ctx, run, gitenv.Bin, top, []string{path}, "-c", "status.showUntrackedFiles=all", "worktree", "remove", "--", path); err != nil {
+	args := append(confine, "-c", "status.showUntrackedFiles=all", "worktree", "remove", "--", path)
+	if _, err := gitenv.RunUnfilteredAlso(ctx, run, gitenv.Bin, top, []string{path}, args...); err != nil {
+		// The rendered error holds the argv, and so the poison, every time.
+		var cmdErr *exec.CommandError
+		if errors.As(err, &cmdErr) && strings.Contains(cmdErr.Stderr, confinePoison) {
+			// git's own message is long and names only the config key.
+			slog.Debug("git worktree remove met another repository.", "path", path, "error", err)
+			return fmt.Errorf("%w: another repository appeared in %s while git was removing it, and git refused to run there", ErrUnsafeWorktreeRoot, path)
+		}
 		return fmt.Errorf("worker: git worktree remove %s: %w", path, err)
 	}
 	return nil

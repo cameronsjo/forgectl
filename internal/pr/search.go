@@ -2,11 +2,14 @@ package pr
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/ghcache"
 )
 
 // DefaultSearchLimit is the --limit every @me-scoped `gh search prs` query
@@ -40,7 +43,18 @@ var searchWhoFlags = map[string]bool{
 // with WhoFlag, internal/review's GitHub source calls it with Owner. truncated
 // reports that the row count hit the (always explicit) --limit, so the caller
 // can degrade to a note instead of silently under-reporting.
+//
+// It always asks GitHub. A view that is only displayed can use
+// cachedSearchPRs.
 func SearchPRs(ctx context.Context, run exec.Runner, opts SearchOpts) (prs []PR, truncated bool, err error) {
+	prs, truncated, _, err = cachedSearchPRs(ctx, run, nil, "", false, opts)
+	return prs, truncated, err
+}
+
+// cachedSearchPRs is SearchPRs read through cache, with how old the rows are.
+// run must be pinned to host. A nil cache asks GitHub; refresh asks it even
+// when the cached rows are fresh.
+func cachedSearchPRs(ctx context.Context, run exec.Runner, cache *ghcache.Cache, host string, refresh bool, opts SearchOpts) (prs []PR, truncated bool, fresh ghcache.Freshness, err error) {
 	limit := opts.Limit
 	if limit <= 0 {
 		limit = DefaultSearchLimit
@@ -49,35 +63,52 @@ func SearchPRs(ctx context.Context, run exec.Runner, opts SearchOpts) (prs []PR,
 	args := []string{"search", "prs"}
 	switch {
 	case opts.WhoFlag != "" && opts.Owner != "":
-		return nil, false, fmt.Errorf("SearchOpts: WhoFlag and Owner are mutually exclusive")
+		return nil, false, fresh, fmt.Errorf("SearchOpts: WhoFlag and Owner are mutually exclusive")
 	case opts.WhoFlag != "":
 		if !searchWhoFlags[opts.WhoFlag] {
-			return nil, false, errors.New("SearchOpts: unsupported who-flag")
+			return nil, false, fresh, errors.New("SearchOpts: unsupported who-flag")
 		}
 		args = append(args, opts.WhoFlag, "@me")
 	case opts.Owner != "":
 		// Owner can come from config — low-trust input headed for an argv.
 		if !ValidOwnerRepoPart(opts.Owner) {
 			// Categorical (#562): the value is never echoed.
-			return nil, false, errors.New("SearchOpts: owner outside allowed charset")
+			return nil, false, fresh, errors.New("SearchOpts: owner outside allowed charset")
 		}
 		args = append(args, "--owner", opts.Owner)
 	default:
-		return nil, false, fmt.Errorf("SearchOpts: one of WhoFlag or Owner is required")
+		return nil, false, fresh, fmt.Errorf("SearchOpts: one of WhoFlag or Owner is required")
 	}
 	args = append(args, "--state", "open", "--json", prSearchFields, "--limit", strconv.Itoa(limit))
 
-	out, err := run.Run(ctx, "gh", args...)
+	out, fresh, err := cache.Read(ctx, run, ghcache.Query{
+		Kind: "prs", Host: host, Args: args, TTL: ghcache.PullRequestTTL, Refresh: refresh,
+		Validate: validSearchOutput,
+	})
 	if err != nil {
-		return nil, false, err
+		return nil, false, fresh, err
 	}
 	prs, rawCount, err := parseSearchPRs(out)
 	if err != nil {
-		return nil, false, err
+		return nil, false, fresh, err
 	}
 	// Truncation is judged on the RAW response size, not the filtered length:
 	// a hostile row skipped out of an exactly-full response must still read as
 	// a capped query, or the sentinel goes silent right when the inventory is
 	// big enough to matter.
-	return prs, rawCount >= limit, nil
+	return prs, rawCount >= limit, fresh, nil
+}
+
+// validSearchOutput accepts what parseSearchPRs can decode. It decodes only
+// the JSON: a row parseSearchPRs would skip is still skipped, and logged,
+// there.
+func validSearchOutput(out string) error {
+	if strings.TrimSpace(out) == "" {
+		return nil
+	}
+	var raw []ghSearchPR
+	if err := json.Unmarshal([]byte(out), &raw); err != nil {
+		return fmt.Errorf("parse gh search prs output: %w", err)
+	}
+	return nil
 }

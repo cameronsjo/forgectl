@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cameronsjo/forgectl/internal/ghcache"
 	"github.com/cameronsjo/forgectl/internal/ghfail"
 )
 
@@ -40,6 +41,11 @@ type Dashboard struct {
 	ActiveReviews []SessionSummary
 	AwaitingYou   []PR
 	YourOpen      []PR
+
+	// AwaitingYouFresh and YourOpenFresh say how old each gh section is, and
+	// why its last fetch failed when it did.
+	AwaitingYouFresh ghcache.Freshness
+	YourOpenFresh    ghcache.Freshness
 }
 
 // prSearchFields is the --json field set every `gh search prs` query requests.
@@ -79,6 +85,7 @@ type prQueryResult struct {
 	label     string
 	prs       []PR
 	truncated bool
+	fresh     ghcache.Freshness
 	err       error
 }
 
@@ -106,7 +113,7 @@ func (c *Client) PRs(ctx context.Context) ([]PR, []string, error) {
 	for i, q := range queries {
 		wg.Go(func() {
 			prs, truncated, err := c.searchPRs(ctx, q.flag)
-			results[i] = prQueryResult{q.label, prs, truncated, err}
+			results[i] = prQueryResult{label: q.label, prs: prs, truncated: truncated, err: err}
 		})
 	}
 	wg.Wait()
@@ -145,8 +152,19 @@ func (c *Client) PRs(ctx context.Context) ([]PR, []string, error) {
 // Dash builds the sectioned dashboard: local active reviews (c.List, no gh),
 // the review-requested-of-you queue, and your own open PRs. The two gh queries
 // run concurrently; a degraded query (or an unreadable breadcrumb dir) becomes
-// a note rather than failing the whole view.
+// a note rather than failing the whole view. With WithDashCache, a query that
+// fails after an earlier success keeps the earlier rows, and its note says how
+// old they are.
 func (c *Client) Dash(ctx context.Context) (Dashboard, []string, error) {
+	return c.dash(ctx, false)
+}
+
+// RefreshedDash is Dash that asks GitHub even when the cached rows are fresh.
+func (c *Client) RefreshedDash(ctx context.Context) (Dashboard, []string, error) {
+	return c.dash(ctx, true)
+}
+
+func (c *Client) dash(ctx context.Context, refresh bool) (Dashboard, []string, error) {
 	var notes []string
 
 	active, unreadable, err := c.List(ctx)
@@ -171,20 +189,29 @@ func (c *Client) Dash(ctx context.Context) (Dashboard, []string, error) {
 	var wg sync.WaitGroup
 	for i, sec := range sections {
 		wg.Go(func() {
-			prs, truncated, err := c.searchPRs(ctx, sec.flag)
-			results[i] = prQueryResult{sec.label, prs, truncated, err}
+			prs, truncated, fresh, err := cachedSearchPRs(ctx, c.pin(c.githubHost), c.dashCache, c.githubHost, refresh, SearchOpts{WhoFlag: sec.flag})
+			results[i] = prQueryResult{sec.label, prs, truncated, fresh, err}
 		})
 	}
 	wg.Wait()
 
 	dash := Dashboard{ActiveReviews: active}
 	for _, res := range results {
+		switch res.label {
+		case "awaiting-you":
+			dash.AwaitingYouFresh = res.fresh
+		case "your-open":
+			dash.YourOpenFresh = res.fresh
+		}
 		if res.err != nil {
 			// Categorical note, raw cause to the log only — same
 			// subprocess-stderr reasoning as PRs above.
 			slog.Warn("Dashboard section degraded.", "section", res.label, "error", res.err)
 			notes = append(notes, ghfail.Note(res.label, res.err, c.githubHost))
 			continue
+		}
+		if last := res.fresh.LastError; last != nil {
+			notes = append(notes, ghfail.StaleNote(res.label, last.Err(), c.githubHost, ghcache.AsOf(res.fresh.FetchedAt, time.Now())))
 		}
 		if res.truncated {
 			notes = append(notes, fmt.Sprintf("%s: results may be truncated at %d", res.label, DefaultSearchLimit))

@@ -22,4 +22,10 @@ func (unsupportedStore) lockNamed(context.Context, string) (func(), error) {
 	return nil, privdir.ErrUnsupported
 }
 
+func recordMarkerAt(string, string) error { return privdir.ErrUnsupported }
+
+func markerExistsAt(string, string) (bool, error) { return false, privdir.ErrUnsupported }
+
 func listLedgersAt(string) ([]LedgerID, []string, error) { return nil, nil, privdir.ErrUnsupported }
+
+func confineDir(string) (string, error) { return "", privdir.ErrUnsupported }

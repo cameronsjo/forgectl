@@ -283,7 +283,7 @@ func TestSurfaceHandoffPromptIsTheBriefAsWritten(t *testing.T) {
 func TestSurfacePlainLaunchRefusesPlacement(t *testing.T) {
 	for _, flag := range []string{"--parent", "--herdr-space"} {
 		_, _, err := runLaunchCmd(t, dryRunDeps(t), t.TempDir(), "--surface", "hc", flag, "t7", "--dry-run")
-		if ExitCode(err) != exitUsage || !strings.Contains(err.Error(), "need --worktree or a handoff --brief") {
+		if ExitCode(err) != exitUsage || !strings.Contains(err.Error(), "need --worktree, --read-only or a handoff --brief") {
 			t.Fatalf("%s: exit %d (%v)", flag, ExitCode(err), err)
 		}
 	}

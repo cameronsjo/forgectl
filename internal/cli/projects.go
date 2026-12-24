@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/ghcache"
 	"github.com/cameronsjo/forgectl/internal/githubauth"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/projects"
@@ -57,7 +58,8 @@ var projectsModule = module.Manifest{
 		return newProjectsCmd(projects.New(deps.Runner,
 			projects.WithGitHubOwners(deps.Cfg.Projects.Owners),
 			projects.WithGitHubHost(host),
-			projects.WithWings(wings)), deps.Theme)
+			projects.WithWings(wings),
+			projects.WithListCache(ghcache.Default())), deps.Theme)
 	},
 }
 

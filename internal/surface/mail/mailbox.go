@@ -18,8 +18,10 @@ type Status string
 const (
 	// StatusQueued has not reached the recipient's harness yet.
 	StatusQueued Status = "queued"
-	// StatusSent was handed to the recipient's harness. Whether the agent has
-	// read it is the harness's business.
+	// StatusSent was taken by the recipient's harness. It never means the agent
+	// read it: Claude Code can hold a message for approval, or drop it, and
+	// says neither; Codex stores one for a TUI that has quit until the thread
+	// is resumed (forgectl#1194). Detail names that limit where it applies.
 	StatusSent Status = "sent"
 	// StatusFailed will not be retried; Detail says why.
 	StatusFailed Status = "failed"

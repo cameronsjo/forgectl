@@ -69,6 +69,39 @@ var causeNames = map[Cause]string{
 	Unreachable:   "host unreachable",
 }
 
+// causeCodes are the stable machine spellings of each Cause, for a file or a
+// --json field. Never rename one: a cache entry on disk or a script holds it.
+//
+//nolint:gosec // G101: category labels, not credentials
+var causeCodes = map[Cause]string{
+	Other:         "other",
+	Missing:       "gh_missing",
+	Timeout:       "timeout",
+	Canceled:      "canceled",
+	NotSignedIn:   "not_signed_in",
+	TokenRejected: "token_rejected",
+	RateLimited:   "rate_limited",
+	Unreachable:   "unreachable",
+}
+
+// Code is the cause's stable machine spelling.
+func (c Cause) Code() string {
+	if code, ok := causeCodes[c]; ok {
+		return code
+	}
+	return causeCodes[Other]
+}
+
+// ParseCode is Code's inverse. An unknown code is Other.
+func ParseCode(code string) Cause {
+	for c, s := range causeCodes {
+		if s == code {
+			return c
+		}
+	}
+	return Other
+}
+
 // Categorized is an error that carries only a Cause. A caller that must drop
 // a raw gh error before returning it (its text can carry gh's stderr) wraps
 // Categorize(err) instead, so Classify further up still finds the cause.
@@ -120,7 +153,9 @@ func Classify(err error) Cause {
 // gh never sends GH_ENTERPRISE_TOKEN to github.com.
 var tokenEnvVars = []string{"GH_TOKEN", "GITHUB_TOKEN"}
 
-func tokenFromEnv() string {
+// TokenFromEnv names the variable that supplies gh's github.com token, or
+// returns "" when gh uses its stored login there.
+func TokenFromEnv() string {
 	for _, name := range tokenEnvVars {
 		if v, ok := os.LookupEnv(name); ok && v != "" {
 			return name
@@ -162,7 +197,7 @@ func Reason(err error, host string) string {
 	case NotSignedIn:
 		return fmt.Sprintf("gh is not signed in to %s; run %s", host, login)
 	case TokenRejected:
-		if name := tokenFromEnv(); name != "" && host == "github.com" {
+		if name := TokenFromEnv(); name != "" && host == "github.com" {
 			return fmt.Sprintf("%s rejected the token in %s; replace it, or unset it and run %s", host, name, login)
 		}
 		return fmt.Sprintf("%s rejected gh's credential; run %s", host, login)
@@ -178,4 +213,12 @@ func Reason(err error, host string) string {
 // label must be fixed or validated text (an owner login, a section name).
 func Note(label string, err error, host string) string {
 	return fmt.Sprintf("%s: query failed (%s)", label, Reason(err, host))
+}
+
+// StaleNote renders the note for a query that failed while an earlier result
+// is still being shown: why it failed, and how old the result is. asOf is a
+// formatted time. The text must not start with Note's "query failed": a caller
+// counts those to learn that a section has no data at all, and this one has.
+func StaleNote(label string, err error, host, asOf string) string {
+	return fmt.Sprintf("%s: refresh failed (%s); showing data as of %s", label, Reason(err, host), asOf)
 }
