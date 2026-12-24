@@ -38,6 +38,13 @@ A degraded host SHALL still exit 0 by default. `--strict` MUST exit 1 whenever a
 - **WHEN** the projects root is missing, GitHub fails, and Gitea is absent
 - **THEN** the command exits 1 with `no project source could be read`
 
+### Requirement: Failed JSON listing is one object
+When `projects list --json` fails after querying and before writing rows, the degradation notes MUST go inside the one failure object's `error`, not on lines before it.
+
+#### Scenario: Every source fails under --json
+- **WHEN** no source can be read and the operator runs `projects list --json`
+- **THEN** stdout is empty and stderr is one JSON object whose `error` holds the message and each note
+
 ### Requirement: Categorical error notes
 GitHub degradation notes SHALL name a cause and fix where gh's exit status or output shows one (for example `gh is not signed in to github.com; run gh auth login`) and otherwise say `run forgectl doctor for the cause`. gh's own output text MUST NOT be printed.
 
