@@ -226,7 +226,7 @@ the worker's environment allowlist would otherwise drop: KEY=value lines in
 most 64 KiB, with no access for group or others (chmod 600). Names that set
 how the worker itself runs are refused: the allowlist's own (PATH, HOME, ...),
 forgectl's, the harness's (CLAUDE*, ANTHROPIC_*, CODEX_*, OPENAI_*), CADENCE_*,
-proxies, and what loads code (LD_*, NODE_*, GIT_*, BASH_*, ...). Values reach the
+proxies, and what loads code (LD_*, NODE_OPTIONS, GIT_*, BASH_*, ...). Values reach the
 worker over the launch socket. forgectl puts them in no argument, ledger row,
 --json output or error, and does not delete the file. The worker, and every
 program it runs, can read and print them, so give it a short-lived token.

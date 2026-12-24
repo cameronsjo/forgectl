@@ -50,13 +50,18 @@ func TestBuildInvocation_CredentialEnv(t *testing.T) {
 }
 
 func TestCheckCredentialEnvName(t *testing.T) {
-	for _, ok := range []string{"RUN_TOKEN", "PAPERCLIP_API_URL", "GH_TOKEN", "task_id", "_X", "DATABASE_URL"} {
+	for _, ok := range []string{"RUN_TOKEN", "PAPERCLIP_API_URL", "GH_TOKEN", "task_id", "_X", "DATABASE_URL",
+		"NODE_AUTH_TOKEN", "RUBYGEMS_API_KEY", "GIT_TOKEN", "HC_PING_KEY", "PYTHON_API_TOKEN"} {
 		if err := CheckCredentialEnvName(ok); err != nil {
 			t.Errorf("%s refused: %v", ok, err)
 		}
 	}
 	refused := append([]string{"", "A=B", "LC_ALL", "http_proxy", "Path", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "NODE_OPTIONS",
 		"BASH_ENV", "GIT_SSH_COMMAND", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDECODE", "CODEX_HOME", "CADENCE_BYPASS",
+		"CODEX_API_KEY", "OPENAI_API_KEY", "PI_OFFLINE", "MCP_TIMEOUT", "OTEL_EXPORTER_OTLP_ENDPOINT", "DISABLE_AUTOUPDATER",
+		"HC_TERMINAL_ID", "HC_SOCKET", "HERDR_PANE_ID", "CMUX_SOCKET_PATH", "TMUX", "REX_SOCKET", "NPM_CONFIG_REGISTRY", "XDG_DATA_HOME", "SSH_ASKPASS",
+		"PYTHONPATH", "PERL5OPT", "RUBYOPT", "_JAVA_OPTIONS", "MAX_THINKING_TOKENS", "GH_HOST", "GH_CONFIG_DIR",
+		"HTTPS_PROXY", "ALL_PROXY", "no_proxy", "CURL_CA_BUNDLE",
 		DrainWorkerEnv, QuestionAutoOpenEnv, PromptSuggestionEnv, RoleEnv}, workerEnvKeys...)
 	for _, bad := range refused {
 		if err := CheckCredentialEnvName(bad); !errors.Is(err, ErrCredentialEnv) {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/cameronsjo/forgectl/internal/env"
 	"github.com/cameronsjo/forgectl/internal/launch"
@@ -65,8 +66,10 @@ func parseCredentialEnv(r io.Reader) (map[string]string, error) {
 		if _, dup := vars[l.Key]; dup {
 			return nil, fmt.Errorf("line %d sets %s again", at, l.Key)
 		}
-		if strings.ContainsRune(l.Value, 0) {
-			return nil, fmt.Errorf("line %d: the value holds a NUL byte", at)
+		// The launch frame is JSON, which would replace an invalid byte and
+		// hand the worker a different credential.
+		if strings.ContainsRune(l.Value, 0) || !utf8.ValidString(l.Value) {
+			return nil, fmt.Errorf("line %d: the value holds a NUL byte or is not UTF-8", at)
 		}
 		vars[l.Key] = l.Value
 	}

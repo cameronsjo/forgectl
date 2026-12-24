@@ -47,6 +47,7 @@ func TestReadCredentialEnv(t *testing.T) {
 		"refused name":   {"A=\"x\ny\"\nCADENCE_BYPASS=" + envFileCanary + "\n", "line 3"},
 		"set twice":      {"A=" + envFileCanary + "\nA=2\n", "line 2 sets A again"},
 		"NUL":            {"A=" + envFileCanary + "\x00\n", "NUL"},
+		"not UTF-8":      {"A=" + envFileCanary + "\xe9\n", "not UTF-8"},
 		"nothing set":    {"# A=" + envFileCanary + "\n", "sets no variable"},
 		"over the bound": {"A=" + envFileCanary + strings.Repeat("x", maxEnvFileBytes) + "\n", "larger than"},
 	} {
@@ -134,9 +135,14 @@ func TestSurfaceLaunchEnvFileRefusals(t *testing.T) {
 	}
 }
 
-// The credentials reach the invocation the launch builds, for each harness.
-func TestWorkerSpecRequestCarriesCredentials(t *testing.T) {
-	spec := workerSpec{name: "x", harness: "codex", credentials: map[string]string{"RUN_TOKEN": envFileCanary}}
+// The file's credentials reach the environment the launch builds, and not its
+// argv.
+func TestEnvFileReachesTheWorkerInvocation(t *testing.T) {
+	spec, err := newWorkerSpec(surfaceLaunchOptions{DisplayName: "x", Worktree: "feat/x", Harness: "codex",
+		EnvFile: writeEnvFile(t, "RUN_TOKEN="+envFileCanary+"\n", 0o600)}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	req := spec.request(config.LaunchConfig{Defaults: config.LaunchDefaults{CodexBinaryPath: stubHarness(t)}}, t.TempDir(), nil, nil)
 	built, err := buildWorkerInvocation(req, "do it", func() (string, error) { return "", nil }, os.Stderr)
 	if err != nil {
