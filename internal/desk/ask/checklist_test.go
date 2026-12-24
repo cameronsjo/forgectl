@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: Apache-2.0 WITH Commons-Clause
+
+package ask
+
+import (
+	"strings"
+	"testing"
+)
+
+const checklistDoc = `Intro text.
+
+- [ ] Above every heading
+
+## Now
+
+- [ ] Rotate the **deploy** key in [settings](https://example.com/keys)
+  1. Open settings
+  2. - [ ] a nested box is a step
+
+  Then paste it.
+- [x] Already done
+  - [ ] Still open under a ticked item
+* [ ] Plain star item
+
+### Accounts
+
+- [ ] Inherits the bucket above
+
+## When you have 10 minutes:
+
+1. [ ] Numbered item
+` + "```" + `
+- [ ] inside a fence
+## Optional
+` + "```" + `
+
+## Optional
+
+- [X] Ticked with a capital
+- [ ] Nice to have
+
+## Coming up
+
+- [ ] Later
+
+## Acceptance criteria
+
+- [ ] Not an ask
+- [ ]
+`
+
+func TestParseChecklist(t *testing.T) {
+	got := ParseChecklist(checklistDoc)
+	want := []struct {
+		title, heading string
+		bucket         Bucket
+	}{
+		{"Above every heading", "", ""},
+		{"Rotate the deploy key in settings", "Now", BucketNow},
+		{"Still open under a ticked item", "Now", BucketNow},
+		{"Plain star item", "Now", BucketNow},
+		{"Inherits the bucket above", "Now", BucketNow},
+		{"Numbered item", "When you have 10 minutes:", BucketSoon},
+		{"Nice to have", "Optional", BucketOptional},
+		{"Later", "Coming up", BucketComing},
+		{"Not an ask", "Acceptance criteria", ""},
+	}
+	if len(got.Items) != len(want) {
+		t.Fatalf("got %d items, want %d: %+v", len(got.Items), len(want), got.Items)
+	}
+	for i, w := range want {
+		if it := got.Items[i]; it.Title != w.title || it.Heading != w.heading || it.Bucket != w.bucket {
+			t.Errorf("item %d = %q under %q in %q, want %q under %q in %q", i, it.Title, it.Heading, it.Bucket, w.title, w.heading, w.bucket)
+		}
+	}
+	if got.Checked != 2 || got.Empty != 1 {
+		t.Errorf("checked=%d empty=%d, want 2 and 1", got.Checked, got.Empty)
+	}
+	steps := "Rotate the **deploy** key in [settings](https://example.com/keys)\n\n1. Open settings\n2. - [ ] a nested box is a step\n\nThen paste it."
+	if got.Items[1].Steps != steps {
+		t.Errorf("steps = %q, want %q", got.Items[1].Steps, steps)
+	}
+	if s := got.Items[3].Steps; s != "" {
+		t.Errorf("an item that is only its title needs no steps, got %q", s)
+	}
+}
+
+func TestParseChecklist_KeysSurviveEdits(t *testing.T) {
+	key := func(doc, title string, nth int) string {
+		t.Helper()
+		for _, it := range ParseChecklist(doc).Items {
+			if it.Title == title {
+				if nth == 0 {
+					return it.Key
+				}
+				nth--
+			}
+		}
+		t.Fatalf("no %q in %q", title, doc)
+		return ""
+	}
+	base := key("## Now\n- [ ] Approve the key\n", "Approve the key", 0)
+	for name, doc := range map[string]string{
+		"moved to another section": "## Optional\n- [ ] Other\n- [ ] Approve the key\n",
+		"new steps":                "## Now\n- [ ] Approve the key\n  - see the page\n",
+		"respaced":                 "## Now\n* [ ]  Approve   the key  \n",
+	} {
+		if got := key(doc, "Approve the key", 0); got != base {
+			t.Errorf("%s: key changed", name)
+		}
+	}
+	if key("## Now\n- [ ] Approve the keys\n", "Approve the keys", 0) == base {
+		t.Error("a reworded item kept its key")
+	}
+	// Two like items are two asks, and ticking the first keeps the second's key.
+	two := "- [ ] Sign in\n- [ ] Sign in\n"
+	second := key(two, "Sign in", 1)
+	if key(two, "Sign in", 0) == second {
+		t.Error("two like items share a key")
+	}
+	if key("- [x] Sign in\n- [ ] Sign in\n", "Sign in", 0) != second {
+		t.Error("ticking the first like item changed the second's key")
+	}
+}
+
+// Whatever the text holds, every item must be one the store accepts.
+func TestParseChecklist_ItemsAreValidAsks(t *testing.T) {
+	doc := "## Now\r\n" +
+		"- [ ] zero\u200bwidth \u202ebidi \x1b[2J esc\r\n" +
+		"\t- tab nested\r\n" +
+		"- [ ] " + strings.Repeat("é", 500) + "\n" +
+		"- [ ] long steps\n  " + strings.Repeat("ü", MaxSteps) + "\n"
+	items := ParseChecklist(doc).Items
+	if len(items) != 3 {
+		t.Fatalf("got %d items, want 3", len(items))
+	}
+	for _, it := range items {
+		if _, err := Normalize(Ask{Title: it.Title, Steps: it.Steps, Bucket: BucketNow}); err != nil {
+			t.Errorf("item %.40q is refused: %v", it.Title, err)
+		}
+	}
+	if items[0].Title != "zerowidth bidi [2J esc" || items[0].Steps != "- tab nested" {
+		t.Errorf("item 0 = %q / %q", items[0].Title, items[0].Steps)
+	}
+	if !strings.HasPrefix(items[1].Steps, strings.Repeat("é", 500)) {
+		t.Error("a cut title's full text is not in the steps")
+	}
+	if !strings.HasSuffix(items[2].Steps, stepsCut) {
+		t.Error("cut steps do not say so")
+	}
+}
+
+func TestHeadingBucket(t *testing.T) {
+	for h, want := range map[string]Bucket{
+		"Now": BucketNow, "NOW:": BucketNow, "🔥 Now (blocking)": BucketNow, "Now - today": BucketNow,
+		"When you have 10 minutes": BucketSoon, "Soon": BucketSoon, "Coming": BucketComing, "Coming soon": BucketComing,
+		"Nowhere": "", "Now what": "", "Optional extras": "", "": "", "Done": "",
+	} {
+		if got := headingBucket(h); got != want {
+			t.Errorf("headingBucket(%q) = %q, want %q", h, got, want)
+		}
+	}
+}
+
+func TestParseLinearIssue(t *testing.T) {
+	for _, raw := range []string{
+		"https://linear.app/acme/issue/ENG-12",
+		"https://linear.app/Acme/issue/eng-12/some-title-slug?x=1#comment-1",
+		" https://linear.app/acme/issue/ENG-12/ ",
+	} {
+		got, err := ParseLinearIssue(raw)
+		if err != nil || got.URL != "https://linear.app/acme/issue/ENG-12" || got.ID != "ENG-12" {
+			t.Errorf("ParseLinearIssue(%q) = %+v, %v", raw, got, err)
+		}
+	}
+	for _, raw := range []string{
+		"", "ENG-12", "http://linear.app/acme/issue/ENG-12", "https://linear.app.evil.test/acme/issue/ENG-12",
+		"https://user@linear.app/acme/issue/ENG-12", "https://linear.app/acme/project/ENG-12", "https://linear.app/acme/issue/12",
+		"https://linear.app/acme/issue/ENG-12/a/b", "https://linear.app/acme/issue",
+	} {
+		if got, err := ParseLinearIssue(raw); err == nil {
+			t.Errorf("ParseLinearIssue(%q) = %+v, want an error", raw, got)
+		}
+	}
+}

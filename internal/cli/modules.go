@@ -30,7 +30,7 @@ func allModules() []module.Manifest {
 		surfaceModule,
 		auditModule,
 		statusModule,
-		deskModule,
+		withDeskImport(deskModule),
 		attentionModule,
 		sweepModule,
 		eventsModule,
