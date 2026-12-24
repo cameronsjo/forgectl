@@ -259,6 +259,8 @@ type workerSpec struct {
 	role string
 	// allowUnsafePluginDisable is --allow-guarded-plugin-disable for role.
 	allowUnsafePluginDisable bool
+	// credentials is what --env-file holds, or nil. It must never be printed.
+	credentials map[string]string
 }
 
 // surfaceName is the spec's worker surface, hc when unset.
@@ -288,6 +290,7 @@ func (spec workerSpec) request(cfg config.LaunchConfig, cwd string, injected map
 	req.ReadOnly = spec.readOnly
 	req.Role = spec.role
 	req.AllowUnsafePluginDisable = spec.allowUnsafePluginDisable
+	req.CredentialEnv = spec.credentials
 	return req
 }
 
@@ -558,6 +561,9 @@ func runWorkerLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOpt
 		if opts.Harness != "" && opts.Harness != "claude" {
 			return WithExitCode(errReadOnlyNotClaude, exitUsage)
 		}
+		if opts.EnvFile != "" {
+			return WithExitCode(errEnvFileNeedsWorktree, exitUsage)
+		}
 	}
 	if opts.Backend != workerSurfaceHc {
 		if opts.Backend == workerSurfaceHerdr {
@@ -588,9 +594,13 @@ func runWorkerLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOpt
 	if configDir != "" && opts.Harness != "" && opts.Harness != "claude" {
 		return WithExitCode(errProfileNotClaude, exitUsage)
 	}
+	credentials, err := readCredentialEnv(opts.EnvFile)
+	if err != nil {
+		return WithExitCode(err, exitUsage)
+	}
 	spec := workerSpec{target: opts.Target, name: opts.DisplayName, branch: opts.Worktree, readOnly: opts.ReadOnly, harness: opts.Harness, allowPATH: opts.AllowPATH,
 		configDir: configDir, model: opts.Model, surface: opts.Backend, launcherMode: opts.InheritMode, herdrSpace: opts.HerdrSpace, parent: opts.Parent,
-		role: opts.Role, allowUnsafePluginDisable: opts.AllowUnsafePluginDisable}
+		role: opts.Role, allowUnsafePluginDisable: opts.AllowUnsafePluginDisable, credentials: credentials}
 	ctx, warn := cmd.Context(), cmd.ErrOrStderr()
 	setup, err := prepareWorker(ctx, warn, deps, spec)
 	if err != nil {
