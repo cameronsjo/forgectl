@@ -308,6 +308,12 @@ func TestBuildInvocation_Yolo(t *testing.T) {
 			want: ErrNoDanger,
 		},
 		{
+			name: "agy short print=value mode",
+			cfg:  config.LaunchConfig{Defaults: config.LaunchDefaults{Harness: "agy", AllowDanger: new(true)}},
+			req:  func(r *InvocationRequest) { r.Args = []string{"-p=hi"} },
+			want: ErrNoDanger,
+		},
+		{
 			name: "codex exec",
 			cfg:  config.LaunchConfig{Defaults: config.LaunchDefaults{Harness: "codex", AllowDanger: new(true)}},
 			req:  func(r *InvocationRequest) { r.Args = []string{"exec", "hi"} },

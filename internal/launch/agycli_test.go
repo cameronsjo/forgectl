@@ -54,6 +54,7 @@ func TestIsAgyPrintMode(t *testing.T) {
 		want bool
 	}{
 		{[]string{"-p", "hi"}, true},
+		{[]string{"-p=hi"}, true},
 		{[]string{"-print=hi"}, true},
 		{[]string{"--print", "hi"}, true},
 		{[]string{"--prompt=hi"}, true},

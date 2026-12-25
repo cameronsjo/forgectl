@@ -108,7 +108,8 @@ var agyValueFlags = map[string]bool{
 // normAgyFlag normalizes Go flag spellings so both -flag and --flag match the
 // single-canonical --flag maps above (`agy` 1.6.4 uses Go's flag package).
 func normAgyFlag(a string) string {
-	if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && len(a) > 2 {
+	name, _, _ := strings.Cut(a, "=")
+	if strings.HasPrefix(name, "-") && !strings.HasPrefix(name, "--") && len(name) > 2 {
 		return "-" + a
 	}
 	return a
