@@ -36,7 +36,7 @@ const (
 )
 
 // isBuiltinHarness reports whether forgectl has its own adapter for name.
-func isBuiltinHarness(name string) bool { return oneOf(name, "claude", "codex", "pi") }
+func isBuiltinHarness(name string) bool { return oneOf(name, "claude", "codex", "pi", "agy") }
 
 // declaredHarness returns the [launch.harnesses] table for name, or nil when
 // name is built in or not declared.
@@ -54,10 +54,13 @@ func declaredHarness(lc config.LaunchConfig, name string) *config.LaunchHarness 
 func CheckWorkerHarness(lc config.LaunchConfig, name string) error {
 	h, ok := lc.Harnesses[name]
 	switch {
+	case ok && isBuiltinHarness(name):
+		return checkHarness(name, h)
+	case name == "agy":
+		return fmt.Errorf("%w: harness %q has no worker floor (workers run claude, codex, or pi); pass --harness to pick one",
+			ErrWorkerPosture, name)
 	case !ok:
 		return nil
-	case isBuiltinHarness(name):
-		return checkHarness(name, h)
 	}
 	return fmt.Errorf("%w: %s is declared in [launch.harnesses], and workers run claude, codex, or pi; pass --harness to pick one",
 		ErrWorkerPosture, termsafe.QuoteArgMax(name, 0))
@@ -81,7 +84,7 @@ func checkHarness(name string, h config.LaunchHarness) error {
 		return fmt.Errorf("%w [launch.harnesses.%s]: %w", ErrHarnessTable, termsafe.SafeLineMax(name, maxHarnessNameLen), fmt.Errorf(format, args...))
 	}
 	if isBuiltinHarness(name) {
-		return fail("claude, codex and pi are built in and cannot be redeclared")
+		return fail("claude, codex, pi and agy are built in and cannot be redeclared")
 	}
 	if len(name) > maxHarnessNameLen || !ValidSessionName(name) {
 		return fail("the name must be 1-%d of a-z 0-9 -, starting with a letter or digit", maxHarnessNameLen)

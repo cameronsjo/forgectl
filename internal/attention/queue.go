@@ -77,7 +77,7 @@ type Row struct {
 	// now. Never part of the key.
 	Terminal string `json:"terminal,omitempty"`
 	Worker   string `json:"worker,omitempty"`
-	// AgentKind is the agent harness kind ("claude", "codex", "pi") when
+	// AgentKind is the agent harness kind ("claude", "codex", "pi", "agy") when
 	// corroborated from an hc terminal's agent.kind label. Never part of the key.
 	AgentKind string `json:"agentKind,omitempty"`
 	// AgentRole is the agent role when corroborated from an hc terminal's

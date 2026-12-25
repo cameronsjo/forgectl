@@ -248,7 +248,7 @@ func TestResolveBinary_RefusesAnUnknownHarness(t *testing.T) {
 			if err == nil {
 				t.Fatalf("ResolveBinary(%q) = %+v, want a refusal", harness, got)
 			}
-			if !strings.Contains(err.Error(), "want claude, codex, or pi") {
+			if !strings.Contains(err.Error(), "want claude, codex, pi, or agy") {
 				t.Errorf("error = %v, want one naming the supported harnesses", err)
 			}
 			if got != (ResolvedBinary{}) {
@@ -995,7 +995,7 @@ func TestBuildInvocation_RefusesBeforeResolvingBinary(t *testing.T) {
 		{
 			name:    "unsupported harness",
 			cfg:     config.LaunchConfig{Defaults: config.LaunchDefaults{Harness: "gemini"}},
-			wantErr: "want claude, codex, or pi",
+			wantErr: "want claude, codex, pi, or agy",
 		},
 		{
 			name:    "agents under a codex profile",
@@ -1061,7 +1061,7 @@ func TestEmitBanner_ClassifiesEveryPosture(t *testing.T) {
 		t.Fatal("allPostures is empty; the loop below would pass vacuously")
 	}
 
-	silent := map[Posture]bool{PostureClaudeBuilder: true, PostureAgentsPassthrough: true, PostureClaudePassthrough: true, PostureClaudePrint: true, PostureCustomPassthrough: true, PostureCustomPrint: true}
+	silent := map[Posture]bool{PostureClaudeBuilder: true, PostureAgentsPassthrough: true, PostureClaudePassthrough: true, PostureClaudePrint: true, PostureAgyPassthrough: true, PostureAgyPrint: true, PostureCustomPassthrough: true, PostureCustomPrint: true}
 	seen := map[Posture]bool{}
 
 	for _, p := range allPostures {
@@ -1116,6 +1116,10 @@ func TestEmitBanner_ByPosture(t *testing.T) {
 		{PostureCodexExec, "→ codex --model sonnet\n"},
 		{PosturePiSession, "→ pi --model sonnet\n"},
 		{PosturePiArgs, "→ pi --model sonnet\n"},
+		{PostureAgySession, "→ agy --model sonnet\n"},
+		{PostureAgyArgs, "→ agy --model sonnet\n"},
+		{PostureAgyPassthrough, ""},
+		{PostureAgyPrint, ""},
 		{PostureClaudeBuilder, ""},
 		{PostureAgentsPassthrough, ""},
 		{PostureClaudePassthrough, ""},
@@ -1131,6 +1135,8 @@ func TestEmitBanner_ByPosture(t *testing.T) {
 				harness = "codex"
 			} else if strings.HasPrefix(string(tc.posture), "pi") {
 				harness = "pi"
+			} else if strings.HasPrefix(string(tc.posture), "agy") {
+				harness = "agy"
 			}
 			var buf bytes.Buffer
 			EmitBanner(&buf, BuiltInvocation{

@@ -34,6 +34,8 @@ const (
 	BinaryCodexConfig  BinarySource = "codex-config"
 	BinaryPiEnv        BinarySource = "pi-env"
 	BinaryPiConfig     BinarySource = "pi-config"
+	BinaryAgyEnv       BinarySource = "agy-env"
+	BinaryAgyConfig    BinarySource = "agy-config"
 	// BinaryHarnessConfig is a [launch.harnesses.<name>] bin.
 	BinaryHarnessConfig BinarySource = "harness-config"
 	BinaryPATH          BinarySource = "path"
@@ -81,6 +83,10 @@ const (
 	PostureCodexExec         Posture = "codex-exec"
 	PosturePiSession         Posture = "pi-session"
 	PosturePiArgs            Posture = "pi-args"
+	PostureAgySession        Posture = "agy-session"
+	PostureAgyArgs           Posture = "agy-args"
+	PostureAgyPassthrough    Posture = "agy-passthrough" //nolint:gosec // G101: a posture name ("passthrough"), not a credential
+	PostureAgyPrint          Posture = "agy-print"
 	PostureCustomSession     Posture = "custom-session"
 	PostureCustomPassthrough Posture = "custom-passthrough" //nolint:gosec // G101: a posture name ("passthrough"), not a credential
 	PostureCustomPrint       Posture = "custom-print"
@@ -209,11 +215,15 @@ type InvocationRequest struct {
 	// CAM-2422). It only ever removes: a profile without allow_danger is
 	// unchanged. See applyNoDanger for what else it refuses.
 	NoDanger bool
+	// Yolo elevates an interactive launch to full bypass for the resolved
+	// harness (`--yolo`). Fails closed under NoDanger, allow_danger = false,
+	// Worker, or Handoff (see applyYolo).
+	Yolo bool
 }
 
 var (
 	// ErrHarnessOverride reports a --harness value outside the overridable set.
-	ErrHarnessOverride = errors.New("launch: harness override must be claude, codex, or pi, or a name declared in [launch.harnesses]")
+	ErrHarnessOverride = errors.New("launch: harness override must be claude, codex, pi, or agy, or a name declared in [launch.harnesses]")
 	// ErrWorkerPosture reports a resolved posture a worker may not start with.
 	ErrWorkerPosture = errors.New("launch: this posture is not allowed for a worker")
 	// ErrNoDanger reports a launch that asked for allow_danger off (NoDanger)
@@ -287,22 +297,42 @@ func applyWorkerFloor(p Profile) (Profile, error) {
 	return p, nil
 }
 
-// noDangerArgs are the passthrough tokens that reach bypassPermissions on
-// their own. A launch asked to run without allow_danger refuses them rather
-// than pass them, since the operator asked for this launch not to reach
-// bypass at all.
-var noDangerArgs = map[string]bool{
-	"--allow-dangerously-skip-permissions": true,
-	"--dangerously-skip-permissions":       true,
-	"--permission-mode=bypassPermissions":  true,
+// bypassBoolFlags are the flag names (leading dashes stripped) that reach
+// bypass permissions on their own across claude, agy, and codex. Go's flag
+// package accepts both -flag and --flag as well as =true/1/t/T/TRUE/True.
+var bypassBoolFlags = map[string]bool{
+	"allow-dangerously-skip-permissions":       true,
+	"dangerously-skip-permissions":             true,
+	"dangerously-bypass-approvals-and-sandbox": true,
+}
+
+func isGoBoolTrue(v string) bool {
+	switch v {
+	case "", "1", "t", "T", "true", "TRUE", "True":
+		return true
+	}
+	return false
 }
 
 // bypassArg returns the first argument that reaches bypassPermissions on its
 // own, or "".
 func bypassArg(args []string) string {
 	for i, a := range args {
-		if noDangerArgs[a] || (a == "--permission-mode" && i+1 < len(args) && args[i+1] == bypassMode) {
+		if !strings.HasPrefix(a, "-") || a == "-" || a == "--" {
+			continue
+		}
+		trimmed := strings.TrimPrefix(strings.TrimPrefix(a, "-"), "-")
+		name, val, hasVal := strings.Cut(trimmed, "=")
+		if bypassBoolFlags[name] && (!hasVal || isGoBoolTrue(val)) {
 			return a
+		}
+		if name == "permission-mode" {
+			if hasVal && val == bypassMode {
+				return a
+			}
+			if !hasVal && i+1 < len(args) && args[i+1] == bypassMode {
+				return a
+			}
 		}
 	}
 	return ""
@@ -328,8 +358,11 @@ func ApplyNoDanger(p Profile, args []string) (Profile, string, error) {
 // It never sets AllowDanger, so a profile without allow_danger is returned
 // unchanged with no note.
 func applyNoDanger(p Profile, args []string) (Profile, string, error) {
-	if (p.Harness == "claude" || p.Custom != nil) && p.PermissionMode == bypassMode {
+	if (p.Harness == "claude" || p.Harness == "agy" || p.Custom != nil) && p.PermissionMode == bypassMode {
 		return Profile{}, "", fmt.Errorf("%w: the profile's permission_mode is bypassPermissions", ErrNoDanger)
+	}
+	if p.Harness == "codex" && (p.Sandbox == "danger-full-access" || p.ApprovalPolicy == "never") {
+		return Profile{}, "", fmt.Errorf("%w: the codex profile enables danger-full-access or never approval_policy", ErrNoDanger)
 	}
 	if a := bypassArg(args); a != "" {
 		return Profile{}, "", fmt.Errorf("%w: argument %s", ErrNoDanger, termsafe.QuoteArgMax(a, 0))
@@ -578,6 +611,50 @@ func ValidSessionName(name string) bool {
 	return true
 }
 
+// ApplyHarnessOverride exposes applyHarnessOverride for read-only previews
+// (`forgectl launch which --harness`).
+func ApplyHarnessOverride(p Profile, lc config.LaunchConfig, harness string) (Profile, error) {
+	return applyHarnessOverride(p, lc, harness)
+}
+
+// applyYolo elevates an interactive launch to full bypass for the resolved
+// harness, failing closed when combined with --no-danger, FORGECTL_LAUNCH_NO_DANGER,
+// allow_danger = false, a worker launch, or a handoff launch.
+func applyYolo(p Profile, req InvocationRequest) (Profile, error) {
+	if req.Worker {
+		return Profile{}, fmt.Errorf("%w: --yolo is not allowed for a worker", ErrWorkerPosture)
+	}
+	if req.Handoff {
+		return Profile{}, fmt.Errorf("%w: --yolo is not allowed for a handoff", ErrHandoffPosture)
+	}
+	if req.NoDanger {
+		return Profile{}, fmt.Errorf("%w: --yolo cannot be combined with --no-danger or FORGECTL_LAUNCH_NO_DANGER", ErrNoDanger)
+	}
+	if !req.StdoutTerminal {
+		return Profile{}, fmt.Errorf("%w: --yolo is only allowed when stdout is a terminal", ErrNoDanger)
+	}
+	if !p.AllowDanger {
+		return Profile{}, fmt.Errorf("%w: --yolo is refused because allow_danger is false for this profile", ErrNoDanger)
+	}
+	switch {
+	case p.Custom != nil:
+		p.PermissionMode = bypassMode
+		if err := checkMode(p.Harness, p.PermissionMode, p.Custom); err != nil {
+			return Profile{}, err
+		}
+	case p.Harness == "claude", p.Harness == "agy":
+		p.PermissionMode = bypassMode
+	case p.Harness == "codex":
+		p.Sandbox = "danger-full-access"
+		p.ApprovalPolicy = "never"
+	case p.Harness == "pi":
+		// Pi has no permission or sandbox flag to bypass.
+	default:
+		return Profile{}, fmt.Errorf("unsupported launch harness %s for --yolo", termsafe.QuoteArgMax(p.Harness, 0))
+	}
+	return p, nil
+}
+
 // applyHarnessOverride switches p to harness while keeping every posture field.
 //
 // The model is the one field that does not carry across: a model chosen for
@@ -681,7 +758,7 @@ func BuildInvocation(req InvocationRequest) (BuiltInvocation, error) {
 	}
 	if req.NoDanger {
 		// Before selectPosture, the one place every argv builder (session,
-		// builder, agents, print, codex, pi) takes the profile from, so no
+		// builder, agents, print, codex, pi, agy) takes the profile from, so no
 		// posture can carry the flag back in.
 		var note string
 		if profile, note, err = applyNoDanger(profile, req.Args); err != nil {
@@ -689,6 +766,11 @@ func BuildInvocation(req InvocationRequest) (BuiltInvocation, error) {
 		}
 		if note != "" {
 			notes = append(notes, note)
+		}
+	}
+	if req.Yolo {
+		if profile, err = applyYolo(profile, req); err != nil {
+			return BuiltInvocation{}, err
 		}
 	}
 	if req.ReadOnly {
@@ -739,6 +821,12 @@ func BuildInvocation(req InvocationRequest) (BuiltInvocation, error) {
 	posture, harnessArgs, err := selectPosture(profile, args, req.StdoutTerminal)
 	if err != nil {
 		return BuiltInvocation{}, err
+	}
+	if req.Yolo {
+		switch posture {
+		case PostureClaudePrint, PostureAgyPrint, PostureCustomPrint, PostureCodexExec:
+			return BuiltInvocation{}, fmt.Errorf("%w: --yolo is only allowed for interactive sessions", ErrNoDanger)
+		}
 	}
 	dir := runDirectory(req, posture)
 	env := buildEnv(req, profile)
@@ -993,6 +1081,20 @@ func selectPosture(p Profile, args []string, stdoutTerminal bool) (Posture, []st
 		posture, out := selectCustomPosture(p, args)
 		return posture, out, nil
 	}
+	if p.Harness == "agy" {
+		switch {
+		case len(args) == 0:
+			return PostureAgySession, AgySessionArgs(p, nil), nil
+		case IsAgySubcommandCall(args):
+			return PostureAgyPassthrough, args, nil
+		case IsAgyPrintMode(args):
+			return PostureAgyPrint, AgyPrintArgs(p, args), nil
+		case IsAgyHelpOrVersion(args):
+			return PostureAgyPassthrough, args, nil
+		default:
+			return PostureAgyArgs, AgySessionArgs(p, args), nil
+		}
+	}
 	if p.Harness == "pi" {
 		if len(args) > 0 && args[0] == "agents" {
 			return "", nil, fmt.Errorf(
@@ -1076,10 +1178,10 @@ func selectPosture(p Profile, args []string, stdoutTerminal bool) (Posture, []st
 // stdout. allPostures pins the known set, so the default should stay dead.
 func EmitBanner(w io.Writer, b BuiltInvocation) {
 	switch b.Posture {
-	case PostureClaudeBuilder, PostureAgentsPassthrough, PostureClaudePassthrough, PostureClaudePrint, PostureCustomPassthrough, PostureCustomPrint:
+	case PostureClaudeBuilder, PostureAgentsPassthrough, PostureClaudePassthrough, PostureClaudePrint, PostureAgyPassthrough, PostureAgyPrint, PostureCustomPassthrough, PostureCustomPrint:
 	case PostureClaudeSession, PostureClaudeAgents:
 		Banner(w, b.Invocation.Args)
-	case PostureCodexSession, PostureCodexExec, PosturePiSession, PosturePiArgs, PostureCustomSession:
+	case PostureCodexSession, PostureCodexExec, PosturePiSession, PosturePiArgs, PostureAgySession, PostureAgyArgs, PostureCustomSession:
 		HarnessBanner(w, b.Invocation.Harness, b.Invocation.Args)
 	default:
 		HarnessBanner(w, b.Invocation.Harness, b.Invocation.Args)
@@ -1101,6 +1203,10 @@ var allPostures = []Posture{
 	PostureCodexExec,
 	PosturePiSession,
 	PosturePiArgs,
+	PostureAgySession,
+	PostureAgyArgs,
+	PostureAgyPassthrough,
+	PostureAgyPrint,
 	PostureCustomSession,
 	PostureCustomPassthrough,
 	PostureCustomPrint,
@@ -1151,8 +1257,18 @@ func ResolveBinary(harness string, defaults config.LaunchDefaults) (ResolvedBina
 			configSrc:   BinaryPiConfig,
 			name:        "pi",
 		})
+	case "agy":
+		return resolveLayered(layered{
+			envKey:      "FORGECTL_AGY_BIN",
+			envSource:   BinaryAgyEnv,
+			configPath:  defaults.AgyBinaryPath,
+			configTrust: defaults.BinaryFileError("agy"),
+			configLabel: "[launch.defaults] agy_binary_path",
+			configSrc:   BinaryAgyConfig,
+			name:        "agy",
+		})
 	default:
-		return ResolvedBinary{}, fmt.Errorf("unsupported launch harness %s: want claude, codex, or pi", termsafe.QuoteArgMax(harness, 0))
+		return ResolvedBinary{}, fmt.Errorf("unsupported launch harness %s: want claude, codex, pi, or agy", termsafe.QuoteArgMax(harness, 0))
 	}
 }
 

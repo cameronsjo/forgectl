@@ -153,6 +153,12 @@ func PiPath(defaults config.LaunchDefaults) (string, error) {
 	return resolved.Path, err
 }
 
+// AgyPath resolves Antigravity CLI in env-over-config-over-PATH order.
+func AgyPath(defaults config.LaunchDefaults) (string, error) {
+	resolved, err := ResolveBinary("agy", defaults)
+	return resolved.Path, err
+}
+
 func validateBinary(path, source, name string) (string, error) {
 	info, err := os.Stat(path)
 	if err != nil {

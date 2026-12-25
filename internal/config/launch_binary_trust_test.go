@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-const binaryTrustBody = "[launch.defaults]\nbinary_path = \"/x/claude\"\ncodex_binary_path = \"/x/codex\"\npi_binary_path = \"/x/pi\"\n"
+const binaryTrustBody = "[launch.defaults]\nbinary_path = \"/x/claude\"\ncodex_binary_path = \"/x/codex\"\npi_binary_path = \"/x/pi\"\nagy_binary_path = \"/x/agy\"\n"
 
 func TestLoadPath_RecordsTheBinaryVerdictForEachHarness(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -19,7 +19,7 @@ func TestLoadPath_RecordsTheBinaryVerdictForEachHarness(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := LoadPath(path).Launch.Defaults
-	for _, h := range []string{"claude", "codex", "pi"} {
+	for _, h := range []string{"claude", "codex", "pi", "agy"} {
 		if err := d.BinaryFileError(h); err != nil {
 			t.Errorf("%s: 0600 file refused: %v", h, err)
 		}
@@ -28,7 +28,7 @@ func TestLoadPath_RecordsTheBinaryVerdictForEachHarness(t *testing.T) {
 		t.Fatal(err)
 	}
 	d = LoadPath(path).Launch.Defaults
-	for _, h := range []string{"claude", "codex", "pi"} {
+	for _, h := range []string{"claude", "codex", "pi", "agy"} {
 		if err := d.BinaryFileError(h); err == nil {
 			t.Errorf("%s: a world-writable file was trusted", h)
 		}
@@ -36,7 +36,7 @@ func TestLoadPath_RecordsTheBinaryVerdictForEachHarness(t *testing.T) {
 	if d.BinaryFileError("bogus") != nil {
 		t.Error("an unknown harness got a verdict")
 	}
-	if d.BinaryPath != "/x/claude" || d.CodexBinaryPath != "/x/codex" || d.PiBinaryPath != "/x/pi" {
+	if d.BinaryPath != "/x/claude" || d.CodexBinaryPath != "/x/codex" || d.PiBinaryPath != "/x/pi" || d.AgyBinaryPath != "/x/agy" {
 		t.Errorf("the verdict must not stop the decode: %+v", d)
 	}
 }
@@ -51,7 +51,7 @@ func TestLegacyBinaryPathsAreRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, h := range []string{"claude", "codex", "pi"} {
+	for _, h := range []string{"claude", "codex", "pi", "agy"} {
 		if !errors.Is(lc.Defaults.BinaryFileError(h), ErrLegacyBinaryPath) {
 			t.Errorf("%s: legacy read-only load was not marked", h)
 		}

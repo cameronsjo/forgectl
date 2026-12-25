@@ -545,6 +545,13 @@ func resolveLaunchView(cfg config.Config) launchResolvedView {
 		view.BinaryLabel = "launch.pi_bin"
 		view.Provider = ld.Provider
 		bin, err = launch.PiPath(cfg.Launch.Defaults)
+	case "agy":
+		view.BinaryLabel = "launch.agy_bin"
+		view.Effort = ld.Effort
+		view.PermissionMode = ld.PermissionMode
+		allow := ld.AllowDanger
+		view.AllowDanger = &allow
+		bin, err = launch.AgyPath(cfg.Launch.Defaults)
 	default:
 		if ld.Custom != nil {
 			view.BinaryLabel = "launch.bin"
@@ -644,6 +651,12 @@ func renderConfigText(out io.Writer, entries []configEntry, rep config.Report, h
 	case "codex":
 		_, _ = fmt.Fprintf(out, "  launch.approval      %s\n", safeTitle(resolved.ApprovalPolicy))
 		_, _ = fmt.Fprintf(out, "  launch.sandbox       %s\n", safeTitle(resolved.Sandbox))
+	case "agy":
+		if resolved.Effort != "" {
+			_, _ = fmt.Fprintf(out, "  launch.effort        %s\n", safeTitle(resolved.Effort))
+		}
+		_, _ = fmt.Fprintf(out, "  launch.permission    %s\n", safeTitle(resolved.PermissionMode))
+		_, _ = fmt.Fprintf(out, "  launch.allow_danger  %v\n", resolved.AllowDanger != nil && *resolved.AllowDanger)
 	case "claude":
 		// Spelled out rather than left blank: this block is a fixed field list,
 		// so an empty column would read as "unset" when the operative fact is
@@ -654,7 +667,7 @@ func renderConfigText(out io.Writer, entries []configEntry, rep config.Report, h
 		}
 		_, _ = fmt.Fprintf(out, "  launch.effort        %s\n", safeTitle(effort))
 		_, _ = fmt.Fprintf(out, "  launch.permission    %s\n", safeTitle(resolved.PermissionMode))
-		fmt.Fprintf(out, "  launch.allow_danger  %v\n", resolved.AllowDanger != nil && *resolved.AllowDanger)
+		_, _ = fmt.Fprintf(out, "  launch.allow_danger  %v\n", resolved.AllowDanger != nil && *resolved.AllowDanger)
 	default:
 		// Set only for a harness declared in [launch.harnesses].
 		if resolved.Effort != "" {

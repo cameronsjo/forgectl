@@ -1694,7 +1694,7 @@ func TestIntegration_LaunchDoctor_RejectsUnsupportedHarness(t *testing.T) {
 	}
 	stdout, _, _ := h.exec("doctor")
 	combined := stdout + stderr
-	for _, want := range []string{"launch profile invalid", "gemini", "want claude, codex, or pi"} {
+	for _, want := range []string{"launch profile invalid", "gemini", "want claude, codex, pi, or agy"} {
 		if !strings.Contains(combined, want) {
 			t.Errorf("doctor output missing %q:\n%s", want, combined)
 		}

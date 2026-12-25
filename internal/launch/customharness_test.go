@@ -11,10 +11,10 @@ import (
 	"github.com/cameronsjo/forgectl/internal/config"
 )
 
-// agy is a declared harness shaped like Antigravity's CLI (#1543).
+// mycli is a declared harness used to exercise [launch.harnesses.<name>].
 func agy() config.LaunchHarness {
 	return config.LaunchHarness{
-		Bin:                    "/stub/agy",
+		Bin:                    "/stub/mycli",
 		DefaultArgs:            []string{"--sandbox"},
 		PassthroughSubcommands: []string{"mcp", "update"},
 		PrintFlags:             []string{"-p", "--print"},
@@ -30,15 +30,15 @@ func agy() config.LaunchHarness {
 }
 
 func agyConfig(d config.LaunchDefaults, h config.LaunchHarness) config.LaunchConfig {
-	d.Harness = "agy"
-	return config.LaunchConfig{Defaults: d, Harnesses: map[string]config.LaunchHarness{"agy": h}}
+	d.Harness = "mycli"
+	return config.LaunchConfig{Defaults: d, Harnesses: map[string]config.LaunchHarness{"mycli": h}}
 }
 
 func buildAgy(t *testing.T, lc config.LaunchConfig, edit func(*InvocationRequest)) (BuiltInvocation, error) {
 	t.Helper()
 	req := InvocationRequest{
 		Config: lc, CWD: projectDir(t), StdoutTerminal: true,
-		Resolve: fixedResolver(ResolvedBinary{Path: "/stub/agy", Source: BinaryHarnessConfig}),
+		Resolve: fixedResolver(ResolvedBinary{Path: "/stub/mycli", Source: BinaryHarnessConfig}),
 	}
 	if edit != nil {
 		edit(&req)
@@ -80,7 +80,7 @@ func TestDeclaredHarness_Args(t *testing.T) {
 			if got := strings.Join(built.Invocation.Args, " "); got != tc.want {
 				t.Errorf("argv\n got %s\nwant %s", got, tc.want)
 			}
-			if built.Posture != tc.posture || built.Invocation.Harness != "agy" {
+			if built.Posture != tc.posture || built.Invocation.Harness != "mycli" {
 				t.Errorf("posture = %q, harness = %q", built.Posture, built.Invocation.Harness)
 			}
 			if !slices.Contains(allPostures, built.Posture) {
@@ -115,14 +115,14 @@ func TestDeclaredHarness_ArgsDoNotAliasConfig(t *testing.T) {
 func TestDeclaredHarness_Override(t *testing.T) {
 	lc := agyConfig(config.LaunchDefaults{}, agy())
 	lc.Defaults.Harness, lc.Defaults.Model = "claude", "opus"
-	built, err := buildAgy(t, lc, func(r *InvocationRequest) { r.Harness = "agy" })
+	built, err := buildAgy(t, lc, func(r *InvocationRequest) { r.Harness = "mycli" })
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(built.Invocation.Args, " "); got != "--sandbox --mode plan" {
 		t.Errorf("argv = %s; claude's model must not carry over", got)
 	}
-	lc.Defaults.Harness = "agy"
+	lc.Defaults.Harness = "mycli"
 	built, err = buildAgy(t, lc, func(r *InvocationRequest) { r.Harness = "claude" })
 	if err != nil {
 		t.Fatal(err)
@@ -195,7 +195,7 @@ func TestDeclaredHarness_Refusals(t *testing.T) {
 }
 
 func TestDeclaredHarness_Names(t *testing.T) {
-	for _, name := range []string{"claude", "Agy", "", "-x", "a/b", strings.Repeat("a", 33)} {
+	for _, name := range []string{"claude", "agy", "Agy", "", "-x", "a/b", strings.Repeat("a", 33)} {
 		lc := config.LaunchConfig{Defaults: config.LaunchDefaults{Harness: name}, Harnesses: map[string]config.LaunchHarness{name: {}}}
 		if name != "" { // an empty harness is the default, claude
 			if _, err := buildAgy(t, lc, nil); !errors.Is(err, ErrHarnessTable) {
@@ -206,7 +206,7 @@ func TestDeclaredHarness_Names(t *testing.T) {
 			t.Errorf("CheckHarnesses(%q) = %v, want one error", name, errs)
 		}
 	}
-	undeclared := config.LaunchConfig{Defaults: config.LaunchDefaults{Harness: "agy"}}
+	undeclared := config.LaunchConfig{Defaults: config.LaunchDefaults{Harness: "mycli"}}
 	if _, err := buildAgy(t, undeclared, nil); err == nil || !strings.Contains(err.Error(), "[launch.harnesses]") {
 		t.Errorf("undeclared harness: %v, want a refusal naming [launch.harnesses]", err)
 	}
@@ -233,7 +233,7 @@ func TestUnmappedFields(t *testing.T) {
 
 func TestResolverFor(t *testing.T) {
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "agy")
+	bin := filepath.Join(dir, "mycli")
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o700); err != nil { //nolint:gosec // test fixture executable
 		t.Fatal(err)
 	}
@@ -243,12 +243,12 @@ func TestResolverFor(t *testing.T) {
 		want BinarySource
 	}{{config.LaunchHarness{Bin: bin}, BinaryHarnessConfig}, {config.LaunchHarness{}, BinaryPATH}} {
 		lc := agyConfig(config.LaunchDefaults{}, tc.h)
-		got, err := ResolverFor(lc)("agy", lc.Defaults)
+		got, err := ResolverFor(lc)("mycli", lc.Defaults)
 		if err != nil || got.Path != bin || got.Source != tc.want {
 			t.Errorf("bin %q: %+v, %v; want source %q", tc.h.Bin, got, err, tc.want)
 		}
 	}
-	if _, err := ResolverFor(config.LaunchConfig{})("agy", config.LaunchDefaults{}); err == nil {
+	if _, err := ResolverFor(config.LaunchConfig{})("mycli", config.LaunchDefaults{}); err == nil {
 		t.Error("an undeclared harness on PATH was resolved")
 	}
 }
@@ -270,7 +270,7 @@ func TestValidate_BuiltinHarnessIgnoresACarriedTable(t *testing.T) {
 }
 
 func TestUsageHarness(t *testing.T) {
-	for in, want := range map[string]string{"claude": "claude", "codex": "codex", "pi": "pi", "agy": "custom"} {
+	for in, want := range map[string]string{"claude": "claude", "codex": "codex", "pi": "pi", "agy": "agy", "mycli": "custom"} {
 		if got := UsageHarness(in); got != want {
 			t.Errorf("UsageHarness(%q) = %q, want %q", in, got, want)
 		}

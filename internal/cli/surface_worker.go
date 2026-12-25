@@ -717,9 +717,6 @@ var errReadOnlyNotClaude = errors.New("--read-only runs claude only: forgectl ha
 // after it.
 func checkProfileHarness(lc config.LaunchConfig, worktree string, spec workerSpec) error {
 	claudeOnly := spec.configDir != "" || spec.readOnly
-	if !claudeOnly && len(lc.Harnesses) == 0 {
-		return nil
-	}
 	harness := spec.harness
 	if harness == "" {
 		p, err := launch.Resolve(lc, worktree)

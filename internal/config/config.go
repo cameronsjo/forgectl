@@ -333,7 +333,7 @@ func (w LaunchWorker) isZero() bool {
 // nothing. The whole point of the key is raising or lowering a derived level,
 // not suppressing one.
 type LaunchDefaults struct {
-	Harness         string            `toml:"harness"` // claude (default) | codex | pi
+	Harness         string            `toml:"harness"` // claude (default) | codex | pi | agy
 	Model           string            `toml:"model"`
 	Provider        string            `toml:"provider"` // Pi provider; empty = Pi's own default
 	Effort          string            `toml:"effort"`   // low|medium|high|xhigh|max; unset = derived from Model
@@ -346,6 +346,7 @@ type LaunchDefaults struct {
 	BinaryPath      string            `toml:"binary_path"`       // explicit claude path; env FORGECTL_CLAUDE_BIN wins
 	CodexBinaryPath string            `toml:"codex_binary_path"` // env FORGECTL_CODEX_BIN wins
 	PiBinaryPath    string            `toml:"pi_binary_path"`    // env FORGECTL_PI_BIN wins
+	AgyBinaryPath   string            `toml:"agy_binary_path"`   // env FORGECTL_AGY_BIN wins
 
 	// binaryTrust is why the file each binary path came from cannot be trusted
 	// to choose an executable (BinaryFileError). Unexported, so the decoder
@@ -356,7 +357,7 @@ type LaunchDefaults struct {
 // binaryTrust holds one verdict per harness binary key. A key a legacy file
 // filled in a merge carries the legacy refusal, whatever config.toml's own
 // verdict is.
-type binaryTrust struct{ claude, codex, pi error }
+type binaryTrust struct{ claude, codex, pi, agy error }
 
 // ErrLegacyBinaryPath is the verdict on a binary path read from the legacy
 // claunch config: that reader cannot judge who could write the file, so a
@@ -364,7 +365,7 @@ type binaryTrust struct{ claude, codex, pi error }
 var ErrLegacyBinaryPath = errors.New("a binary path from the legacy claunch config is not judged for who could write the file; set it in [launch.defaults] in config.toml")
 
 // BinaryFileError says why the file the binary path for harness (claude,
-// codex or pi) came from cannot be trusted to choose an executable to run:
+// codex, pi or agy) came from cannot be trusted to choose an executable to run:
 // owned by someone other than you or root, writable by group or other, or a
 // legacy file. Nil when it can, when no file was read, or for any other
 // harness. It was decided from the descriptor LoadPath read.
@@ -376,6 +377,8 @@ func (d LaunchDefaults) BinaryFileError(harness string) error {
 		return d.binaryTrust.codex
 	case "pi":
 		return d.binaryTrust.pi
+	case "agy":
+		return d.binaryTrust.agy
 	}
 	return nil
 }
@@ -401,6 +404,7 @@ func (lc LaunchConfig) WithBinaryTrustFrom(base LaunchConfig) LaunchConfig {
 	carry(d.BinaryPath, b.BinaryPath, &d.binaryTrust.claude, &b.binaryTrust.claude)
 	carry(d.CodexBinaryPath, b.CodexBinaryPath, &d.binaryTrust.codex, &b.binaryTrust.codex)
 	carry(d.PiBinaryPath, b.PiBinaryPath, &d.binaryTrust.pi, &b.binaryTrust.pi)
+	carry(d.AgyBinaryPath, b.AgyBinaryPath, &d.binaryTrust.agy, &b.binaryTrust.agy)
 	lc.Harnesses = harnessesWithTrustFrom(lc.Harnesses, base.Harnesses)
 	return lc
 }
@@ -421,12 +425,13 @@ func (lc LaunchConfig) WithoutLegacyBinaryPaths() (LaunchConfig, []string) {
 	drop("binary_path", &d.BinaryPath, d.binaryTrust.claude)
 	drop("codex_binary_path", &d.CodexBinaryPath, d.binaryTrust.codex)
 	drop("pi_binary_path", &d.PiBinaryPath, d.binaryTrust.pi)
+	drop("agy_binary_path", &d.AgyBinaryPath, d.binaryTrust.agy)
 	return lc, dropped
 }
 
 // untrustedLegacy marks every binary path in lc as read from the legacy file.
 func untrustedLegacy(lc LaunchConfig) LaunchConfig {
-	lc.Defaults.binaryTrust = binaryTrust{ErrLegacyBinaryPath, ErrLegacyBinaryPath, ErrLegacyBinaryPath}
+	lc.Defaults.binaryTrust = binaryTrust{ErrLegacyBinaryPath, ErrLegacyBinaryPath, ErrLegacyBinaryPath, ErrLegacyBinaryPath}
 	return lc
 }
 
@@ -1263,7 +1268,7 @@ func (d LaunchDefaults) isZero() bool {
 	return d.Harness == "" && d.Model == "" && d.Provider == "" && d.Effort == "" && d.PermissionMode == "" &&
 		d.AllowDanger == nil && d.ApprovalPolicy == "" && d.Sandbox == "" &&
 		len(d.Env) == 0 && len(d.AddDir) == 0 && d.BinaryPath == "" &&
-		d.CodexBinaryPath == "" && d.PiBinaryPath == ""
+		d.CodexBinaryPath == "" && d.PiBinaryPath == "" && d.AgyBinaryPath == ""
 }
 
 // LoadPath reads the config file at the already-resolved path of a process
@@ -1974,6 +1979,7 @@ func MergeLegacyIntoLaunch(cfg Config, legacy LaunchConfig) (merged LaunchConfig
 	fillBinary(&d.BinaryPath, l.BinaryPath, &d.binaryTrust.claude)
 	fillBinary(&d.CodexBinaryPath, l.CodexBinaryPath, &d.binaryTrust.codex)
 	fillBinary(&d.PiBinaryPath, l.PiBinaryPath, &d.binaryTrust.pi)
+	fillBinary(&d.AgyBinaryPath, l.AgyBinaryPath, &d.binaryTrust.agy)
 
 	if d.AllowDanger == nil && l.AllowDanger != nil {
 		v := *l.AllowDanger

@@ -68,7 +68,7 @@ func CheckHarnessFile(path string, lc LaunchConfig) error {
 // setFileTrust records one file's verdict on every key in lc that can choose
 // what to run.
 func (lc *LaunchConfig) setFileTrust(trust error) {
-	lc.Defaults.binaryTrust = binaryTrust{trust, trust, trust}
+	lc.Defaults.binaryTrust = binaryTrust{trust, trust, trust, trust}
 	for name, h := range lc.Harnesses {
 		h.fileTrust = trust
 		lc.Harnesses[name] = h

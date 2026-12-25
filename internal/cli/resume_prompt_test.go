@@ -105,8 +105,8 @@ func TestResumeSession_DeclaredHarnessModelStaysOut(t *testing.T) {
 	pinResumePaths(t)
 	pinCwd(t)
 	cfg := usageResumeConfig(false)
-	cfg.Launch.Defaults.Harness, cfg.Launch.Defaults.Model = "agy", "gemini-x"
-	cfg.Launch.Harnesses = map[string]config.LaunchHarness{"agy": {}}
+	cfg.Launch.Defaults.Harness, cfg.Launch.Defaults.Model = "mycli", "gemini-x"
+	cfg.Launch.Harnesses = map[string]config.LaunchHarness{"mycli": {}}
 	cmd, out, _ := newTestCmd()
 	if err := resumeSessionWith(cmd, cfg, nil, deadSession(t), resumeFlags{dryRun: true}); err != nil {
 		t.Fatal(err)
