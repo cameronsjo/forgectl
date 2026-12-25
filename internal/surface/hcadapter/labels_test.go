@@ -99,6 +99,9 @@ func TestStampAgentRefusesInvalidValues(t *testing.T) {
 }
 
 func TestParseAgentLabels(t *testing.T) {
+	if !ValidAgentKind("agy") {
+		t.Error("ValidAgentKind(agy) = false, want true")
+	}
 	got := ParseAgentLabels(map[string]string{
 		LabelAgentKind:    "pi",
 		LabelAgentSession: "sess_1-a",

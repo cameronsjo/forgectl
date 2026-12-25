@@ -18,7 +18,7 @@ func TestDeclaredHarness_CLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stub := filepath.Join(tmp, "agy")
+	stub := filepath.Join(tmp, "mycli")
 	if err := os.WriteFile(stub, []byte("#!/bin/sh\nprintf '<%s>' \"$@\"\n"), 0o700); err != nil { //nolint:gosec // test fixture executable
 		t.Fatal(err)
 	}
@@ -51,9 +51,9 @@ func TestDeclaredHarness_CLI(t *testing.T) {
 		return out.String(), errOut.String(), err
 	}
 
-	body := "[launch.defaults]\nharness = \"agy\"\nmodel = \"m1\"\n" +
-		"[launch.harnesses.agy]\nbin = " + jsonString(t, stub) + "\npassthrough_subcommands = [\"mcp\"]\nprint_flags = [\"-p\"]\n" +
-		"[launch.harnesses.agy.permission_modes]\nplan = [\"--mode\", \"plan\"]\n"
+	body := "[launch.defaults]\nharness = \"mycli\"\nmodel = \"m1\"\n" +
+		"[launch.harnesses.mycli]\nbin = " + jsonString(t, stub) + "\npassthrough_subcommands = [\"mcp\"]\nprint_flags = [\"-p\"]\n" +
+		"[launch.harnesses.mycli.permission_modes]\nplan = [\"--mode\", \"plan\"]\n"
 	write(body, 0o600)
 
 	for _, tc := range []struct {
@@ -78,7 +78,7 @@ func TestDeclaredHarness_CLI(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &doc); err != nil {
 		t.Fatal(err)
 	}
-	if doc.Harness != "agy" || !slices.Equal(doc.UnmappedFields, []string{"model"}) || doc.Worker == nil || doc.Worker.Refused == "" {
+	if doc.Harness != "mycli" || !slices.Equal(doc.UnmappedFields, []string{"model"}) || doc.Worker == nil || doc.Worker.Refused == "" {
 		t.Errorf("which --json = %s", out)
 	}
 	if out, _, err = run("launch", "which"); err != nil || !strings.Contains(out, "not passed") {
@@ -87,7 +87,7 @@ func TestDeclaredHarness_CLI(t *testing.T) {
 	if out, _, err = run("config"); err != nil || !strings.Contains(out, "launch.bin") || !strings.Contains(out, stub) {
 		t.Errorf("config does not show the declared harness's binary: %v\n%s", err, out)
 	}
-	if out, stderr, err = run("launch", "doctor"); err != nil || !strings.Contains(out, "agy found") {
+	if out, stderr, err = run("launch", "doctor"); err != nil || !strings.Contains(out, "mycli found") {
 		t.Errorf("doctor: %v\n%s%s", err, out, stderr)
 	}
 
@@ -132,7 +132,7 @@ func TestDeclaredHarness_CLI(t *testing.T) {
 }
 
 func TestAgentKind(t *testing.T) {
-	for harness, want := range map[string]string{"claude": "claude", "codex": "codex", "pi": "pi", "agy": ""} {
+	for harness, want := range map[string]string{"claude": "claude", "codex": "codex", "pi": "pi", "agy": "agy", "mycli": ""} {
 		if got := agentKind(harness); got != want {
 			t.Errorf("agentKind(%q) = %q, want %q", harness, got, want)
 		}

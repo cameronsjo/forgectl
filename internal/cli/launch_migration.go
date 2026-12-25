@@ -156,6 +156,7 @@ func binaryKeysNotUsed(keys []string, own config.LaunchDefaults) []string {
 		"binary_path":       own.BinaryPath,
 		"codex_binary_path": own.CodexBinaryPath,
 		"pi_binary_path":    own.PiBinaryPath,
+		"agy_binary_path":   own.AgyBinaryPath,
 	}
 	var out []string
 	for _, k := range keys {

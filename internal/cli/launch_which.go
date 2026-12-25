@@ -17,6 +17,7 @@ import (
 func newLaunchWhichCmd(boundary *config.LegacyMigrationBoundary, cfg config.Config, th theme.Theme) *cobra.Command {
 	var (
 		asJSON       bool
+		harnessName  string
 		roleName     string
 		allowGuarded bool
 	)
@@ -44,6 +45,12 @@ func newLaunchWhichCmd(boundary *config.LegacyMigrationBoundary, cfg config.Conf
 			profile, err := launch.Resolve(lc, cwd)
 			if err != nil {
 				return WithExitCode(termsafe.Error(err), exitUsage)
+			}
+			if harnessName != "" {
+				profile, err = launch.ApplyHarnessOverride(profile, lc, harnessName)
+				if err != nil {
+					return WithExitCode(termsafe.Error(err), exitUsage)
+				}
 			}
 			// The injected block is not part of the profile, so without this
 			// `which` reports a posture that omits variables the launch will
@@ -113,6 +120,7 @@ func newLaunchWhichCmd(boundary *config.LegacyMigrationBoundary, cfg config.Conf
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false,
 		`emit {"directory":...,"run_directory":...,"config":...,"config_path":...,"config_note":...,"matched":...,"harness":...,"model":...,"effort":...,"permission_mode":...,"allow_danger":...,"env_keys":[...],"injected_env_keys":[...],"add_dir":[...]} to stdout, plus "refused_matches":[{"match":...,"symlink":...,"worktree":...}] when a project block was refused here, and "unmapped_fields":[...] when a harness declared in [launch.harnesses] is not passed some of them, or "refused":... when a launch would refuse it`)
+	cmd.Flags().StringVar(&harnessName, "harness", "", "override the resolved harness (claude, codex, pi, agy, or a name from [launch.harnesses])")
 	cmd.Flags().StringVar(&roleName, "role", "", "preview a [launch.roles.<name>] role profile alongside the resolved directory profile")
 	cmd.Flags().BoolVar(&allowGuarded, "allow-guarded-plugin-disable", false, "bypass the fail-closed guard-hook safety check when previewing --role disable_plugins")
 	return cmd
@@ -454,6 +462,11 @@ func printLaunchProfile(w io.Writer, th theme.Theme, p launch.Profile, cwd, runD
 	case "codex":
 		row("approval", p.ApprovalPolicy)
 		row("sandbox", p.Sandbox)
+	case "agy":
+		if p.Effort != "" {
+			row("effort", p.Effort)
+		}
+		row("permission", p.PermissionMode)
 	case "claude":
 		// Omitted rather than shown empty when no level resolved: an absent
 		// --effort means Claude Code's own default applies, which is a

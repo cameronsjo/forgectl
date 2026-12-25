@@ -42,6 +42,8 @@ func TestPolicy_ProvenanceGate(t *testing.T) {
 		launch.BinaryCodexConfig,
 		launch.BinaryPiEnv,
 		launch.BinaryPiConfig,
+		launch.BinaryAgyEnv,
+		launch.BinaryAgyConfig,
 		launch.BinaryHarnessConfig,
 	}
 	for _, source := range sources {

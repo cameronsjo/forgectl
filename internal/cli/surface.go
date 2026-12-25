@@ -48,7 +48,7 @@ func newSurfaceCmd(deps module.Deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "surface",
 		Short: "Start a harness in a terminal manager, invocation hidden",
-		Long: `surface starts a harness (claude, codex, pi) inside a terminal manager —
+		Long: `surface starts a harness (claude, codex, pi, agy) inside a terminal manager —
 hc (herdr-core), the only one it drives — without the manager ever seeing
 the harness invocation.
 
@@ -131,6 +131,7 @@ func newSurfaceLaunchCmd(deps module.Deps) *cobra.Command {
 		role                      string
 		allowGuardedPluginDisable bool
 		noDanger                  bool
+		yolo                      bool
 		readOnly                  bool
 		envFile                   string
 	)
@@ -310,6 +311,7 @@ row whose terminal hc proves gone, such as one on a core whose state was wiped.
 				Role:                     role,
 				AllowUnsafePluginDisable: allowGuardedPluginDisable,
 				NoDanger:                 noDanger,
+				Yolo:                     yolo,
 				ReadOnly:                 readOnly,
 				EnvFile:                  envFile,
 				EnvFileGiven:             cmd.Flags().Changed("env-file"),
@@ -332,7 +334,7 @@ row whose terminal hc proves gone, such as one on a core whose state was wiped.
 	cmd.Flags().StringVar(&worktree, "worktree", "",
 		"start a worker on this branch in its own git worktree under <repo>/.claude/worktrees/<name> (--surface hc; --name required)")
 	cmd.Flags().StringVar(&harness, "harness", "",
-		"run this harness instead of the one the directory's launch profile names (claude, codex, pi, or a name from [launch.harnesses])")
+		"run this harness instead of the one the directory's launch profile names (claude, codex, pi, agy, or a name from [launch.harnesses])")
 	cmd.Flags().BoolVar(&here, "here", false,
 		"start claude in the target itself, not at its repository root when the .claude settings live there (claude only; no effect on workers or codex)")
 	cmd.Flags().StringVar(&brief, "brief", "",
@@ -357,6 +359,8 @@ row whose terminal hc proves gone, such as one on a core whose state was wiped.
 		"bypass the fail-closed guard-hook safety check for --role disable_plugins")
 	cmd.Flags().BoolVar(&noDanger, "no-danger", false,
 		"turn allow_danger off for this launch, and refuse one that would still reach bypassPermissions (also "+noDangerEnv+")")
+	cmd.Flags().BoolVar(&yolo, "yolo", false,
+		"elevate an interactive launch to full bypass (refused on workers, handoffs, --no-danger, or allow_danger = false)")
 	cmd.Flags().BoolVar(&readOnly, "read-only", false,
 		"start a claude worker with no worktree, in the repository root, that can read files and nothing else: no write, shell, web or MCP tool (--surface hc; --name required; not with --worktree)")
 	cmd.Flags().StringVar(&envFile, "env-file", "",
@@ -392,6 +396,7 @@ type surfaceLaunchOptions struct {
 	Role                     string
 	AllowUnsafePluginDisable bool
 	NoDanger                 bool
+	Yolo                     bool
 	// ReadOnly starts a read-only worker in the repository's own checkout.
 	ReadOnly bool
 	// EnvFile is the file of task credentials a worker gets, or "".
@@ -418,12 +423,18 @@ func runSurfaceLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOp
 	// A handoff runs these same checks inside its wrapper, so every refusal
 	// of one names its brief.
 	if opts.Worktree == "" && !opts.ReadOnly && opts.Brief != "" {
+		if opts.Yolo {
+			return WithExitCode(fmt.Errorf("%w: --yolo is not allowed for a handoff", launch.ErrHandoffPosture), exitUsage)
+		}
 		return runHandoffLaunch(cmd, deps, opts)
 	}
 	if err := checkSurfaceLaunchCommon(opts); err != nil {
 		return err
 	}
 	if opts.Worktree != "" || opts.ReadOnly {
+		if opts.Yolo {
+			return WithExitCode(fmt.Errorf("%w: --yolo is not allowed for a worker", launch.ErrWorkerPosture), exitUsage)
+		}
 		return runWorkerLaunch(cmd, deps, opts)
 	}
 	if err := refuseWorkerOnlyFlags(opts); err != nil {
@@ -509,7 +520,7 @@ func runInteractiveLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaun
 		return WithExitCode(termsafe.Error(err), exitUsage)
 	}
 
-	built, err := buildSurfaceLaunchInvocation(deps.Cfg.Launch, target, injected, unset, opts.Harness, opts.Here, opts.Role, opts.AllowUnsafePluginDisable, opts.NoDanger, h.prompt(), cmd.ErrOrStderr())
+	built, err := buildSurfaceLaunchInvocationWithYolo(deps.Cfg.Launch, target, injected, unset, opts.Harness, opts.Here, opts.Role, opts.AllowUnsafePluginDisable, opts.NoDanger, opts.Yolo, h.prompt(), cmd.ErrOrStderr())
 	if err != nil {
 		return err
 	}
@@ -806,6 +817,10 @@ func displayNameFor(explicit, target string) string {
 // A non-empty prompt makes it a handoff launch (launch.InvocationRequest
 // Handoff): the same interactive invocation with the prompt as its first turn.
 func buildSurfaceLaunchInvocation(cfg config.LaunchConfig, target string, injected map[string]string, unset []string, harness string, here bool, role string, allowUnsafePluginDisable, noDanger bool, prompt string, stderr io.Writer) (launch.BuiltInvocation, error) {
+	return buildSurfaceLaunchInvocationWithYolo(cfg, target, injected, unset, harness, here, role, allowUnsafePluginDisable, noDanger, false, prompt, stderr)
+}
+
+func buildSurfaceLaunchInvocationWithYolo(cfg config.LaunchConfig, target string, injected map[string]string, unset []string, harness string, here bool, role string, allowUnsafePluginDisable, noDanger, yolo bool, prompt string, stderr io.Writer) (launch.BuiltInvocation, error) {
 	req := surfaceInvocationRequest(cfg, target, injected, unset, harness)
 	// --no-danger, or FORGECTL_LAUNCH_NO_DANGER, as for `forgectl launch`
 	// (CAM-2422). A worker launch needs neither: its floor already clears
@@ -815,6 +830,7 @@ func buildSurfaceLaunchInvocation(cfg config.LaunchConfig, target string, inject
 		_, _ = fmt.Fprintln(stderr, "forgectl: "+warn)
 	}
 	req.NoDanger = noDanger || envNoDanger
+	req.Yolo = yolo
 	req.StayInCWD = here
 	req.Prompt = prompt
 	req.Handoff = prompt != ""

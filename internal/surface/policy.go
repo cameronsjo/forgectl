@@ -75,6 +75,7 @@ func (p Policy) AcceptBinary(b launch.ResolvedBinary, self string) error {
 	case launch.BinaryClaudeEnv, launch.BinaryClaudeConfig,
 		launch.BinaryCodexEnv, launch.BinaryCodexConfig,
 		launch.BinaryPiEnv, launch.BinaryPiConfig,
+		launch.BinaryAgyEnv, launch.BinaryAgyConfig,
 		launch.BinaryHarnessConfig:
 		// An explicit selection is operator intent. It is deliberately not a
 		// claim that the binary is an official harness: an intentional wrapper

@@ -15,7 +15,7 @@ import (
 // `forgectl launch init`. Values mirror the built-in defaults so an untouched
 // scaffold is a no-op posture.
 const launchScaffold = `
-# ── launch: per-project Claude/Codex/Pi launcher (forgectl launch) ──────────
+# ── launch: per-project Claude/Codex/Pi/Agy launcher (forgectl launch) ──────
 # Resolution: expand ~, pick the [[launch.project]] whose match is the longest
 # path-prefix of the real cwd, then merge over [launch.defaults].
 #   scalars: project wins when set; Claude remains the compatibility default
@@ -37,7 +37,7 @@ const launchScaffold = `
 #   schema_version  the row format
 #   ts              a UTC timestamp, to the second
 #   event           always "exec_attempt"
-#   harness         "claude", "codex", "pi", or "custom" for a declared one
+#   harness         "claude", "codex", "pi", "agy", or "custom" for a declared one
 #   model           the resolved model, "" for the harness default
 #   session_mode    new | resume | fork | unknown
 #   posture         default | builder | agents
@@ -60,8 +60,8 @@ const launchScaffold = `
 usage_stats = false
 
 [launch.defaults]
-harness         = "claude"   # "claude" (default), "codex", or "pi"
-model           = "opus"     # remove or replace for Codex/Pi
+harness         = "claude"   # "claude" (default), "codex", "pi", or "agy"
+model           = "opus"     # remove or replace for Codex/Pi/Agy
 # effort        = "medium"   # low|medium|high|xhigh|max; unset = derived from model
 permission_mode = "plan"     # Claude starts in plan; plan|default|manual|acceptEdits|auto|dontAsk|bypassPermissions, anything else is refused
 allow_danger    = true       # adds --allow-dangerously-skip-permissions (reachable, not on)
@@ -73,6 +73,8 @@ allow_danger    = true       # adds --allow-dangerously-skip-permissions (reacha
 # Pi-native settings (used when harness = "pi"):
 # provider       = "lm-studio" # optional; unset = Pi's configured/default provider
 # pi_binary_path = ""          # $FORGECTL_PI_BIN overrides this
+# Antigravity CLI settings (used when harness = "agy"):
+# agy_binary_path = ""         # $FORGECTL_AGY_BIN overrides this
 
 # Per-project overrides — add as many [[launch.project]] blocks as you like.
 # [[launch.project]]
@@ -83,12 +85,12 @@ allow_danger    = true       # adds --allow-dangerously-skip-permissions (reacha
 # add_dir = ["~/Projects/minute/shared"]
 
 # Another agent CLI: declare it, then select it with harness = "<name>".
-# [launch.harnesses.agy]
-# bin                     = "~/.local/bin/agy"   # unset = agy on $PATH
-# passthrough_subcommands = ["mcp", "update"]    # run with nothing added
-# print_flags             = ["-p", "--print"]    # get default_args and the permission mode
+# [launch.harnesses.my-agent]
+# bin                     = "~/.local/bin/my-agent" # unset = my-agent on $PATH
+# passthrough_subcommands = ["mcp", "update"]       # run with nothing added
+# print_flags             = ["-p", "--print"]       # get default_args and the permission mode
 # model_args              = ["--model", "{value}"]
-# [launch.harnesses.agy.permission_modes]        # a mode missing here refuses the launch
+# [launch.harnesses.my-agent.permission_modes]      # a mode missing here refuses the launch
 # plan        = ["--mode", "plan"]
 # acceptEdits = ["--mode", "accept-edits"]
 

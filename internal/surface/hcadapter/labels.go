@@ -31,7 +31,7 @@ const maxAgentLabelLen = 64
 // AgentIdentity holds the canonical agent.* labels stamped on an hc terminal.
 // Empty fields are omitted when stamping.
 type AgentIdentity struct {
-	// Kind is the harness kind: "claude", "codex", or "pi".
+	// Kind is the harness kind: "claude", "codex", "pi", or "agy".
 	Kind string
 	// Session is the agent session id, when known at launch.
 	Session string
@@ -44,7 +44,7 @@ type AgentIdentity struct {
 // ValidAgentKind reports whether s is one of the canonical agent.kind values.
 func ValidAgentKind(s string) bool {
 	switch s {
-	case "claude", "codex", "pi":
+	case "claude", "codex", "pi", "agy":
 		return true
 	}
 	return false
@@ -92,7 +92,7 @@ func isAlnum(c byte) bool {
 // Validate checks every non-empty field of id before it can reach hc's argv.
 func (id AgentIdentity) Validate() error {
 	if id.Kind != "" && !ValidAgentKind(id.Kind) {
-		return fmt.Errorf("%w: %s must be claude, codex, or pi", ErrBadAgentIdentity, LabelAgentKind)
+		return fmt.Errorf("%w: %s must be claude, codex, pi, or agy", ErrBadAgentIdentity, LabelAgentKind)
 	}
 	if id.Session != "" && !ValidAgentSession(id.Session) {
 		return fmt.Errorf("%w: %s must be 1-%d letters, digits, '_' or '-'", ErrBadAgentIdentity, LabelAgentSession, maxAgentLabelLen)

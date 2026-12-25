@@ -95,17 +95,19 @@ func newLaunchCmd(deps module.Deps) *cobra.Command {
 		Use:         "launch [harness args…]",
 		Annotations: map[string]string{rootHelpUseAnnotation: "launch [args…]"},
 		Aliases:     []string{"cl"},
-		Short:       "Per-project launcher for Claude Code, Codex CLI, or Pi",
+		Short:       "Per-project launcher for Claude Code, Codex CLI, Pi, or Antigravity CLI",
 		Long: `launch resolves a per-project profile from your working directory,
 then execs the configured harness with that posture — no prompts.
 
   forgectl launch                 drop straight into the resolved profile
   forgectl launch <args…>          apply the profile and pass args through
   forgectl launch agents …         Claude-only agent-management passthrough
-  forgectl launch mcp …            Claude subcommands run with no posture
+  forgectl launch mcp …            subcommands run with no posture
   forgectl launch -p …             print mode: only the permission mode
   forgectl launch -- <args…>       skip launch's own verbs; "--" is dropped
   forgectl launch --here [args…]   stay in this directory (see below)
+  forgectl launch --harness <name> override the resolved harness for this launch
+  forgectl launch --yolo [args…]   elevate an interactive launch to full bypass
   forgectl launch --role <name>    apply a [launch.roles.<name>] role profile
   forgectl launch --dry-run […]    print the resolved invocation without starting it
   forgectl launch --no-danger […]  turn allow_danger off for this launch only
@@ -119,6 +121,12 @@ resumes a session (-c, --continue, -r, --resume, --from-pr, --teleport) never
 moves, since Claude Code keeps sessions per directory. After a move, relative paths in arguments
 and prompts resolve against the root; --here, as the first argument, keeps the
 session (and those paths) where it was started.
+
+--yolo elevates an interactive launch to full bypass (bypassPermissions on
+claude/agy, danger-full-access + never on codex, unchanged on pi, or the
+bypassPermissions entry of a declared harness). It fails closed under
+--no-danger, FORGECTL_LAUNCH_NO_DANGER, allow_danger = false, workers, and
+handoffs.
 
 --no-danger, or FORGECTL_LAUNCH_NO_DANGER=1, drops
 --allow-dangerously-skip-permissions whatever allow_danger says, and refuses a
@@ -179,7 +187,7 @@ func launchExec(boundary *config.LegacyMigrationBoundary, cfg config.Config, arg
 	// a forgectl verb. The harness never sees it. Everything below, usage
 	// classification included, reads the consumed args.
 	//
-	// Leading forgectl-owned flags (--here, --role, --dry-run,
+	// Leading forgectl-owned flags (--here, --harness, --yolo, --role, --dry-run,
 	// --allow-guarded-plugin-disable, --no-danger) are consumed only before `--` or the
 	// first non-forgectl token; anything after them is still the harness's.
 	args, ownFlags, err := consumeLaunchFlags(args)
@@ -232,6 +240,8 @@ func launchExec(boundary *config.LegacyMigrationBoundary, cfg config.Config, arg
 		// is a terminal is what claude itself will see (forgectl#795).
 		StdoutTerminal:           launchStdoutIsTerminal(),
 		StayInCWD:                ownFlags.here,
+		Harness:                  ownFlags.harness,
+		Yolo:                     ownFlags.yolo,
 		Role:                     ownFlags.role,
 		AllowUnsafePluginDisable: ownFlags.allowGuardedPluginDisable,
 		NoDanger:                 noDanger,
@@ -282,6 +292,8 @@ func launchExec(boundary *config.LegacyMigrationBoundary, cfg config.Config, arg
 // launch.SettingsRoot for where it would otherwise run.
 const (
 	hereFlag                      = "--here"
+	harnessFlag                   = "--harness"
+	yoloFlag                      = "--yolo"
 	roleFlag                      = "--role"
 	dryRunFlag                    = "--dry-run"
 	allowGuardedPluginDisableFlag = "--allow-guarded-plugin-disable"
@@ -319,16 +331,18 @@ func noDangerFromEnv(lookup func(string) (string, bool)) (on bool, warning strin
 
 type launchOwnFlags struct {
 	here                      bool
+	harness                   string
+	yolo                      bool
 	role                      string
 	dryRun                    bool
 	allowGuardedPluginDisable bool
 	noDanger                  bool
 }
 
-// consumeLaunchFlags consumes leading forgectl-owned flags (--here, --role,
-// --dry-run, --allow-guarded-plugin-disable, --no-danger) in any order before `--` or the
-// first non-forgectl token. Everything from that point onward belongs to the
-// harness untouched.
+// consumeLaunchFlags consumes leading forgectl-owned flags (--here, --harness,
+// --yolo, --role, --dry-run, --allow-guarded-plugin-disable, --no-danger) in
+// any order before `--` or the first non-forgectl token. Everything from that
+// point onward belongs to the harness untouched.
 func consumeLaunchFlags(args []string) ([]string, launchOwnFlags, error) {
 	var f launchOwnFlags
 	for len(args) > 0 {
@@ -336,6 +350,9 @@ func consumeLaunchFlags(args []string) ([]string, launchOwnFlags, error) {
 		switch {
 		case tok == hereFlag:
 			f.here = true
+			args = args[1:]
+		case tok == yoloFlag:
+			f.yolo = true
 			args = args[1:]
 		case tok == dryRunFlag:
 			f.dryRun = true
@@ -345,6 +362,19 @@ func consumeLaunchFlags(args []string) ([]string, launchOwnFlags, error) {
 			args = args[1:]
 		case tok == noDangerFlag:
 			f.noDanger = true
+			args = args[1:]
+		case tok == harnessFlag:
+			if len(args) < 2 || strings.TrimSpace(args[1]) == "" {
+				return nil, launchOwnFlags{}, errors.New("--harness requires a harness name")
+			}
+			f.harness = args[1]
+			args = args[2:]
+		case strings.HasPrefix(tok, harnessFlag+"="):
+			val := strings.TrimPrefix(tok, harnessFlag+"=")
+			if strings.TrimSpace(val) == "" {
+				return nil, launchOwnFlags{}, errors.New("--harness requires a harness name")
+			}
+			f.harness = val
 			args = args[1:]
 		case tok == roleFlag:
 			if len(args) < 2 || strings.TrimSpace(args[1]) == "" {

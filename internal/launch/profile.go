@@ -29,7 +29,7 @@ var EffortLevels = []string{"low", "medium", "high", "xhigh", "max"}
 func (p Profile) Validate() error {
 	if !isBuiltinHarness(p.Harness) {
 		if p.Custom == nil {
-			return fmt.Errorf("unsupported launch harness %s: want claude, codex, or pi, or a name declared in [launch.harnesses]", termsafe.QuoteArgMax(p.Harness, 0))
+			return fmt.Errorf("unsupported launch harness %s: want claude, codex, pi, or agy, or a name declared in [launch.harnesses]", termsafe.QuoteArgMax(p.Harness, 0))
 		}
 		if err := checkHarness(p.Harness, *p.Custom); err != nil {
 			return err
@@ -47,9 +47,20 @@ func (p Profile) Validate() error {
 	// Custom is read only under a declared name: a caller that forces Harness to
 	// claude may still carry the table of the profile it started from.
 	declared := !isBuiltinHarness(p.Harness)
-	if (p.Harness == "claude" || declared) && p.PermissionMode != "" {
+	if (p.Harness == "claude" || p.Harness == "agy" || declared) && p.PermissionMode != "" {
 		if err := claudePermissionRank.check(p.PermissionMode); err != nil {
 			return err
+		}
+	}
+	if p.Harness == "agy" {
+		if p.PermissionMode == "dontAsk" {
+			return fmt.Errorf(`permission_mode "dontAsk" has no Antigravity CLI equivalent; use plan, default, acceptEdits, auto, or bypassPermissions`)
+		}
+		if oneOf(strings.TrimSuffix(p.Model, "[1m]"), "opus", "sonnet", "haiku", "fable", "opusplan") {
+			return fmt.Errorf(
+				"cannot use Claude model %s with Antigravity CLI; remove model to use the agy default or set an Antigravity model id",
+				termsafe.QuoteArgMax(p.Model, 0),
+			)
 		}
 	}
 	if declared {

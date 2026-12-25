@@ -26,7 +26,7 @@ func TestSurfaceLaunch_DeclaredHarness(t *testing.T) {
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	deps := dryRunDeps(t)
-	deps.Cfg.Launch.Harnesses = map[string]config.LaunchHarness{"agy": {
+	deps.Cfg.Launch.Harnesses = map[string]config.LaunchHarness{"mycli": {
 		Bin: stubHarness(t), PermissionModes: map[string][]string{"plan": {"--mode", "plan"}},
 	}}
 	run := func(args ...string) (string, error) {
@@ -34,12 +34,12 @@ func TestSurfaceLaunch_DeclaredHarness(t *testing.T) {
 		var o, e bytes.Buffer
 		cmd.SetOut(&o)
 		cmd.SetErr(&e)
-		cmd.SetArgs(append([]string{top, "--surface", "hc", "--name", "w1", "--harness", "agy"}, args...))
+		cmd.SetArgs(append([]string{top, "--surface", "hc", "--name", "w1", "--harness", "mycli"}, args...))
 		err := cmd.ExecuteContext(t.Context())
 		return o.String(), err
 	}
 
-	if out, err := run("--dry-run"); err != nil || !strings.Contains(out, "harness=agy\n") {
+	if out, err := run("--dry-run"); err != nil || !strings.Contains(out, "harness=mycli\n") {
 		t.Errorf("plain launch: %v\n%s", err, out)
 	}
 	before := repoSnapshot(t, top)

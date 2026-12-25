@@ -1,4 +1,4 @@
-# forgectl launch — per-project Claude Code, Codex, and Pi profiles
+# forgectl launch — per-project Claude Code, Codex, Pi, and Antigravity CLI profiles
 
 > Part of [forgectl](../../README.md) — see the [command roster](../../README.md#command-groups).
 
@@ -11,6 +11,8 @@ forgectl launch agents --json      # pure passthrough (byte-clean); posture inje
 forgectl launch mcp list           # Claude subcommands, -- --help, --version: byte-clean, no posture
 forgectl launch -p "<prompt>"      # print mode: only the profile's --permission-mode is injected
 forgectl launch -- <harness args…> # `--` ends launch verbs: `-- doctor` is claude's, not forgectl's
+forgectl launch --harness <name>  # override the resolved harness for this launch
+forgectl launch --yolo [args…]     # elevate an interactive launch to full bypass
 forgectl launch --here [args…]     # from a repo subfolder: start claude here, not at the repo root
 forgectl launch which              # show the profile resolved for the current directory (alias: config)
 forgectl launch init               # scaffold the [launch] section into config.toml
@@ -21,7 +23,7 @@ forgectl launch doctor             # check harness availability + launch config 
 ```
 
 `forgectl launch` resolves a posture from the `[launch]` section of the same
-`config.toml`, then **execs** Claude Code, Codex CLI, or Pi in place (via
+`config.toml`, then **execs** Claude Code, Codex CLI, Pi, or Antigravity CLI (`agy`) in place (via
 `syscall.Exec`, so Ctrl-C, the TTY, and the exit code pass through untouched).
 There is no prompt — a bare `forgectl launch` drops straight into the resolved
 profile. To resume or fork an earlier session, use `forgectl resume`, which
@@ -30,8 +32,8 @@ tasks. Claude remains the compatibility default.
 
 ```toml
 [launch.defaults]
-harness         = "claude"   # or "codex" / "pi"
-model           = "opus"     # remove or replace for Codex/Pi
+harness         = "claude"   # or "codex" / "pi" / "agy"
+model           = "opus"     # remove or replace for Codex/Pi/Agy
 # effort        = "medium"   # low|medium|high|xhigh|max; unset = derived from model
 permission_mode = "plan"     # Claude starts in plan; plan|default|manual|acceptEdits|auto|dontAsk|bypassPermissions, anything else is refused
 allow_danger    = true       # adds --allow-dangerously-skip-permissions (reachable, not on)
@@ -43,6 +45,8 @@ allow_danger    = true       # adds --allow-dangerously-skip-permissions (reacha
 # Pi settings when harness = "pi":
 # provider       = "lm-studio" # optional; unset = Pi's configured/default provider
 # pi_binary_path = ""          # $FORGECTL_PI_BIN overrides this
+# Antigravity CLI settings when harness = "agy":
+# agy_binary_path = ""         # $FORGECTL_AGY_BIN overrides this
 
 [[launch.project]]
 match           = "~/Projects/minute"
@@ -208,7 +212,8 @@ as an ordinary flag, `--here`.
 **Choosing the binary** uses env → config → PATH:
 `FORGECTL_CLAUDE_BIN` / `binary_path` / `claude`, or
 `FORGECTL_CODEX_BIN` / `codex_binary_path` / `codex`, or
-`FORGECTL_PI_BIN` / `pi_binary_path` / `pi`. A declared harness uses its own
+`FORGECTL_PI_BIN` / `pi_binary_path` / `pi`, or
+`FORGECTL_AGY_BIN` / `agy_binary_path` / `agy`. A declared harness uses its own
 [`bin`](#other-agent-clis-launchharnessesname), then `PATH`.
 
 A config key is refused when `config.toml` is owned by someone other than you or root, or is writable by group or other; the environment variable still wins, and a key you did not set is never refused over the file. A binary path read from the legacy `claunch.conf` is refused, and neither migration copies it into `config.toml`: the automatic migration leaves it in the backup (`claunch.conf.bak`, or a suffixed name when that already exists; the notice from the process that migrated prints the name), `launch migrate` leaves it in `claunch.conf`, and each names the key it left out. A process that finds `claunch.conf` already gone and every key it held already set in `config.toml` names the key too, but not the backup, which it did not write. Set it in `[launch.defaults]` in `config.toml`. The verdict comes from the file as it was read; ACLs are not read and the parent directory is not judged.
@@ -358,21 +363,32 @@ A pi worker takes none of the `[launch.worker]` fields: pi has no permission or 
 
 A repo block can only make a worker stricter. Its `plan` wins over `acceptEdits`, and its `bypassPermissions` loses to it. A worker floor then caps every field at `auto`, `workspace-write` and `on-request`. Setting `dontAsk`, `bypassPermissions`, `danger-full-access` or `never` in `[launch.worker]` refuses the launch. `auto` is the built-in value (ADR-0010, 2026-12-18 amendment): a worker's tool calls go to Claude Code's classifier instead of a prompt, and its `--settings` carry `autoMode.classifyAllShell: true`, so every shell command does, even one your allow rules match. That key covers shell commands only: a non-shell allow rule (`WebFetch`, an `mcp__…` tool, a `Write` or `Edit` path) in your settings or the worktree's `.claude/settings.json` still approves its call without the classifier. Set `permission_mode = "acceptEdits"` in `[launch.worker]` to have shell commands off the allow lists wait at a prompt instead; a project block that sets `acceptEdits` or stricter also wins. The same values in a project block are not refused, but they lose to the stricter worker value. A value the tables do not rank is refused wherever a worker reads it: in `[launch.worker]`, and in a project block field for the worker's harness.
 
+Antigravity CLI (`agy`) is built in: `permission_mode` maps to `--sandbox` with
+`--mode plan`, `--mode accept-edits`, or `--mode auto`, `--sandbox` alone for
+`default`/`manual`, and `--dangerously-skip-permissions` (without `--sandbox`)
+for `bypassPermissions`. `dontAsk` and Claude shorthand model aliases (`opus`,
+`sonnet`, `haiku`, `fable`, `opusplan`) are refused. Administrative subcommands
+and `-h`/`--help`/`-v`/`--version` pass through byte-clean; print mode (`-p`,
+`--print`, `--prompt`) passes only the mode flags and operator arguments.
+Pass `--harness agy` to override a Claude default profile, and `--yolo` on any
+interactive launch to elevate to full bypass (failing closed under `--no-danger`,
+`FORGECTL_LAUNCH_NO_DANGER`, `allow_danger = false`, workers, or handoffs).
+
 ### Other agent CLIs: `[launch.harnesses.<name>]`
 
-A harness forgectl has no adapter for is declared in `config.toml`, then selected like a built-in one: `harness = "<name>"` in `[launch.defaults]` or a `[[launch.project]]` block, or `surface launch --harness <name>`. For Antigravity's `agy`:
+A harness forgectl has no adapter for is declared in `config.toml`, then selected like a built-in one: `harness = "<name>"` in `[launch.defaults]` or a `[[launch.project]]` block, or `surface launch --harness <name>`. For example:
 
 ```toml
-[launch.harnesses.agy]
-bin                     = "~/.local/bin/agy"   # absolute or ~/; unset = `agy` on $PATH
-default_args            = []                   # first in every session's arguments
-passthrough_subcommands = ["acp", "agent", "agents", "changelog", "help", "install", "mcp", "mic-serve", "models", "plugin", "plugins", "remote-control", "update"]
+[launch.harnesses.my-agent]
+bin                     = "~/.local/bin/my-agent"   # absolute or ~/; unset = `my-agent` on $PATH
+default_args            = []                        # first in every session's arguments
+passthrough_subcommands = ["mcp", "plugin", "update"]
 print_flags             = ["-p", "--print"]
 model_args              = ["--model", "{value}"]
 effort_args             = ["--effort", "{value}"]
 add_dir_args            = ["--add-dir", "{value}"]
 
-[launch.harnesses.agy.permission_modes]
+[launch.harnesses.my-agent.permission_modes]
 plan              = ["--mode", "plan"]
 acceptEdits       = ["--mode", "accept-edits"]
 auto              = ["--mode", "auto"]
@@ -380,11 +396,11 @@ bypassPermissions = ["--dangerously-skip-permissions"]
 
 [[launch.project]]
 match           = "~/Projects/minute"
-harness         = "agy"
+harness         = "my-agent"
 permission_mode = "acceptEdits"
 ```
 
-The `agy` flags are the ones reported for agy 1.5.16 in [#1543](https://github.com/cameronsjo/forgectl/issues/1543); check them against `agy --help`.
+Check any declared CLI's flags against its `--help`.
 
 - **Arguments, in order:** `default_args`, `add_dir_args` once per directory, the mode's arguments, `model_args`, `effort_args`, then yours. `{value}` is the profile's value; a field with no value or no template adds nothing. If the CLI's directory flag takes several values and nothing follows it, a prompt can be read as one more directory.
 - **Permission modes use forgectl's names.** `permission_modes` maps `plan`, `default`, `manual`, `acceptEdits`, `auto`, `dontAsk` and `bypassPermissions` to the harness's own arguments. The profile default is `plan`. A mode with no entry refuses the launch, and `launch which` says so. For a CLI with no flag for a mode, write `plan = []`: it then starts in its own mode, and `which` lists `permission_mode` as not passed. `sandbox`, `approval_policy` and `provider` are for Codex and Pi, and a declared harness never gets them.

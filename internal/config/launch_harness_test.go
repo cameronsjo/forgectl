@@ -10,12 +10,12 @@ import (
 	"testing"
 )
 
-const harnessBody = `[launch.harnesses.agy]
+const harnessBody = `[launch.harnesses.mycli]
 default_args = ["--sandbox"]
 passthrough_subcommands = ["mcp"]
 print_flags = ["-p"]
 model_args = ["--model", "{value}"]
-[launch.harnesses.agy.permission_modes]
+[launch.harnesses.mycli.permission_modes]
 plan = ["--mode", "plan"]
 `
 
@@ -34,8 +34,8 @@ func TestLaunchHarnesses_Decode(t *testing.T) {
 		DefaultArgs: []string{"--sandbox"}, PassthroughSubcommands: []string{"mcp"}, PrintFlags: []string{"-p"},
 		ModelArgs: []string{"--model", "{value}"}, PermissionModes: map[string][]string{"plan": {"--mode", "plan"}},
 	}
-	if got := cfg.Launch.Harnesses["agy"]; !reflect.DeepEqual(got, want) {
-		t.Errorf("agy = %+v, want %+v", got, want)
+	if got := cfg.Launch.Harnesses["mycli"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("mycli = %+v, want %+v", got, want)
 	}
 }
 
@@ -49,17 +49,17 @@ func TestLaunchHarnesses_FileTrust(t *testing.T) {
 	if err := os.WriteFile(path, []byte(harnessBody), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := LoadPath(path).Launch.Harnesses["agy"].FileError(); err != nil {
+	if err := LoadPath(path).Launch.Harnesses["mycli"].FileError(); err != nil {
 		t.Errorf("a private file was refused: %v", err)
 	}
 	if err := os.Chmod(path, 0o660); err != nil { //nolint:gosec // G302: the test needs a loose mode to prove it is refused
 		t.Fatal(err)
 	}
-	if LoadPath(path).Launch.Harnesses["agy"].FileError() == nil {
+	if LoadPath(path).Launch.Harnesses["mycli"].FileError() == nil {
 		t.Error("LoadPath trusted a group-writable file")
 	}
 	cfg, _ := describeFile(path)
-	if cfg.Launch.Harnesses["agy"].FileError() == nil {
+	if cfg.Launch.Harnesses["mycli"].FileError() == nil {
 		t.Error("describeFile dropped the verdict a launch would refuse on")
 	}
 }
