@@ -297,23 +297,42 @@ func applyWorkerFloor(p Profile) (Profile, error) {
 	return p, nil
 }
 
-// noDangerArgs are the passthrough tokens that reach bypassPermissions on
-// their own. A launch asked to run without allow_danger refuses them rather
-// than pass them, since the operator asked for this launch not to reach
-// bypass at all.
-var noDangerArgs = map[string]bool{
-	"--allow-dangerously-skip-permissions":       true,
-	"--dangerously-skip-permissions":             true,
-	"--dangerously-bypass-approvals-and-sandbox": true,
-	"--permission-mode=bypassPermissions":        true,
+// bypassBoolFlags are the flag names (leading dashes stripped) that reach
+// bypass permissions on their own across claude, agy, and codex. Go's flag
+// package accepts both -flag and --flag as well as =true/1/t/T/TRUE/True.
+var bypassBoolFlags = map[string]bool{
+	"allow-dangerously-skip-permissions":       true,
+	"dangerously-skip-permissions":             true,
+	"dangerously-bypass-approvals-and-sandbox": true,
+}
+
+func isGoBoolTrue(v string) bool {
+	switch v {
+	case "", "1", "t", "T", "true", "TRUE", "True":
+		return true
+	}
+	return false
 }
 
 // bypassArg returns the first argument that reaches bypassPermissions on its
 // own, or "".
 func bypassArg(args []string) string {
 	for i, a := range args {
-		if noDangerArgs[a] || (a == "--permission-mode" && i+1 < len(args) && args[i+1] == bypassMode) {
+		if !strings.HasPrefix(a, "-") || a == "-" || a == "--" {
+			continue
+		}
+		trimmed := strings.TrimPrefix(strings.TrimPrefix(a, "-"), "-")
+		name, val, hasVal := strings.Cut(trimmed, "=")
+		if bypassBoolFlags[name] && (!hasVal || isGoBoolTrue(val)) {
 			return a
+		}
+		if name == "permission-mode" {
+			if hasVal && val == bypassMode {
+				return a
+			}
+			if !hasVal && i+1 < len(args) && args[i+1] == bypassMode {
+				return a
+			}
 		}
 	}
 	return ""
@@ -341,6 +360,9 @@ func ApplyNoDanger(p Profile, args []string) (Profile, string, error) {
 func applyNoDanger(p Profile, args []string) (Profile, string, error) {
 	if (p.Harness == "claude" || p.Harness == "agy" || p.Custom != nil) && p.PermissionMode == bypassMode {
 		return Profile{}, "", fmt.Errorf("%w: the profile's permission_mode is bypassPermissions", ErrNoDanger)
+	}
+	if p.Harness == "codex" && (p.Sandbox == "danger-full-access" || p.ApprovalPolicy == "never") {
+		return Profile{}, "", fmt.Errorf("%w: the codex profile enables danger-full-access or never approval_policy", ErrNoDanger)
 	}
 	if a := bypassArg(args); a != "" {
 		return Profile{}, "", fmt.Errorf("%w: argument %s", ErrNoDanger, termsafe.QuoteArgMax(a, 0))
@@ -608,6 +630,9 @@ func applyYolo(p Profile, req InvocationRequest) (Profile, error) {
 	if req.NoDanger {
 		return Profile{}, fmt.Errorf("%w: --yolo cannot be combined with --no-danger or FORGECTL_LAUNCH_NO_DANGER", ErrNoDanger)
 	}
+	if !req.StdoutTerminal {
+		return Profile{}, fmt.Errorf("%w: --yolo is only allowed when stdout is a terminal", ErrNoDanger)
+	}
 	if !p.AllowDanger {
 		return Profile{}, fmt.Errorf("%w: --yolo is refused because allow_danger is false for this profile", ErrNoDanger)
 	}
@@ -796,6 +821,12 @@ func BuildInvocation(req InvocationRequest) (BuiltInvocation, error) {
 	posture, harnessArgs, err := selectPosture(profile, args, req.StdoutTerminal)
 	if err != nil {
 		return BuiltInvocation{}, err
+	}
+	if req.Yolo {
+		switch posture {
+		case PostureClaudePrint, PostureAgyPrint, PostureCustomPrint, PostureCodexExec:
+			return BuiltInvocation{}, fmt.Errorf("%w: --yolo is only allowed for interactive sessions", ErrNoDanger)
+		}
 	}
 	dir := runDirectory(req, posture)
 	env := buildEnv(req, profile)

@@ -2,7 +2,6 @@ package launch
 
 import (
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -55,6 +54,7 @@ func TestIsAgyPrintMode(t *testing.T) {
 		want bool
 	}{
 		{[]string{"-p", "hi"}, true},
+		{[]string{"-print=hi"}, true},
 		{[]string{"--print", "hi"}, true},
 		{[]string{"--prompt=hi"}, true},
 		{[]string{"--sandbox", "-p", "hi"}, true},
@@ -79,14 +79,14 @@ func TestAgySessionAndPrintArgs(t *testing.T) {
 		Effort:         "high",
 		AddDir:         []string{"/a", "/b"},
 	}
-	got := strings.Join(AgySessionArgs(p, []string{"--model", "override", "task"}), " ")
-	want := "--add-dir /a --add-dir /b --sandbox --mode auto --model Gemini Carbon (High) --effort high --model override task"
-	if got != want {
-		t.Errorf("AgySessionArgs:\n got %s\nwant %s", got, want)
+	got := AgySessionArgs(p, []string{"--model", "override", "task"})
+	want := []string{"--add-dir", "/a", "--add-dir", "/b", "--sandbox", "--mode", "auto", "--model", "Gemini Carbon (High)", "--effort", "high", "--model", "override", "task"}
+	if !slices.Equal(got, want) {
+		t.Errorf("AgySessionArgs:\n got %q\nwant %q", got, want)
 	}
-	gotPrint := strings.Join(AgyPrintArgs(p, []string{"-p", "hello"}), " ")
-	wantPrint := "--sandbox --mode auto -p hello"
-	if gotPrint != wantPrint {
-		t.Errorf("AgyPrintArgs:\n got %s\nwant %s", gotPrint, wantPrint)
+	gotPrint := AgyPrintArgs(p, []string{"-p", "hello"})
+	wantPrint := []string{"--sandbox", "--mode", "auto", "-p", "hello"}
+	if !slices.Equal(gotPrint, wantPrint) {
+		t.Errorf("AgyPrintArgs:\n got %q\nwant %q", gotPrint, wantPrint)
 	}
 }

@@ -467,6 +467,7 @@ func printLaunchProfile(w io.Writer, th theme.Theme, p launch.Profile, cwd, runD
 			row("effort", p.Effort)
 		}
 		row("permission", p.PermissionMode)
+		row("allow danger", fmt.Sprintf("%t", p.AllowDanger))
 	case "claude":
 		// Omitted rather than shown empty when no level resolved: an absent
 		// --effort means Claude Code's own default applies, which is a

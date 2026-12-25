@@ -116,6 +116,12 @@ func TestCheckProfileHarness(t *testing.T) {
 	if err := checkProfileHarness(declared, wt, workerSpec{harness: "codex"}); err != nil {
 		t.Fatalf("--harness codex over a declared harness: %v", err)
 	}
+	if err := checkProfileHarness(config.LaunchConfig{}, wt, workerSpec{harness: "agy"}); !errors.Is(err, launch.ErrWorkerPosture) {
+		t.Fatalf("--harness agy with empty harnesses: %v, want ErrWorkerPosture", err)
+	}
+	if err := checkProfileHarness(config.LaunchConfig{Defaults: config.LaunchDefaults{Harness: "agy"}}, wt, workerSpec{}); !errors.Is(err, launch.ErrWorkerPosture) {
+		t.Fatalf("agy from config with empty harnesses: %v, want ErrWorkerPosture", err)
+	}
 }
 
 func envOf(env []string, key string) string {

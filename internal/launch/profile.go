@@ -54,7 +54,7 @@ func (p Profile) Validate() error {
 	}
 	if p.Harness == "agy" {
 		if p.PermissionMode == "dontAsk" {
-			return fmt.Errorf(`permission_mode "dontAsk" has no Antigravity CLI equivalent; use plan, default, acceptEdits, auto, or bypassPermissions`)
+			return fmt.Errorf(`permission_mode "dontAsk" has no Antigravity CLI equivalent; use plan, default, manual, acceptEdits, auto, or bypassPermissions`)
 		}
 		if oneOf(strings.TrimSuffix(p.Model, "[1m]"), "opus", "sonnet", "haiku", "fable", "opusplan") {
 			return fmt.Errorf(

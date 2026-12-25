@@ -201,6 +201,82 @@ func TestBuildInvocation_Yolo(t *testing.T) {
 		t.Fatalf("codex yolo: %+v, err %v", built.Profile, err)
 	}
 
+	// Pi --yolo leaves profile unchanged (pi has no bypass mode)
+	piCfg := config.LaunchConfig{Defaults: config.LaunchDefaults{Harness: "pi", AllowDanger: new(true)}}
+	piBase, err := BuildInvocation(InvocationRequest{
+		Config:         piCfg,
+		CWD:            target,
+		Resolve:        resolve,
+		StdoutTerminal: true,
+	})
+	if err != nil {
+		t.Fatalf("pi base: %v", err)
+	}
+	piBuilt, err := BuildInvocation(InvocationRequest{
+		Config:         piCfg,
+		CWD:            target,
+		Yolo:           true,
+		Resolve:        resolve,
+		StdoutTerminal: true,
+	})
+	if err != nil {
+		t.Fatalf("pi yolo: %v", err)
+	}
+	if piBuilt.Profile.PermissionMode != piBase.Profile.PermissionMode ||
+		piBuilt.Profile.Sandbox != piBase.Profile.Sandbox ||
+		piBuilt.Profile.ApprovalPolicy != piBase.Profile.ApprovalPolicy {
+		t.Fatalf("pi yolo changed profile: got %+v, want %+v", piBuilt.Profile, piBase.Profile)
+	}
+
+	// NoDanger rejects Go flag variants and codex danger posture.
+	noDangerCases := []struct {
+		name string
+		cfg  config.LaunchConfig
+		args []string
+	}{
+		{
+			name: "agy bypassPermissions profile",
+			cfg:  config.LaunchConfig{Defaults: config.LaunchDefaults{Harness: "agy", PermissionMode: "bypassPermissions"}},
+		},
+		{
+			name: "single-dash dangerously-skip-permissions",
+			cfg:  config.LaunchConfig{Defaults: config.LaunchDefaults{Harness: "agy"}},
+			args: []string{"-dangerously-skip-permissions"},
+		},
+		{
+			name: "dangerously-skip-permissions=true",
+			cfg:  config.LaunchConfig{Defaults: config.LaunchDefaults{Harness: "agy"}},
+			args: []string{"--dangerously-skip-permissions=true"},
+		},
+		{
+			name: "dangerously-bypass-approvals-and-sandbox",
+			cfg:  config.LaunchConfig{Defaults: config.LaunchDefaults{Harness: "codex"}},
+			args: []string{"--dangerously-bypass-approvals-and-sandbox"},
+		},
+		{
+			name: "codex danger-full-access",
+			cfg:  config.LaunchConfig{Defaults: config.LaunchDefaults{Harness: "codex", Sandbox: "danger-full-access"}},
+		},
+		{
+			name: "codex never approval_policy",
+			cfg:  config.LaunchConfig{Defaults: config.LaunchDefaults{Harness: "codex", ApprovalPolicy: "never"}},
+		},
+	}
+	for _, tc := range noDangerCases {
+		t.Run("no-danger/"+tc.name, func(t *testing.T) {
+			if _, err := BuildInvocation(InvocationRequest{
+				Config:         tc.cfg,
+				CWD:            target,
+				Args:           tc.args,
+				NoDanger:       true,
+				Resolve:        resolve,
+				StdoutTerminal: true,
+			}); !errors.Is(err, ErrNoDanger) {
+				t.Fatalf("err = %v, want %v", err, ErrNoDanger)
+			}
+		})
+	}
+
 	// Fail-closed refusals
 	refusals := []struct {
 		name string
@@ -217,6 +293,24 @@ func TestBuildInvocation_Yolo(t *testing.T) {
 		{
 			name: "allow_danger false",
 			cfg:  config.LaunchConfig{Defaults: config.LaunchDefaults{Harness: "agy", AllowDanger: new(false)}},
+			want: ErrNoDanger,
+		},
+		{
+			name: "non-terminal stdout",
+			cfg:  config.LaunchConfig{Defaults: config.LaunchDefaults{Harness: "agy", AllowDanger: new(true)}},
+			req:  func(r *InvocationRequest) { r.StdoutTerminal = false },
+			want: ErrNoDanger,
+		},
+		{
+			name: "agy print mode",
+			cfg:  config.LaunchConfig{Defaults: config.LaunchDefaults{Harness: "agy", AllowDanger: new(true)}},
+			req:  func(r *InvocationRequest) { r.Args = []string{"-p", "hi"} },
+			want: ErrNoDanger,
+		},
+		{
+			name: "codex exec",
+			cfg:  config.LaunchConfig{Defaults: config.LaunchDefaults{Harness: "codex", AllowDanger: new(true)}},
+			req:  func(r *InvocationRequest) { r.Args = []string{"exec", "hi"} },
 			want: ErrNoDanger,
 		},
 		{

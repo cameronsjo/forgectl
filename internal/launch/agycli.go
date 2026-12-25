@@ -105,12 +105,26 @@ var agyValueFlags = map[string]bool{
 	"--settings":           true,
 }
 
+// normAgyFlag normalizes Go flag spellings so both -flag and --flag match the
+// single-canonical --flag maps above (`agy` 1.6.4 uses Go's flag package).
+func normAgyFlag(a string) string {
+	if strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && len(a) > 2 {
+		return "-" + a
+	}
+	return a
+}
+
 // IsAgyPrintMode reports whether args selects Antigravity print mode (`-p`,
-// `--print`, or `--prompt`, or `<flag>=<value>`) in flag position before `--`.
+// `--print`, or `--prompt`, single- or double-dash, or `<flag>=<value>`) in
+// flag position before `--`.
 func IsAgyPrintMode(args []string) bool {
 	slot := slotFlag
 	for _, a := range args {
 		cur := slot
+		na := normAgyFlag(a)
+		if name, _, hasEq := strings.Cut(na, "="); hasEq {
+			na = name + "="
+		}
 		switch {
 		case a == "--" && cur == slotKnownValue:
 			// The preceding flag's value, not the end of options.
@@ -122,9 +136,9 @@ func IsAgyPrintMode(args []string) bool {
 		switch {
 		case cur == slotKnownValue:
 			slot = slotFlag
-		case inFlagPosition(a, agyNoValueFlags):
+		case inFlagPosition(a, agyNoValueFlags) || inFlagPosition(na, agyNoValueFlags):
 			slot = slotFlag
-		case cur == slotFlag && agyValueFlags[a]:
+		case cur == slotFlag && (agyValueFlags[a] || agyValueFlags[normAgyFlag(a)]):
 			slot = slotKnownValue
 		default:
 			slot = slotMaybeValue
@@ -134,8 +148,9 @@ func IsAgyPrintMode(args []string) bool {
 }
 
 func isAgyPrintFlag(a string) bool {
+	na := normAgyFlag(a)
 	for _, f := range []string{"-p", "--print", "--prompt"} {
-		if a == f || strings.HasPrefix(a, f+"=") {
+		if na == f || strings.HasPrefix(na, f+"=") {
 			return true
 		}
 	}
