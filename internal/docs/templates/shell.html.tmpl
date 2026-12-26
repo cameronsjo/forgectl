@@ -14,7 +14,6 @@
    Inline <style> is fine under the CSP (style-src carries 'unsafe-inline'). ═══ */
 html { background: var(--bg); }
 body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font-interface, sans-serif); }
-a { color: var(--accent); } a:hover { color: var(--accent-bright); }
 
 /* ── tree--static backing (candidate to upstream) ── */
 .tree--static details[open] > summary > .tree__twisty { transform: rotate(90deg); }
@@ -31,7 +30,9 @@ a { color: var(--accent); } a:hover { color: var(--accent-bright); }
 /* One row box for files and folders. A file row is an <a>, so it also picks
    up .sidenav a's 6px 10px padding, which pushed every file a few pixels
    right of the folder rows beside it. */
-.sidenav .tree__row, .sidenav > a { padding: 2px var(--s-sm); }
+.sidenav .tree__row { padding: 2px var(--s-sm); }
+/* The flat Recent rows line up with their group label. */
+.sidenav > a { padding: 2px 0; }
 /* One line per row. Titles are a doc's whole h1, and a long one wrapped to
    five lines; the full title is in the row's title attribute. */
 .sidenav .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -67,12 +68,10 @@ main.surface-document { max-width: 820px; }
 
 /* ── Properties frontmatter (render.go emits post-sanitizer, escaped fragments) ── */
 .props {
-  --props-tint: color-mix(in oklch, var(--bg-raised) 60%, transparent);
-  background: var(--props-tint);
-  border: 1px solid var(--border); border-radius: var(--radius-md);
+  border: 0 solid var(--border); border-width: 1px 0;
   margin: 0 0 24px; font-family: var(--font-mono); font-size: 13px; overflow: hidden;
 }
-.props-row { display: flex; align-items: flex-start; gap: 12px; padding: 6px 12px; border-bottom: 1px solid var(--border); }
+.props-row { display: flex; align-items: flex-start; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--border); }
 .props-row:last-child { border-bottom: none; }
 .props-row .k { flex: 0 0 110px; display: flex; align-items: center; gap: 6px; color: var(--fg-secondary); font-size: 12px; padding-top: 3px; }
 .props-row .k svg { color: var(--fg-disabled); flex-shrink: 0; width: 11px; height: 11px; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
@@ -94,16 +93,19 @@ main.surface-document { max-width: 820px; }
 .trust-badge--deprecated { background: var(--urgent-fill); color: var(--on-urgent); }
 
 /* ── Callouts (GFM > [!NOTE] etc; tiers: note→accent, warning→attention, danger→urgent, tip→success) ── */
-.callout { border-left: 2px solid var(--steel); background: color-mix(in oklch, var(--steel) 10%, transparent); padding: 12px 16px; border-radius: 0 var(--radius-md) var(--radius-md) 0; margin: 16px 0; }
+/* Two lines in the tier colour, no fill and no side bar: Artificer 2.0's own
+   .callout. All four edges are set here because the class name is Artificer's
+   too, and a rule that set only one edge would leave the system's others. */
+.callout, .callout + .callout { border: 0 solid var(--steel); border-width: 1px 0; border-radius: 0; background: none; padding: 12px 0; margin: 16px 0; }
 /* Artificer's global .note (a footnote-scale label rule) also matches the
    note-tier class; restore the size and colour the other tiers inherit. */
-.callout.note { --callout-tint: color-mix(in oklch, var(--accent) 8%, transparent); font-size: inherit; color: inherit; border-left-color: var(--accent); background: var(--callout-tint); }
-.callout.warning { --callout-tint: color-mix(in oklch, var(--attention) 8%, transparent); border-left-color: var(--attention); background: var(--callout-tint); }
-.callout.danger { --callout-tint: color-mix(in oklch, var(--urgent) 8%, transparent); border-left-color: var(--urgent); background: var(--callout-tint); }
-.callout.tip { --callout-tint: color-mix(in oklch, var(--success) 8%, transparent); border-left-color: var(--success); background: var(--callout-tint); }
+.callout.note { font-size: inherit; color: inherit; border-color: var(--accent); }
+.callout.warning { border-color: var(--attention); }
+.callout.danger { border-color: var(--urgent-text); }
+.callout.tip { border-color: var(--success); }
 .callout-title { display: flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-weight: 700; font-size: 13px; letter-spacing: 0.04em; color: var(--accent); }
 .callout.warning .callout-title { color: var(--attention); }
-.callout.danger .callout-title { color: var(--urgent); }
+.callout.danger .callout-title { color: var(--urgent-text); }
 .callout.tip .callout-title { color: var(--success); }
 .callout-title svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 /* Body copy stays native <p> siblings of the title (blockquote semantics kept);
@@ -133,15 +135,15 @@ main.surface-document { max-width: 820px; }
 
 /* ── Outline pane ── */
 .outline { border-left: 1px solid var(--border); padding: var(--s-md) 0; font-family: var(--font-mono); overflow-y: auto; }
-.outline-h { padding: var(--s-sm) 14px var(--s-xs); font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--fg-secondary); font-family: var(--font-interface); }
+.outline-h { padding: var(--s-sm) 14px var(--s-xs); font-size: var(--t-label-sm-size); color: var(--fg-secondary); font-family: var(--font-interface); }
 .outline-item { display: block; font-size: 12px; padding: 3px 14px; color: var(--fg-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-decoration: none; }
 .outline-item.h3 { padding-left: 28px; }
 .outline-item:hover { color: var(--fg); }
 /* Nav rows take the ring inside the row, like .sidenav: the outline pane
    scrolls, and a ring drawn outside the row was clipped at its edge. */
 .outline-item:focus-visible { outline-offset: var(--focus-offset-inset); }
-.outline-inline { display: none; margin: 0 0 var(--s-lg); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 6px 12px; font-family: var(--font-mono); font-size: 12px; }
-.outline-inline summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; padding: 4px 0; font-family: var(--font-interface); font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--fg-secondary); }
+.outline-inline { display: none; margin: 0 0 var(--s-lg); border: 0 solid var(--border); border-width: 1px 0; padding: 6px 0; font-family: var(--font-mono); font-size: 12px; }
+.outline-inline summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; padding: 4px 0; font-family: var(--font-interface); font-size: var(--t-label-sm-size); color: var(--fg-secondary); }
 .outline-inline summary::-webkit-details-marker { display: none; }
 .outline-inline summary::after { content: ""; width: 6px; height: 6px; border-right: 1.5px solid var(--fg-secondary); border-bottom: 1.5px solid var(--fg-secondary); transform: rotate(45deg); transition: transform var(--dur-fast) var(--ease); }
 .outline-inline summary:focus-visible { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset); border-radius: var(--radius-sm); }
@@ -163,9 +165,9 @@ main.surface-document { max-width: 820px; }
 
 /* ── Embeds ── */
 .embed { border: 1px solid var(--border); border-radius: var(--radius-md); background: color-mix(in oklch, var(--bg-raised) 50%, transparent); margin: 16px 0; overflow: hidden; }
-.embed-bar { display: flex; align-items: center; gap: 8px; padding: 4px 10px; border-bottom: 1px solid var(--border); font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--fg-disabled); }
+.embed-bar { display: flex; align-items: center; gap: 8px; padding: 4px 10px; border-bottom: 1px solid var(--border); font-family: var(--font-mono); font-size: var(--t-label-sm-size); color: var(--fg-secondary); }
 .embed-bar .spacer { flex: 1; }
-.embed-bar button { background: none; border: 0; color: var(--fg-secondary); font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; cursor: pointer; padding: 2px 6px; border-radius: var(--radius-sm); }
+.embed-bar button { background: none; border: 0; color: var(--fg-secondary); font-family: var(--font-mono); font-size: var(--t-label-sm-size); cursor: pointer; padding: 2px 6px; border-radius: var(--radius-sm); }
 .embed-bar button:hover { color: var(--fg); background: var(--bg-raised); }
 .embed-body { padding: 16px; display: flex; justify-content: center; overflow: hidden; }
 .embed-body svg { max-width: 100%; height: auto; }
@@ -183,10 +185,10 @@ main.surface-document { max-width: 820px; }
 .doc-body figcaption { font-family: var(--font-mono); font-size: 11px; color: var(--fg-secondary); margin-top: 6px; }
 /* Collapsibles an author writes as raw <details>: Artificer's .accordion
    treatment, restated for bare markup since the author never adds the class. */
-.doc-body details { border: 1px solid var(--border); border-radius: var(--radius-md); margin: 16px 0; }
+.doc-body details { border: 0 solid var(--border); border-width: 1px 0; margin: 16px 0; }
 .doc-body details > summary {
   display: flex; align-items: center; justify-content: space-between; gap: var(--s-sm);
-  padding: var(--s-sm) var(--s-md); cursor: pointer; list-style: none; font-weight: 500;
+  padding: var(--s-sm) 0; cursor: pointer; list-style: none; font-weight: 500;
 }
 .doc-body details > summary::-webkit-details-marker { display: none; }
 .doc-body details > summary::after {
@@ -196,13 +198,10 @@ main.surface-document { max-width: 820px; }
 }
 .doc-body details[open] > summary::after { transform: rotate(-135deg); }
 .doc-body details > summary:focus-visible { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset-inset); }
-.doc-body details > :not(summary) { margin-left: var(--s-md); margin-right: var(--s-md); }
 /* A foldable callout ("> [!tip]-" in a vault) is a <details> that looks like
-   its unfoldable twin: the callout's tint and left rule, not the card above. */
-.doc-body details.callout { border-width: 0 0 0 2px; border-radius: 0 var(--radius-md) var(--radius-md) 0; }
+   its unfoldable twin: the tier colour on its two lines. */
 .doc-body details.callout > summary { justify-content: flex-start; padding: 0; font-weight: 700; }
 .doc-body details.callout > summary::after { margin-left: auto; margin-right: var(--s-xs); }
-.doc-body details.callout > :not(summary) { margin-left: 0; margin-right: 0; }
 /* Task lists: goldmark emits no wrapper class, so :has() selects the shape. */
 .doc-body ul:has(> li > input[type="checkbox"]) { list-style: none; padding-left: 4px; }
 .doc-body li:has(> input[type="checkbox"]) { display: flex; align-items: baseline; gap: 8px; }
@@ -265,8 +264,8 @@ main.surface-document { position: relative; contain: paint; }
    the missing-doc banner (reload.js prepends it). A doc's .tooltip (z-index
    var(--z-popover)) anchored to a positioned wrapper just below any of them
    (.phase, .has-tooltip, .grain) painted over it. Each gets its own
-   stacking context one step above --z-popover, and an opaque base under its
-   tint so nothing shows through; the missing-doc banner's background is
+   stacking context one step above --z-popover, and an opaque base so
+   nothing shows through; the missing-doc banner's background is
    already opaque (.banner--attention mixes into --bg-raised). The two
    data attributes are the server's own, never a doc's: the sanitizer strips
    every data-* attribute from a doc, and mermaid-init.js scrubs them from
@@ -276,8 +275,8 @@ main.surface-document { position: relative; contain: paint; }
    a doc tooltip over its bar spoofs nothing but a "reset" button. */
 .outline-inline, [data-forgectl-notice], [data-forgectl-props], [data-fc="doc-missing"] { position: relative; z-index: calc(var(--z-popover) + 1); isolation: isolate; }
 .outline-inline { background: var(--bg); }
-[data-forgectl-notice].callout.warning { background: linear-gradient(var(--callout-tint), var(--callout-tint)), var(--bg); }
-.props[data-forgectl-props] { background: linear-gradient(var(--props-tint), var(--props-tint)), var(--bg); }
+[data-forgectl-notice].callout.warning { background: var(--bg); }
+.props[data-forgectl-props] { background: var(--bg); }
 /* The document pane scrolls, so with no link in view the browser makes the
    pane itself the keyboard stop. Give it the house ring, inset so the grid's
    edges don't clip it. */

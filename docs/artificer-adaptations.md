@@ -6,7 +6,7 @@ feedback issue filed upstream.
 ## A1 — pinned, verified vendor script
 
 - **Dated:** 2026-08-31 · app @ pre-1.0 · Artificer @ 0.25.0
-- **What diverges:** `scripts/vendor-artificer.sh` wraps `npx @cameronsjo/artificer vendor` with a pinned version, provenance verification, and an advisory `--check` mode, rather than calling the raw command directly.
+- **What diverges:** `scripts/vendor-artificer.sh` wraps `npx @cameronsjo/artificer vendor` with a pinned version, provenance verification, and an advisory `--check` mode, rather than calling the raw command directly. After vendoring it also copies `artificer.css` and the fonts that file names into `internal/artificerassets`, the copy the binaries embed, and `--check` fails when the two differ.
 - **Why necessary:** the bare `npx` invocation has no repeatability or provenance guarantee on its own.
 - **Upstream issue:** #448 (filed via this skill)
 - **Retire when:** cameronsjo/artificer-design-system#447 ships a native `vendor --check` flag covering the same ground.
@@ -52,6 +52,7 @@ feedback issue filed upstream.
 - **Why necessary:** `.surface-document *` set the prose face on chroma's token `<span>`s, so code-block columns drifted; and `.search` drew two nested accent rings on keyboard focus.
 - **Upstream fix:** `cameronsjo/artificer-design-system` branch `claude/forgectl-docs-serve-ux-7kcvjz`, commit `ba42053`, with a Playwright regression guard. Unreleased as of 0.26.0.
 - **Retire when:** the vendored Artificer version includes that commit. Delete the two template rules marked "A6" and the `.doc-body pre` font rule.
+- **Status, 2026-12-26:** Artificer 2.0.0 includes both fixes. The template rules go out in the commit that brings the 2.0.0 files in, because 0.25.0 still needs them.
 
 ## A7 — `mark` and `.tag` styles for Obsidian vault flavour
 
@@ -76,6 +77,7 @@ feedback issue filed upstream.
 - **Why necessary:** the callout tier class `note` collides with Artificer's global `.note` rule (`artificer.css:385`: `color: var(--fg-secondary); font-size: var(--t-label-sm-size)`). Note-tier callout body text measured 11.4px against 15.2px for the other tiers.
 - **Upstream issue:** none filed. Artificer's `.note` is unscoped, so any consumer class named `note` inherits it.
 - **Retire when:** Artificer scopes `.note`, or the callout tier class is renamed. Delete the two declarations.
+- **Status, 2026-12-26:** still needed on Artificer 2.0.0, where `.note` is unscoped too.
 
 ## A10 — `.wikilink-miss` style for unresolved vault wikilinks
 
@@ -92,3 +94,12 @@ feedback issue filed upstream.
 - **Why necessary:** the same `.surface-document *` rule as A6. KaTeX sets `KaTeX_Main` on `.katex` and lets digits, operators and upright text inherit it, but the universal selector overrode the inheritance, so those glyphs drew in the body face beside italic variables in `KaTeX_Math`. Measured in Chromium: every digit in rendered math computed to `"iA Writer Quattro V", …` before the rule and to `KaTeX_Main` after it.
 - **Upstream issue:** none filed. The A6 upstream fix covers `pre` and `code` only.
 - **Retire when:** Artificer stops setting the prose face through a universal selector inside `.surface-document`. Delete the rule marked "A11".
+- **Status, 2026-12-26:** still needed on Artificer 2.0.0, which keeps the `.surface-document *` rule.
+
+## A12 — no bare-element rules for things Artificer styles
+
+- **Dated:** 2026-12-26 · app @ 0.75.0 · Artificer @ 2.0.0
+- **What diverges:** nothing now; this records a trap. Artificer 2.0 puts all its component rules in `@layer components`. The shell template's `<style>` is not in a layer, so any rule in it wins over any Artificer rule for the same property, whatever the specificity. The template's old `a { color: var(--accent); }` lost to `.sidenav a` on 0.25.0 and beats it on 2.0, which turned every sidebar link and the wordmark gold. The rule is gone: Artificer sets the same link colour itself.
+- **Why necessary:** the same reversal applies to a class name both sides use. `.callout` is one, so the template sets all four of its edges instead of only the left one.
+- **Upstream issue:** none; layering is a documented 2.0 change.
+- **Retire when:** the shell's own styles move into a layer below Artificer's.
