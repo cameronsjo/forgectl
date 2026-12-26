@@ -322,32 +322,10 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        id: go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26'
-          # go.mod requires go1.26.8 and setup-go exports GOTOOLCHAIN=local, so
-          # a runner image with an older 1.26 cached would fail every job.
-          # Release and Vulncheck resolve the newest patch the same way.
           check-latest: true
-          # The build cache is restored below instead.
-          cache: false
-
-      - name: Restore the Go build cache
-        # setup-go's own cache is keyed on go.sum alone, so it is written once
-        # and then goes stale: every later run recompiles almost everything.
-        # This one is refreshed by each push to main, and a PR starts from the
-        # newest main copy. One per job, because each compiles different things.
-        id: go-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/Library/Caches/go-build
-            ~/go/pkg/mod
-          key: go-test-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
-          restore-keys: |
-            go-test-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}-
-            go-test-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
 
       - name: Install ripgrep
         # Same reason as the ubuntu job: TestSearchRealRg skips without rg.
@@ -411,18 +389,7 @@ jobs:
         env:
           FORGECTL_REQUIRE_SOPS_INTEGRATION: '1'
           FORGECTL_REQUIRE_RG: '1'
-        run: go test -v -count=1 ./...
-
-      - name: Save the Go build cache
-        # main only: a PR's cache is no use to any other PR and would push
-        # main's copies out of the 10 GB the repository gets.
-        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/Library/Caches/go-build
-            ~/go/pkg/mod
-          key: ${{ steps.go-cache.outputs.cache-primary-key }}
+        run: go test -v ./...
 
   helper:
     # GitHub-hosted, same reasoning as macos-test above. Swift comes from the
