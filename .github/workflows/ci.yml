@@ -141,7 +141,7 @@ jobs:
       - name: Save the Go build cache
         # main only: a PR's cache is no use to any other PR and would push
         # main's copies out of the 10 GB the repository gets.
-        if: steps.go-cache.outputs.cache-hit != 'true' # timing run only
+        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -222,7 +222,7 @@ jobs:
       - name: Save the Go build cache
         # main only: a PR's cache is no use to any other PR and would push
         # main's copies out of the 10 GB the repository gets.
-        if: steps.go-cache.outputs.cache-hit != 'true' # timing run only
+        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -416,7 +416,7 @@ jobs:
       - name: Save the Go build cache
         # main only: a PR's cache is no use to any other PR and would push
         # main's copies out of the 10 GB the repository gets.
-        if: steps.go-cache.outputs.cache-hit != 'true' # timing run only
+        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
