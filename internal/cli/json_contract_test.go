@@ -33,6 +33,7 @@ var jsonContractExempt = map[string]string{
 	"env set":                "writes a value read from stdin, a prompt or the clipboard; the exit code is the outcome and no value is ever echoed",
 	"init":                   "scaffolds config.toml templates; the exit code is the outcome (`config --json` prints the effective configuration)",
 	"launch":                 "a bare launch starts a session in the terminal; nothing to report (`launch which --json` and `launch stats --json` report state)",
+	"launch default set":     "writes one [launch.defaults] field; the exit code is the outcome (`launch which --json` and `config --json` report the result)",
 	"launch edit":            "opens config.toml in $EDITOR; nothing to report",
 	"launch init":            "scaffolds the [launch] section into config.toml; the exit code is the outcome",
 	"launch migrate":         "imports a claunch.conf into config.toml; the exit code is the outcome",
