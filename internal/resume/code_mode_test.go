@@ -1,6 +1,7 @@
 package resume
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,5 +70,62 @@ func TestReadModes_CodeMode(t *testing.T) {
 	}
 	if got := ReadModes(p, "", cwd); got != (Modes{}) {
 		t.Errorf("ReadModes = %+v with no id, want zero", got)
+	}
+}
+
+// TestLastModesFile_MatchesForwardAcrossChunkBoundaries verifies the reverse
+// chunk scanner matches forward lastModes byte-for-byte across tiny chunk
+// seams, missing trailing newlines, over-long (>64 KiB) skipped lines, and
+// early-only permission records buried behind large padding.
+func TestLastModesFile_MatchesForwardAcrossChunkBoundaries(t *testing.T) {
+	on := `{"type":"repl-mode","replMode":true,"sessionId":"` + testSID + `"}`
+	off := `{"type":"repl-mode","replMode":false,"sessionId":"` + testSID + `"}`
+	huge := `{"type":"user","permissionMode":"dontAsk","message":{"content":"` + strings.Repeat("z", transcriptBufSize+37) + `"}}`
+	pad := `{"type":"assistant","message":{"content":"` + strings.Repeat("p", 500) + `"}}`
+
+	corpora := []struct {
+		name string
+		body string
+	}{
+		{"empty", ""},
+		{"single line no newline", on},
+		{"multi-mode no trailing newline", strings.Join([]string{
+			`{"type":"user","permissionMode":"plan"}`,
+			on,
+			`{"type":"user","isSidechain":true,"permissionMode":"bypassPermissions"}`,
+			`{"type":"permission-mode","permissionMode":"acceptEdits"}`,
+			off,
+			on,
+		}, "\n")},
+		{"overlong line straddling seams skipped", strings.Join([]string{
+			`{"type":"user","permissionMode":"auto"}`,
+			on,
+			huge,
+			pad,
+		}, "\n") + "\n"},
+		{"early permission mode behind padding", strings.Join([]string{
+			`{"type":"user","permissionMode":"auto"}`,
+			huge,
+			strings.Repeat(pad+"\n", (transcriptTailSize/len(pad))+20),
+			on,
+		}, "\n") + "\n"},
+	}
+
+	chunkSizes := []int64{7, 19, 64, 511, int64(transcriptBufSize / 3), int64(transcriptBufSize + 512), int64(transcriptTailSize), int64(reverseModesChunkSize)}
+	for _, c := range corpora {
+		raw := []byte(c.body)
+		want := lastModes(bytes.NewReader(raw), testSID)
+		reader := bytes.NewReader(raw)
+		for _, chunk := range chunkSizes {
+			got := lastModesFile(reader, int64(len(raw)), testSID, true, chunk)
+			if got != want {
+				t.Fatalf("%s (chunk=%d, wantPerm=true): got %+v, want %+v", c.name, chunk, got, want)
+			}
+			gotCodeOnly := lastModesFile(reader, int64(len(raw)), testSID, false, chunk)
+			if gotCodeOnly.CodeMode != want.CodeMode || gotCodeOnly.PermissionMode != "" {
+				t.Fatalf("%s (chunk=%d, wantPerm=false): got %+v, want CodeMode=%t and empty PermissionMode",
+					c.name, chunk, gotCodeOnly, want.CodeMode)
+			}
+		}
 	}
 }
