@@ -3,6 +3,8 @@ package launch
 import (
 	"bytes"
 	"errors"
+	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -465,5 +467,42 @@ func TestRefusedMatches(t *testing.T) {
 	t.Cleanup(func() { findWorktree = orig })
 	if got, _ := RefusedMatches(lc, filepath.Join(base, "other")); len(got) != 1 || !errors.Is(got[0].Err, probe) || got[0].Worktree != "" {
 		t.Errorf("RefusedMatches with a failing check = %+v, want the error and no worktree", got)
+	}
+}
+
+// TestMatchProject_MemoizesSharedPrefixLstats proves that resolving 30 project
+// blocks under a shared directory hierarchy probes each shared ancestor once
+// rather than N times.
+func TestMatchProject_MemoizesSharedPrefixLstats(t *testing.T) {
+	base := symlinkFixture(t)
+	shared := filepath.Join(base, "workspace", "projects", "wing")
+	projects := make([]config.LaunchProject, 30)
+	var targetDir string
+	for i := range projects {
+		dir := filepath.Join(shared, fmt.Sprintf("repo-%02d", i))
+		mkdirs(t, dir)
+		projects[i] = config.LaunchProject{Match: dir, Model: fmt.Sprintf("model-%02d", i)}
+		if i == 17 {
+			targetDir = dir
+		}
+	}
+	lc := config.LaunchConfig{Projects: projects}
+
+	lstats := 0
+	resolver := newMatchPathResolverWith(func(p string) (fs.FileInfo, error) {
+		lstats++
+		return os.Lstat(p)
+	})
+	win := matchProject(lc, filepath.Join(targetDir, "sub"), base, resolver.physicalMatch)
+	if win == nil || win.Model != "model-17" {
+		t.Fatalf("matchProject winner = %+v, want model-17", win)
+	}
+	// Shared ancestors of `shared` are Lstat'ed once each (~7 components on
+	// macOS temp dirs) plus 30 leaf repo dirs (~37 total), well below the
+	// unmemoized ~210+ Lstats (7+ * 30).
+	baseDepth := len(splitPath(strings.TrimPrefix(shared, filepath.VolumeName(shared))))
+	maxExpected := baseDepth + len(projects)
+	if lstats > maxExpected {
+		t.Errorf("Lstat count across 30 projects = %d, want <= %d (shared prefixes memoized)", lstats, maxExpected)
 	}
 }

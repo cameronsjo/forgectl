@@ -176,7 +176,7 @@ func TestEnvelopeNeutralizesForgedTags(t *testing.T) {
 func TestTypedBriefCapCountsTheEnvelope(t *testing.T) {
 	marker := strings.Repeat("0", 2*markerBytes)
 	longest := strings.Repeat("x", maxSenderLen)
-	room := typedBriefRoom
+	room := typedBriefRoom()
 	if want := MaxTypedBrief - (utf8.RuneCountInString(TypedBrief("a", marker, longest)) - 1); room != want {
 		t.Fatalf("typedBriefRoom %d, want %d", room, want)
 	}

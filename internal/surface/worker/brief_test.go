@@ -184,6 +184,21 @@ func TestFindReportCapsLength(t *testing.T) {
 	}
 }
 
+func TestFindReport_StaticMarkerWidthAndShortCircuit(t *testing.T) {
+	if 2*markerBytes != 12 {
+		t.Fatalf("2*markerBytes = %d, want 12 to match reportLine's hex quantifier", 2*markerBytes)
+	}
+	noReportScreen := strings.Repeat("⏺ Running go test ./...\n", 40)
+	allocs := testing.AllocsPerRun(50, func() {
+		if _, ok := FindReport(noReportScreen, testMarker); ok {
+			t.Fatal("unexpected report match")
+		}
+	})
+	if allocs != 0 {
+		t.Errorf("FindReport without marker allocated %.1f objects/call, want 0", allocs)
+	}
+}
+
 // TestComposeLaunchCarriesTheWorkerRules pins forgectl's rule in every launch
 // brief: never post a review marker, approve, or merge. It sits between the
 // task and the report instruction.

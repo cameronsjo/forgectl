@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -137,18 +136,19 @@ func CheckBrief(text, via string) error {
 		// sender name, so the room left for the caller's text is the same
 		// whichever terminal runs forgectl.
 		if n := utf8.RuneCountInString(TypedBrief(text, strings.Repeat("0", 2*markerBytes), strings.Repeat("x", maxSenderLen))); n > MaxTypedBrief {
+			room := typedBriefRoom()
 			have := utf8.RuneCountInString(text)
 			msg := fmt.Sprintf("the brief is %d characters and may be at most %d, since forgectl adds its report instruction and envelope to fit the %d typed limit",
-				have, typedBriefRoom, MaxTypedBrief)
+				have, room, MaxTypedBrief)
 			// A forgectl or hc tag in the text grows when it is rewritten, so
 			// a brief within the room can still pass the limit; say by how
 			// much rather than repeat a figure the brief already meets.
-			if grown := n - MaxTypedBrief + typedBriefRoom - have; grown > 0 {
+			if grown := n - MaxTypedBrief + room - have; grown > 0 {
 				msg = fmt.Sprintf("the brief is %d characters, but the forgectl or hc tags written in it grow by %d when forgectl rewrites them, so with them it may be at most %d (forgectl adds its report instruction and envelope to fit the %d typed limit)",
-					have, grown, typedBriefRoom-grown, MaxTypedBrief)
-				if typedBriefRoom-grown <= 0 {
+					have, grown, room-grown, MaxTypedBrief)
+				if room-grown <= 0 {
 					msg = fmt.Sprintf("the forgectl or hc tags written in the brief grow by %d when forgectl rewrites them, which alone passes the %d characters a brief's text may have; write fewer of them",
-						grown, typedBriefRoom)
+						grown, room)
 				}
 			}
 			return fmt.Errorf("%w: %s (Claude Code collapses longer typed text into a paste placeholder)", ErrInvalidBrief, msg)
@@ -305,6 +305,22 @@ const reportPrefix = `^[ \t]*(?:[⏺•●][ \t]*)?[*_` + "`" + `]*`
 // indentation and the optional assistant-message bullet.
 var reportLead = lazyregexp.New(`^[ \t]*(?:[⏺•●][ \t]*)?`)
 
+// reportLine matches any REPORT line carrying a 12-hex marker (2*markerBytes),
+// capturing the marker in group 1 and the summary in group 2 so FindReport
+// never recompiles a regexp per poll tick.
+var reportLine = lazyregexp.New(reportPrefix + `REPORT[ \t]+([0-9a-f]{12})[*_` + "`" + `]*:[*_` + "`" + `]*[ \t]*(.*)$`)
+
+func matchReportLine(line, marker string) (string, bool) {
+	if !strings.Contains(line, marker) || !strings.Contains(line, "REPORT") {
+		return "", false
+	}
+	m := reportLine.FindStringSubmatch(line)
+	if m == nil || m[1] != marker {
+		return "", false
+	}
+	return m[2], true
+}
+
 // continuesReport reports whether l is a wrapped continuation of a report
 // line whose text starts at column col. A harness wraps a message onto lines
 // indented to exactly that column, and prose holds no box-drawing or block
@@ -336,22 +352,23 @@ func continuesReport(l string, col int) bool {
 // following lines indented to its text column is joined back into one line;
 // the report ends at the first line that is not such a continuation.
 func FindReport(screen, marker string) (string, bool) {
-	if !validMarker(marker) {
+	if !validMarker(marker) || !strings.Contains(screen, marker) || !strings.Contains(screen, "REPORT") {
 		return "", false
 	}
-	re := regexp.MustCompile(reportPrefix + `REPORT[ \t]+` + marker + "[*_`]*:[*_`]*[ \t]*(.*)$")
 	lines := strings.Split(screen, "\n")
 	cut := -1
 	for i, l := range lines {
-		if strings.Contains(l, marker) && !re.MatchString(l) {
-			cut = i
+		if strings.Contains(l, marker) {
+			if _, isReport := matchReportLine(l, marker); !isReport {
+				cut = i
+			}
 		}
 	}
 	found := -1
 	var first string
 	for i := cut + 1; i < len(lines); i++ {
-		if m := re.FindStringSubmatch(lines[i]); m != nil {
-			found, first = i, m[1]
+		if body, ok := matchReportLine(lines[i], marker); ok {
+			found, first = i, body
 		}
 	}
 	if found < 0 {
