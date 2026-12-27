@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cameronsjo/forgectl/internal/exec"
 )
 
 const (
@@ -369,5 +371,105 @@ func TestRefCaseReadsMixedCaseStore(t *testing.T) {
 	evs, err := st.Record(t0, []PRState{merged})
 	if err != nil || kindsOf(evs) != KindMerged || evs[0].Seq != 4 {
 		t.Fatalf("Record over an old snapshot = %v %v, want pr.merged seq 4", evs, err)
+	}
+}
+
+func TestGitHubFetchBatchAndPartialFallback(t *testing.T) {
+	st := NewStore(t.TempDir())
+	r1, _ := ParseRef("o/r#7")
+	r2, _ := ParseRef("o/r#8")
+	r3, _ := ParseRef("missing/repo#9")
+	if err := st.Watch("sess", []Ref{r1, r2, r3}); err != nil {
+		t.Fatal(err)
+	}
+
+	graphqlCalls := 0
+	singleCalls := 0
+	runner := &exec.FakeRunner{RunFunc: func(name string, args []string) (string, error) {
+		joined := strings.Join(args, " ")
+		if strings.Contains(joined, "viewer { login }") {
+			return `{"data":{"viewer":{"login":"me"}}}`, nil
+		}
+		graphqlCalls++
+		// Batch query has aliases r0/r1 and p0/p1/p2.
+		if strings.Contains(joined, "p0: pullRequest") {
+			partial := `{"data":{` +
+				`"r0":null,` +
+				`"r1":{"mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":false,` +
+				`"p1":{"number":7,"state":"OPEN","isDraft":false,"headRefOid":"` + shaA + `","labels":{"nodes":[]},"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]},"reviews":{"nodes":[]}},` +
+				`"p2":{"number":8,"state":"MERGED","isDraft":false,"headRefOid":"` + shaB + `","labels":{"nodes":[]},"commits":{"nodes":[]},"reviews":{"nodes":[]}}}` +
+				`},"errors":[{"path":["r0"]}]}`
+			return "", &exec.CommandError{ExitCode: 1, Output: partial}
+		}
+		singleCalls++
+		return "", errors.New("repository not found")
+	}}
+
+	gh := &GitHub{Run: runner, Now: func() time.Time { return t0 }}
+	res, err := Poll(context.Background(), st, gh, func() time.Time { return t0 })
+	if err != nil {
+		t.Fatalf("Poll: %v", err)
+	}
+	if res.Read != 2 || res.Skipped != 1 {
+		t.Fatalf("PollResult = %+v, want Read=2 Skipped=1", res)
+	}
+	if singleCalls != 1 || graphqlCalls != 2 {
+		t.Errorf("graphqlCalls=%d singleCalls=%d, want 1 batch + 1 per-PR fallback", graphqlCalls, singleCalls)
+	}
+	if kindsOf(res.Events) != KindChecks+","+KindMerged {
+		t.Errorf("events = %s, want pr.checks,pr.merged in ref order", kindsOf(res.Events))
+	}
+}
+
+func TestRecordSkipsUnchangedStateRewriteAndFeedFastPathsEmpty(t *testing.T) {
+	st := NewStore(t.TempDir())
+	ref, _ := ParseRef("o/r#7")
+	if err := st.Watch("sess", []Ref{ref}); err != nil {
+		t.Fatal(err)
+	}
+	initial := snap("OPEN", shaA, "PENDING")
+	if evs, err := st.Record(t0, []PRState{initial}); err != nil || len(evs) != 0 {
+		t.Fatalf("initial Record: %v %v", evs, err)
+	}
+	statePath := filepath.Join(st.Dir(), stateName)
+	old := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(statePath, old, old); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Steady-state poll with identical PR facts within 24h writes no events and does not rewrite state.json.
+	unchanged := initial
+	unchanged.PolledAt = t0.Add(90 * time.Second).Format(time.RFC3339)
+	if evs, err := st.Record(t0.Add(90*time.Second), []PRState{unchanged}); err != nil || len(evs) != 0 {
+		t.Fatalf("second Record: %v %v", evs, err)
+	}
+	after, err := os.Stat(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(before, after) || !after.ModTime().Equal(old) {
+		t.Errorf("unchanged Record rewrote state.json: mtime %v -> %v", before.ModTime(), after.ModTime())
+	}
+
+	// Empty feed file fast-paths cleanly, while a non-regular entry at feed.<session>.jsonl still fails closed.
+	feedPath := filepath.Join(st.Dir(), feedName("sess"))
+	if err := os.WriteFile(feedPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if evs, last, skipped, err := st.Feed("sess", 9); err != nil || len(evs) != 0 || last != 9 || skipped != 0 {
+		t.Errorf("0-byte Feed = %v, %d, %d, %v", evs, last, skipped, err)
+	}
+	if err := os.Remove(feedPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/etc/hosts", feedPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := st.Feed("sess", 0); err == nil {
+		t.Error("Feed accepted a symlinked feed file")
 	}
 }

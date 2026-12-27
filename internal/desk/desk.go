@@ -39,12 +39,12 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -165,14 +165,14 @@ func kindOfFile(file string) (name string, kind Kind, ok bool) {
 }
 
 var (
-	nameRe = regexp.MustCompile(`^[0-9]+-[A-Za-z0-9][A-Za-z0-9._-]{0,95}$`)
+	nameRe = lazyregexp.New(`^[0-9]+-[A-Za-z0-9][A-Za-z0-9._-]{0,95}$`)
 	// legacyNameRe is the display-only shape of an old done/ log's name:
 	// "37b-cleanup" or "operator-grow", with no NN- number.
-	legacyNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$`)
-	stemRe       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	legacyNameRe = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$`)
+	stemRe       = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 )
 
-var sha256Re = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var sha256Re = lazyregexp.New(`^[0-9a-f]{64}$`)
 
 // lineCount is how many lines data has, as an editor counts them: a last
 // line with no newline counts, and empty data has none.
@@ -189,7 +189,7 @@ func lineCount(data []byte) *int {
 // other shape is never shown or compared.
 func ValidSHA256(s string) bool { return sha256Re.MatchString(s) }
 
-var sessionRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+var sessionRe = lazyregexp.New(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 // maxStagingFolder caps a recorded staging folder, in bytes: a path longer
 // than any the OS hands back from getcwd is not one.

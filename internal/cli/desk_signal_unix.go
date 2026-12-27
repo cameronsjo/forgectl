@@ -136,11 +136,11 @@ func (s deskSignal) pane() (string, bool) {
 
 // waitingFrom counts pending items, and those queued from pane.
 func waitingFrom(d *desk.Desk, pane string) (total, fromPane int, err error) {
-	snap, err := d.Scan()
+	pending, err := d.ScanPending()
 	if err != nil {
 		return 0, 0, err
 	}
-	for _, it := range snap.Pending {
+	for _, it := range pending {
 		total++
 		if it.Meta.SignalPane == pane {
 			fromPane++

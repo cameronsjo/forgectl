@@ -6,12 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // Manifest grammar, one step per line (comment and blank lines ignored):
@@ -21,10 +22,10 @@ import (
 // The line splits on the FIRST " -- "; everything after it goes verbatim to
 // `/bin/bash -c`, so a later " -- " or "#" is part of the command.
 var (
-	stepIDRe  = regexp.MustCompile(`^[a-z][a-z0-9]{0,31}$`) // no "_", so OUT_<step>_<key> is unambiguous
-	outKeyRe  = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
-	outRefRe  = regexp.MustCompile(`OUT_([a-z][a-z0-9]{0,31})_([A-Za-z][A-Za-z0-9_]*)`)
-	timeoutRe = regexp.MustCompile(`^[1-9][0-9]*$`)
+	stepIDRe  = lazyregexp.New(`^[a-z][a-z0-9]{0,31}$`) // no "_", so OUT_<step>_<key> is unambiguous
+	outKeyRe  = lazyregexp.New(`^[A-Za-z][A-Za-z0-9_]*$`)
+	outRefRe  = lazyregexp.New(`OUT_([a-z][a-z0-9]{0,31})_([A-Za-z][A-Za-z0-9_]*)`)
+	timeoutRe = lazyregexp.New(`^[1-9][0-9]*$`)
 )
 
 // maxTimeoutSeconds is the largest timeout= whose deadline fits a time.Duration;

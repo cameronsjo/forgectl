@@ -8,8 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -111,13 +113,39 @@ func checkDeskName(name string) error {
 	return nil
 }
 
-func newDeskCmd(deps module.Deps) *cobra.Command {
-	var dir string
-	var frame bool
-	cmd := &cobra.Command{
-		Use:   "desk",
-		Short: "Operator queue: scripts Claude stages for you to approve",
-		Long: `desk is a queue of scripts Claude will not run itself. Claude stages an item
+var deskKeysHelp = sync.OnceValue(func() string {
+	return tui.DeskKeysHelp(deskHelpWidth)
+})
+
+type deskHelpFlagValue struct {
+	val    bool
+	onHelp func()
+}
+
+func (b *deskHelpFlagValue) String() string {
+	if b.val {
+		return "true"
+	}
+	return "false"
+}
+
+func (b *deskHelpFlagValue) Set(s string) error {
+	v, err := strconv.ParseBool(s)
+	if err != nil {
+		return err
+	}
+	b.val = v
+	if v && b.onHelp != nil {
+		b.onHelp()
+	}
+	return nil
+}
+
+func (b *deskHelpFlagValue) Type() string     { return "bool" }
+func (b *deskHelpFlagValue) IsBoolFlag() bool { return true }
+
+func deskLongText(keys string) string {
+	return `desk is a queue of scripts Claude will not run itself. Claude stages an item
 with ` + "`desk add`" + `; you read it on the dashboard, check its short sha256
 against the one Claude reported, and press y to run it, or s to skip it. Each
 item's sha256 is fixed when it is queued, and an item whose bytes change
@@ -157,18 +185,40 @@ over ssh, so one always-on machine holds every machine's asks. Scripts, the
 dashboard, ui and serve stay on this machine. See docs/commands/desk.md.
 
 Dashboard keys (? lists them; in the run view, ? lists its own):
-` + tui.DeskKeysHelp(deskHelpWidth) + `
+` + keys + `
 
 The desk defends against accidents (an item edited after it was queued, an item
 run twice, hostile text in a header); it does not defend against another
 process of yours pressing keys or editing files. The hash covers the item's own
-bytes, not anything the script sources, calls or downloads.`,
+bytes, not anything the script sources, calls or downloads.`
+}
+
+func isDeskHelpArg(a string) bool {
+	return a == "help" || a == "--help" || a == "-h"
+}
+
+func newDeskCmd(deps module.Deps) *cobra.Command {
+	var dir string
+	var frame bool
+	initialKeys := ""
+	if slices.ContainsFunc(processArgs(), isDeskHelpArg) || slices.ContainsFunc(buildRootArgs, isDeskHelpArg) {
+		initialKeys = deskKeysHelp()
+	}
+	cmd := &cobra.Command{
+		Use:          "desk",
+		Short:        "Operator queue: scripts Claude stages for you to approve",
+		Long:         deskLongText(initialKeys),
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runDeskDashboard(cmd, deps, dir, frame)
 		},
 	}
+	helpFlag := cmd.Flags().VarPF(&deskHelpFlagValue{onHelp: func() {
+		cmd.Long = deskLongText(deskKeysHelp())
+	}}, "help", "h", "help for desk")
+	helpFlag.NoOptDefVal = "true"
+	_ = cmd.Flags().SetAnnotation("help", cobra.FlagSetByCobraAnnotation, []string{"true"})
 	cmd.PersistentFlags().StringVar(&dir, "dir", "", "desk directory (default: $DESK_DIR, $CLAUDE_DESK_DIR, then the XDG state dir)")
 	cmd.Flags().BoolVar(&frame, "frame", false, "print one frame to stdout and exit; size from $COLUMNS and $LINES (default 80x40)")
 	cmd.AddCommand(
