@@ -12,9 +12,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // MakeHex32 is the one kind of value this version makes: 32 random bytes as hex.
@@ -112,10 +113,12 @@ var (
 )
 
 // Replacer replaces one credential. Every step that reaches outside the machine
-// goes through run, and no value ever goes into one of its arguments.
+// goes through Run or Git, and no value ever goes into one of its arguments.
 type Replacer struct {
-	// Run is the command seam.
+	// Run is the command seam for gh and the repository's own scripts.
 	Run Runner
+	// Git runs git.
+	Git Git
 	// Write puts value into the named slot of an encrypted file. Its error must
 	// never quote the value.
 	Write func(ctx context.Context, root, store, name, value string) error
@@ -402,8 +405,8 @@ func (j *job) edit(ctx context.Context, tree string, entry Entry, value string) 
 }
 
 var (
-	cipherRE = regexp.MustCompile(`^\s+[A-Za-z0-9_-]+: ENC\[AES256_GCM,data:[A-Za-z0-9+/=]+,iv:[A-Za-z0-9+/=]+,tag:[A-Za-z0-9+/=]+,type:str\]\s*$`)
-	bookRE   = regexp.MustCompile(`^\s+(?:mac|lastmodified): `)
+	cipherRE = lazyregexp.New(`^\s+[A-Za-z0-9_-]+: ENC\[AES256_GCM,data:[A-Za-z0-9+/=]+,iv:[A-Za-z0-9+/=]+,tag:[A-Za-z0-9+/=]+,type:str\]\s*$`)
+	bookRE   = lazyregexp.New(`^\s+(?:mac|lastmodified): `)
 )
 
 // onlySlotChanged compares ciphertext, line by line. The errors say which line,
@@ -441,11 +444,17 @@ func onlySlotChanged(before, after []byte, entry Entry) error {
 	return nil
 }
 
+// git runs a call that stays on this machine.
 func (j *job) git(ctx context.Context, dir string, args ...string) (string, error) {
-	return j.Run.Run(ctx, "git", append([]string{"-C", dir}, args...)...)
+	return j.Git(ctx, false, append([]string{"-C", dir}, args...)...)
 }
 
-var remoteRE = regexp.MustCompile(`github\.com[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$`)
+// remote runs a call that reaches GitHub, or may.
+func (j *job) remote(ctx context.Context, dir string, args ...string) (string, error) {
+	return j.Git(ctx, true, append([]string{"-C", dir}, args...)...)
+}
+
+var remoteRE = lazyregexp.New(`github\.com[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$`)
 
 func (j *job) gitHubRepo(ctx context.Context) (string, error) {
 	url, err := j.git(ctx, j.root, "remote", "get-url", "origin")
@@ -461,12 +470,12 @@ func (j *job) gitHubRepo(ctx context.Context) (string, error) {
 
 // freshTree checks out origin/main in a scratch worktree.
 func (j *job) freshTree(ctx context.Context) (string, error) {
-	if _, err := j.git(ctx, j.root, "fetch", "--quiet", "origin", "main"); err != nil {
+	if _, err := j.remote(ctx, j.root, "fetch", "--quiet", "origin", "main"); err != nil {
 		return "", fmt.Errorf("fetch main: %w", err)
 	}
 	j.trees++
 	tree := filepath.Join(j.dir, fmt.Sprintf("tree-%d", j.trees))
-	if _, err := j.git(ctx, j.root, "worktree", "add", "--quiet", "--detach", tree, "origin/main"); err != nil {
+	if _, err := j.remote(ctx, j.root, "worktree", "add", "--quiet", "--detach", tree, "origin/main"); err != nil {
 		return "", fmt.Errorf("check out main: %w", err)
 	}
 	return tree, nil
@@ -514,7 +523,7 @@ func (j *job) deploy(ctx context.Context, tree, commit string) error {
 	return nil
 }
 
-var slugRE = regexp.MustCompile(`[^a-z0-9]+`)
+var slugRE = lazyregexp.New(`[^a-z0-9]+`)
 
 // ship commits the store in tree, opens a pull request on a quick-lane branch,
 // and merges it once the required checks pass. It returns the commit on main.
@@ -541,7 +550,7 @@ func (j *job) ship(ctx context.Context, tree, what string, prOnly bool) (string,
 		return "", err
 	}
 	head = strings.TrimSpace(head)
-	if _, err := j.git(ctx, tree, "push", "--quiet", "origin", "HEAD:refs/heads/"+branch); err != nil {
+	if _, err := j.remote(ctx, tree, "push", "--quiet", "origin", "HEAD:refs/heads/"+branch); err != nil {
 		return "", fmt.Errorf("push: %w", err)
 	}
 	url, err := j.gh(ctx, "pr", "create", "--base", "main", "--head", branch,
@@ -643,7 +652,7 @@ func (j *job) merged(ctx context.Context, view prView, url string) (string, erro
 		return "", errors.New("GitHub did not say which commit the merge made")
 	}
 	// The deploy script asks whether the live commit contains this one.
-	_, _ = j.git(ctx, j.root, "fetch", "--quiet", "origin", "main")
+	_, _ = j.remote(ctx, j.root, "fetch", "--quiet", "origin", "main")
 	j.Say("Merged " + url)
 	return view.MergeCommit.Oid, nil
 }

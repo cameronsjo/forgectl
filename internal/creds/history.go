@@ -29,8 +29,13 @@ func (d Date) String() string {
 	return day
 }
 
-// Runner is the part of the command seam this package uses. forgectl's own
-// exec.Runner satisfies it. No value ever goes into an argument.
+// Git runs git with args and returns its output. remote says that the call
+// reaches a remote, or may, so the caller can keep every other one offline.
+type Git func(ctx context.Context, remote bool, args ...string) (string, error)
+
+// Runner is the part of the command seam this package uses for everything but
+// git. forgectl's own exec.Runner satisfies it. No value ever goes into an
+// argument.
 type Runner interface {
 	Run(ctx context.Context, name string, args ...string) (string, error)
 }
@@ -41,9 +46,9 @@ type Runner interface {
 const massChange = 12
 
 // AddHistory fills Changed from Git, one call for each store.
-func (c *Catalog) AddHistory(ctx context.Context, run Runner) error {
+func (c *Catalog) AddHistory(ctx context.Context, git Git) error {
 	for _, store := range c.Stores {
-		out, err := run.Run(ctx, "git", "-C", c.Root, "blame", "--porcelain", "--", store)
+		out, err := git(ctx, false, "-C", c.Root, "blame", "--porcelain", "--", store)
 		if err != nil {
 			return fmt.Errorf("read the history of %s: %w", store, err)
 		}

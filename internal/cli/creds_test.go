@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -21,6 +22,7 @@ import (
 
 // The names and the ciphertext are made up.
 const (
+	//nolint:gosec // G101: made-up ciphertext
 	credsTestStore = `app:
     token: ENC[AES256_GCM,data:YWFh,iv:YmJi,tag:Y2Nj,type:str]
     provider: ENC[AES256_GCM,data:ZGRk,iv:YmJi,tag:Y2Nj,type:str]
@@ -28,6 +30,7 @@ const (
 sops:
     mac: ENC[AES256_GCM,data:bWFj,iv:YmJi,tag:Y2Nj,type:str]
 `
+	//nolint:gosec // G101: names only
 	credsTestCatalog = `after: Run the backup.
 stores:
   secrets.sops.yaml:
@@ -63,7 +66,7 @@ func newCredsFixture(t *testing.T, tty bool) *credsFixture {
 	t.Setenv(credsRepoEnv, root)
 	f := &credsFixture{res: credspkg.Result{Stage: credspkg.StageLive, New: credspkg.Accepted, Old: credspkg.Refused, PullRequest: "https://github.com/example/estate/pull/7"}}
 	f.runner = &exec.FakeRunner{RunFunc: func(_ string, args []string) (string, error) {
-		if args[2] == "ls-files" {
+		if slices.Contains(args, "ls-files") {
 			return "web.tmpl\x00", nil
 		}
 		return strings.Repeat("a", 40) + " 2 2 1\ncommitter-time 1800000000\n\t    token: x\n", nil

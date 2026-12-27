@@ -42,7 +42,7 @@ func write(t *testing.T, root, name, text string) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil { //nolint:gosec // G703: a path in the test's own temp dir
 		t.Fatal(err)
 	}
 }

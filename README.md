@@ -237,6 +237,13 @@ forgectl sessions search "<query>"        # full-text search the concordance's r
 forgectl sessions why "<path|topic>"      # recent sessions whose runbooks explain a path or topic, newest first
 forgectl sessions last <repo>             # the newest session in a repo + the artifacts it left behind
 
+# creds — every credential in a repository's SOPS files by name, never a value (see docs/commands/creds.md)
+forgectl creds                                               # a screen on a terminal, the table elsewhere
+forgectl creds list [--group you] [--json]                   # group, last change, expiry, what reads it
+forgectl creds show <name> [--json]                          # one credential
+forgectl creds replace <name> [--pr-only | --yes] [--clipboard] [--dry-run] [--json]
+#   new value, pull request, merge, deploy, then a test of the new value and the old one; asks once
+
 # env — safe .env management: key names visible, values never (see docs/commands/env.md)
 forgectl env keys [--file .env]                             # list KEY names only — never values
 forgectl env set KEY [--file .env] [--clipboard]             # value from piped stdin, no-echo prompt, or clipboard — never argv

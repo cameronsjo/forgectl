@@ -88,15 +88,22 @@ func (e *estate) git(dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func (e *estate) Run(ctx context.Context, name string, args ...string) (string, error) {
+// gitCall is the Git seam. It checks that a call marked local names no remote.
+func (e *estate) gitCall(ctx context.Context, remote bool, args ...string) (string, error) {
+	e.calls = append(e.calls, append([]string{"git"}, args...))
+	if verb := args[2]; !remote && (verb == "fetch" || verb == "push") {
+		e.t.Errorf("git %s was not marked as reaching a remote", verb)
+	}
+	out, err := exec.CommandContext(ctx, "git", args...).CombinedOutput() //nolint:gosec // G204: the package's own arguments
+	if err != nil {
+		return "", fmt.Errorf("git %v: %w: %s", args, err, out)
+	}
+	return string(out), nil
+}
+
+func (e *estate) Run(_ context.Context, name string, args ...string) (string, error) {
 	e.calls = append(e.calls, append([]string{name}, args...))
 	switch name {
-	case "git":
-		out, err := exec.CommandContext(ctx, name, args...).CombinedOutput() //nolint:gosec // G204: the package's own arguments
-		if err != nil {
-			return "", fmt.Errorf("git %v: %w: %s", args, err, out)
-		}
-		return string(out), nil
 	case "gh":
 		return e.gh(args)
 	case "bash":
@@ -207,12 +214,12 @@ func fakeWrite(_ context.Context, root, store, name, value string) error {
 			lines[i] = "    mac: ENC[AES256_GCM,data:bWFjMg==,iv:YmJi,tag:Y2Nj,type:str]"
 		}
 	}
-	return os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o600)
+	return os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o600) //nolint:gosec // G703: a path in the test's own temp dir
 }
 
 func (e *estate) replacer() *Replacer {
 	return &Replacer{
-		Run: e, Write: fakeWrite, TempDir: e.t.TempDir(),
+		Run: e, Git: e.gitCall, Write: fakeWrite, TempDir: e.t.TempDir(),
 		Failure: func(err error) Failure {
 			var f *fakeFailure
 			if errors.As(err, &f) {
@@ -583,7 +590,7 @@ func TestAddHistory(t *testing.T) {
 	}
 	e.git(e.root, "commit", "--quiet", "-am", "replace app.token")
 	c := load(t, e.root)
-	if err := c.AddHistory(t.Context(), e); err != nil {
+	if err := c.AddHistory(t.Context(), e.gitCall); err != nil {
 		t.Fatal(err)
 	}
 	token, stray := find(t, c, "app.token").Changed, find(t, c, "stray").Changed
@@ -605,7 +612,7 @@ func TestAddHistory_MassChange(t *testing.T) {
 	write(t, e.root, "secrets.sops.yaml", text+"sops:\n    mac: x\n")
 	e.git(e.root, "commit", "--quiet", "-am", "new key")
 	c := load(t, e.root)
-	if err := c.AddHistory(t.Context(), e); err != nil {
+	if err := c.AddHistory(t.Context(), e.gitCall); err != nil {
 		t.Fatal(err)
 	}
 	if d := find(t, c, "group.k3").Changed; !d.OrEarlier || d.At.IsZero() {

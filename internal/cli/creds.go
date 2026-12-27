@@ -21,14 +21,16 @@ import (
 	"github.com/cameronsjo/forgectl/internal/credsui"
 	envpkg "github.com/cameronsjo/forgectl/internal/env"
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/gitenv"
 	"github.com/cameronsjo/forgectl/internal/module"
+	"github.com/cameronsjo/forgectl/internal/redact"
 	sopspkg "github.com/cameronsjo/forgectl/internal/sops"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 	"github.com/cameronsjo/forgectl/internal/theme"
 )
 
 // credsRepoEnv names the repository when --repo is not given.
-const credsRepoEnv = "FORGECTL_CREDS_REPO"
+const credsRepoEnv = "FORGECTL_CREDS_REPO" //nolint:gosec // G101: the name of a variable that holds a path
 
 // credsModule declares the credentials extension (ADR-0005). It has no config
 // section: the repository's own catalogue holds everything it needs to know.
@@ -145,10 +147,10 @@ func (c *credsCmd) load(ctx context.Context) (*credspkg.Catalog, error) {
 	if err != nil {
 		return nil, termsafe.Error(err)
 	}
-	if err := cat.AddHistory(ctx, c.deps.Runner); err != nil {
+	if err := cat.AddHistory(ctx, credsGit(c.deps.Runner)); err != nil {
 		return nil, termsafe.Error(err)
 	}
-	files, err := c.deps.Runner.Run(ctx, "git", "-C", root, "ls-files", "-z", "--", "*.tmpl")
+	files, err := gitenv.Run(ctx, c.deps.Runner, gitenv.Local, "-C", root, "ls-files", "-z", "--", "*.tmpl")
 	if err != nil {
 		return nil, fmt.Errorf("list the templates: %w", err)
 	}
@@ -372,6 +374,7 @@ func (c *credsCmd) runReplace(cmd *cobra.Command, name string, f credsReplaceFla
 	say := func(line string) { _, _ = fmt.Fprintln(cmd.ErrOrStderr(), safeText(line)) }
 	replacer := &credspkg.Replacer{
 		Run:     c.deps.Runner,
+		Git:     credsGit(c.deps.Runner),
 		Write:   sopsSlotWriter(sopspkg.NewClient(c.deps.SensitiveRunner)),
 		Failure: credsFailure,
 		Say:     say,
@@ -495,10 +498,20 @@ func sopsSlotWriter(client sopsSetter) func(ctx context.Context, root, store, na
 	}
 }
 
+// credsGit runs git offline unless the call means to reach a remote.
+func credsGit(run exec.Runner) credspkg.Git {
+	return func(ctx context.Context, remote bool, args ...string) (string, error) {
+		if remote {
+			return gitenv.RunRefusing(ctx, run, gitenv.Transport, []string{"ext", "fd"}, args...)
+		}
+		return gitenv.Run(ctx, run, gitenv.Local, args...)
+	}
+}
+
 func credsFailure(err error) credspkg.Failure {
 	var failed *exec.CommandError
 	if errors.As(err, &failed) {
-		return credspkg.Failure{ExitCode: failed.ExitCode, Output: failed.Output}
+		return credspkg.Failure{ExitCode: failed.ExitCode, Output: redact.Stdout(failed.Output)}
 	}
 	return credspkg.Failure{ExitCode: -1}
 }

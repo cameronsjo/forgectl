@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -19,6 +18,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/yamlsafe"
 )
 
@@ -232,21 +232,21 @@ func (c *Catalog) Find(name string) (Entry, error) {
 			return e, nil
 		}
 	}
-	var close []string
+	var near []string
 	if len(name) >= 3 {
 		for _, e := range c.Entries {
 			if strings.Contains(e.Name, name) {
-				close = append(close, e.Name)
+				near = append(near, e.Name)
 			}
 		}
 	}
-	if len(close) == 0 {
+	if len(near) == 0 {
 		return Entry{}, errors.New("no credential has that name; `forgectl creds list` prints them all")
 	}
-	if len(close) > 5 {
-		close = append(close[:5], "...")
+	if len(near) > 5 {
+		near = append(near[:5], "...")
 	}
-	return Entry{}, fmt.Errorf("no credential has exactly that name; close ones: %s", strings.Join(close, ", "))
+	return Entry{}, fmt.Errorf("no credential has exactly that name; close ones: %s", strings.Join(near, ", "))
 }
 
 // CanReplace says why this command will not replace a credential, or nil.
@@ -267,13 +267,13 @@ func (e Entry) CanReplace() error {
 }
 
 var (
-	appdataRE  = regexp.MustCompile(`(?:^|/)appdata/([^/]+)/`)
-	serviceRE  = regexp.MustCompile(`^  ([A-Za-z0-9][A-Za-z0-9_.-]*):\s*$`)
-	topLevelRE = regexp.MustCompile(`^([A-Za-z0-9_-]+):`)
-	dottedRE   = regexp.MustCompile(`\$secrets((?:\.[A-Za-z_][A-Za-z0-9_-]*)+)`)
-	digRE      = regexp.MustCompile(`\bdig((?:\s+"[^"]*")+)\s+\(?\$secrets`)
-	indexRE    = regexp.MustCompile(`\bindex\s+\$secrets((?:\s+"[^"]*")+)`)
-	quotedRE   = regexp.MustCompile(`"([^"]*)"`)
+	appdataRE  = lazyregexp.New(`(?:^|/)appdata/([^/]+)/`)
+	serviceRE  = lazyregexp.New(`^  ([A-Za-z0-9][A-Za-z0-9_.-]*):\s*$`)
+	topLevelRE = lazyregexp.New(`^([A-Za-z0-9_-]+):`)
+	dottedRE   = lazyregexp.New(`\$secrets((?:\.[A-Za-z_][A-Za-z0-9_-]*)+)`)
+	digRE      = lazyregexp.New(`\bdig((?:\s+"[^"]*")+)\s+\(?\$secrets`)
+	indexRE    = lazyregexp.New(`\bindex\s+\$secrets((?:\s+"[^"]*")+)`)
+	quotedRE   = lazyregexp.New(`"([^"]*)"`)
 )
 
 // AddReaders fills Readers from the repository's tracked templates.
