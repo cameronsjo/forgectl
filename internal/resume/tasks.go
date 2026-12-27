@@ -76,31 +76,60 @@ func TaskDirFor(p Paths, id string) string {
 	return filepath.Join(p.tasksDir(), id)
 }
 
+// teamPrefixTaskDir returns tasks/session-<first8hex> when id starts with 8
+// hex digits. An agent-team lead session writes its tasks under its own 8-hex
+// prefix before any /clear rotation, so probing that path directly avoids
+// scanning every team config on disk.
+func teamPrefixTaskDir(p Paths, id string) string {
+	if !validSessionID(id) || len(id) < 8 {
+		return ""
+	}
+	prefix := id[:8]
+	for i := 0; i < 8; i++ {
+		c := prefix[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+			return ""
+		}
+	}
+	return filepath.Join(p.tasksDir(), "session-"+strings.ToLower(prefix))
+}
+
 // ResolveTaskDir finds the directory holding a session's live tasks, newest
 // evidence first:
 //
 //  1. the directory a previous snapshot already recorded, if it still exists —
 //     once observed, the pairing is authoritative and does not need rediscovery;
 //  2. tasks/<session-id>, the per-session dialect;
-//  3. the task directory of an agent team whose membership names this cwd,
-//     most recently modified first — the only available join for the team
-//     dialect, and the reason Snapshot records what it finds.
+//  3. tasks/session-<first8hex>, the lead-session team dialect when unclaimed;
+//  4. the task directory of an agent team whose membership names this cwd,
+//     most recently modified first — the only available join once a team's
+//     session id rotated, and the reason Snapshot records what it finds.
 //
 // An empty return means the session has no tasks on disk right now, which is
 // the normal state for one that has already exited.
-// claimed maps a task directory to the session id that owns it, so the cwd
-// heuristic can refuse to hand one session a directory another already has.
-// Snapshot builds it ONCE per pass and threads it through — it used to be
-// rebuilt per live session, which re-read the entire store on every turn of a
-// Stop hook.
+// claimed maps a task directory to the session id that owns it, so a shared or
+// team directory is never handed to a second session once paired.
 func ResolveTaskDir(p Paths, id, cwd, prior string, claimed map[string]string) string {
+	var teams teamDirIndex
+	return resolveTaskDirWith(p, id, cwd, prior, claimed, nil, &teams)
+}
+
+func resolveTaskDirWith(p Paths, id, cwd, prior string, claimed map[string]string, ensureClaims func(), teams *teamDirIndex) string {
 	if prior != "" && isDir(prior) {
 		return prior
 	}
 	if d := TaskDirFor(p, id); d != "" && isDir(d) {
 		return d
 	}
-	return teamTaskDirForCwd(p, cwd, id, claimed)
+	if d := teamPrefixTaskDir(p, id); d != "" && isDir(d) {
+		if ensureClaims != nil {
+			ensureClaims()
+		}
+		if owner, taken := claimed[d]; !taken || owner == id {
+			return d
+		}
+	}
+	return teams.lookup(p, cwd, id, claimed, ensureClaims)
 }
 
 // ClaimedTaskDirs maps every task directory the store has already paired with a
@@ -137,27 +166,36 @@ type teamConfig struct {
 	} `json:"members"`
 }
 
-// teamTaskDirForCwd finds the most recently written team task directory whose
-// team has a member working in cwd, ignoring any directory already claimed by
-// another session.
-//
-// This is a heuristic and is deliberately the LAST resort: two sessions in one
-// checkout can both have teams, and cwd cannot tell them apart. It only ever
-// runs for a live session during Snapshot, where "most recently written" is a
-// strong tiebreak — and whatever it picks is written to the store, so the
-// guess is made once and then read back as fact. That last property is why the
-// claimed set matters: a wrong guess would otherwise harden into a wrong fact.
-func teamTaskDirForCwd(p Paths, cwd, self string, claimed map[string]string) string {
-	if cwd == "" {
-		return ""
+type teamCandidate struct {
+	dir string
+	mod int64
+}
+
+// teamDirIndex indexes ~/.claude/teams once per Snapshot pass, keeping only
+// team directories whose tasks/<team> directory exists on disk so N unpaired
+// live sessions do not re-read every historical team config on every turn.
+type teamDirIndex struct {
+	loaded bool
+	byCwd  map[string][]teamCandidate
+}
+
+func (idx *teamDirIndex) load(p Paths) {
+	if idx.loaded {
+		return
 	}
+	idx.loaded = true
 	entries, err := os.ReadDir(p.teamsDir())
 	if err != nil {
-		return ""
+		return
 	}
-	best, bestMod := "", int64(0)
+	byCwd := map[string][]teamCandidate{}
 	for _, e := range entries {
 		if !e.IsDir() {
+			continue
+		}
+		dir := filepath.Join(p.tasksDir(), e.Name())
+		fi, err := os.Stat(dir)
+		if err != nil || !fi.IsDir() {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(p.teamsDir(), e.Name(), "config.json")) // #nosec G304 -- a config.json under the caller's own ~/.claude/teams
@@ -168,26 +206,38 @@ func teamTaskDirForCwd(p Paths, cwd, self string, claimed map[string]string) str
 		if json.Unmarshal(data, &tc) != nil {
 			continue
 		}
-		matched := false
+		cand := teamCandidate{dir: dir, mod: fi.ModTime().UnixNano()}
+		seen := map[string]bool{}
 		for _, m := range tc.Members {
-			if m.Cwd == cwd {
-				matched = true
-				break
+			if m.Cwd == "" || seen[m.Cwd] {
+				continue
 			}
+			seen[m.Cwd] = true
+			byCwd[m.Cwd] = append(byCwd[m.Cwd], cand)
 		}
-		if !matched {
+	}
+	idx.byCwd = byCwd
+}
+
+func (idx *teamDirIndex) lookup(p Paths, cwd, self string, claimed map[string]string, ensureClaims func()) string {
+	if cwd == "" {
+		return ""
+	}
+	idx.load(p)
+	cands := idx.byCwd[cwd]
+	if len(cands) == 0 {
+		return ""
+	}
+	if ensureClaims != nil {
+		ensureClaims()
+	}
+	best, bestMod := "", int64(0)
+	for _, cand := range cands {
+		if owner, taken := claimed[cand.dir]; taken && owner != self {
 			continue
 		}
-		dir := filepath.Join(p.tasksDir(), e.Name())
-		if owner, taken := claimed[dir]; taken && owner != self {
-			continue
-		}
-		fi, err := os.Stat(dir)
-		if err != nil || !fi.IsDir() {
-			continue
-		}
-		if mod := fi.ModTime().UnixNano(); mod > bestMod {
-			best, bestMod = dir, mod
+		if cand.mod > bestMod {
+			best, bestMod = cand.dir, cand.mod
 		}
 	}
 	return best
