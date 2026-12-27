@@ -343,10 +343,11 @@ type LaunchDefaults struct {
 	Sandbox         string            `toml:"sandbox"`         // Codex: read-only|workspace-write|danger-full-access
 	Env             map[string]string `toml:"env"`
 	AddDir          []string          `toml:"add_dir"`
-	BinaryPath      string            `toml:"binary_path"`       // explicit claude path; env FORGECTL_CLAUDE_BIN wins
-	CodexBinaryPath string            `toml:"codex_binary_path"` // env FORGECTL_CODEX_BIN wins
-	PiBinaryPath    string            `toml:"pi_binary_path"`    // env FORGECTL_PI_BIN wins
-	AgyBinaryPath   string            `toml:"agy_binary_path"`   // env FORGECTL_AGY_BIN wins
+	BinaryPath         string            `toml:"binary_path"`       // explicit claude path; env FORGECTL_CLAUDE_BIN wins
+	CodexBinaryPath    string            `toml:"codex_binary_path"` // env FORGECTL_CODEX_BIN wins
+	PiBinaryPath       string            `toml:"pi_binary_path"`    // env FORGECTL_PI_BIN wins
+	AgyBinaryPath      string            `toml:"agy_binary_path"`   // env FORGECTL_AGY_BIN wins
+	AgySkipPermissions *bool             `toml:"agy_skip_permissions"`
 
 	// binaryTrust is why the file each binary path came from cannot be trusted
 	// to choose an executable (BinaryFileError). Unexported, so the decoder
@@ -443,8 +444,9 @@ type LaunchProject struct {
 	Provider       string            `toml:"provider"`
 	Effort         string            `toml:"effort"`
 	PermissionMode string            `toml:"permission_mode"`
-	AllowDanger    *bool             `toml:"allow_danger"`
-	ApprovalPolicy string            `toml:"approval_policy"`
+	AllowDanger        *bool             `toml:"allow_danger"`
+	AgySkipPermissions *bool             `toml:"agy_skip_permissions"`
+	ApprovalPolicy     string            `toml:"approval_policy"`
 	Sandbox        string            `toml:"sandbox"`
 	Env            map[string]string `toml:"env"`
 	AddDir         []string          `toml:"add_dir"`
@@ -1266,7 +1268,7 @@ func expandTilde(path, home string) string {
 // holds maps/slices, so it is not comparable with == — check each field.
 func (d LaunchDefaults) isZero() bool {
 	return d.Harness == "" && d.Model == "" && d.Provider == "" && d.Effort == "" && d.PermissionMode == "" &&
-		d.AllowDanger == nil && d.ApprovalPolicy == "" && d.Sandbox == "" &&
+		d.AllowDanger == nil && d.AgySkipPermissions == nil && d.ApprovalPolicy == "" && d.Sandbox == "" &&
 		len(d.Env) == 0 && len(d.AddDir) == 0 && d.BinaryPath == "" &&
 		d.CodexBinaryPath == "" && d.PiBinaryPath == "" && d.AgyBinaryPath == ""
 }
@@ -1984,6 +1986,11 @@ func MergeLegacyIntoLaunch(cfg Config, legacy LaunchConfig) (merged LaunchConfig
 	if d.AllowDanger == nil && l.AllowDanger != nil {
 		v := *l.AllowDanger
 		d.AllowDanger = &v
+		added++
+	}
+	if d.AgySkipPermissions == nil && l.AgySkipPermissions != nil {
+		v := *l.AgySkipPermissions
+		d.AgySkipPermissions = &v
 		added++
 	}
 	if len(d.Env) == 0 && len(l.Env) > 0 {

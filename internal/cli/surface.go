@@ -132,6 +132,7 @@ func newSurfaceLaunchCmd(deps module.Deps) *cobra.Command {
 		allowGuardedPluginDisable bool
 		noDanger                  bool
 		yolo                      bool
+		agySkipPermissions        bool
 		readOnly                  bool
 		envFile                   string
 	)
@@ -312,6 +313,7 @@ row whose terminal hc proves gone, such as one on a core whose state was wiped.
 				AllowUnsafePluginDisable: allowGuardedPluginDisable,
 				NoDanger:                 noDanger,
 				Yolo:                     yolo,
+				AgySkipPermissions:       agySkipPermissions,
 				ReadOnly:                 readOnly,
 				EnvFile:                  envFile,
 				EnvFileGiven:             cmd.Flags().Changed("env-file"),
@@ -361,6 +363,8 @@ row whose terminal hc proves gone, such as one on a core whose state was wiped.
 		"turn allow_danger off for this launch, and refuse one that would still reach bypassPermissions (also "+noDangerEnv+")")
 	cmd.Flags().BoolVar(&yolo, "yolo", false,
 		"elevate an interactive launch to full bypass (refused on workers, handoffs, --no-danger, or allow_danger = false)")
+	cmd.Flags().BoolVar(&agySkipPermissions, "agy-skip-permissions", false,
+		"enable --dangerously-skip-permissions alongside --mode on interactive agy launches when config does not set agy_skip_permissions = false (refused on workers and handoffs)")
 	cmd.Flags().BoolVar(&readOnly, "read-only", false,
 		"start a claude worker with no worktree, in the repository root, that can read files and nothing else: no write, shell, web or MCP tool (--surface hc; --name required; not with --worktree)")
 	cmd.Flags().StringVar(&envFile, "env-file", "",
@@ -397,6 +401,7 @@ type surfaceLaunchOptions struct {
 	AllowUnsafePluginDisable bool
 	NoDanger                 bool
 	Yolo                     bool
+	AgySkipPermissions       bool
 	// ReadOnly starts a read-only worker in the repository's own checkout.
 	ReadOnly bool
 	// EnvFile is the file of task credentials a worker gets, or "".
@@ -426,6 +431,9 @@ func runSurfaceLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOp
 		if opts.Yolo {
 			return WithExitCode(fmt.Errorf("%w: --yolo is not allowed for a handoff", launch.ErrHandoffPosture), exitUsage)
 		}
+		if opts.AgySkipPermissions {
+			return WithExitCode(fmt.Errorf("%w: --agy-skip-permissions is not allowed for a handoff", launch.ErrHandoffPosture), exitUsage)
+		}
 		return runHandoffLaunch(cmd, deps, opts)
 	}
 	if err := checkSurfaceLaunchCommon(opts); err != nil {
@@ -434,6 +442,9 @@ func runSurfaceLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaunchOp
 	if opts.Worktree != "" || opts.ReadOnly {
 		if opts.Yolo {
 			return WithExitCode(fmt.Errorf("%w: --yolo is not allowed for a worker", launch.ErrWorkerPosture), exitUsage)
+		}
+		if opts.AgySkipPermissions {
+			return WithExitCode(fmt.Errorf("%w: --agy-skip-permissions is not allowed for a worker", launch.ErrWorkerPosture), exitUsage)
 		}
 		return runWorkerLaunch(cmd, deps, opts)
 	}
@@ -520,7 +531,7 @@ func runInteractiveLaunch(cmd *cobra.Command, deps module.Deps, opts surfaceLaun
 		return WithExitCode(termsafe.Error(err), exitUsage)
 	}
 
-	built, err := buildSurfaceLaunchInvocationWithYolo(deps.Cfg.Launch, target, injected, unset, opts.Harness, opts.Here, opts.Role, opts.AllowUnsafePluginDisable, opts.NoDanger, opts.Yolo, h.prompt(), cmd.ErrOrStderr())
+	built, err := buildSurfaceLaunchInvocationWithOptions(deps.Cfg.Launch, target, injected, unset, opts.Harness, opts.Here, opts.Role, opts.AllowUnsafePluginDisable, opts.NoDanger, opts.Yolo, opts.AgySkipPermissions, h.prompt(), cmd.ErrOrStderr())
 	if err != nil {
 		return err
 	}
@@ -817,10 +828,10 @@ func displayNameFor(explicit, target string) string {
 // A non-empty prompt makes it a handoff launch (launch.InvocationRequest
 // Handoff): the same interactive invocation with the prompt as its first turn.
 func buildSurfaceLaunchInvocation(cfg config.LaunchConfig, target string, injected map[string]string, unset []string, harness string, here bool, role string, allowUnsafePluginDisable, noDanger bool, prompt string, stderr io.Writer) (launch.BuiltInvocation, error) {
-	return buildSurfaceLaunchInvocationWithYolo(cfg, target, injected, unset, harness, here, role, allowUnsafePluginDisable, noDanger, false, prompt, stderr)
+	return buildSurfaceLaunchInvocationWithOptions(cfg, target, injected, unset, harness, here, role, allowUnsafePluginDisable, noDanger, false, false, prompt, stderr)
 }
 
-func buildSurfaceLaunchInvocationWithYolo(cfg config.LaunchConfig, target string, injected map[string]string, unset []string, harness string, here bool, role string, allowUnsafePluginDisable, noDanger, yolo bool, prompt string, stderr io.Writer) (launch.BuiltInvocation, error) {
+func buildSurfaceLaunchInvocationWithOptions(cfg config.LaunchConfig, target string, injected map[string]string, unset []string, harness string, here bool, role string, allowUnsafePluginDisable, noDanger, yolo, agySkipPermissions bool, prompt string, stderr io.Writer) (launch.BuiltInvocation, error) {
 	req := surfaceInvocationRequest(cfg, target, injected, unset, harness)
 	// --no-danger, or FORGECTL_LAUNCH_NO_DANGER, as for `forgectl launch`
 	// (CAM-2422). A worker launch needs neither: its floor already clears
@@ -831,6 +842,7 @@ func buildSurfaceLaunchInvocationWithYolo(cfg config.LaunchConfig, target string
 	}
 	req.NoDanger = noDanger || envNoDanger
 	req.Yolo = yolo
+	req.AgySkipPermissions = agySkipPermissions
 	req.StayInCWD = here
 	req.Prompt = prompt
 	req.Handoff = prompt != ""
