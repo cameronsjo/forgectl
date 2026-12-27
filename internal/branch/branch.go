@@ -50,6 +50,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/gitenv"
@@ -156,10 +157,20 @@ func (c *Client) Enumerate(ctx context.Context, opts EnumerateOptions) (Report, 
 	}
 	currentTop := c.currentWorktree(ctx)
 
-	openRows, err := c.prHeadsByState(ctx, "open")
-	openPRsUnknown := err != nil
-	if err != nil {
-		slog.Warn("Failed to list open PRs; open-PR blocking may be incomplete, and pruning is refused.", "error", err)
+	var (
+		openRows   []ghPRRow
+		openErr    error
+		mergedRows []ghPRRow
+		mergedErr  error
+		prWG       sync.WaitGroup
+	)
+	prWG.Go(func() { openRows, openErr = c.prHeadsByState(ctx, "open") })
+	prWG.Go(func() { mergedRows, mergedErr = c.prHeadsByState(ctx, "merged") })
+	prWG.Wait()
+
+	openPRsUnknown := openErr != nil
+	if openErr != nil {
+		slog.Warn("Failed to list open PRs; open-PR blocking may be incomplete, and pruning is refused.", "error", openErr)
 		openRows = nil
 	}
 	openByHead := make(map[string]int, len(openRows))
@@ -172,9 +183,8 @@ func (c *Client) Enumerate(ctx context.Context, opts EnumerateOptions) (Report, 
 			openByBase[r.BaseRefName] = r.Number
 		}
 	}
-	mergedRows, err := c.prHeadsByState(ctx, "merged")
-	if err != nil {
-		slog.Warn("Failed to list merged PRs; server-confirmed-merge detection may be incomplete.", "error", err)
+	if mergedErr != nil {
+		slog.Warn("Failed to list merged PRs; server-confirmed-merge detection may be incomplete.", "error", mergedErr)
 		mergedRows = nil
 	}
 	// A head name says nothing on its own: a fork PR can share it, and a
@@ -297,6 +307,9 @@ type PruneResult struct {
 // NeedsAttention item, it never reaches git/gh argv.
 func (c *Client) Prune(ctx context.Context, items []Classification, opts PruneOptions) []PruneResult {
 	remoteName := firstNonEmpty(opts.RemoteName, c.remoteName)
+	resolveOrigin := sync.OnceValues(func() (originRepo, error) {
+		return c.resolveRemote(ctx, remoteName)
+	})
 
 	results := make([]PruneResult, 0, len(items))
 	for _, item := range items {
@@ -320,7 +333,7 @@ func (c *Client) Prune(ctx context.Context, items []Classification, opts PruneOp
 			}
 		}
 		if opts.Remote && item.Info.RemoteExists {
-			if err := c.deleteRemote(ctx, remoteName, item.Info); err != nil {
+			if err := c.deleteRemote(ctx, remoteName, item.Info, resolveOrigin); err != nil {
 				result.Err = err
 				results = append(results, result)
 				continue
@@ -417,7 +430,7 @@ func (c *Client) worktreeKeeps(ctx context.Context, path string) string {
 
 // deleteRemote deletes the remote-tracking branch and verifies the deletion
 // server-side via the SINGULAR ref endpoint — gotcha #4.
-func (c *Client) deleteRemote(ctx context.Context, remoteName string, info Info) error {
+func (c *Client) deleteRemote(ctx context.Context, remoteName string, info Info, resolveOrigin func() (originRepo, error)) error {
 	slog.Debug("Preparing to delete remote branch.", "remote", remoteName, "branch", info.Name)
 	// The repository's config may name an ext:: or fd:: remote and allow
 	// it; refuse both, as every Transport call that reaches a remote does
@@ -440,7 +453,7 @@ func (c *Client) deleteRemote(ctx context.Context, remoteName string, info Info)
 		return fmt.Errorf("delete remote branch %s on remote %s: %w", termsafe.QuoteTextMax(info.Name, branchEchoMaxRunes), termsafe.QuoteTextMax(remoteName, branchEchoMaxRunes), termsafe.Categorical("git push --delete failed", err))
 	}
 
-	origin, err := c.resolveRemote(ctx, remoteName)
+	origin, err := resolveOrigin()
 	if err != nil {
 		return fmt.Errorf("resolve owner/repo to verify remote delete of %s: %w", termsafe.QuoteTextMax(info.Name, branchEchoMaxRunes), err)
 	}

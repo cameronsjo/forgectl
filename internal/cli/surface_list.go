@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
 
@@ -81,9 +82,8 @@ type listRow struct {
 	// value and its source. Absent for a row from before forgectl recorded it.
 	Posture []worker.PostureSetting `json:"posture,omitempty"`
 
-	// TerminalID is herdr's terminal_id for the pane, which survives a pane
-	// move where pane_id renumbers. Read for a present worker under --json
-	// only, and absent when that read, or an earlier row's, failed.
+	// TerminalID is the worker's hc terminal address (e.g. t7), taken from
+	// the verified reference when Probe reports ProbePresent.
 	TerminalID string `json:"terminal_id,omitempty"`
 }
 
@@ -142,7 +142,6 @@ error, such as a ledger that cannot be read.
 type workerSurface interface {
 	backend.Closer
 	backend.Prober
-	terminalReader
 	Session() string
 }
 
@@ -256,20 +255,24 @@ func runSurfaceList(cmd *cobra.Command, deps module.Deps, opts listOptions) erro
 		return withJSONCode(WithExitCode(err, exitUsage), jsonCodeFailed)
 	}
 	now := time.Now()
-	res := listResult{Repo: w.top, Session: w.surface.Session(), Workers: []listRow{}}
-	var kept []worker.Row
-	for _, r := range rows {
-		row := reconcileRow(ctx, w.hc.ForWorker(r.HcSocket, r.HcSelection), r, w.top, listed, now)
+	const listProbeConcurrency = 8
+	probed := make([]listRow, len(rows))
+	sem := make(chan struct{}, listProbeConcurrency)
+	var wg sync.WaitGroup
+	for i, r := range rows {
+		sem <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			probed[i] = reconcileRow(ctx, w.hc.ForWorker(r.HcSocket, r.HcSelection), r, w.top, listed, now)
+		})
+	}
+	wg.Wait()
+	res := listResult{Repo: w.top, Session: w.surface.Session(), Workers: make([]listRow, 0, len(probed))}
+	for _, row := range probed {
 		if opts.Orphans && !row.Orphan {
 			continue
 		}
 		res.Workers = append(res.Workers, row)
-		kept = append(kept, r)
-	}
-	if opts.JSON {
-		// After every probe, so a slow terminal read cannot starve a later
-		// row's probe into unreadable.
-		fillTerminalIDs(ctx, func(r worker.Row) terminalReader { return w.hc.ForWorker(r.HcSocket, r.HcSelection) }, kept, res.Workers)
 	}
 	return reportList(cmd, res, opts.JSON)
 }
@@ -300,39 +303,6 @@ func reconcileRow(ctx context.Context, probe backend.Prober, r worker.Row, top s
 	return row
 }
 
-// terminalReadTimeoutPerRow bounds one list row's terminal_id read.
-const terminalReadTimeoutPerRow = 5 * time.Second
-
-// fillTerminalIDs reads the terminal_id of each present worker in out (rows
-// are their ledger rows, index for index). Each read has its own short
-// timeout, and the first failed read ends the pass: a herdr that is slow or
-// failing for one pane is likely so for the next, and the ids are a
-// convenience, so the rest are left out rather than waited on.
-func fillTerminalIDs(ctx context.Context, readerFor func(worker.Row) terminalReader, rows []worker.Row, out []listRow) {
-	for i := range out {
-		if out[i].State != workerPresent {
-			continue
-		}
-		id, err := rowTerminalID(ctx, readerFor(rows[i]), rows[i])
-		if err != nil {
-			return
-		}
-		out[i].TerminalID = id
-	}
-}
-
-// rowTerminalID reads the terminal_id of a present worker's pane, under its
-// own timeout.
-func rowTerminalID(ctx context.Context, tr terminalReader, r worker.Row) (string, error) {
-	ref, err := backend.DecodeRef(r.Ref)
-	if err != nil {
-		return "", err
-	}
-	ctx, cancel := context.WithTimeout(ctx, terminalReadTimeoutPerRow)
-	defer cancel()
-	return tr.TerminalID(ctx, ref)
-}
-
 // probeWorkspace probes the row's workspace. A row with no reference never
 // started one. An identity mismatch is unreadable: a workspace id that does
 // not carry our marker, or our marker on another id, cannot prove ours is
@@ -360,6 +330,9 @@ func probeWorkspace(ctx context.Context, probe backend.Prober, r worker.Row, row
 	res := probe.Probe(ctx, ref)
 	switch res.State() {
 	case backend.ProbePresent:
+		if hc, err := ref.HcIdentity(); err == nil {
+			row.TerminalID = hc.Terminal()
+		}
 		if res.Restored() {
 			return workerPresent, "the herdr server behind this session changed (a restart or a live handoff) and holds the workspace again; " +
 				"after a restart the worker is gone, after a handoff it may still be running: check with herdr agent read before closing"

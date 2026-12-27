@@ -102,4 +102,24 @@ func TestApplyReportSkipsAFIFOHeadProjectAsUnknown(t *testing.T) {
 	if _, err := os.Stat(target); err != nil {
 		t.Errorf("the target was reclaimed: %v", err)
 	}
+
+	// Under Force: true, gitDirty is bypassed and listTrackedFiles is the first
+	// git call; its gitenv.Blocks check must likewise skip at once without
+	// blocking on the FIFO HEAD.
+	forceDone := make(chan outcome, 1)
+	go func() {
+		res, err := New(exec.OSRunner{}).ApplyReport(t.Context(), dir, report, CleanOptions{Apply: true, Force: true})
+		forceDone <- outcome{res, err}
+	}()
+	select {
+	case got = <-forceDone:
+	case <-time.After(10 * time.Second):
+		t.Fatal("ApplyReport --force did not return: git ls-files blocked on the FIFO HEAD")
+	}
+	if got.err != nil {
+		t.Fatalf("ApplyReport --force: %v", got.err)
+	}
+	if len(got.res.Items) != 1 || !got.res.Items[0].Skipped || got.res.Items[0].SkipReason != unknownTrackedSkipReason {
+		t.Errorf("force items = %+v, want one skipped with %q", got.res.Items, unknownTrackedSkipReason)
+	}
 }

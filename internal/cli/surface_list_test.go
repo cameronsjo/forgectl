@@ -72,6 +72,24 @@ func TestReconcileRow(t *testing.T) {
 			t.Fatalf("row %+v", got)
 		}
 	})
+
+	t.Run("hc terminal_id is populated from ref only when present", func(t *testing.T) {
+		hcRow := launchedHcRow(t)
+		present := reconcileRow(ctx, fakeProber{backend.NewProbePresent()}, hcRow, top, listed, time.Unix(1e9, 0))
+		if present.TerminalID != "t7" {
+			t.Fatalf("present TerminalID = %q, want t7", present.TerminalID)
+		}
+		for name, res := range map[string]backend.ProbeResult{
+			"gone":       backend.NewProbeGone(),
+			"unreadable": unreadable,
+			"mismatch":   mismatch,
+		} {
+			got := reconcileRow(ctx, fakeProber{res}, hcRow, top, listed, time.Unix(1e9, 0))
+			if got.TerminalID != "" {
+				t.Fatalf("%s TerminalID = %q, want empty", name, got.TerminalID)
+			}
+		}
+	})
 }
 
 func TestReconcileRowOrphans(t *testing.T) {
