@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -1721,5 +1722,185 @@ func TestPrune_IsNotParkedByAFutureDatedMarker(t *testing.T) {
 	res := Prune(f.Paths, LoadAll(f.Paths.StoreDir), nil, now)
 	if res.Removed != 1 {
 		t.Fatalf("Removed = %d, want 1 — a future-dated marker must read as never, not as recent", res.Removed)
+	}
+}
+
+// TestScan_ExactIDMatchesFullScanAndFallsBack pins the ExactID fast path used
+// by `forgectl resume <id>` (and `/sidequest`): an existing session ID resolves
+// to the exact same merged Session record as a full Scan while ignoring other
+// sessions whose folders happen to contain that ID, and non-ID filters (short
+// hex prefixes, folder substrings, or IDs excluded by IncludeLive) fall back to
+// the normal substring scan unchanged.
+func TestScan_ExactIDMatchesFullScanAndFallsBack(t *testing.T) {
+	f := newFixture(t)
+	now := time.Now().Truncate(time.Millisecond)
+	pinPids(t, map[int]bool{4242: true, 9999: true})
+
+	const liveID = "8c317d5e-07d9-41b3-82f8-0f6beba2625b"
+	const clearOnlyID = "35f2ea4a-784f-4d4f-b652-9ec2684095f4"
+	const storeOnlyID = "44445555-0000-0000-0000-000000000004"
+	const parkedOnlyID = "26721a64-f217-4792-baaa-0a05695054c5"
+	const missingUUID = "11111111-2222-3333-4444-555555555555"
+
+	liveCwd := filepath.Join(t.TempDir(), "mailbox")
+	f.history(liveID, liveCwd, "older prompt", now.Add(-2*time.Hour))
+	f.history(liveID, liveCwd, "latest prompt", now.Add(-time.Hour))
+	taskDir := filepath.Join(f.Paths.tasksDir(), liveID)
+	f.task(taskDir, "1", "keep me")
+	if err := Save(f.Paths.StoreDir, &Record{
+		ID: liveID, Cwd: liveCwd, Name: "stored-name", Branch: "stored-branch",
+		LastSeen: now.Add(-30 * time.Minute), TaskDir: taskDir,
+		Tasks: ReadTaskDir(taskDir),
+	}); err != nil {
+		t.Fatalf("Save liveID: %v", err)
+	}
+	f.registryFile(1111, liveID, liveCwd, "Stale Crash Entry")
+	f.registryFile(4242, liveID, liveCwd, "Vault sign-in for Claude")
+	f.transcript(liveID, liveCwd, "feat/live-branch", "ignored-ai-title")
+
+	// Session present only in the snapshot store (absent from history and registry).
+	storeCwd := filepath.Join(t.TempDir(), "store-only-repo")
+	if err := Save(f.Paths.StoreDir, &Record{
+		ID: storeOnlyID, Cwd: storeCwd, Name: "Stored Only", Branch: "feat/stored",
+		LastSeen: now.Add(-45 * time.Minute),
+	}); err != nil {
+		t.Fatalf("Save storeOnlyID: %v", err)
+	}
+
+	// Session created via /clear: only in the live registry + transcript, absent from history.jsonl.
+	clearCwd := filepath.Join(t.TempDir(), "clear-repo")
+	f.registryFile(9999, clearOnlyID, clearCwd, "")
+	f.transcript(clearOnlyID, clearCwd, "feat/clear", "Clear AI Title")
+
+	// Session only in parked marks.
+	parkedCwd := filepath.Join(t.TempDir(), "parked-repo")
+	if err := MarkParked(f.Paths.StoreDir, ParkedMark{
+		ID: parkedOnlyID, Cwd: parkedCwd, ParkedAt: now.Add(-3 * time.Hour), Pid: 1234, ProcStart: "old",
+	}); err != nil {
+		t.Fatalf("MarkParked: %v", err)
+	}
+
+	// Dead sessions past DefaultLimit*prefilterFactor, including one whose folder
+	// embeds liveID and one whose folder embeds missingUUID.
+	const totalDead = DefaultLimit*prefilterFactor + 15
+	for i := range totalDead {
+		id := fmt.Sprintf("cafe0000-0000-0000-0000-%012x", i)
+		cwd := fmt.Sprintf("/work/haystack-%d", i)
+		switch i {
+		case 0:
+			cwd = "/work/ decoy-" + liveID
+		case 1:
+			cwd = "/work/holds-" + missingUUID
+		}
+		f.history(id, cwd, "dead prompt", now.Add(-time.Duration(i)*time.Second))
+	}
+
+	// Full scan reference map.
+	all, err := Scan(f.Paths, Opts{IncludeLive: true, Limit: totalDead + 10})
+	if err != nil {
+		t.Fatalf("full Scan: %v", err)
+	}
+	byID := map[string]Session{}
+	for _, s := range all {
+		byID[s.ID] = s
+	}
+
+	for _, id := range []string{liveID, clearOnlyID, storeOnlyID, parkedOnlyID} {
+		got, err := Scan(f.Paths, Opts{Filter: id, IncludeLive: true, ExactID: true})
+		if err != nil {
+			t.Fatalf("ExactID Scan(%s): %v", id, err)
+		}
+		if len(got) != 1 {
+			t.Fatalf("ExactID Scan(%s) returned %d rows, want 1", id, len(got))
+		}
+		want, ok := byID[id]
+		if !ok {
+			t.Fatalf("reference full Scan missing %s", id)
+		}
+		if !reflect.DeepEqual(got[0], want) {
+			t.Errorf("ExactID Scan(%s) mismatch:\n got: %+v\nwant: %+v", id, got[0], want)
+		}
+	}
+
+	// ParkedOnly gate works with ExactID.
+	parkedGot, err := Scan(f.Paths, Opts{Filter: parkedOnlyID, ParkedOnly: true, ExactID: true})
+	if err != nil || len(parkedGot) != 1 || parkedGot[0].ID != parkedOnlyID {
+		t.Fatalf("ParkedOnly ExactID = %+v, %v; want %s", parkedGot, err, parkedOnlyID)
+	}
+	if nonParked, err := Scan(f.Paths, Opts{Filter: liveID, ParkedOnly: true, ExactID: true}); err != nil || len(nonParked) != 0 {
+		t.Fatalf("ParkedOnly ExactID on live unparked session = %+v, %v; want empty", nonParked, err)
+	}
+
+	// When IncludeLive is false, liveID is excluded from the candidate set and
+	// ExactID falls back to substring matching (finding the decoy dead session).
+	withoutLive, err := Scan(f.Paths, Opts{Filter: liveID, IncludeLive: false, ExactID: true})
+	if err != nil || len(withoutLive) != 1 || withoutLive[0].ID == liveID {
+		t.Fatalf("ExactID with IncludeLive=false = %+v, %v; want only the dead folder match", withoutLive, err)
+	}
+
+	// Short hex prefix ("cafe0000") is validSessionID-shaped but names no whole
+	// session ID: ExactID must fall back to substring scan.
+	prefixGot, err := Scan(f.Paths, Opts{Filter: "cafe0000", IncludeLive: true, ExactID: true, Limit: 5})
+	if err != nil || len(prefixGot) != 5 {
+		t.Fatalf("hex prefix ExactID returned %d rows (err=%v), want 5", len(prefixGot), err)
+	}
+
+	// A full UUID that is no session's ID still matches a folder containing it.
+	folderGot, err := Scan(f.Paths, Opts{Filter: missingUUID, IncludeLive: true, ExactID: true})
+	if err != nil || len(folderGot) != 1 || !strings.Contains(folderGot[0].Cwd, missingUUID) {
+		t.Fatalf("folder-only UUID ExactID = %+v, %v; want the folder match", folderGot, err)
+	}
+}
+
+// TestScan_FallbackProjectIndexResolvesMovedTranscripts ensures the shared
+// projectIndex in Scan still locates transcripts whose cwd moved after launch
+// (e.g. deleted worktrees or symlinked project dirs) while enriching branch
+// even when Name came from the snapshot store.
+func TestScan_FallbackProjectIndexResolvesMovedTranscripts(t *testing.T) {
+	f := newFixture(t)
+	now := time.Now()
+	const idA = "abcd1111-0000-0000-0000-000000000001"
+	const idB = "abcd2222-0000-0000-0000-000000000002"
+
+	origA := filepath.Join(t.TempDir(), "orig-a")
+	origB := filepath.Join(t.TempDir(), "orig-b")
+	f.transcript(idA, origA, "feat/moved-a", "Title A")
+	f.transcript(idB, origB, "feat/moved-b", "Title B")
+
+	// A dangling *.jsonl symlink and a symlinked *.jsonl directory in an
+	// alphabetically earlier project folder must not shadow origB's real file.
+	earlierDir := filepath.Join(f.Paths.projectsDir(), "---earlier")
+	if err := os.MkdirAll(earlierDir, 0o700); err != nil {
+		t.Fatalf("mkdir earlier: %v", err)
+	}
+	_ = os.Symlink(filepath.Join(t.TempDir(), "missing.jsonl"), filepath.Join(earlierDir, idB+".jsonl"))
+	dirTarget := filepath.Join(t.TempDir(), "not-a-file")
+	if err := os.MkdirAll(dirTarget, 0o700); err != nil {
+		t.Fatalf("mkdir dirTarget: %v", err)
+	}
+	_ = os.Symlink(dirTarget, filepath.Join(earlierDir, idA+".jsonl"))
+
+	// History and store record moved cwds whose slug does not match origA/origB,
+	// forcing transcriptPath onto the projectIndex fallback for both sessions.
+	f.history(idA, "/moved/elsewhere-a", "p1", now)
+	f.history(idB, "/moved/elsewhere-b", "p2", now.Add(-time.Minute))
+	if err := Save(f.Paths.StoreDir, &Record{
+		ID: idA, Cwd: "/moved/elsewhere-a", Name: "Stored Rename A", LastSeen: now,
+	}); err != nil {
+		t.Fatalf("Save idA: %v", err)
+	}
+
+	got, err := Scan(f.Paths, Opts{Filter: "elsewhere"})
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("Scan returned %d rows, want 2", len(got))
+	}
+	if got[0].ID != idA || got[0].Name != "Stored Rename A" || got[0].Branch != "feat/moved-a" {
+		t.Errorf("row 0 = %+v, want Stored Rename A on feat/moved-a", got[0])
+	}
+	if got[1].ID != idB || got[1].Name != "Title B" || got[1].Branch != "feat/moved-b" {
+		t.Errorf("row 1 = %+v, want Title B on feat/moved-b", got[1])
 	}
 }

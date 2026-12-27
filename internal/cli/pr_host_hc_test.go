@@ -17,7 +17,6 @@ import (
 
 	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/exec"
-	netpkg "github.com/cameronsjo/forgectl/internal/net"
 	"github.com/cameronsjo/forgectl/internal/pr"
 	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
 	"github.com/cameronsjo/forgectl/internal/theme"
@@ -483,7 +482,7 @@ func TestPrCmd_WithNoHcRefusesBeforeAnything(t *testing.T) {
 	run := prepareRunner()
 	sessions := t.TempDir()
 	client := newPrClient(run, pr.WithSessionsDir(sessions))
-	cmd := newPrCmdForClient(config.Config{}, client, netpkg.New(run), filepath.Join(t.TempDir(), "reviewed.json"), theme.Theme{})
+	cmd := newPrCmdForClient(config.Config{}, client, filepath.Join(t.TempDir(), "reviewed.json"), theme.Theme{})
 	cmd.SetOut(new(bytes.Buffer))
 	cmd.SetErr(new(bytes.Buffer))
 	cmd.SetArgs([]string{"cameronsjo/forgectl#42"})

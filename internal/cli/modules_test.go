@@ -125,7 +125,7 @@ func TestModules_CommandTreeSmoke(t *testing.T) {
 func TestModules_CompletenessPins(t *testing.T) {
 	mods := allModules()
 
-	const wantCount = 24
+	const wantCount = 23
 	if len(mods) != wantCount {
 		t.Errorf("allModules() has %d modules, want %d — adding a module means editing this pin deliberately (ADR-0005)", len(mods), wantCount)
 	}
@@ -133,7 +133,7 @@ func TestModules_CompletenessPins(t *testing.T) {
 	wantNames := map[string]bool{
 		"projects": true, "config": true, "launch": true,
 		"workflow": true, "pr": true, "branch": true,
-		"clean": true, "sessions": true, "review": true,
+		"clean": true, "review": true,
 		"env":       true,
 		"creds":     true,
 		"init":      true,
@@ -246,7 +246,8 @@ func TestModules_ConfigClaimsBijection(t *testing.T) {
 	//   - [github_cache] spans pr, projects and status (forgectl#1299).
 	//   - [docs] is owned by the standalone forgectl-docs plugin binary.
 	//   - [herdr] is owned by the standalone forgectl-herdr plugin binary (#1518).
-	//   - [net] backs pr's offline fast-fail reachability check.
+	//   - [sessions] is owned by the standalone forgectl-sessions plugin binary.
+	//   - [net] is retained as a harmless ignored legacy section for old config.toml files.
 	//   - [proxy] backs launch/resume/surface/pr launch_profile injection.
 	//   - [bench] backs launch telemetry, status, and doctor checks.
 	//   - [theme] backs TUI and fang colour resolution.
@@ -255,6 +256,7 @@ func TestModules_ConfigClaimsBijection(t *testing.T) {
 		"github_cache": true,
 		"docs":         true,
 		"herdr":        true,
+		"sessions":     true,
 		"net":          true,
 		"proxy":        true,
 		"bench":        true,

@@ -28,6 +28,13 @@ type Modes struct {
 // write it can turn Code Mode on (never off: a missing or unreadable
 // transcript leaves the variable unset).
 func ReadModes(p Paths, id, cwd string) Modes {
+	return ReadModesFor(p, id, cwd, true)
+}
+
+// ReadModesFor is ReadModes with an opt-in permission-mode lookup. Callers
+// without --keep-permission-mode pass wantPerm=false so a resume does not scan
+// older chunks once the latest repl-mode record near EOF has been found.
+func ReadModesFor(p Paths, id, cwd string, wantPerm bool) Modes {
 	path := transcriptPath(p, id, cwd, nil)
 	if path == "" {
 		return Modes{}
@@ -37,7 +44,11 @@ func ReadModes(p Paths, id, cwd string) Modes {
 		return Modes{}
 	}
 	defer func() { _ = f.Close() }()
-	return lastModes(f, id)
+	fi, err := f.Stat()
+	if err != nil {
+		return Modes{}
+	}
+	return lastModesFile(f, fi.Size(), id, wantPerm, reverseModesChunkSize)
 }
 
 // errNotRegular reports a transcript path that is not a regular file.
@@ -96,5 +107,130 @@ func lastModes(r io.Reader, id string) Modes {
 		}
 		return false
 	})
+	return m
+}
+
+// reverseModesChunkSize is the backward ReadAt window after the initial
+// transcriptTailSize (256 KiB) tail probe in lastModesFile.
+const reverseModesChunkSize = 1 << 20 // 1 MiB
+
+// lastModesFile scans f backwards from size so large transcripts (tens to
+// hundreds of megabytes) resolve their latest modes from the tail in <1 ms
+// while still walking all the way to byte 0 whenever a mode was only written
+// early in the session. Lines over transcriptBufSize are skipped, matching
+// forEachLine and lastModes.
+func lastModesFile(f io.ReaderAt, size int64, id string, wantPerm bool, maxChunk int64) Modes {
+	if size <= 0 || maxChunk <= 0 {
+		return Modes{}
+	}
+	var (
+		m             Modes
+		haveCode      bool
+		havePerm      = !wantPerm
+		carry         []byte
+		carryOverlong bool
+	)
+	inspectLine := func(line []byte) {
+		if len(line) == 0 || len(line) > transcriptBufSize {
+			return
+		}
+		if !havePerm && bytes.Contains(line, []byte(`"permissionMode"`)) {
+			var rec permissionModeRecord
+			if json.Unmarshal(line, &rec) == nil && !rec.IsSidechain && rec.PermissionMode != "" {
+				m.PermissionMode = rec.PermissionMode
+				havePerm = true
+			}
+		}
+		if !haveCode && bytes.Contains(line, []byte(`"repl-mode"`)) {
+			var rec replModeRecord
+			if json.Unmarshal(line, &rec) == nil && rec.Type == "repl-mode" && rec.ReplMode != nil && rec.SessionID == id {
+				m.CodeMode = *rec.ReplMode
+				haveCode = true
+			}
+		}
+	}
+
+	firstWindow := min(int64(transcriptTailSize), maxChunk)
+	buf := make([]byte, max(maxChunk, firstWindow))
+	var seam [transcriptBufSize]byte
+
+	end := size
+	first := true
+	for end > 0 && (!haveCode || !havePerm) {
+		win := maxChunk
+		if first {
+			win = firstWindow
+			first = false
+		}
+		off := max(end-win, 0)
+		chunk := buf[:end-off]
+		n, err := f.ReadAt(chunk, off)
+		if err != nil && (!errors.Is(err, io.EOF) || n != len(chunk)) {
+			return Modes{}
+		}
+		end = off
+
+		lastNL := bytes.LastIndexByte(chunk, '\n')
+		if lastNL < 0 {
+			if !carryOverlong {
+				if len(chunk)+len(carry) > transcriptBufSize {
+					carry = carry[:0]
+					carryOverlong = true
+				} else if off == 0 {
+					total := copy(seam[:], chunk)
+					total += copy(seam[total:], carry)
+					inspectLine(seam[:total])
+					carry = carry[:0]
+				} else {
+					next := make([]byte, len(chunk)+len(carry))
+					copy(next, chunk)
+					copy(next[len(chunk):], carry)
+					carry = next
+				}
+			}
+			continue
+		}
+
+		// Complete the line that straddled the boundary into the newer chunk.
+		tail := chunk[lastNL+1:]
+		if !carryOverlong && len(tail)+len(carry) <= transcriptBufSize {
+			total := copy(seam[:], tail)
+			total += copy(seam[total:], carry)
+			inspectLine(seam[:total])
+		}
+		carry = carry[:0]
+		carryOverlong = false
+		if haveCode && havePerm {
+			break
+		}
+
+		rest := chunk[:lastNL+1]
+		middle := rest
+		if off > 0 {
+			firstNL := bytes.IndexByte(rest, '\n')
+			head := rest[:firstNL+1]
+			if len(head) > transcriptBufSize {
+				carryOverlong = true
+			} else {
+				carry = append(carry[:0], head...)
+			}
+			middle = rest[firstNL+1:]
+		}
+		if len(middle) == 0 {
+			continue
+		}
+		needPermHere := !havePerm && bytes.Contains(middle, []byte(`"permissionMode"`))
+		needCodeHere := !haveCode && bytes.Contains(middle, []byte(`"repl-mode"`))
+		if !needPermHere && !needCodeHere {
+			continue
+		}
+		for len(middle) > 0 && (!haveCode || !havePerm) {
+			// middle ends with '\n'; find the start of its last line.
+			prevNL := bytes.LastIndexByte(middle[:len(middle)-1], '\n')
+			line := middle[prevNL+1:]
+			middle = middle[:prevNL+1]
+			inspectLine(line)
+		}
+	}
 	return m
 }
