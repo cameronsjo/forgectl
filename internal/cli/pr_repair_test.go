@@ -787,7 +787,7 @@ func TestPrHistory_MatchesTheRepairHistoryAlias(t *testing.T) {
 // TestPrHistory_IsRegisteredUnderPr fails when the leaf is built but never
 // added to the pr group, which the direct-constructor test above cannot see.
 func TestPrHistory_IsRegisteredUnderPr(t *testing.T) {
-	prCmd := newPrCmdForClient(config.Config{}, repairCmdClient(t, t.TempDir()), nil, "", theme.Theme{})
+	prCmd := newPrCmdForClient(config.Config{}, repairCmdClient(t, t.TempDir()), "", theme.Theme{})
 	sub, _, err := prCmd.Find([]string{"history"})
 	if err != nil || sub == nil || sub.Name() != "history" {
 		t.Fatalf("pr history is not registered: %v", err)

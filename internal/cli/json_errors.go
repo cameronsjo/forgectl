@@ -4,6 +4,7 @@ package cli
 
 import (
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	osexec "os/exec"
@@ -15,7 +16,6 @@ import (
 
 	"github.com/cameronsjo/forgectl/internal/ghfail"
 	"github.com/cameronsjo/forgectl/internal/meta"
-	"github.com/cameronsjo/forgectl/internal/sessions"
 	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
@@ -139,12 +139,10 @@ func missingSetup(err error) bool {
 }
 
 // noAnswer reports an error caused by a configured service that did not
-// answer: the sessions database, the hc core a worker runs on, or GitHub.
-// hcadapter.ErrCoreElsewhere is not one: that core runs, and the caller's
-// environment selects another.
+// answer: the hc core a worker runs on, or GitHub. hcadapter.ErrCoreElsewhere
+// is not one: that core runs, and the caller's environment selects another.
 func noAnswer(err error) bool {
-	return chainIs(err, sessions.ErrUnreachable) ||
-		chainIs(err, hcadapter.ErrCoreNotRunning) ||
+	return chainIs(err, hcadapter.ErrCoreNotRunning) ||
 		ghCause(err).NoAnswer()
 }
 
@@ -177,6 +175,14 @@ func jsonErrorText(err error) (text string) {
 		}
 	}()
 	return err.Error()
+}
+
+// writeJSON encodes v as indented JSON to out — the shared --json emitter for
+// query verbs' stable, pipeable output.
+func writeJSON(out io.Writer, v any) error {
+	enc := termsafe.JSONEncoder(out)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
 }
 
 // jsonVerdict is (a): the verb has already written its JSON verdict on stdout,

@@ -44,7 +44,7 @@ const logKeepDays = 7
 //	match = "~/Projects/minute"
 //	model = "sonnet"
 //
-//	[net]                # forgectl net — cached reachability probe
+//	[net]                # legacy reachability probe section (retained and ignored)
 //	probe_host = "1.1.1.1"           # baked default; public host
 //	probe_port = 443
 //	ttl_seconds = 60
@@ -483,13 +483,9 @@ func (wc WorkflowConfig) IsZero() bool {
 	return len(wc.StripGlobs) == 0
 }
 
-// NetConfig is the [net] section: the endpoint `forgectl net` probes for
-// reachability, and how long a cached answer stays fresh. A zero value means
-// "section absent" — internal/net's Client applies its own built-in defaults
-// (probe_host 1.1.1.1, probe_port 443, ttl_seconds 60, timeout_ms 1000) for
-// whichever fields are left unset. Those defaults point at a public host, so
-// an unconfigured [net] answers "is the internet up" — set probe_host to an
-// internal-only endpoint for an internal-network answer.
+// NetConfig is the legacy [net] section, retained so existing config.toml
+// files containing [net] continue to parse harmlessly without unrecognized-key
+// warnings after the reachability probe package was removed.
 type NetConfig struct {
 	ProbeHost  string `toml:"probe_host"`
 	ProbePort  int    `toml:"probe_port"`
@@ -1729,7 +1725,7 @@ func WorkflowStateDir() (string, error) {
 // TrustStorePath returns the on-disk path for the workflow-blessing trust
 // store: <os.UserConfigDir()>/forgectl/trust.toml (macOS: ~/Library/Application
 // Support/forgectl/trust.toml; Linux: ~/.config/forgectl/trust.toml). It derives
-// from the same configDir() base as ConfigPath/NetCachePath, so all of them
+// from the same configDir() base as ConfigPath and WorkflowsDir, so all of them
 // never drift. The store lists enrolled machine keys and is itself a blessed
 // file — its .blessing sidecar sits alongside it (internal/bless).
 func TrustStorePath() (string, error) {
@@ -1738,19 +1734,6 @@ func TrustStorePath() (string, error) {
 		return "", err
 	}
 	return filepath.Join(dir, "trust.toml"), nil
-}
-
-// NetCachePath returns the on-disk path for the internal/net reachability
-// cache: <os.UserConfigDir()>/forgectl/net-cache.json (macOS: ~/Library/
-// Application Support/forgectl/net-cache.json; Linux: ~/.config/forgectl/
-// net-cache.json). It derives from the same configDir() base as ConfigPath
-// and WorkflowsDir, so all three never drift.
-func NetCachePath() (string, error) {
-	dir, err := configDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "net-cache.json"), nil
 }
 
 // UpdateLogDir returns the default directory for `forgectl update`'s
@@ -1771,7 +1754,7 @@ func UpdateLogDir() (string, error) {
 // last-built-tag cache: <os.UserConfigDir()>/forgectl/docker-lasttag (macOS:
 // ~/Library/Application Support/forgectl/docker-lasttag; Linux:
 // ~/.config/forgectl/docker-lasttag). It derives from the same configDir()
-// base as ConfigPath/NetCachePath, so all three never drift. `run`/`shell`
+// base as ConfigPath and WorkflowsDir, so all three never drift. `run`/`shell`
 // read this to reuse the tag `build` most recently produced when --tag is
 // omitted.
 func DockerLastTagPath() (string, error) {
@@ -1814,7 +1797,7 @@ func ReviewReviewedPath() (string, error) {
 // session breadcrumbs: <os.UserConfigDir()>/forgectl/pr-sessions (macOS:
 // ~/Library/Application Support/forgectl/pr-sessions; Linux:
 // ~/.config/forgectl/pr-sessions). It derives from the same configDir() base
-// as ConfigPath/WorkflowsDir/NetCachePath, so all four never drift. The
+// as ConfigPath and WorkflowsDir, so all three never drift. The
 // breadcrumb location check (internal/pr) enforces that a breadcrumb path
 // resolves to inside this dir before any `git -C <workspace>` can run.
 func PrSessionsDir() (string, error) {
@@ -1872,7 +1855,7 @@ func PrFindingsDir() (string, error) {
 // resume` session snapshots: <os.UserConfigDir()>/forgectl/resume-sessions
 // (macOS: ~/Library/Application Support/forgectl/resume-sessions; Linux:
 // ~/.config/forgectl/resume-sessions). It derives from the same configDir()
-// base as ConfigPath/PrSessionsDir/NetCachePath, so none of them drift.
+// base as ConfigPath and PrSessionsDir, so none of them drift.
 //
 // One JSON file per Claude Code session id. The store exists because two
 // things a session owns do NOT survive its exit: the /rename name, and the

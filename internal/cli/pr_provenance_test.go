@@ -17,7 +17,6 @@ import (
 	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/gitenv/gitenvtest"
-	netpkg "github.com/cameronsjo/forgectl/internal/net"
 	"github.com/cameronsjo/forgectl/internal/theme"
 )
 
@@ -155,7 +154,7 @@ func TestPrLocalCmd_ClaudeUnaffectedByFlag(t *testing.T) {
 func TestPrRefCmd_CodexAlwaysRefused(t *testing.T) {
 	fake := prLocalFakeRunner()
 	cmd := newPrCmdForClient(config.Config{}, newPrLocalTestClient(t, fake),
-		netpkg.New(fake), filepath.Join(t.TempDir(), "reviewed.json"), theme.Theme{})
+		filepath.Join(t.TempDir(), "reviewed.json"), theme.Theme{})
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(new(bytes.Buffer))
