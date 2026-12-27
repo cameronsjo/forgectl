@@ -146,11 +146,11 @@ type launchWhichJSON struct {
 	ConfigPath string `json:"config_path"`
 	// ConfigNote is "" for the file's own [launch] section, else why it is
 	// not: "legacy", "missing — built-in defaults", and the like.
-	ConfigNote     string   `json:"config_note"`
-	Matched        string   `json:"matched"`
-	Harness        string   `json:"harness"`
-	Model          string   `json:"model"`
-	Effort         string   `json:"effort"`
+	ConfigNote         string   `json:"config_note"`
+	Matched            string   `json:"matched"`
+	Harness            string   `json:"harness"`
+	Model              string   `json:"model"`
+	Effort             string   `json:"effort"`
 	PermissionMode     string   `json:"permission_mode"`
 	AllowDanger        bool     `json:"allow_danger"`
 	AgySkipPermissions *bool    `json:"agy_skip_permissions,omitempty"`

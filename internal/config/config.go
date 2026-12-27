@@ -333,16 +333,16 @@ func (w LaunchWorker) isZero() bool {
 // nothing. The whole point of the key is raising or lowering a derived level,
 // not suppressing one.
 type LaunchDefaults struct {
-	Harness         string            `toml:"harness"` // claude (default) | codex | pi | agy
-	Model           string            `toml:"model"`
-	Provider        string            `toml:"provider"` // Pi provider; empty = Pi's own default
-	Effort          string            `toml:"effort"`   // low|medium|high|xhigh|max; unset = derived from Model
-	PermissionMode  string            `toml:"permission_mode"`
-	AllowDanger     *bool             `toml:"allow_danger"`
-	ApprovalPolicy  string            `toml:"approval_policy"` // Codex: untrusted|on-request|never
-	Sandbox         string            `toml:"sandbox"`         // Codex: read-only|workspace-write|danger-full-access
-	Env             map[string]string `toml:"env"`
-	AddDir          []string          `toml:"add_dir"`
+	Harness            string            `toml:"harness"` // claude (default) | codex | pi | agy
+	Model              string            `toml:"model"`
+	Provider           string            `toml:"provider"` // Pi provider; empty = Pi's own default
+	Effort             string            `toml:"effort"`   // low|medium|high|xhigh|max; unset = derived from Model
+	PermissionMode     string            `toml:"permission_mode"`
+	AllowDanger        *bool             `toml:"allow_danger"`
+	ApprovalPolicy     string            `toml:"approval_policy"` // Codex: untrusted|on-request|never
+	Sandbox            string            `toml:"sandbox"`         // Codex: read-only|workspace-write|danger-full-access
+	Env                map[string]string `toml:"env"`
+	AddDir             []string          `toml:"add_dir"`
 	BinaryPath         string            `toml:"binary_path"`       // explicit claude path; env FORGECTL_CLAUDE_BIN wins
 	CodexBinaryPath    string            `toml:"codex_binary_path"` // env FORGECTL_CODEX_BIN wins
 	PiBinaryPath       string            `toml:"pi_binary_path"`    // env FORGECTL_PI_BIN wins
@@ -438,18 +438,18 @@ func untrustedLegacy(lc LaunchConfig) LaunchConfig {
 
 // LaunchProject is one [[launch.project]] directory-keyed override block.
 type LaunchProject struct {
-	Match          string            `toml:"match"`
-	Harness        string            `toml:"harness"`
-	Model          string            `toml:"model"`
-	Provider       string            `toml:"provider"`
-	Effort         string            `toml:"effort"`
-	PermissionMode string            `toml:"permission_mode"`
+	Match              string            `toml:"match"`
+	Harness            string            `toml:"harness"`
+	Model              string            `toml:"model"`
+	Provider           string            `toml:"provider"`
+	Effort             string            `toml:"effort"`
+	PermissionMode     string            `toml:"permission_mode"`
 	AllowDanger        *bool             `toml:"allow_danger"`
 	AgySkipPermissions *bool             `toml:"agy_skip_permissions"`
 	ApprovalPolicy     string            `toml:"approval_policy"`
-	Sandbox        string            `toml:"sandbox"`
-	Env            map[string]string `toml:"env"`
-	AddDir         []string          `toml:"add_dir"`
+	Sandbox            string            `toml:"sandbox"`
+	Env                map[string]string `toml:"env"`
+	AddDir             []string          `toml:"add_dir"`
 }
 
 // IsZero reports whether the [launch] section was absent or empty — the signal

@@ -110,10 +110,10 @@ type Profile struct {
 	AgySkipPermissions    bool
 	AgySkipPermissionsSet bool
 	ApprovalPolicy        string
-	Sandbox        string
-	Env            map[string]string
-	AddDir         []string
-	Match          string // original `match` of the winning project; "" when defaults-only
+	Sandbox               string
+	Env                   map[string]string
+	AddDir                []string
+	Match                 string // original `match` of the winning project; "" when defaults-only
 
 	// StrictMCP emits `--strict-mcp-config`, which makes Claude Code use ONLY
 	// MCP servers passed via --mcp-config and ignore every discovered MCP
@@ -606,17 +606,17 @@ func withDeclaredHarness(p Profile, lc config.LaunchConfig, explicitEffort strin
 func defaultsProfile(d config.LaunchDefaults, home string) Profile {
 	harness := firstNonEmpty(d.Harness, builtinHarness)
 	p := Profile{
-		Harness:        harness,
-		Model:          firstNonEmpty(d.Model, builtinModelForHarness(harness)),
-		Provider:       d.Provider,
+		Harness:               harness,
+		Model:                 firstNonEmpty(d.Model, builtinModelForHarness(harness)),
+		Provider:              d.Provider,
 		PermissionMode:        firstNonEmpty(d.PermissionMode, builtinPermissionMode),
 		AllowDanger:           boolOr(d.AllowDanger, builtinAllowDanger),
 		AgySkipPermissions:    boolOr(d.AgySkipPermissions, false),
 		AgySkipPermissionsSet: d.AgySkipPermissions != nil,
 		ApprovalPolicy:        firstNonEmpty(d.ApprovalPolicy, builtinApprovalPolicy),
-		Sandbox:        firstNonEmpty(d.Sandbox, builtinSandbox),
-		Env:            mergeEnv(nil, d.Env),
-		AddDir:         expandAll(d.AddDir, home),
+		Sandbox:               firstNonEmpty(d.Sandbox, builtinSandbox),
+		Env:                   mergeEnv(nil, d.Env),
+		AddDir:                expandAll(d.AddDir, home),
 	}
 	// Last statement, against the final model — the same ordering resolve
 	// relies on, and the reason both derive here rather than in the exported

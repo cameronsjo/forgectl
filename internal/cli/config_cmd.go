@@ -118,15 +118,15 @@ type launchResolvedView struct {
 	// Effort is "" when no level resolved — the model is unmapped and no
 	// config layer set one, so launch emits no --effort and Claude Code's own
 	// default applies. omitempty keeps that distinct in JSON from a level.
-	Effort         string `json:"effort,omitempty"`
-	ApprovalPolicy string `json:"approval_policy,omitempty"`
-	Sandbox        string `json:"sandbox,omitempty"`
+	Effort             string `json:"effort,omitempty"`
+	ApprovalPolicy     string `json:"approval_policy,omitempty"`
+	Sandbox            string `json:"sandbox,omitempty"`
 	PermissionMode     string `json:"permission_mode,omitempty"`
 	AllowDanger        *bool  `json:"allow_danger,omitempty"`
 	AgySkipPermissions *bool  `json:"agy_skip_permissions,omitempty"`
 	BinaryLabel        string `json:"binary_label"`
-	BinaryPath     string `json:"binary_path"`
-	Projects       int    `json:"projects"`
+	BinaryPath         string `json:"binary_path"`
+	Projects           int    `json:"projects"`
 	// ConfigPath is the file this profile came from, and ConfigNote says why
 	// when it is not simply that file's [launch] section ("legacy",
 	// "missing — built-in defaults"): the same pair `launch which --json`
