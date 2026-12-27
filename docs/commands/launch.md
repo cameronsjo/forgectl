@@ -20,6 +20,7 @@ forgectl launch migrate            # explicitly import an existing claunch.conf 
 forgectl launch init --from-claunch # deprecated alias for `launch migrate`
 forgectl launch edit               # open config.toml in $EDITOR
 forgectl launch doctor             # check harness availability + launch config validity
+forgectl launch default set <field> <value>  # write one [launch.defaults] field (harness/model/effort/permission)
 ```
 
 `forgectl launch` resolves a posture from the `[launch]` section of the same
@@ -294,6 +295,21 @@ Config replacement, backup creation, and source retirement are separate reported
 A captured legacy name disappearing while a process waits for the writer lock is a successful peer no-op only when the locked `[launch]` config already supersedes every captured legacy addition. Otherwise the disappearance is reported as drift/refusal, the source is not claimed as cooperatively retired, and fallback uses the captured profile when no native `[launch]` is authoritative.
 
 New config and backup files are owner-only and no broader than `0600`; a restrictive umask may narrow them further, and an existing config mode such as `0400`, `0200`, or `0000` is not broadened. Every cooperating launch/top-level init writer shares the same Unix sibling lock and atomic replacement path. Secure legacy mutation and directory-durability claims apply to Unix builds (the shipped Darwin/Linux targets); non-Unix builds refuse automatic and explicit legacy mutation before writer activity. Their developer-only normal init may make a replacement visible, but reports that directory durability and cross-process serialization are unavailable.
+
+### Writing defaults: `launch default set`
+
+`forgectl launch default set <field> <value>` writes one field of `[launch.defaults]` without opening an editor:
+
+```
+forgectl launch default set harness agy
+forgectl launch default set model gpt-5-codex
+forgectl launch default set effort high
+forgectl launch default set permission acceptEdits
+```
+
+`field` is one of `harness`, `model`, `effort`, or `permission` (which writes `permission_mode`). The whole resolved default posture is validated before the write with the same rules `launch doctor` uses, so an unknown effort level, a Claude model id under an `agy`/`codex` default, or an unknown permission mode is refused with exit code 2 and **nothing is written**. An unknown field name or an empty value is refused the same way. The edit is line-based: comments, commented-out keys, and every other table (`[[launch.project]]`, `[launch.worker]`, declared harnesses) are left untouched — an existing key is replaced in place, a missing one is inserted under the header, and a missing section is appended.
+
+This writes the single global `[launch.defaults]` table, so it has no per-harness `<harness>` argument yet: setting `model` sets the one default model, whichever harness is active. Codex `approval_policy`/`sandbox` and Pi's own posture are not reachable through `permission` here (it maps to Claude/Antigravity `permission_mode`). `config.toml` is per-machine and is not synced between machines, so a default set here changes only the machine it runs on.
 
 ### Worker posture: `[launch.worker]`
 

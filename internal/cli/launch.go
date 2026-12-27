@@ -60,8 +60,8 @@ var launchModule = module.Manifest{
 // version/completion are intentionally absent — forgectl owns those at the root.
 var ownLaunchVerbs = map[string]bool{
 	"which": true, "edit": true, "init": true, "doctor": true, "migrate": true,
-	"stats": true,
-	"help":  true, "--help": true, "-h": true,
+	"stats": true, "default": true,
+	"help": true, "--help": true, "-h": true,
 }
 
 // isOwnLaunchVerb reports whether tok routes to the Cobra launch subtree — a
@@ -154,6 +154,7 @@ with "forgectl launch init". Another agent CLI can be declared there under
 		newLaunchDoctorCmd(boundary, cfg, th),
 		newLaunchMigrateCmd(boundary),
 		newLaunchStatsCmd(),
+		newLaunchDefaultCmd(boundary),
 	)
 	applyAliases(cmd, launchAliases)
 	return cmd
