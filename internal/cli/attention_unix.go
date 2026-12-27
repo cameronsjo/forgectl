@@ -57,14 +57,30 @@ const (
 // does; desk ask, asks, respond and watch --responses then run there.
 const attentionAsksHostEnv = "FORGECTL_DESK_ASKS_HOST"
 
+func attentionLookupEnv(key string) (string, bool) {
+	v := attentionGetenv(key)
+	return v, v != ""
+}
+
 // Unix-only seams.
 var (
+	// attentionHerdrSession checks whether a herdr 0.9 session socket is
+	// present before looking up or spawning herdr. A seam so FakeRunner tests
+	// need not create a Unix socket for every case.
+	attentionHerdrSession = func() error {
+		return herdr.CheckSession(attentionLookupEnv)
+	}
+
 	// attentionHerdr asks the caller's herdr server for its agents. Known is
 	// false when herdr could not be asked.
 	attentionHerdr = func(ctx context.Context, deps module.Deps) attention.Herdr {
 		h := attention.Herdr{Socket: attentionGetenv("HERDR_SOCKET_PATH")}
 		if deps.Runner == nil {
 			h.Detail = "no command runner"
+			return h
+		}
+		if err := attentionHerdrSession(); err != nil {
+			h.Detail = attention.Clean(err.Error(), attentionDetailMax)
 			return h
 		}
 		ctx, cancel := context.WithTimeout(ctx, attentionHerdrTimeout)
@@ -217,9 +233,11 @@ func runAttentionList(cmd *cobra.Command, deps module.Deps, o attentionOpts) err
 	go func() {
 		defer wg.Done()
 		items, deskState = attentionDesk()
-		// hc is asked only when a desk item names a terminal: nothing else in
-		// the queue uses it, and the call can cost up to attentionHcTimeout.
-		if deskNamesATerminal(items) {
+		// hc is asked only when a desk item names a terminal and an hc core
+		// answers on its socket: nothing else here uses it, the call can cost
+		// up to attentionHcTimeout, and running hc ls when hc is stopped would
+		// auto-start a stray server.
+		if deskNamesATerminal(items) && attentionHcRunning(ctx) {
 			core = attentionCore(ctx)
 			coreState = sourceOK
 			if !core.Known {
@@ -305,12 +323,12 @@ func attentionDesk() ([]attention.DeskItem, string) {
 		return nil, sourceError
 	}
 	defer d.Close() //nolint:errcheck // read-only
-	snap, err := d.Scan()
+	pending, err := d.ScanPending()
 	if err != nil {
 		return nil, sourceError
 	}
 	var items []attention.DeskItem
-	for _, it := range snap.Pending {
+	for _, it := range pending {
 		if it.State != desk.StateWaiting {
 			continue
 		}

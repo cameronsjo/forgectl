@@ -1390,3 +1390,46 @@ func TestDeskUI_RefusesWithoutATerminalNamingItsOwnFallbacks(t *testing.T) {
 		t.Errorf("err = %q, want desk ui's own refusal naming desk ui --frame and desk asks", msg)
 	}
 }
+
+func TestDeskStatusSingleItemWithScriptMatchesSnapshotDetail(t *testing.T) {
+	dir := newDeskDir(t)
+	fixedNow := time.Date(2026, 11, 2, 15, 0, 0, 0, time.UTC)
+	prevNow := deskNow
+	deskNow = func() time.Time { return fixedNow }
+	t.Cleanup(func() { deskNow = prevNow })
+
+	waiting, _ := queueItem(t, "wait.sh", "echo waiting\n")
+	done, doneSHA := queueItem(t, "done.sh", "echo finished\n")
+	skipped, _ := queueItem(t, "skip.sh", "echo skipped\n")
+	d := openTestDesk(t, dir)
+	finishRun(t, d, done, doneSHA, 0)
+	if _, _, err := deskRun(t, deskDeps(), "skip", skipped, "--reason", "not needed"); err != nil {
+		t.Fatal(err)
+	}
+
+	ro, err := desk.OpenReadOnly(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ro.Close() })
+	snap, err := ro.Scan()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, name := range []string{waiting, done, skipped} {
+		out, _, err := deskRun(t, deskDeps(), "status", name, "--json", "--script")
+		wantExit(t, err, 0)
+		var got deskDetailJSON
+		if err := json.Unmarshal([]byte(out), &got); err != nil {
+			t.Fatalf("%s: unmarshal: %v\n%s", name, err, out)
+		}
+		want, err := deskDetail(ro, snap, name, fixedNow, true)
+		if err != nil {
+			t.Fatalf("%s: deskDetail: %v", name, err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s: single-item detail mismatch:\ngot:  %+v\nwant: %+v", name, got, want)
+		}
+	}
+}

@@ -15,18 +15,8 @@ import (
 // slash-separated, that may still compile a pattern in package init. An entry
 // ending in "/" covers a directory; any other covers one file.
 //
-// The desk, resume and runview entries are forgectl's own and still cost start
-// time; delete an entry when its patterns move to lazyregexp. The rest are not
-// linked into forgectl.
+// Only packages not linked into the forgectl binary remain here.
 var eagerPatternsAllowed = []string{
-	"internal/cli/desk_asks_remote.go",
-	"internal/cli/desk_layout.go",
-	"internal/cli/desk_lens_unix.go",
-	"internal/desk/",
-	"internal/resume/",
-	"internal/runview/lens.go",
-	"internal/tui/desk_failtail_unix.go",
-
 	"internal/docs/",             // forgectl-docs
 	"internal/theme/palettegen/", // a generator
 }

@@ -323,3 +323,35 @@ func TestRunNow_NoteSurvivesWithheldOutput(t *testing.T) {
 		}
 	}
 }
+
+func TestTick_IdleSkipsStateRewriteAndPerJobConfigReparse(t *testing.T) {
+	f := newFixture(t, shJob("a", "true"), shJob("b", "true"), shJob("c", "true"))
+	f.tickAfter(t, 0) // records initial FirstSeen in state.json
+
+	old := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(f.Store.statePath(), old, old); err != nil {
+		t.Fatal(err)
+	}
+	beforeInfo, err := os.Stat(f.Store.statePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	calls := 0
+	f.Jobs = func() ([]config.ScheduleJob, error) {
+		calls++
+		return f.jobs, nil
+	}
+	f.tickAfter(t, 5*time.Minute) // none of the 24h jobs is due
+
+	if calls != 1 {
+		t.Errorf("idle tick called Jobs %d times, want 1", calls)
+	}
+	afterInfo, err := os.Stat(f.Store.statePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(beforeInfo, afterInfo) || !afterInfo.ModTime().Equal(old) {
+		t.Errorf("idle tick rewrote state.json: mtime %v -> %v", beforeInfo.ModTime(), afterInfo.ModTime())
+	}
+}

@@ -2,10 +2,11 @@ package desk
 
 import (
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // Output normalization and the private-step redaction table of the batch
@@ -15,15 +16,15 @@ import (
 // a value printed split across lines, encoded, or transformed gets through.
 
 var (
-	oscRe = regexp.MustCompile(`(?:\x1b\]|\x{9d})[^\x07\x1b\x{9c}]*(?:\x07|\x1b\\|\x{9c})?`)
-	csiRe = regexp.MustCompile(`(?:\x1b\[|\x{9b})[0-?]*[ -/]*[@-~]`)
-	escRe = regexp.MustCompile(`\x1b[@-Z\\\]^_]?`)
+	oscRe = lazyregexp.New(`(?:\x1b\]|\x{9d})[^\x07\x1b\x{9c}]*(?:\x07|\x1b\\|\x{9c})?`)
+	csiRe = lazyregexp.New(`(?:\x1b\[|\x{9b})[0-?]*[ -/]*[@-~]`)
+	escRe = lazyregexp.New(`\x1b[@-Z\\\]^_]?`)
 	// C0 and C1 controls (keeping tab; lines arrive without "\n"), plus the
 	// invisible format characters that split a printed value without changing
 	// how it looks.
-	ctrlRe = regexp.MustCompile(`[\x00-\x08\x0b-\x1f\x7f-\x{9f}\x{ad}\x{34f}\x{180e}\x{200b}-\x{200f}\x{2028}-\x{202e}` +
+	ctrlRe = lazyregexp.New(`[\x00-\x08\x0b-\x1f\x7f-\x{9f}\x{ad}\x{34f}\x{180e}\x{200b}-\x{200f}\x{2028}-\x{202e}` +
 		`\x{2060}-\x{2064}\x{2066}-\x{2069}\x{3164}\x{fe00}-\x{fe0f}\x{feff}\x{e0000}-\x{e007f}]`)
-	markRe = regexp.MustCompile(`<redacted:OUT_[a-z][a-z0-9]*_[A-Za-z][A-Za-z0-9_]*>`)
+	markRe = lazyregexp.New(`<redacted:OUT_[a-z][a-z0-9]*_[A-Za-z][A-Za-z0-9_]*>`)
 )
 
 // isEscapeStart reports the characters the first stage of Clean keeps (ESC,
