@@ -16,6 +16,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/pr"
+	"github.com/cameronsjo/forgectl/internal/redact"
 	"github.com/cameronsjo/forgectl/internal/sweep"
 	"github.com/cameronsjo/forgectl/internal/workerwatch"
 )
@@ -354,7 +355,7 @@ func (g *GitHub) fetchChunk(ctx context.Context, viewer string, chunk []Ref) ([]
 	}
 	var ce *exec.CommandError
 	if out == "" && runErr != nil && errors.As(runErr, &ce) {
-		out = ce.Output
+		out = redact.Stdout(ce.Output)
 	}
 
 	nowFn := time.Now
