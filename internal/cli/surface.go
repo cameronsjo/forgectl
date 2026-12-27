@@ -779,8 +779,8 @@ func validPaneIdentity(v string) bool {
 //
 // exec.IsLaunchStripKey is the one list shared with hc calls. hc calls drop
 // every REX_ variable too: through exec.UnsetRexHandles in the hc adapter,
-// and through exec.RunStreamingScrubbed for the event stream. Only the
-// launch keeps the two rexServerEnv names.
+// and through exec.RunStreamingScrubbed for the event stream. Of launch
+// and hc calls, only the launch keeps the two rexServerEnv names.
 //
 // A worker's launch id (mail.EnvLaunch) goes as well. It says which process a
 // turn event or an exit belongs to, and a session a worker launches is not that
