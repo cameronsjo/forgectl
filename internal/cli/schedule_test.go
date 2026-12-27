@@ -196,7 +196,7 @@ func TestScheduleInvalidConfigExits2(t *testing.T) {
 func TestScheduleRefusesConfigOthersCanWrite(t *testing.T) {
 	f := newScheduleFixture(t)
 	ran := filepath.Join(f.home, "ran")
-	f.writeConfig(t, "[[schedule.job]]\nname = \"a\"\ncommand = [\"/usr/bin/touch\", \""+ran+"\"]\nevery = \"1h\"\n")
+	f.writeConfig(t, "[[schedule.job]]\nname = \"a\"\ncommand = [\"touch\", \""+ran+"\"]\nevery = \"1h\"\n")
 	f.install(t)
 	for _, mode := range []os.FileMode{0o620, 0o666} {
 		if err := os.Chmod(f.configPath, mode); err != nil { //nolint:gosec // G302: the test needs loose modes to prove they are refused
