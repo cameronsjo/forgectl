@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/config"
-	netpkg "github.com/cameronsjo/forgectl/internal/net"
 	"github.com/cameronsjo/forgectl/internal/pr"
 	"github.com/cameronsjo/forgectl/internal/theme"
 )
@@ -48,7 +47,7 @@ func seedQueuedFixture(t *testing.T, dir string, ref pr.Ref, createdAt time.Time
 
 func runPr(t *testing.T, client *pr.Client, cfg config.Config, args ...string) (stdout string, err error) {
 	t.Helper()
-	cmd := newPrCmdForClient(cfg, client, netpkg.New(prepareRunner()), filepath.Join(t.TempDir(), "reviewed.json"), theme.Theme{})
+	cmd := newPrCmdForClient(cfg, client, filepath.Join(t.TempDir(), "reviewed.json"), theme.Theme{})
 	out := new(strings.Builder)
 	cmd.SetOut(out)
 	cmd.SetErr(new(strings.Builder))

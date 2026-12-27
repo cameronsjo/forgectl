@@ -1,4 +1,6 @@
-package cli
+// SPDX-License-Identifier: Apache-2.0 WITH Commons-Clause
+
+package sessionscli
 
 import (
 	"errors"
@@ -15,19 +17,9 @@ import (
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
-// sessionsModule declares the operational-concordance ETL extension (ADR-0005):
-// owns the [sessions] config section, no alias surface.
-var sessionsModule = module.Manifest{
-	Name:      "sessions",
-	Tier:      module.TierExtension,
-	ConfigKey: "sessions",
-	New:       newSessionsCmd,
-}
-
-// newSessionsCmd builds `forgectl sessions` over the registry Deps — the
-// cross-machine operational concordance ETL and its query surface. Mirrors the house
-// pattern: this layer parses flags and prints receipts; internal/sessions
-// owns the logic. (No Runner use: the domain package speaks pgx, not argv.)
+// newSessionsCmd builds the `sessions` root command for the forgectl-sessions
+// plugin binary over module.Deps — the cross-machine operational concordance
+// ETL and its query surface.
 func newSessionsCmd(deps module.Deps) *cobra.Command {
 	cfg := deps.Cfg
 	cmd := &cobra.Command{
@@ -77,7 +69,7 @@ func withConcordance(cmd *cobra.Command, dsn string, cfg config.SessionsConfig, 
 	if err != nil {
 		return err
 	}
-	defer concordance.Close(cmd.Context())
+	defer func() { _ = concordance.Close(cmd.Context()) }()
 	return fn(concordance)
 }
 
@@ -137,7 +129,7 @@ the command exits non-zero — a skipped session is never silent.
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, `emit the completeness receipt as {"sessions_found","sessions_upserted","sessions_unchanged","invalid_rows","commit_rows_dropped","ledger_lines_bad","missing":[ids],"runbooks_found","runbooks_upserted","runbooks_pruned","dry_run","complete"} to stdout; a MISSING session still exits non-zero`)
 	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", false, "read + transform + count; no DB connection")
-	cmd.Flags().BoolVar(&opts.Full, "full", false, "bypass the lastMessageId watermark and re-upsert every session")
+	cmd.Flags().BoolVar(&opts.Full, "full", false, "bypass the lastMessageId watermark and re-upsert everything")
 	cmd.Flags().StringVar(&opts.DSN, "dsn", "", "concordance DSN (default: FORGECTL_SESSIONS_DSN, then [sessions] dsn)")
 	cmd.Flags().StringVar(&opts.Machine, "machine", "", "provenance label (default: [sessions] machine, then short hostname)")
 	cmd.Flags().StringVar(&opts.MetricsDir, "metrics-dir", "", "JSONL WAL directory (default: Cadence XDG state)")
@@ -209,10 +201,14 @@ func printReceipt(out io.Writer, r *sessions.Receipt) error {
 	if r.DryRun {
 		mode = " (dry-run: no database connection made)"
 	}
-	fmt.Fprintf(out, "%d local sessions found -> %d upserted (%d unchanged, %d invalid, %d dropped commit rows, %d bad ledger lines)%s\n",
-		r.SessionsFound, r.SessionsUpserted, r.SessionsUnchanged, r.InvalidRows, r.CommitRowsDropped, r.LedgerLinesBad, mode)
-	fmt.Fprintf(out, "%d runbooks found -> %d indexed, %d pruned\n",
-		r.RunbooksFound, r.RunbooksUpserted, r.RunbooksPruned)
+	if _, err := fmt.Fprintf(out, "%d local sessions found -> %d upserted (%d unchanged, %d invalid, %d dropped commit rows, %d bad ledger lines)%s\n",
+		r.SessionsFound, r.SessionsUpserted, r.SessionsUnchanged, r.InvalidRows, r.CommitRowsDropped, r.LedgerLinesBad, mode); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(out, "%d runbooks found -> %d indexed, %d pruned\n",
+		r.RunbooksFound, r.RunbooksUpserted, r.RunbooksPruned); err != nil {
+		return err
+	}
 	if r.DryRun {
 		return nil
 	}
@@ -222,8 +218,8 @@ func printReceipt(out io.Writer, r *sessions.Receipt) error {
 		}
 		return receiptError(r)
 	}
-	fmt.Fprintln(out, "reconciled: every local session is present in the concordance")
-	return nil
+	_, err := fmt.Fprintln(out, "reconciled: every local session is present in the concordance")
+	return err
 }
 
 func newSessionsSearchCmd(cfg config.Config) *cobra.Command {
@@ -265,10 +261,6 @@ machine can find a runbook or field report it did not author.
 	return cmd
 }
 
-// searchHitJSON is the stable --json shape for one `sessions search` hit —
-// the same path/title/type/project/machine/snippet the human line shows, plus
-// the rank that orders them. Decoupled from sessions.SearchHit so the CLI
-// contract doesn't drift with the query struct (the whyDTO rule).
 type searchHitJSON struct {
 	Path    string  `json:"path"`
 	Title   string  `json:"title"`
@@ -279,10 +271,6 @@ type searchHitJSON struct {
 	Snippet string  `json:"snippet"`
 }
 
-// writeSearchHitsJSON encodes hits as a JSON array. Indexed content is
-// untrusted, and — as for printWhyHits — the JSON path carries it unaltered
-// and lets termsafe.JSONEncoder escape it; SafeLine quoting would corrupt the
-// machine contract. No hits encodes [], never null.
 func writeSearchHitsJSON(out io.Writer, hits []sessions.SearchHit) error {
 	rows := make([]searchHitJSON, 0, len(hits))
 	for _, h := range hits {
@@ -294,10 +282,6 @@ func writeSearchHitsJSON(out io.Writer, hits []sessions.SearchHit) error {
 	return writeJSON(out, rows)
 }
 
-// printSearchHits owns the terminal boundary for concordance search results.
-// Indexed content is untrusted at print time, so every field is escaped and
-// capped (safeLabel, safeTitle, safeSnippet, safePath) before it reaches the
-// operator's shell.
 func printSearchHits(out io.Writer, hits []sessions.SearchHit) error {
 	if len(hits) == 0 {
 		_, err := fmt.Fprintln(out, "no runbooks matched")
@@ -342,7 +326,7 @@ NARRATIVE lookup, not a VCS touch history:
     'forgectl sessions last <repo>' to see it.
 
   forgectl sessions why "worktree guard"
-  forgectl sessions why internal/cli/sessions.go --project forgectl
+  forgectl sessions why internal/sessionscli/sessions.go --project forgectl
   forgectl sessions why "colima" --json | jq .`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -352,7 +336,7 @@ NARRATIVE lookup, not a VCS touch history:
 					return err
 				}
 				// Degradation note to stderr keeps stdout clean for --json pipes.
-				fmt.Fprintln(cmd.ErrOrStderr(),
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(),
 					"note: narrative lookup over the runbook corpus — intent is a runbook title, "+
 						"key decisions a text snippet; the concordance indexes no per-file edit history")
 				return printWhyHits(cmd, hits, asJSON)
@@ -395,7 +379,7 @@ Honest degradations:
 				if err != nil {
 					return err
 				}
-				fmt.Fprintln(cmd.ErrOrStderr(),
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(),
 					"note: sign-off state is inferred from commits + authored runbooks; "+
 						"the concordance has no explicit outro flag")
 				return printLastSession(cmd, args[0], summary, asJSON)
@@ -407,8 +391,6 @@ Honest degradations:
 	return cmd
 }
 
-// whyDTO is the stable --json shape for `sessions why`, decoupled from the
-// internal WhyHit so the CLI contract doesn't drift with the query struct.
 type whyDTO struct {
 	SessionID    string `json:"session_id"`
 	Date         string `json:"date,omitempty"`
@@ -421,12 +403,6 @@ type whyDTO struct {
 	KeyDecisions string `json:"key_decisions,omitempty"`
 }
 
-// printWhyHits renders `sessions why` results. Concordance-sourced fields are
-// untrusted on both paths, and each path uses the control built for its own
-// sink: the text path quotes and caps through the safeLabel family, the JSON
-// path carries the stored value unaltered and lets writeJSON's
-// termsafe.JSONEncoder escape it on the way out. Escaping there rather than rewriting is what keeps `--json | jq` handing
-// back the operator's exact bytes.
 func printWhyHits(cmd *cobra.Command, hits []sessions.WhyHit, asJSON bool) error {
 	out := cmd.OutOrStdout()
 	if asJSON {
@@ -439,13 +415,13 @@ func printWhyHits(cmd *cobra.Command, hits []sessions.WhyHit, asJSON bool) error
 			})
 		}
 		if len(hits) > 0 {
-			fmt.Fprintf(cmd.ErrOrStderr(), "Found %d sessions\n", len(hits))
+			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Found %d sessions\n", len(hits))
 		}
 		return writeJSON(out, dto)
 	}
 	if len(hits) == 0 {
-		fmt.Fprintln(out, "no sessions matched")
-		return nil
+		_, err := fmt.Fprintln(out, "no sessions matched")
+		return err
 	}
 	for _, h := range hits {
 		_, _ = fmt.Fprintf(out, "%s\t%s\t[%s]\t%s\n",
@@ -454,11 +430,10 @@ func printWhyHits(cmd *cobra.Command, hits []sessions.WhyHit, asJSON bool) error
 		_, _ = fmt.Fprintf(out, "\t%s\n", safePath(h.Path))
 		_, _ = fmt.Fprintf(out, "\t%s\n", safeSnippet(h.Snippet))
 	}
-	fmt.Fprintf(cmd.ErrOrStderr(), "Found %d sessions\n", len(hits))
+	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Found %d sessions\n", len(hits))
 	return nil
 }
 
-// artifactDTO / lastDTO are the stable --json shapes for `sessions last`.
 type artifactDTO struct {
 	Type  string `json:"type,omitempty"`
 	Title string `json:"title,omitempty"`
@@ -477,9 +452,6 @@ type lastDTO struct {
 	Artifacts []artifactDTO `json:"artifacts"`
 }
 
-// printLastSession renders `sessions last`. A repo with no session is a clean
-// miss: null in --json (any jq can test it), a friendly line otherwise.
-// Concordance-sourced fields take the same per-sink split as printWhyHits.
 func printLastSession(cmd *cobra.Command, repo string, s *sessions.SessionSummary, asJSON bool) error {
 	out := cmd.OutOrStdout()
 	if asJSON {
@@ -520,8 +492,6 @@ func printLastSession(cmd *cobra.Command, repo string, s *sessions.SessionSummar
 	return nil
 }
 
-// fmtTs renders a nullable concordance timestamp as RFC3339 UTC, or "" when the
-// ledger carried no timestamp — omitempty then drops it from --json.
 func fmtTs(t *time.Time) string {
 	if t == nil {
 		return ""
@@ -529,8 +499,6 @@ func fmtTs(t *time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
-// humanTs is fmtTs for the terminal: an absent timestamp reads as "unknown"
-// rather than a blank column.
 func humanTs(t *time.Time) string {
 	if s := fmtTs(t); s != "" {
 		return s

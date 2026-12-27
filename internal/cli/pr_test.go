@@ -25,7 +25,6 @@ import (
 
 	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/exec"
-	netpkg "github.com/cameronsjo/forgectl/internal/net"
 	"github.com/cameronsjo/forgectl/internal/pr"
 	"github.com/cameronsjo/forgectl/internal/theme"
 )
@@ -41,7 +40,7 @@ func remoteReviewCmdCapped(t *testing.T, l *reviewLedger, cfg config.Config) (*c
 	reviewTempRoot(t)
 	fake := prepareRunner()
 	client := l.client(t, fake)
-	cmd := newPrCmdForClient(cfg, client, netpkg.New(fake), filepath.Join(t.TempDir(), "reviewed.json"), theme.Theme{})
+	cmd := newPrCmdForClient(cfg, client, filepath.Join(t.TempDir(), "reviewed.json"), theme.Theme{})
 	out := new(bytes.Buffer)
 	cmd.SetOut(out)
 	cmd.SetErr(new(bytes.Buffer))
@@ -164,7 +163,7 @@ func TestPrRefCmd_PrepareFailureParksTheReservation(t *testing.T) {
 	client := ledger.client(t, fake)
 	cfg := config.Config{Pr: config.PrConfig{MaxConcurrent: 1}}
 	newCmd := func() *cobra.Command {
-		c := newPrCmdForClient(cfg, client, netpkg.New(fake), filepath.Join(t.TempDir(), "reviewed.json"), theme.Theme{})
+		c := newPrCmdForClient(cfg, client, filepath.Join(t.TempDir(), "reviewed.json"), theme.Theme{})
 		c.SetOut(new(bytes.Buffer))
 		c.SetErr(new(bytes.Buffer))
 		c.SilenceUsage = true

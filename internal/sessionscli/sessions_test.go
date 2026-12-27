@@ -1,4 +1,6 @@
-package cli
+// SPDX-License-Identifier: Apache-2.0 WITH Commons-Clause
+
+package sessionscli
 
 import (
 	"bytes"
@@ -9,7 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
@@ -21,7 +22,6 @@ import (
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
-// ptrTime is a test helper for the concordance's nullable timestamps.
 func ptrTime(s string) *time.Time {
 	t, err := time.Parse(time.RFC3339, s)
 	if err != nil {
@@ -30,8 +30,6 @@ func ptrTime(s string) *time.Time {
 	return &t
 }
 
-// renderCmd runs f with a cobra command wired to captured stdout/stderr —
-// mirrors the SetOut/SetErr buffer pattern the other cli tests use.
 func renderCmd(t *testing.T, f func(cmd *cobra.Command) error) (stdout, stderr string) {
 	t.Helper()
 	cmd := &cobra.Command{}
@@ -44,13 +42,45 @@ func renderCmd(t *testing.T, f func(cmd *cobra.Command) error) (stdout, stderr s
 	return out.String(), err.String()
 }
 
-// The why/last subcommands must register so `forgectl sessions why|last` runs
-// them rather than falling through to a "did you mean" suggestion.
+func findChild(parent *cobra.Command, name string) *cobra.Command {
+	for _, c := range parent.Commands() {
+		if c.Name() == name {
+			return c
+		}
+	}
+	return nil
+}
+
 func TestSessionsSubcommandsRegister(t *testing.T) {
 	parent := newSessionsCmd(module.Deps{Runner: &exec.FakeRunner{}})
 	for _, name := range []string{"why", "last", "search", "sync"} {
 		if c := findChild(parent, name); c == nil {
 			t.Errorf("subcommand %q did not register on `sessions`", name)
+		}
+	}
+}
+
+func TestSessionsAgentContractHelpText(t *testing.T) {
+	root := newSessionsCmd(module.Deps{Runner: &exec.FakeRunner{}})
+	for _, tc := range []struct {
+		sub  string
+		want []string
+	}{
+		{"why", []string{`"session_id"`, `"key_decisions"`}},
+		{"last", []string{`"session_id"`, `"artifacts"`}},
+	} {
+		c := findChild(root, tc.sub)
+		if c == nil {
+			t.Fatalf("missing subcommand %s", tc.sub)
+		}
+		help := c.Long
+		if f := c.Flags().Lookup("json"); f != nil {
+			help += "\n" + f.Usage
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(help, w) {
+				t.Errorf("sessions %s help lacks %q", tc.sub, w)
+			}
 		}
 	}
 }
@@ -82,8 +112,6 @@ func TestPrintWhyHits_JSON(t *testing.T) {
 	}
 }
 
-// A hit with no timestamp must omit the date key rather than emit a blank or
-// bogus value — the omitempty contract for a nullable concordance column.
 func TestPrintWhyHits_JSON_OmitsMissingDate(t *testing.T) {
 	hits := []sessions.WhyHit{{SessionID: "s1", Project: "p", Path: "p/x.md"}}
 	stdout, _ := renderCmd(t, func(cmd *cobra.Command) error {
@@ -94,8 +122,6 @@ func TestPrintWhyHits_JSON_OmitsMissingDate(t *testing.T) {
 	}
 }
 
-// The --json path for no hits must emit an empty JSON array, not null — a
-// pipe consumer can iterate it without a null guard.
 func TestPrintWhyHits_JSONEmpty(t *testing.T) {
 	stdout, _ := renderCmd(t, func(cmd *cobra.Command) error {
 		return printWhyHits(cmd, nil, true)
@@ -114,8 +140,6 @@ func TestPrintWhyHits_HumanEmpty(t *testing.T) {
 	}
 }
 
-// Untrusted concordance content must render inert: a control byte in a title/snippet
-// is stripped before it reaches the terminal.
 func TestPrintWhyHits_HumanSanitizesControlBytes(t *testing.T) {
 	hits := []sessions.WhyHit{{
 		SessionID: "s1\x1bpwned", Project: "p", LastTs: ptrTime("2026-07-09T11:00:00Z"),
@@ -132,11 +156,6 @@ func TestPrintWhyHits_HumanSanitizesControlBytes(t *testing.T) {
 	}
 }
 
-// encoding/json escapes only 0x00-0x1F, so DEL (U+007F) and the C1 range
-// (U+0080-U+009F, incl. U+009B = single-byte CSI) would reach a terminal raw
-// through --json unless the DTO builder strips them. Plant both in concordance-sourced
-// fields (via rune constants, to keep the source clean ASCII) and assert the
-// emitted JSON carries neither raw byte.
 func TestPrintWhyHits_JSONStripsC1AndDEL(t *testing.T) {
 	c1, del := string(rune(0x9b)), string(rune(0x7f))
 	hits := []sessions.WhyHit{{
@@ -187,7 +206,6 @@ func TestPrintLastSession_JSON(t *testing.T) {
 	}
 }
 
-// A repo with no session is a clean miss, not an error: null in --json.
 func TestPrintLastSession_JSONNull(t *testing.T) {
 	stdout, _ := renderCmd(t, func(cmd *cobra.Command) error {
 		return printLastSession(cmd, "nope", nil, true)
@@ -254,9 +272,6 @@ func TestFmtTs(t *testing.T) {
 	}
 }
 
-// TestWriteSearchHitsJSON pins `sessions search --json` (#482): valid JSON,
-// the documented field set, and the stored value carried unaltered (no
-// termsafe.SafeLine quoting on the machine path).
 func TestWriteSearchHitsJSON(t *testing.T) {
 	hits := []sessions.SearchHit{{
 		Path: "hearth/colima.md", Title: "Colima split brain", Project: "hearth",
@@ -357,7 +372,6 @@ func TestFinishSync_MissingFailsRunInBothRenderings(t *testing.T) {
 			t.Errorf("asJSON=%v: exit code = %d, want 1", asJSON, ExitCode(err))
 		}
 		if asJSON {
-			// The receipt is the verdict: a silent exit (forgectl#862).
 			if _, ok := err.(*silentCodedError); !ok {
 				t.Errorf("asJSON=true: error = %T %v, want a silentCodedError", err, err)
 			}
@@ -385,13 +399,6 @@ func TestFinishSync_CompleteAndDryRunSucceed(t *testing.T) {
 	}
 }
 
-// TestSessionsText_CapsRunbookTitles pins forgectl#891 item 5: the indexer
-// stores a runbook title uncut, so every `sessions` text line that prints one
-// caps it at titleMaxRunes, while --json carries it whole.
-//
-// Mutations that turn it red, one per row: print h.Title through termsafe.SafeLine in
-// printSearchHits (search), h.Title in printWhyHits (why), or a.Title in
-// printLastSession (last).
 func TestSessionsText_CapsRunbookTitles(t *testing.T) {
 	long := strings.Repeat("t", titleMaxRunes*4)
 	ts := ptrTime("2026-07-09T11:00:00Z")
@@ -443,13 +450,6 @@ func TestSessionsText_CapsRunbookTitles(t *testing.T) {
 	}
 }
 
-// TestSessionsText_CapsSnippets pins the #891 review finding: ts_headline's
-// MaxWords bounds words, not characters, so a match snippet can be tens of
-// thousands of characters. search and why cap it at snippetMaxRunes
-// in text output, while --json carries it whole.
-//
-// Mutations that turn it red, one per row: print h.Snippet through termsafe.SafeLine
-// in printSearchHits (search) or in printWhyHits (why).
 func TestSessionsText_CapsSnippets(t *testing.T) {
 	long := strings.Repeat("s", snippetMaxRunes*4)
 	ts := ptrTime("2026-07-09T11:00:00Z")
@@ -484,27 +484,14 @@ func TestSessionsText_CapsSnippets(t *testing.T) {
 	}
 }
 
-// sessionsTextFieldMaxRunes is how many runes of one field's value a
-// `sessions` text sink may print, by field name. The numbers are literal on
-// purpose: deriving them from labelMaxRunes and its siblings would let
-// a raised cap raise its own bound. Labels are 64, titles 256, snippets 320;
-// Path is 512 input runes (QuotePathMax, which a plain fill escapes to
-// itself); "repo" is the argument printLastSession echoes on a miss.
 var sessionsTextFieldMaxRunes = map[string]int{
 	"SessionID": 64, "Project": 64, "Model": 64, "Machine": 64,
 	"GitBranch": 64, "Type": 64, "Missing": 64, "repo": 64,
 	"Title": 256, "Snippet": 320, "Path": 512,
 }
 
-// filledField is one value fillEveryString planted, under its field name.
 type filledField struct{ name, value string }
 
-// fillEveryString sets every exported string field of the struct v points at
-// to a fresh value from next, recursing into slices of structs (one element)
-// and giving string slices one element. It fails the test on any other field
-// kind that is not on its text-free allowlist (numbers, bools, time.Time and
-// *time.Time), so a *string, map or nested struct added later cannot stay at
-// its zero value and leave the pin green. It returns what it planted.
 func fillEveryString(t testing.TB, v reflect.Value, next func() string) []filledField {
 	t.Helper()
 	var filled []filledField
@@ -543,8 +530,6 @@ func fillEveryString(t testing.TB, v reflect.Value, next func() string) []filled
 	return filled
 }
 
-// fatalRecorder is a testing.TB whose Fatalf records the message and unwinds
-// by panic, so a test can watch a helper call Fatalf without failing itself.
 type fatalRecorder struct {
 	testing.TB
 	msg string
@@ -557,10 +542,6 @@ func (r *fatalRecorder) Fatalf(format string, args ...any) {
 	panic(r)
 }
 
-// TestFillEveryString_RejectsKindsItCannotFill pins the default arm: a field
-// kind fillEveryString does not handle must fail the fixture, not stay zero.
-//
-// Mutation that turns it red: delete fillEveryString's inner `default` arm.
 func TestFillEveryString_RejectsKindsItCannotFill(t *testing.T) {
 	for name, v := range map[string]any{
 		"*string": &struct{ P *string }{},
@@ -582,22 +563,8 @@ func TestFillEveryString_RejectsKindsItCannotFill(t *testing.T) {
 	}
 }
 
-// TestSessionsText_EveryFieldCapped pins the structure the #891 review asked
-// for: every string field of every struct a `sessions` text printer renders
-// goes through a capped helper. Each struct gets a distinct 5000-rune value in
-// EVERY string field by reflection, one Greek letter per field, so a field
-// added later without a cap turns this red without anyone remembering to add a
-// row. The text output must print each field at least once and at most its
-// literal budget in sessionsTextFieldMaxRunes; --json carries every value
-// whole. Path has no allowlist since forgectl#894.
-//
-// Mutations that turn it red: print h.Type through termsafe.SafeLine in
-// printSearchHits, h.Project through termsafe.SafeLine in printSearchHits, or
-// s.GitBranch through termsafe.SafeLine in printLastSession; raise
-// labelMaxRunes to 200; print h.Type through safeTitle in
-// printSearchHits; make safePath return termsafe.SafeLine(s).
 func TestSessionsText_EveryFieldCapped(t *testing.T) {
-	letter := 'α' // Greek alpha: no fixed text in these printers uses Greek
+	letter := 'α'
 	next := func() string {
 		if letter > 'ω' {
 			t.Fatal("ran out of distinct Greek letters for the fields")
@@ -652,7 +619,7 @@ func TestSessionsText_EveryFieldCapped(t *testing.T) {
 		{
 			sink: "sync receipt",
 			text: func(cmd *cobra.Command) error {
-				_ = printReceipt(cmd.OutOrStdout(), &receipt) // MISSING rows fail the receipt by design
+				_ = printReceipt(cmd.OutOrStdout(), &receipt)
 				return nil
 			},
 			fields: filled["Receipt"],
@@ -687,10 +654,6 @@ func TestSessionsText_EveryFieldCapped(t *testing.T) {
 	}
 }
 
-// TestPrintLastSession_MissEscapesRepoOnce pins the #894 nit: the miss line
-// quotes the repo once, so an ESC in it reads \x1b, not \\x1b.
-//
-// Mutation that turns it red: format safeLabel(repo) with %q again.
 func TestPrintLastSession_MissEscapesRepoOnce(t *testing.T) {
 	stdout, _ := renderCmd(t, func(cmd *cobra.Command) error {
 		return printLastSession(cmd, "a\x1bb", nil, false)
@@ -700,9 +663,6 @@ func TestPrintLastSession_MissEscapesRepoOnce(t *testing.T) {
 	}
 }
 
-// TestWithConcordance_NoDSNIsExit2 pins forgectl#1150: a missing DSN is
-// unconfigured (exit 2), not a failure a retry could fix (exit 1), and fn
-// never runs.
 func TestWithConcordance_NoDSNIsExit2(t *testing.T) {
 	t.Setenv("FORGECTL_SESSIONS_DSN", "")
 	ran := false
@@ -722,9 +682,6 @@ func TestWithConcordance_NoDSNIsExit2(t *testing.T) {
 	}
 }
 
-// TestSessionsSync_NoDSNIsExit2 extends forgectl#1150 to sync, whose
-// no-DSN error comes from internal/sessions rather than withConcordance: it
-// must still be not_configured and exit 2, and --dry-run still needs no DSN.
 func TestSessionsSync_NoDSNIsExit2(t *testing.T) {
 	t.Setenv("FORGECTL_SESSIONS_DSN", "")
 	dir := t.TempDir()
