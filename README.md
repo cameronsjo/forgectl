@@ -50,7 +50,6 @@ deep-dive get a link here.
 | `launch` | Per-project Claude Code / Codex CLI / Pi launcher (alias: `cl`) | [launch](docs/commands/launch.md) |
 | `resume` | Get back into a Claude Code session after a terminal restart | [resume](docs/commands/resume.md) |
 | `surface` | Start a harness inside a native terminal manager (`hc`) without exposing its invocation | Usage below |
-| `herdr` *(plugin: `forgectl-herdr`)* | Helpers for the legacy herdr (v1) terminal multiplexer: group tabs into workspaces by rule (dispatched via Rung B) | [herdr](docs/commands/herdr.md) |
 | `desk` | Operator queue: scripts Claude stages, you approve and run from a dashboard, each checked against the hash it was queued with | [desk](docs/commands/desk.md), [import-linear](docs/commands/desk-import-linear.md) |
 | `sweep` | Chief-of-staff ledger: workers, open PRs and what waits on you, written where `attention list` reads it | [sweep](docs/commands/sweep.md) |
 | `attention` | Per-machine attention queue: what the desk, its asks and the sweep are waiting on you for, by delay cost | [attention](docs/commands/attention.md) |
@@ -317,11 +316,6 @@ forgectl k8s inspect pod/api-7f6c9 -n prod                # extra args forward t
 forgectl theme show                      # resolved hex per role, provenance, contrast
 forgectl theme show --json               # the same, machine-readable
 forgectl theme preview                   # render each role so you can see it
-
-# herdr — helpers for the herdr terminal multiplexer (run from a herdr pane)
-forgectl herdr organize                  # report how tabs would be grouped into workspaces and ordered
-forgectl herdr organize --explain        # also show which rule caught each tab
-forgectl herdr organize --apply          # make the moves; restores focus; needs the cameronsjo/herdr fork
 
 # desk — an operator queue for scripts Claude stages but will not run (Unix only)
 forgectl desk                            # the dashboard: y run, s skip, v view, l log, q quit
