@@ -739,3 +739,31 @@ func TestConfig_AMistypedLogLevelIsAValidationError(t *testing.T) {
 		t.Errorf("a known level is reported as refused:\n%s", text)
 	}
 }
+
+func TestConfig_AgySkipPermissionsResolvedRespectsAllowDanger(t *testing.T) {
+	outTrue := runConfig(t, "[launch.defaults]\nharness = \"agy\"\nagy_skip_permissions = true\nallow_danger = true\n", "--json")
+	var docTrue struct {
+		LaunchResolved struct {
+			AgySkipPermissions *bool `json:"agy_skip_permissions"`
+		} `json:"launch_resolved"`
+	}
+	if err := json.Unmarshal([]byte(outTrue), &docTrue); err != nil {
+		t.Fatal(err)
+	}
+	if docTrue.LaunchResolved.AgySkipPermissions == nil || !*docTrue.LaunchResolved.AgySkipPermissions {
+		t.Errorf("agy_skip_permissions with allow_danger=true = %v, want true", docTrue.LaunchResolved.AgySkipPermissions)
+	}
+
+	outFalse := runConfig(t, "[launch.defaults]\nharness = \"agy\"\nagy_skip_permissions = true\nallow_danger = false\n", "--json")
+	var docFalse struct {
+		LaunchResolved struct {
+			AgySkipPermissions *bool `json:"agy_skip_permissions"`
+		} `json:"launch_resolved"`
+	}
+	if err := json.Unmarshal([]byte(outFalse), &docFalse); err != nil {
+		t.Fatal(err)
+	}
+	if docFalse.LaunchResolved.AgySkipPermissions == nil || *docFalse.LaunchResolved.AgySkipPermissions {
+		t.Errorf("agy_skip_permissions with allow_danger=false = %v, want false", docFalse.LaunchResolved.AgySkipPermissions)
+	}
+}

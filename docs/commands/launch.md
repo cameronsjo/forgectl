@@ -13,6 +13,7 @@ forgectl launch -p "<prompt>"      # print mode: only the profile's --permission
 forgectl launch -- <harness args…> # `--` ends launch verbs: `-- doctor` is claude's, not forgectl's
 forgectl launch --harness <name>  # override the resolved harness for this launch
 forgectl launch --yolo [args…]     # elevate an interactive launch to full bypass
+forgectl launch --agy-skip-permissions [args…] # enable --dangerously-skip-permissions alongside --mode on interactive agy launches
 forgectl launch --here [args…]     # from a repo subfolder: start claude here, not at the repo root
 forgectl launch which              # show the profile resolved for the current directory (alias: config)
 forgectl launch init               # scaffold the [launch] section into config.toml
@@ -47,6 +48,7 @@ allow_danger    = true       # adds --allow-dangerously-skip-permissions (reacha
 # pi_binary_path = ""          # $FORGECTL_PI_BIN overrides this
 # Antigravity CLI settings when harness = "agy":
 # agy_binary_path = ""         # $FORGECTL_AGY_BIN overrides this
+# agy_skip_permissions = false # interactive TTY agy launches replace --sandbox with --dangerously-skip-permissions alongside --mode
 
 [[launch.project]]
 match           = "~/Projects/minute"
@@ -366,7 +368,14 @@ A repo block can only make a worker stricter. Its `plan` wins over `acceptEdits`
 Antigravity CLI (`agy`) is built in: `permission_mode` maps to `--sandbox` with
 `--mode plan`, `--mode accept-edits`, or `--mode auto`, `--sandbox` alone for
 `default`/`manual`, and `--dangerously-skip-permissions` (without `--sandbox`)
-for `bypassPermissions`. `dontAsk` and Claude shorthand model aliases (`opus`,
+for `bypassPermissions`. Setting `agy_skip_permissions = true` in
+`[launch.defaults]` or `[[launch.project]]` (or passing leading
+`--agy-skip-permissions` when config does not set `agy_skip_permissions = false`)
+replaces `--sandbox` with `--dangerously-skip-permissions` on interactive
+terminal `agy` launches while keeping `--mode` (`plan`, `accept-edits`, `auto`)
+intact for mid-session `Shift+Tab` mode cycling; it is withheld under
+`allow_danger = false`, `--no-danger`, `FORGECTL_LAUNCH_NO_DANGER`, non-terminal
+stdout, and print mode. `dontAsk` and Claude shorthand model aliases (`opus`,
 `sonnet`, `haiku`, `fable`, `opusplan`) are refused. Administrative subcommands
 and `-h`/`--help`/`-v`/`--version` pass through byte-clean; print mode (`-p`,
 `--print`, `--prompt`) passes only the mode flags and operator arguments.

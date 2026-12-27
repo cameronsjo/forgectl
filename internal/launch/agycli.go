@@ -105,10 +105,18 @@ var agyValueFlags = map[string]bool{
 	"--settings":           true,
 }
 
-// normAgyFlag normalizes Go flag spellings so both -flag and --flag match the
-// single-canonical --flag maps above (`agy` 1.6.4 uses Go's flag package).
+// normAgyFlag normalizes Go flag spellings so single-letter flags (`-p`, `--p`,
+// `-i`, `--i`, `-r`, `--r`) canonicalize to `-x` and multi-letter flags
+// (`-print`, `--print`, `-input-format`, `--input-format`) canonicalize to
+// `--foo` (`agy` 1.6.4 uses Go's flag package).
 func normAgyFlag(a string) string {
-	name, _, _ := strings.Cut(a, "=")
+	name, rest, hasEq := strings.Cut(a, "=")
+	if strings.HasPrefix(name, "--") && len(name) == 3 {
+		if hasEq {
+			return name[1:] + "=" + rest
+		}
+		return name[1:]
+	}
 	if strings.HasPrefix(name, "-") && !strings.HasPrefix(name, "--") && len(name) > 2 {
 		return "-" + a
 	}
@@ -116,22 +124,26 @@ func normAgyFlag(a string) string {
 }
 
 // IsAgyPrintMode reports whether args selects Antigravity print mode (`-p`,
-// `--print`, or `--prompt`, single- or double-dash, or `<flag>=<value>`) in
-// flag position before `--`.
+// `--print`, `--prompt`, or `--input-format stream-json`, single- or
+// double-dash, or `<flag>=<value>`) in flag position before `--`.
 func IsAgyPrintMode(args []string) bool {
 	slot := slotFlag
-	for _, a := range args {
+	for i, a := range args {
 		cur := slot
 		na := normAgyFlag(a)
 		if name, _, hasEq := strings.Cut(na, "="); hasEq {
 			na = name + "="
+		}
+		next := ""
+		if i+1 < len(args) {
+			next = args[i+1]
 		}
 		switch {
 		case a == "--" && cur == slotKnownValue:
 			// The preceding flag's value, not the end of options.
 		case a == "--":
 			return false
-		case cur == slotFlag && isAgyPrintFlag(a):
+		case cur == slotFlag && isAgyPrintFlag(a, next):
 			return true
 		}
 		switch {
@@ -148,33 +160,42 @@ func IsAgyPrintMode(args []string) bool {
 	return false
 }
 
-func isAgyPrintFlag(a string) bool {
+func isAgyPrintFlag(a, next string) bool {
 	na := normAgyFlag(a)
 	for _, f := range []string{"-p", "--print", "--prompt"} {
 		if na == f || strings.HasPrefix(na, f+"=") {
 			return true
 		}
 	}
+	if (na == "--input-format" && next == "stream-json") || na == "--input-format=stream-json" {
+		return true
+	}
 	return false
 }
 
-// agyModeArgs translates forgectl's permission_mode into agy CLI flags.
-// bypassPermissions omits --sandbox so yolo launches have no terminal sandbox;
-// all other modes keep --sandbox enabled.
-func agyModeArgs(mode string) []string {
-	switch mode {
-	case bypassMode:
+// agyModeArgs translates forgectl's permission_mode and skipPermissions setting
+// into agy CLI flags. bypassPermissions omits --sandbox and --mode so yolo
+// launches use agy's configured startup mode; when skipPermissions is true on
+// another mode, --dangerously-skip-permissions replaces --sandbox while keeping
+// --mode so Shift+Tab mode cycling starts in the profile's mode.
+func agyModeArgs(mode string, skipPermissions bool) []string {
+	if mode == bypassMode {
 		return []string{"--dangerously-skip-permissions"}
+	}
+	prefix := "--sandbox"
+	if skipPermissions {
+		prefix = "--dangerously-skip-permissions"
+	}
+	switch mode {
 	case "plan":
-		return []string{"--sandbox", "--mode", "plan"}
+		return []string{prefix, "--mode", "plan"}
 	case "acceptEdits":
-		return []string{"--sandbox", "--mode", "accept-edits"}
+		return []string{prefix, "--mode", "accept-edits"}
 	case "auto":
-		return []string{"--sandbox", "--mode", "auto"}
+		return []string{prefix, "--mode", "auto"}
 	default:
-		// default, manual, or empty: keep sandbox enabled and let agy's own
-		// default review mode govern.
-		return []string{"--sandbox"}
+		// default, manual, or empty: let agy's own default review mode govern.
+		return []string{prefix}
 	}
 }
 
@@ -186,7 +207,7 @@ func AgySessionArgs(p Profile, userArgs []string) []string {
 	for _, d := range p.AddDir {
 		args = append(args, "--add-dir", d)
 	}
-	args = append(args, agyModeArgs(p.PermissionMode)...)
+	args = append(args, agyModeArgs(p.PermissionMode, p.AgySkipPermissions && p.AllowDanger)...)
 	if p.Model != "" {
 		args = append(args, "--model", p.Model)
 	}
@@ -196,7 +217,7 @@ func AgySessionArgs(p Profile, userArgs []string) []string {
 
 // AgyPrintArgs builds the print-mode posture for agy: mode flags and the
 // operator's arguments only, keeping scripts' model, effort, and directories
-// untouched.
+// untouched. Print mode never enables agy_skip_permissions automatically.
 func AgyPrintArgs(p Profile, userArgs []string) []string {
-	return append(agyModeArgs(p.PermissionMode), userArgs...)
+	return append(agyModeArgs(p.PermissionMode, false), userArgs...)
 }
