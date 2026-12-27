@@ -157,9 +157,6 @@ func openInHerdr(cmd *cobra.Command, deps module.Deps, sessions []resume.Session
 	}
 
 	app := herdr.NewApp(deps.Runner)
-	if err := herdr.CheckOpenTab(ctx, deps.Runner); err != nil {
-		return nil, WithExitCode(fmt.Errorf("opening sessions in tabs needs herdr-app: %w; without it, resume one session at a time", termsafe.Error(err)), exitFailed)
-	}
 	// Read once, so a person who changes space while the tabs open does not
 	// scatter them.
 	space, err := app.LocalSpace(ctx)

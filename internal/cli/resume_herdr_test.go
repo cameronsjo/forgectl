@@ -46,8 +46,6 @@ func fakeHerdrApp(t *testing.T, ls string, failTab int) (module.Deps, *[]tabCall
 	var tabs []tabCall
 	run := &exec.FakeRunner{RunFunc: func(name string, args []string) (string, error) {
 		switch cmd := name + " " + strings.Join(args[:min(2, len(args))], " "); cmd {
-		case "herdr-app commands":
-			return `[{"name":"space.new"},{"name":"tab.new"}]`, nil
 		case "herdr-app ls":
 			return ls, nil
 		case "herdr-app do tab.new":
@@ -389,5 +387,33 @@ func TestResumeBatch_DryRunNamesAllowDanger(t *testing.T) {
 				t.Errorf("names allow_danger = %v, want %v:\n%s", got, tc.want, out.String())
 			}
 		})
+	}
+}
+
+// TestResumeBatch_SkipsCommandsProbeAndReportsOpenTabError verifies openInHerdr
+// queries herdr-app ls directly without spawning `herdr-app commands` first,
+// letting OpenTab surface any tab.new error directly.
+func TestResumeBatch_SkipsCommandsProbeAndReportsOpenTabError(t *testing.T) {
+	deps, _ := fakeHerdrApp(t, localLS, 1)
+	fake := deps.Runner.(*exec.FakeRunner)
+	s := batchSessions(t)[0]
+	pinScan(t, s)
+
+	cmd, _, _ := newTestCmd()
+	if err := runResume(cmd, deps, []string{"x"}, 0, resumeFlags{herdr: true, dryRun: true}); err != nil {
+		t.Fatalf("dry-run err = %v", err)
+	}
+	if len(fake.Calls) != 1 || fake.Calls[0].Name != "herdr-app" || strings.Join(fake.Calls[0].Args, " ") != "ls" {
+		t.Fatalf("dry-run calls = %+v, want only `herdr-app ls`", fake.Calls)
+	}
+
+	fake.Calls = nil
+	cmd, _, errOut := newTestCmd()
+	err := runResume(cmd, deps, []string{"x"}, 0, resumeFlags{herdr: true})
+	if ExitCode(err) != 1 || !strings.Contains(errOut.String(), "could not open a tab") {
+		t.Fatalf("err = %v, stderr = %q; want exit 1 reporting OpenTab error", err, errOut.String())
+	}
+	if len(fake.Calls) != 2 || fake.Calls[0].Args[0] != "ls" || fake.Calls[1].Args[0] != "do" {
+		t.Fatalf("live calls = %+v, want [ls, do tab.new] without `commands`", fake.Calls)
 	}
 }

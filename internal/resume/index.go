@@ -111,10 +111,11 @@ type Session struct {
 // carried alongside the name so the picker and `resume ls --json` can say
 // where a label came from — an ai-title is a guess, a /rename name is not.
 const (
-	NameFromRename  = "rename"
-	NameFromStore   = "store"
-	NameFromAITitle = "ai-title"
-	NameFromLane    = "lane"
+	NameFromRename      = "rename"
+	NameFromStore       = "store"
+	NameFromCustomTitle = "custom-title"
+	NameFromAITitle     = "ai-title"
+	NameFromLane        = "lane"
 )
 
 // Opts tunes a Scan.
@@ -595,8 +596,9 @@ func firstLine(s string) string {
 }
 
 // enrich fills in what only the transcript and the per-repo lane file know:
-// the git branch, the ai-title fallback name, and the lane name below it.
-// Both reads are best-effort — a session with neither is still resumable.
+// the git branch, the custom-title or ai-title fallback name, and the lane
+// name below it. Both reads are best-effort — a session with neither is still
+// resumable.
 func enrich(p Paths, s *Session, idx *projectIndex) {
 	if s.enriched {
 		return
@@ -605,12 +607,12 @@ func enrich(p Paths, s *Session, idx *projectIndex) {
 	needBranch := s.Branch == ""
 	needTitle := s.Name == ""
 	if needBranch || needTitle {
-		branch, title := readTranscriptNeeds(p, s.ID, s.Cwd, idx, needBranch, needTitle)
+		branch, title, titleSource := readTranscriptNeeds(p, s.ID, s.Cwd, idx, needBranch, needTitle)
 		if needBranch {
 			s.Branch = branch
 		}
 		if needTitle && title != "" {
-			s.Name, s.NameSource = title, NameFromAITitle
+			s.Name, s.NameSource = title, titleSource
 		}
 	}
 	if s.Name == "" {
@@ -622,9 +624,10 @@ func enrich(p Paths, s *Session, idx *projectIndex) {
 
 // transcriptRecord is the subset of a transcript line we read.
 type transcriptRecord struct {
-	Type      string `json:"type"`
-	GitBranch string `json:"gitBranch"`
-	AITitle   string `json:"aiTitle"`
+	Type        string `json:"type"`
+	GitBranch   string `json:"gitBranch"`
+	CustomTitle string `json:"customTitle"`
+	AITitle     string `json:"aiTitle"`
 }
 
 // transcriptBufSize is the read buffer for a transcript line (and the piece
@@ -634,10 +637,17 @@ type transcriptRecord struct {
 // we want lives on one.
 const transcriptBufSize = 64 << 10 // 64 KiB
 
-// transcriptTailSize is how much of a transcript's end readTranscript reads
-// for the current git branch. Every user and assistant record carries
-// gitBranch, so the last one sits within the final few records.
+// transcriptTailSize is how much of a transcript's end readTranscriptNeeds
+// reads for the current git branch and latest custom-title or ai-title. Every
+// user and assistant record carries gitBranch, renamed sessions emit
+// custom-title on every turn, and Claude Code re-emits ai-title near EOF.
 const transcriptTailSize = 256 << 10 // 256 KiB
+
+// transcriptHeadSize bounds the fallback read from byte 0 when the tail window
+// lacked a title or branch on a transcript larger than transcriptTailSize.
+// Over half of large transcripts carry no ai-title anywhere, so an unbounded
+// forward scan would stream gigabytes of middle turns to find nothing.
+const transcriptHeadSize = 256 << 10 // 256 KiB
 
 // historyLineMax bounds one history.jsonl line. A history record carries its
 // pasted prompt inline, so lines run to megabytes and each one is a session we
@@ -716,62 +726,61 @@ func forEachLineUpTo(r io.Reader, limit int, fn func(line []byte) (stop bool)) {
 	}
 }
 
-// readTranscript pulls the current git branch and the ai-title out of a
-// session's transcript.
+// readTranscript pulls the current git branch and the transcript title
+// (custom-title over ai-title) out of a session's transcript.
 //
-// It STREAMS rather than reading the file whole, and that is the point: a
-// transcript is tens of megabytes and Scan calls this once per candidate
-// session — up to Limit*prefilterFactor of them when a filter is set. The
-// title appears within the first handful of records, so the forward pass
-// stops there. The branch is the LAST gitBranch, since a session that
-// switched branches is on the one it switched to (#1705), and that record
-// sits near the end; so the branch comes from the final transcriptTailSize
-// bytes, and the forward pass reads the whole file for it only when the tail
-// held none. Either way the common case touches a few hundred kilobytes per
-// session instead of the whole file.
-//
-// The substring pre-filter is the second half: a transcript is almost entirely
-// message bodies, and only a small minority of lines carry either field, so
-// most lines are rejected without a JSON decode.
+// It reads the final transcriptTailSize bytes first for both fields — where the
+// latest gitBranch, re-emitted custom-title, and re-emitted ai-title sit — and
+// falls back to a bounded transcriptHeadSize head read only when a large
+// transcript's tail lacked one of them, never streaming multi-megabyte middle
+// turns when a session has no ai-title at all.
 func readTranscript(p Paths, id, cwd string, idx *projectIndex) (branch, title string) {
-	return readTranscriptNeeds(p, id, cwd, idx, true, true)
+	branch, title, _ = readTranscriptNeeds(p, id, cwd, idx, true, true)
+	return branch, title
 }
 
-func readTranscriptNeeds(p Paths, id, cwd string, idx *projectIndex, needBranch, needTitle bool) (branch, title string) {
+func readTranscriptNeeds(p Paths, id, cwd string, idx *projectIndex, needBranch, needTitle bool) (branch, title, titleSource string) {
 	if !needBranch && !needTitle {
-		return "", ""
+		return "", "", ""
 	}
 	path := transcriptPath(p, id, cwd, idx)
 	if path == "" {
-		return "", ""
+		return "", "", ""
 	}
 	f, err := openRegular(path)
 	if err != nil {
-		return "", ""
+		return "", "", ""
 	}
 	defer func() { _ = f.Close() }()
 
 	fi, err := f.Stat()
 	if err != nil {
-		return "", ""
+		return "", "", ""
 	}
-	if needBranch {
-		branch = lastBranch(f, fi.Size())
-	}
-	// When the tail held no branch, and did not already cover the whole
-	// file, the forward pass keeps the last branch it sees instead.
-	scanBranch := needBranch && branch == "" && fi.Size() > transcriptTailSize
-	if !scanBranch && !needTitle {
-		return branch, ""
+	size := fi.Size()
+	off := max(size-transcriptTailSize, 0)
+	branch, title, titleSource = tailTranscript(f, off, needBranch, needTitle)
+
+	// When the tail already started at byte 0, nothing earlier exists.
+	// Otherwise fall back to a bounded read of the head (never past off or
+	// transcriptHeadSize) so an early-only ai-title or gitBranch still
+	// resolves without streaming gigabytes of middle turns.
+	scanBranch := needBranch && branch == "" && off > 0
+	scanTitle := needTitle && title == "" && off > 0
+	if !scanBranch && !scanTitle {
+		return branch, title, titleSource
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return branch, ""
+		return branch, title, titleSource
 	}
 
-	forEachLine(f, func(line []byte) bool {
+	headBytes := min(off, int64(transcriptHeadSize))
+	var headCustom, headAI string
+	forEachLine(io.LimitReader(f, headBytes), func(line []byte) bool {
 		hasBranch := scanBranch && bytes.Contains(line, []byte(`"gitBranch"`))
-		wantsTitle := needTitle && title == "" && bytes.Contains(line, []byte(`"ai-title"`))
-		if !hasBranch && !wantsTitle {
+		hasCustom := scanTitle && bytes.Contains(line, []byte(`"custom-title"`))
+		hasAI := scanTitle && headCustom == "" && bytes.Contains(line, []byte(`"ai-title"`))
+		if !hasBranch && !hasCustom && !hasAI {
 			return false
 		}
 		var rec transcriptRecord
@@ -781,21 +790,31 @@ func readTranscriptNeeds(p Paths, id, cwd string, idx *projectIndex, needBranch,
 		if hasBranch && rec.GitBranch != "" {
 			branch = rec.GitBranch
 		}
-		if wantsTitle && rec.Type == "ai-title" && rec.AITitle != "" {
-			title = rec.AITitle
+		if hasCustom && rec.Type == "custom-title" && rec.CustomTitle != "" {
+			headCustom = rec.CustomTitle
 		}
-		return !scanBranch && (!needTitle || title != "")
+		if hasAI && rec.Type == "ai-title" && rec.AITitle != "" {
+			headAI = rec.AITitle
+		}
+		return false
 	})
-	return branch, title
+	if scanTitle {
+		switch {
+		case headCustom != "":
+			title, titleSource = headCustom, NameFromCustomTitle
+		case headAI != "":
+			title, titleSource = headAI, NameFromAITitle
+		}
+	}
+	return branch, title, titleSource
 }
 
-// lastBranch returns the last gitBranch recorded in the final
-// transcriptTailSize bytes of f, or "" when none is there. A read that starts
+// tailTranscript scans from off to EOF in one pass for the latest gitBranch
+// and latest title (custom-title outranking ai-title). A read that starts
 // mid-file drops the partial line it lands in.
-func lastBranch(f *os.File, size int64) string {
-	off := max(size-transcriptTailSize, 0)
+func tailTranscript(f *os.File, off int64, needBranch, needTitle bool) (branch, title, titleSource string) {
 	if _, err := f.Seek(off, io.SeekStart); err != nil {
-		return ""
+		return "", "", ""
 	}
 	r := bufio.NewReaderSize(f, transcriptBufSize)
 	if off > 0 {
@@ -806,22 +825,41 @@ func lastBranch(f *os.File, size int64) string {
 				break
 			}
 			if !errors.Is(err, bufio.ErrBufferFull) {
-				return ""
+				return "", "", ""
 			}
 		}
 	}
-	branch := ""
+	var customTitle, aiTitle string
 	forEachLine(r, func(line []byte) bool {
-		if !bytes.Contains(line, []byte(`"gitBranch"`)) {
+		hasBranch := needBranch && bytes.Contains(line, []byte(`"gitBranch"`))
+		hasCustom := needTitle && bytes.Contains(line, []byte(`"custom-title"`))
+		hasAI := needTitle && customTitle == "" && bytes.Contains(line, []byte(`"ai-title"`))
+		if !hasBranch && !hasCustom && !hasAI {
 			return false
 		}
 		var rec transcriptRecord
-		if json.Unmarshal(line, &rec) == nil && rec.GitBranch != "" {
+		if json.Unmarshal(line, &rec) != nil {
+			return false
+		}
+		if hasBranch && rec.GitBranch != "" {
 			branch = rec.GitBranch
+		}
+		if hasCustom && rec.Type == "custom-title" && rec.CustomTitle != "" {
+			customTitle = rec.CustomTitle
+		}
+		if hasAI && rec.Type == "ai-title" && rec.AITitle != "" {
+			aiTitle = rec.AITitle
 		}
 		return false
 	})
-	return branch
+	switch {
+	case customTitle != "":
+		return branch, customTitle, NameFromCustomTitle
+	case aiTitle != "":
+		return branch, aiTitle, NameFromAITitle
+	default:
+		return branch, "", ""
+	}
 }
 
 // transcriptPath locates <projects>/<slug>/<id>.jsonl. The slug is the cwd

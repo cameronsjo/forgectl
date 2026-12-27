@@ -94,11 +94,12 @@ func Unmark(storeDir, id string) error {
 	return nil
 }
 
-// unmarkResumed drops the mark of a session that a process other than the
-// parked one now runs. A snapshot that still sees the parked process, because
-// it began before the stop, changes nothing.
-func unmarkResumed(storeDir string, e RegistryEntry) error {
-	m, ok := loadParkedMark(storeDir, e.SessionID)
+// unmarkResumedFrom drops the mark of a session that a process other than the
+// parked one now runs, using a parked map Snapshot already loaded for the pass.
+// A snapshot that still sees the parked process, because it began before the
+// stop, changes nothing.
+func unmarkResumedFrom(storeDir string, parked map[string]ParkedMark, e RegistryEntry) error {
+	m, ok := parked[e.SessionID]
 	if !ok || (e.Pid == m.Pid && e.ProcStart == m.ProcStart) {
 		return nil
 	}

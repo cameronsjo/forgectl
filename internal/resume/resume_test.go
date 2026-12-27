@@ -194,10 +194,30 @@ func TestScan_NamePrecedence(t *testing.T) {
 		assertName(t, f, id, "ai-title-name", NameFromAITitle)
 	})
 
-	t.Run("store beats ai-title", func(t *testing.T) {
+	t.Run("custom-title beats ai-title", func(t *testing.T) {
 		f := newFixture(t)
 		f.history(id, cwd, "prompt", time.Now())
-		f.transcript(id, cwd, "main", "ai-title-name")
+		lines := []string{
+			`{"type":"user","gitBranch":"main","cwd":"` + cwd + `"}`,
+			`{"type":"ai-title","aiTitle":"ai-title-name","sessionId":"` + id + `"}`,
+			`{"type":"custom-title","customTitle":"first-custom","sessionId":"` + id + `"}`,
+			`{"type":"custom-title","customTitle":"latest-custom","sessionId":"` + id + `"}`,
+			`{"type":"ai-title","aiTitle":"later-ai-title","sessionId":"` + id + `"}`,
+		}
+		f.write(filepath.Join(f.Paths.projectsDir(), claudeproject.Slug(cwd), id+".jsonl"),
+			strings.Join(lines, "\n")+"\n")
+		assertName(t, f, id, "latest-custom", NameFromCustomTitle)
+	})
+
+	t.Run("store beats custom-title and ai-title", func(t *testing.T) {
+		f := newFixture(t)
+		f.history(id, cwd, "prompt", time.Now())
+		lines := []string{
+			`{"type":"custom-title","customTitle":"custom-name","sessionId":"` + id + `"}`,
+			`{"type":"ai-title","aiTitle":"ai-title-name","sessionId":"` + id + `"}`,
+		}
+		f.write(filepath.Join(f.Paths.projectsDir(), claudeproject.Slug(cwd), id+".jsonl"),
+			strings.Join(lines, "\n")+"\n")
 		if err := Save(f.Paths.StoreDir, &Record{ID: id, Cwd: cwd, Name: "store-name", NameSource: NameFromRename}); err != nil {
 			t.Fatalf("Save: %v", err)
 		}
@@ -1902,5 +1922,242 @@ func TestScan_FallbackProjectIndexResolvesMovedTranscripts(t *testing.T) {
 	}
 	if got[1].ID != idB || got[1].Name != "Title B" || got[1].Branch != "feat/moved-b" {
 		t.Errorf("row 1 = %+v, want Title B on feat/moved-b", got[1])
+	}
+}
+
+// TestReadTranscript_TailTitlesAndBoundedHeadFallback verifies that large
+// transcripts resolve re-emitted custom-title and ai-title from the tail
+// window, fall back to the bounded head window for early-only titles, and do
+// not stream multi-megabyte middle turns when a transcript carries no title in
+// either window.
+func TestReadTranscript_TailTitlesAndBoundedHeadFallback(t *testing.T) {
+	const id = "dddd6666-0000-0000-0000-000000000001"
+	pad := `{"type":"assistant","message":"` + strings.Repeat("m", 1000) + `"}`
+	block := strings.Repeat(pad+"\n", 2*transcriptHeadSize/len(pad))
+
+	t.Run("tail custom-title outranks head and tail ai-title", func(t *testing.T) {
+		f := newFixture(t)
+		cwd := t.TempDir()
+		body := `{"type":"user","gitBranch":"main"}` + "\n" +
+			`{"type":"ai-title","aiTitle":"early-ai"}` + "\n" +
+			block +
+			`{"type":"ai-title","aiTitle":"late-ai"}` + "\n" +
+			`{"type":"custom-title","customTitle":"renamed-in-tail"}` + "\n" +
+			`{"type":"user","gitBranch":"feat/tail"}` + "\n"
+		f.write(filepath.Join(f.Paths.projectsDir(), claudeproject.Slug(cwd), id+".jsonl"), body)
+		branch, title, src := readTranscriptNeeds(f.Paths, id, cwd, nil, true, true)
+		if branch != "feat/tail" || title != "renamed-in-tail" || src != NameFromCustomTitle {
+			t.Fatalf("got (%q, %q, %q), want (feat/tail, renamed-in-tail, %s)", branch, title, src, NameFromCustomTitle)
+		}
+	})
+
+	t.Run("tail re-emitted ai-title wins without reading middle", func(t *testing.T) {
+		f := newFixture(t)
+		cwd := t.TempDir()
+		body := block +
+			`{"type":"ai-title","aiTitle":"older-tail-ai"}` + "\n" +
+			`{"type":"ai-title","aiTitle":"newest-tail-ai"}` + "\n" +
+			`{"type":"user","gitBranch":"feat/reemit"}` + "\n"
+		f.write(filepath.Join(f.Paths.projectsDir(), claudeproject.Slug(cwd), id+".jsonl"), body)
+		branch, title, src := readTranscriptNeeds(f.Paths, id, cwd, nil, true, true)
+		if branch != "feat/reemit" || title != "newest-tail-ai" || src != NameFromAITitle {
+			t.Fatalf("got (%q, %q, %q), want (feat/reemit, newest-tail-ai, %s)", branch, title, src, NameFromAITitle)
+		}
+	})
+
+	t.Run("middle turns past transcriptHeadSize and before tail are not streamed", func(t *testing.T) {
+		f := newFixture(t)
+		cwd := t.TempDir()
+		// Decoy title sits strictly past transcriptHeadSize and strictly before
+		// the final transcriptTailSize bytes: only a full-file scan would see it.
+		body := `{"type":"user","gitBranch":"main"}` + "\n" +
+			block +
+			`{"type":"ai-title","aiTitle":"middle-only-decoy"}` + "\n" +
+			block +
+			`{"type":"user","gitBranch":"feat/no-title"}` + "\n"
+		f.write(filepath.Join(f.Paths.projectsDir(), claudeproject.Slug(cwd), id+".jsonl"), body)
+		branch, title, src := readTranscriptNeeds(f.Paths, id, cwd, nil, true, true)
+		if branch != "feat/no-title" || title != "" || src != "" {
+			t.Fatalf("got (%q, %q, %q), want (feat/no-title, \"\", \"\") — middle turns must not be streamed", branch, title, src)
+		}
+	})
+}
+
+// TestSnapshot_ResolvesTeamPrefixTaskDirAndHonorsClaimsUnderThrottledPrune
+// covers tasks/session-<first8hex> resolution without a teams/ config file, and
+// ensures throttled Snapshot passes (where LoadAll is skipped) still load store
+// claims lazily before awarding a team task directory.
+func TestSnapshot_ResolvesTeamPrefixTaskDirAndHonorsClaimsUnderThrottledPrune(t *testing.T) {
+	const leadID = "abcd1234-0000-0000-0000-000000000001"
+	const ownerID = "11112222-0000-0000-0000-000000000002"
+	const otherID = "33334444-0000-0000-0000-000000000003"
+	now := time.Now()
+
+	t.Run("lead session finds tasks/session-<first8hex> without teams config", func(t *testing.T) {
+		f := newFixture(t)
+		pinPids(t, map[int]bool{601: true})
+		cwd := t.TempDir()
+		if err := markPruned(f.Paths.StoreDir, now); err != nil {
+			t.Fatal(err)
+		}
+		f.registryFile(601, leadID, cwd, "lead")
+		teamTasks := filepath.Join(f.Paths.tasksDir(), "session-abcd1234")
+		f.task(teamTasks, "1", "lead task")
+
+		res := Snapshot(f.Paths, now)
+		if len(res.Errs) != 0 || res.Learned != 1 || res.Tasks != 1 {
+			t.Fatalf("Snapshot = %+v, want 1 learned and 1 task", res)
+		}
+		rec, ok := Load(f.Paths.StoreDir, leadID)
+		if !ok || rec.TaskDir != teamTasks {
+			t.Fatalf("record = %+v (ok=%v), want TaskDir %s", rec, ok, teamTasks)
+		}
+	})
+
+	t.Run("throttled pass does not steal a dead session's claimed team dir", func(t *testing.T) {
+		f := newFixture(t)
+		pinPids(t, map[int]bool{602: true})
+		cwd := t.TempDir()
+		if err := markPruned(f.Paths.StoreDir, now); err != nil {
+			t.Fatal(err)
+		}
+		teamTasks := filepath.Join(f.Paths.tasksDir(), "session-deadbeef")
+		f.task(teamTasks, "1", "belongs to dead owner")
+		f.write(filepath.Join(f.Paths.teamsDir(), "session-deadbeef", "config.json"),
+			`{"name":"session-deadbeef","members":[{"cwd":"`+cwd+`"}]}`)
+		if err := Save(f.Paths.StoreDir, &Record{ID: ownerID, Cwd: cwd, LastSeen: now, TaskDir: teamTasks}); err != nil {
+			t.Fatal(err)
+		}
+		f.registryFile(602, otherID, cwd, "contender")
+
+		res := Snapshot(f.Paths, now.Add(time.Minute))
+		if len(res.Errs) != 0 {
+			t.Fatalf("Snapshot errs = %v", res.Errs)
+		}
+		rec, ok := Load(f.Paths.StoreDir, otherID)
+		if !ok || rec.TaskDir != "" || len(rec.Tasks) != 0 {
+			t.Fatalf("contender record = %+v (ok=%v), want unclaimed", rec, ok)
+		}
+	})
+}
+
+// TestSnapshot_ElidesUnchangedWritesUntilDirtyOrAged verifies steady-state
+// Stop-hook passes skip rewriting live session records when nothing changed and
+// LastSeen is under 24h old, while writing immediately on any state change or
+// after 24h.
+func TestSnapshot_ElidesUnchangedWritesUntilDirtyOrAged(t *testing.T) {
+	const id = "eeee9999-0000-0000-0000-000000000001"
+	f := newFixture(t)
+	pinPids(t, map[int]bool{701: true})
+	cwd := t.TempDir()
+	now := time.Now().Truncate(time.Second)
+
+	f.registryFile(701, id, cwd, "steady")
+	taskDir := TaskDirFor(f.Paths, id)
+	f.task(taskDir, "1", "first")
+
+	writes := 0
+	origWrite := saveWrite
+	saveWrite = func(file *os.File, b []byte) (int, error) {
+		writes++
+		return origWrite(file, b)
+	}
+	t.Cleanup(func() { saveWrite = origWrite })
+
+	// First pass writes the initial record (and stamps .last-prune).
+	if res := Snapshot(f.Paths, now); len(res.Errs) != 0 || res.Sessions != 1 || res.Tasks != 1 || writes != 1 {
+		t.Fatalf("initial Snapshot = %+v, writes=%d; want 1 session, 1 task, 1 write", res, writes)
+	}
+
+	// Unchanged steady-state pass 5 minutes later: 0 store writes, counts intact.
+	if res := Snapshot(f.Paths, now.Add(5*time.Minute)); len(res.Errs) != 0 || res.Sessions != 1 || res.Tasks != 1 || writes != 1 {
+		t.Fatalf("unchanged Snapshot = %+v, writes=%d; want write elided", res, writes)
+	}
+
+	// Task mutation triggers an immediate write.
+	f.task(taskDir, "2", "second")
+	if res := Snapshot(f.Paths, now.Add(6*time.Minute)); len(res.Errs) != 0 || res.Tasks != 2 || writes != 2 {
+		t.Fatalf("task-change Snapshot = %+v, writes=%d; want write=2", res, writes)
+	}
+
+	// /rename change triggers an immediate write.
+	f.registryFile(701, id, cwd, "renamed")
+	if res := Snapshot(f.Paths, now.Add(7*time.Minute)); len(res.Errs) != 0 || writes != 3 {
+		t.Fatalf("rename Snapshot = %+v, writes=%d; want write=3", res, writes)
+	}
+
+	// Another unchanged pass skips write; 25 hours later refreshes LastSeen.
+	if res := Snapshot(f.Paths, now.Add(8*time.Minute)); len(res.Errs) != 0 || writes != 3 {
+		t.Fatalf("second unchanged Snapshot = %+v, writes=%d; want write=3", res, writes)
+	}
+	if res := Snapshot(f.Paths, now.Add(25*time.Hour)); len(res.Errs) != 0 || writes != 4 {
+		t.Fatalf("aged Snapshot = %+v, writes=%d; want write=4 after 24h", res, writes)
+	}
+}
+
+func BenchmarkSnapshot_SteadyState(b *testing.B) {
+	root := b.TempDir()
+	p := Paths{
+		ClaudeHome: filepath.Join(root, ".claude"),
+		StoreDir:   filepath.Join(root, "store"),
+	}
+	for _, d := range []string{p.projectsDir(), p.registryDir(), p.tasksDir(), p.teamsDir(), p.StoreDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			b.Fatal(err)
+		}
+	}
+	now := time.Now().Truncate(time.Second)
+	for i := range 3000 {
+		id := fmt.Sprintf("dddd0000-0000-4000-8000-%012x", i)
+		body := fmt.Sprintf(`{"id":%q,"cwd":"/work/old","name":"old","last_seen":%q}`, id, now.Format(time.RFC3339))
+		if err := os.WriteFile(filepath.Join(p.StoreDir, id+".json"), []byte(body), 0o600); err != nil {
+			b.Fatal(err)
+		}
+	}
+	if err := markPruned(p.StoreDir, now); err != nil {
+		b.Fatal(err)
+	}
+	for i := range 40 {
+		tdir := filepath.Join(p.teamsDir(), fmt.Sprintf("session-%08x", i))
+		if err := os.MkdirAll(tdir, 0o700); err != nil {
+			b.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(tdir, "config.json"), []byte(`{"name":"x","members":[{"cwd":"/work/team"}]}`), 0o600); err != nil {
+			b.Fatal(err)
+		}
+	}
+	alive := map[int]bool{}
+	for i := range 15 {
+		pid := 10000 + i
+		alive[pid] = true
+		sid := fmt.Sprintf("eeee0000-0000-4000-8000-%012x", i)
+		reg := fmt.Sprintf(`{"pid":%d,"sessionId":%q,"cwd":"/work/live-%d","startedAt":1000,"updatedAt":2000,"version":"2.1.358","status":"idle","procStart":"Sun Dec 27 21:00:00 2026"}`, pid, sid, i)
+		if err := os.WriteFile(filepath.Join(p.registryDir(), itoa(pid)+".json"), []byte(reg), 0o600); err != nil {
+			b.Fatal(err)
+		}
+		if i < 3 {
+			td := TaskDirFor(p, sid)
+			if err := os.MkdirAll(td, 0o700); err != nil {
+				b.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(td, "1.json"), []byte(`{"id":"1","subject":"active","status":"in_progress"}`), 0o600); err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
+	prev := pidAlive
+	pidAlive = func(pid int) bool { return alive[pid] }
+	b.Cleanup(func() { pidAlive = prev })
+
+	if res := Snapshot(p, now); len(res.Errs) != 0 || res.Sessions != 15 {
+		b.Fatalf("seed Snapshot = %+v", res)
+	}
+	tick := now.Add(time.Minute)
+	b.ResetTimer()
+	for b.Loop() {
+		res := Snapshot(p, tick)
+		if res.Sessions != 15 || len(res.Errs) != 0 {
+			b.Fatalf("Snapshot = %+v", res)
+		}
 	}
 }
