@@ -278,7 +278,7 @@ func newCredsShowCmd(c *credsCmd) *cobra.Command {
 			}
 			_, _ = fmt.Fprintln(cmd.OutOrStdout(), safeText(e.Name))
 			for _, f := range credsui.Facts(e) {
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  %-9s %s\n", f.Label, safeText(f.Text))
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  %-10s%s\n", f.Label, safeText(f.Text))
 			}
 			return nil
 		},

@@ -18,6 +18,7 @@ import (
 // test. gh and the repository's two scripts are stand-ins, and the "service" is
 // the deployed file: it takes a value when that value is the one in it.
 
+//nolint:gosec // G101: a stand-in script, no secret in it
 const credsFakeGH = `#!/usr/bin/env bash
 set -euo pipefail
 S="$CREDS_TEST_STATE" O="$CREDS_TEST_ORIGIN"
@@ -36,11 +37,13 @@ case "$2" in
 esac
 `
 
+//nolint:gosec // G101: a stand-in script, no secret in it
 const credsFakeDeploy = `#!/usr/bin/env bash
 set -euo pipefail
 git -C "$CREDS_TEST_ORIGIN" show "$1:secrets.sops.yaml" >"$CREDS_TEST_STATE/live.sops.yaml"
 `
 
+//nolint:gosec // G101: a stand-in script, no secret in it
 const credsFakeVerify = `#!/usr/bin/env bash
 set -euo pipefail
 value() { sops -d --extract "[\"app\"][\"${1#app.}\"]" "$2"; }

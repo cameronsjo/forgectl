@@ -310,7 +310,7 @@ func (m model) tabs() string {
 
 // columns shares the width out: the name first, then what reads it, and the
 // dates only where they fit.
-func (m model) columns() (name, changed, expires, readers int) {
+func (m model) columns() (name, replace, changed, expires, readers int) {
 	const lead = 2
 	name = 14
 	for _, e := range m.all {
@@ -318,6 +318,10 @@ func (m model) columns() (name, changed, expires, readers int) {
 	}
 	name = min(name, 44, max(m.width-lead, 14))
 	left := m.width - lead - name
+	if left >= 10 {
+		replace = 8
+		left -= replace + 2
+	}
 	if left >= 14 {
 		changed = 12
 		left -= changed + 2
@@ -329,16 +333,16 @@ func (m model) columns() (name, changed, expires, readers int) {
 	if left >= 12 {
 		readers = left - 2
 	}
-	return name, changed, expires, readers
+	return name, replace, changed, expires, readers
 }
 
 func (m model) list() []string {
-	name, changed, expires, readers := m.columns()
+	name, replace, changed, expires, readers := m.columns()
 	title := "  " + cell("name", name)
 	for _, c := range []struct {
 		text string
 		w    int
-	}{{"changed", changed}, {"expires", expires}, {"used by", readers}} {
+	}{{"replace", replace}, {"changed", changed}, {"expires", expires}, {"used by", readers}} {
 		if c.w > 0 {
 			title += "  " + cell(c.text, c.w)
 		}
@@ -352,6 +356,10 @@ func (m model) list() []string {
 			mark, style = m.styles.Accent.Render("> "), m.styles.Selected
 		}
 		line := mark + style.Render(cell(safe(e.Name), name))
+		if replace > 0 {
+			label, look := m.replaceable(e)
+			line += "  " + look.Render(cell(label, replace))
+		}
 		if changed > 0 {
 			line += "  " + m.styles.Muted.Render(cell(shortDate(e.Changed), changed))
 		}
@@ -370,6 +378,22 @@ func (m model) list() []string {
 		lines = append(lines, "")
 	}
 	return lines
+}
+
+// replaceable is HowTo in a word or two, for the list.
+func (m model) replaceable(e creds.Entry) (string, lipgloss.Style) {
+	switch {
+	case e.CanReplace() == nil:
+		return "one step", m.styles.OK
+	case e.Who == creds.WhoLocked:
+		return "locked", m.styles.Warn
+	case e.Hold != "":
+		return "on hold", m.styles.Warn
+	case e.Who == creds.WhoSetting || e.Who == creds.WhoRemove:
+		return "-", m.styles.Dim
+	default:
+		return "by hand", m.styles.Muted
+	}
 }
 
 // shortDate marks "or earlier" with a leading <, so the column stays narrow. The
@@ -398,7 +422,7 @@ func (m model) detail() []string {
 		lines = append(lines, m.styles.Header.Render(safe(e.Name)))
 		row := func(label, text string, style lipgloss.Style) {
 			if text != "" {
-				lines = append(lines, m.styles.Dim.Render(cell(label, 9))+style.Render(text))
+				lines = append(lines, m.styles.Dim.Render(cell(label, 10))+style.Render(text))
 			}
 		}
 		for _, r := range Facts(e) {

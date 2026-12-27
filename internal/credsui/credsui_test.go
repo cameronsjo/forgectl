@@ -64,7 +64,7 @@ func TestScreen_ShowsTheSelectedOne(t *testing.T) {
 	m := open(t, 100, 30)
 	m, _ = press(t, m, tea.KeyPressMsg{Code: tea.KeyDown}, tea.KeyPressMsg{Code: tea.KeyDown})
 	out := shown(m)
-	for _, want := range []string{"4 by name, never a value", "! 1 expired or about to", "[all 4]", "needs you 1", "> app.provider", "once you make a new one at Example, Settings", "<2026-05-27"} {
+	for _, want := range []string{"4 by name, never a value", "! 1 expired or about to", "[all 4]", "needs you 1", "> app.provider    one step", "app.master      locked", "app.both        by hand", "once you make a new one at Example, Settings", "<2026-05-27"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in:\n%s", want, out)
 		}

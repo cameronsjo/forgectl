@@ -27,6 +27,8 @@ It uses the repository that holds the current directory. `--repo <path>` or `FOR
 | `enter` | replace the selected credential |
 | `q` | quit |
 
+The `replace` column says `one step` where `enter` works, `by hand` where more than one place has to change, and `locked` or `on hold` where it is refused.
+
 A date with `<` in front means "that day or earlier". Git can't see past a commit that re-encrypted many slots at once.
 
 ## What `replace` does
