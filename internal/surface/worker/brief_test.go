@@ -195,7 +195,7 @@ func TestComposeLaunchCarriesTheWorkerRules(t *testing.T) {
 		}
 	}
 	instruction, ok := strings.CutPrefix(got, LaunchPreamble+"\n\nFix the login bug.\n\n"+WorkerRules+"\n\n")
-	if !ok || !strings.HasPrefix(instruction, "When you finish") {
+	if !ok || !strings.HasPrefix(instruction, "When done") {
 		t.Fatalf("launch brief shape:\n%s", got)
 	}
 	if err := CheckBrief(got, ViaLaunch); err != nil {
@@ -213,7 +213,7 @@ func TestComposeLaunchCarriesTheWorkerRules(t *testing.T) {
 // follow-up does not repeat it.
 func TestCommandRulesInEveryLaunchBrief(t *testing.T) {
 	got := Compose("Fix the login bug.", testMarker, ViaLaunch)
-	for _, want := range []string{"no $(...), backticks or heredocs", "nothing under /tmp", "--trailer", "file-writing tool inside this worktree"} {
+	for _, want := range []string{"no $(...), backticks or heredocs", "nothing written under /tmp", "--trailer", "file tool inside this worktree"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("launch brief lacks %q:\n%s", want, got)
 		}

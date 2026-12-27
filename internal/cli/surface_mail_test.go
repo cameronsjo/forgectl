@@ -107,7 +107,7 @@ func TestSurfaceSendDelivers(t *testing.T) {
 	if !strings.HasPrefix(out, "sent ") || !strings.Contains(out, " to pi-1: delivered") {
 		t.Fatalf("stdout %q", out)
 	}
-	if len(ad.texts) != 1 || !strings.HasPrefix(ad.texts[0], mail.Marker+" from=coord to=pi-1 ") {
+	if len(ad.texts) != 1 || !strings.HasPrefix(ad.texts[0], `<forgectl from="coord" kind="mail" `) {
 		t.Fatalf("rendered %q", ad.texts)
 	}
 }
@@ -165,7 +165,7 @@ func TestSurfaceSendBodySources(t *testing.T) {
 	if _, errOut, code := runSurface(t, "from stdin\n", "send", "pi-2", "-"); code != 0 {
 		t.Fatalf("stdin: exit %d, %s", code, errOut)
 	}
-	if len(ad.texts) != 2 || !strings.HasSuffix(ad.texts[0], "from a file\n"+mail.EndMarker) || !strings.HasSuffix(ad.texts[1], "from stdin\n"+mail.EndMarker) {
+	if len(ad.texts) != 2 || !strings.HasSuffix(ad.texts[0], "from a file\n</forgectl>") || !strings.HasSuffix(ad.texts[1], "from stdin\n</forgectl>") {
 		t.Fatalf("delivered %q", ad.texts)
 	}
 	if _, _, code := runSurface(t, "", "send", "pi-1", "@"+filepath.Join(t.TempDir(), "absent")); code != exitUsage {
@@ -197,7 +197,7 @@ func TestSurfaceSendFlushesFirst(t *testing.T) {
 	if len(entries) != 2 || entries[0].Status != mail.StatusSent || entries[0].Attempts != 2 {
 		t.Fatalf("entries %+v, want the queued one retried and sent", entries)
 	}
-	if len(ad.texts) != 3 || !strings.HasSuffix(ad.texts[1], "first\n"+mail.EndMarker) {
+	if len(ad.texts) != 3 || !strings.HasSuffix(ad.texts[1], "first\n</forgectl>") {
 		t.Fatalf("delivery order %q, want the retry before the new send", ad.texts)
 	}
 }
@@ -253,7 +253,7 @@ func TestSurfaceWatchAndEvent(t *testing.T) {
 	if res.Worker != "pi-1" || res.State != "idle" || len(res.Notified) != 1 || res.Notified[0] != "coord" {
 		t.Fatalf("event result %+v", res)
 	}
-	if last := ad.texts[len(ad.texts)-1]; !strings.Contains(last, "from=forgectl to=coord") || !strings.Contains(last, "pi-1 finished its turn") {
+	if last := ad.texts[len(ad.texts)-1]; !strings.Contains(last, `<forgectl from="forgectl" kind="mail">`) || !strings.Contains(last, "pi-1 finished its turn") {
 		t.Fatalf("idle notice %q", last)
 	}
 	w, err := svc.Roster.Get("pi-1")
@@ -453,7 +453,7 @@ func TestSurfaceSendTextAndFile(t *testing.T) {
 		if _, errOut, code := runSurface(t, "from stdin\n", append([]string{"send", "pi-1"}, tc.args...)...); code != 0 {
 			t.Fatalf("%v: exit %d, %s", tc.args, code, errOut)
 		}
-		if got := ad.texts[len(ad.texts)-1]; !strings.HasSuffix(got, "\n\n"+tc.want+"\n"+mail.EndMarker) {
+		if got := ad.texts[len(ad.texts)-1]; !strings.HasSuffix(got, "\n\n"+tc.want+"\n</forgectl>") {
 			t.Errorf("%v delivered %q", tc.args, got)
 		}
 	}

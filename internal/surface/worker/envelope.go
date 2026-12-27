@@ -16,7 +16,7 @@ import (
 // shape under its own element name, so a reader can tell the two senders
 // apart:
 //
-//	<forgectl from="t1k" kind="brief">Run the tests. When you finish, …</forgectl>
+//	<forgectl from="t1k" kind="brief">Run the tests. When done, …</forgectl>
 //
 // When forgectl does not know the terminal that launched it, the from
 // attribute is left out (<forgectl kind="brief">…</forgectl>) rather than
@@ -36,6 +36,9 @@ const (
 	KindLaunch = "launch"
 	// KindBrief marks a brief typed into a running worker.
 	KindBrief = "brief"
+	// KindMail marks a `surface send` message, written by mail.Render: from
+	// there names a roster worker, not a terminal.
+	KindMail = "mail"
 )
 
 // reservedSender is forgectl's own name, which mail's system notices use as
@@ -93,13 +96,13 @@ const hcElement = "hc"
 // <html> and the like.
 var envelopeTagLike = lazyregexp.New(`(?i)[<〈‹˂⟨]` + `[\s\p{Zs}]*[/⁄∕]?[\s\p{Zs}]*(?:` + EnvelopeElement + `|` + hcElement + `)\b`)
 
-// neutralizeEnvelope rewrites each tag-like run of body so it cannot close an
+// NeutralizeEnvelope rewrites each tag-like run of body so it cannot close an
 // envelope early or open a forged one: the bracket becomes "&lt;", which no
 // reader takes for a tag. Matching runs on each rune's NFKC fold, as
 // mail.CleanBody folds a message, so a fullwidth or spaced spelling is
 // caught; only the matched runes are rewritten (to their fold), and every
 // other rune of the body keeps its own spelling.
-func neutralizeEnvelope(body string) string {
+func NeutralizeEnvelope(body string) string {
 	// folded is body with each rune NFKC-folded on its own; owner[k] is the
 	// byte offset in body of the rune folded byte k came from.
 	var fb strings.Builder
@@ -160,7 +163,7 @@ func Envelope(from, kind, body string) string {
 	}
 	open += ` kind="` + kind + `">`
 	end := "</" + EnvelopeElement + ">"
-	body = neutralizeEnvelope(body)
+	body = NeutralizeEnvelope(body)
 	if kind == KindLaunch {
 		return open + "\n" + body + "\n" + end
 	}
