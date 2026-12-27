@@ -2,6 +2,8 @@ package cli
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -9,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/launch"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
@@ -168,7 +171,14 @@ func writeLaunchDefault(cmd *cobra.Command, boundary *config.LegacyMigrationBoun
 		}
 	}
 
+	source := ""
+	syncPush := false
 	action, err := updateConfigLocked(path, nativeConfigWriterOps(), func(raw []byte) ([]byte, error) {
+		var cur config.Config
+		if _, derr := toml.Decode(string(raw), &cur); derr == nil {
+			source = strings.TrimSpace(cur.Launch.DefaultsSource)
+			syncPush = cur.Launch.DefaultsSync
+		}
 		next := setKeyInSection(raw, header, key, value)
 		if err := validate(next); err != nil {
 			return nil, WithExitCode(err, exitUsage)
@@ -183,8 +193,77 @@ func writeLaunchDefault(cmd *cobra.Command, boundary *config.LegacyMigrationBoun
 	}
 
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s in %s\n", okMsg, termsafe.QuotePath(path))
-	_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Note: config.toml is per-machine and is not synced; this changed only this machine.")
+
+	// No synced source configured: config.toml stays per-machine, as before.
+	if source == "" {
+		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Note: config.toml is per-machine and is not synced; this changed only this machine.")
+		return nil
+	}
+
+	// Mirror the shared block to the configured source (e.g. a chezmoi-managed
+	// file) so the default can reach the other machines.
+	expanded := expandDefaultsSource(source)
+	if serr := mirrorLaunchDefault(expanded, header, key, value, validate); serr != nil {
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "forgectl: wrote this machine, but could not mirror to the synced source %s: %v\n", termsafe.QuotePath(expanded), serr)
+		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Note: this changed only this machine; the synced source was not updated.")
+		return nil
+	}
+
+	// With defaults_sync off, forgectl writes the file but leaves the commit to
+	// the operator.
+	if !syncPush {
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Also wrote the shared default to %s; commit it to sync the other machines.\n", termsafe.QuotePath(expanded))
+		return nil
+	}
+
+	// defaults_sync on: commit just this file and push it, so the change is
+	// hands-off. A failure leaves the commit local and says what to do.
+	switch oc := pushDefaultsSource(cmd.Context(), exec.OSRunner{}, expanded); {
+	case oc.noChange:
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "The shared default already matches %s; nothing to push.\n", termsafe.QuotePath(expanded))
+	case oc.pushed:
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Committed and pushed %s; the other machines pick it up on their next apply.\n", termsafe.QuotePath(expanded))
+	case oc.committed:
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "forgectl: committed %s but the push failed: %v\n", termsafe.QuotePath(expanded), oc.err)
+		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Push it yourself to sync the other machines.")
+	default:
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "forgectl: wrote %s but could not commit it: %v\n", termsafe.QuotePath(expanded), oc.err)
+		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Commit and push it to sync the other machines.")
+	}
 	return nil
+}
+
+// expandDefaultsSource expands a leading ~ in the configured defaults_source
+// path against the operator's home directory, leaving any other path unchanged.
+func expandDefaultsSource(p string) string {
+	if p == "~" {
+		if home, err := os.UserHomeDir(); err == nil {
+			return home
+		}
+		return p
+	}
+	if strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, p[2:])
+		}
+	}
+	return p
+}
+
+// mirrorLaunchDefault writes the same [launch.defaults] / [launch.defaults.<harness>]
+// field to the synced source file, creating it (and its parent) if absent, with
+// the same comment-preserving writer and validation the live write uses. It
+// never commits or pushes — the operator commits the file to propagate the
+// default to other machines.
+func mirrorLaunchDefault(path, header, key, value string, validate func([]byte) error) error {
+	_, err := updateConfigLocked(path, nativeConfigWriterOps(), func(raw []byte) ([]byte, error) {
+		next := setKeyInSection(raw, header, key, value)
+		if verr := validate(next); verr != nil {
+			return nil, verr
+		}
+		return next, nil
+	})
+	return err
 }
 
 // validateLaunchDefaults decodes the candidate config and validates the global

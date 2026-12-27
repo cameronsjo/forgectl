@@ -318,7 +318,17 @@ forgectl launch default set claude permission acceptEdits
 
 A `[launch.defaults.<harness>]` block overrides the top-level `[launch.defaults]` scalars for the harness that launches — the default harness, a `[[launch.project]]` harness, or a `--harness` override — and loses to a matched project block. Per-harness `permission` is `permission_mode` for claude and agy, `approval_policy` for codex; pi manages its own posture, so only `model` is settable there. A config with no per-harness block resolves exactly as before.
 
-The whole resolved posture is validated before the write with the same rules `launch doctor` uses, so an unknown effort level, a Claude model id under an `agy`/`codex` default, or an unknown permission mode is refused with exit code 2 and **nothing is written** — a per-harness value is validated in its own harness's context. The edit is line-based: comments, commented-out keys, and every other table (`[[launch.project]]`, `[launch.worker]`, declared harnesses) are left untouched; a new `[launch.defaults.<harness>]` block is appended after the `[launch.defaults]` keys. `config.toml` is per-machine and is not synced between machines, so a default set here changes only the machine it runs on.
+The whole resolved posture is validated before the write with the same rules `launch doctor` uses, so an unknown effort level, a Claude model id under an `agy`/`codex` default, or an unknown permission mode is refused with exit code 2 and **nothing is written** — a per-harness value is validated in its own harness's context. The edit is line-based: comments, commented-out keys, and every other table (`[[launch.project]]`, `[launch.worker]`, declared harnesses) are left untouched; a new `[launch.defaults.<harness>]` block is appended after the `[launch.defaults]` keys. `config.toml` is per-machine, so by default a default set here changes only the machine it runs on.
+
+**Syncing defaults across machines.** Set `[launch] defaults_source` to a path and `set` also writes the same `[launch.defaults]` / `[launch.defaults.<harness>]` block to that file (creating it and its parent if absent), so a chezmoi-managed copy can carry the shared defaults to your other machines:
+
+```toml
+[launch]
+defaults_source = "~/.local/share/chezmoi/private_dot_config/forgectl/launch-defaults.toml"
+defaults_sync   = true
+```
+
+With `defaults_sync = true`, `set` then commits just that one file and pushes it, so the change reaches the other machines with no further step. It stages and commits **only** the defaults file — never `git add -A`, never another path's staged change — and never force-pushes. A rejected or restricted push (the branch moved, or direct pushes to it are blocked) stops with a message and leaves the commit local for you to push. With `defaults_source` unset, nothing is mirrored and a set stays on this machine, as above.
 
 ### Worker posture: `[launch.worker]`
 
