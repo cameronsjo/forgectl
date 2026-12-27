@@ -7,15 +7,16 @@ This is the first, smallest step of the "one source in forgectl, generate the re
 ## What Changes
 
 - Add `forgectl launch default set <field> <value>`, writing one field of `[launch.defaults]`: `harness`, `model`, `effort`, or `permission` (which writes `permission_mode`).
+- Add the per-harness form `forgectl launch default set <harness> <field> <value>`, writing a `[launch.defaults.<harness>]` block so claude, codex, pi and agy carry independent `model`/`effort`/`permission` defaults from one config. For claude/agy `permission` writes `permission_mode`; for codex it writes `approval_policy`; pi (which manages its own posture) takes only `model`.
+- Resolve `[launch.defaults.<harness>]` between the top-level `[launch.defaults]` scalars and the `[[launch.project]]` block, for the harness that actually launches — whether it is the default harness, a project-block harness, or a `--harness` override. A config with no per-harness block resolves exactly as before.
 - Validate the whole resolved default posture before the write, reusing `launch.DefaultsProfile` + `launch.Profile.Validate` — the same rules `forgectl launch` and `forgectl launch doctor` apply. An unknown effort level, a Claude model id under an `agy`/`codex` default, or an unknown permission mode is refused with exit code 2 and nothing is written.
 - Preserve the file: the write is line-based, so comments, commented-out keys, and every other table (`[[launch.project]]`, `[launch.worker]`, declared harnesses) are left untouched. An existing key is replaced in place; a missing key is inserted under the header; a missing section is appended.
 - Refuse an unknown field name or an empty value with exit code 2.
 - Honor the legacy-migration boundary the other config-mutating verbs (`launch init`, `launch migrate`) honor.
 
-Out of scope, by design — this step keeps the global `[launch.defaults]` table and does not change resolution:
+Out of scope, by design:
 
-- A per-harness defaults block (so `default set <harness> <knob>` can hold, e.g., an `agy` model independent of the `claude` model). The single global table cannot represent per-harness defaults today; that schema is the next change.
-- Codex `approval_policy`/`sandbox` and Pi posture as `permission` targets (they are inert under the global `permission_mode`), and wiring a default change into a running relay session (a default affects new sessions only).
+- Codex `sandbox` and Pi `provider` as `default set` fields (reachable by editing config.toml; the common posture knobs — model, effort, permission/approval — are covered), per-harness defaults for a declared `[launch.harnesses.<name>]` harness (the four built-ins have slots), and wiring a default change into a running relay session (a default affects new sessions only).
 
 ## Capabilities
 
@@ -25,4 +26,4 @@ Out of scope, by design — this step keeps the global `[launch.defaults]` table
 
 ## Impact
 
-- `internal/cli` (`launch_default.go`, `launch.go` command + verb registration), `docs/commands/launch.md`.
+- `internal/config` (per-harness schema), `internal/launch` (resolution overlay), `internal/cli` (`launch_default.go`, `launch.go`), `docs/commands/launch.md`.

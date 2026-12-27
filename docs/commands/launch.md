@@ -21,6 +21,7 @@ forgectl launch init --from-claunch # deprecated alias for `launch migrate`
 forgectl launch edit               # open config.toml in $EDITOR
 forgectl launch doctor             # check harness availability + launch config validity
 forgectl launch default set <field> <value>  # write one [launch.defaults] field (harness/model/effort/permission)
+forgectl launch default set <harness> <field> <value>  # write a [launch.defaults.<harness>] field (per-harness model/effort/permission)
 ```
 
 `forgectl launch` resolves a posture from the `[launch]` section of the same
@@ -307,9 +308,17 @@ forgectl launch default set effort high
 forgectl launch default set permission acceptEdits
 ```
 
-`field` is one of `harness`, `model`, `effort`, or `permission` (which writes `permission_mode`). The whole resolved default posture is validated before the write with the same rules `launch doctor` uses, so an unknown effort level, a Claude model id under an `agy`/`codex` default, or an unknown permission mode is refused with exit code 2 and **nothing is written**. An unknown field name or an empty value is refused the same way. The edit is line-based: comments, commented-out keys, and every other table (`[[launch.project]]`, `[launch.worker]`, declared harnesses) are left untouched — an existing key is replaced in place, a missing one is inserted under the header, and a missing section is appended.
+Without a harness, `field` is `harness`, `model`, `effort`, or `permission` (which writes `permission_mode`) and the value goes in the global `[launch.defaults]`. With a harness, it writes a `[launch.defaults.<harness>]` block so each harness carries its own `model`, `effort` and permission:
 
-This writes the single global `[launch.defaults]` table, so it has no per-harness `<harness>` argument yet: setting `model` sets the one default model, whichever harness is active. Codex `approval_policy`/`sandbox` and Pi's own posture are not reachable through `permission` here (it maps to Claude/Antigravity `permission_mode`). `config.toml` is per-machine and is not synced between machines, so a default set here changes only the machine it runs on.
+```
+forgectl launch default set agy model gpt-5-codex
+forgectl launch default set agy effort high
+forgectl launch default set claude permission acceptEdits
+```
+
+A `[launch.defaults.<harness>]` block overrides the top-level `[launch.defaults]` scalars for the harness that launches — the default harness, a `[[launch.project]]` harness, or a `--harness` override — and loses to a matched project block. Per-harness `permission` is `permission_mode` for claude and agy, `approval_policy` for codex; pi manages its own posture, so only `model` is settable there. A config with no per-harness block resolves exactly as before.
+
+The whole resolved posture is validated before the write with the same rules `launch doctor` uses, so an unknown effort level, a Claude model id under an `agy`/`codex` default, or an unknown permission mode is refused with exit code 2 and **nothing is written** — a per-harness value is validated in its own harness's context. The edit is line-based: comments, commented-out keys, and every other table (`[[launch.project]]`, `[launch.worker]`, declared harnesses) are left untouched; a new `[launch.defaults.<harness>]` block is appended after the `[launch.defaults]` keys. `config.toml` is per-machine and is not synced between machines, so a default set here changes only the machine it runs on.
 
 ### Worker posture: `[launch.worker]`
 

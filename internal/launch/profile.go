@@ -483,7 +483,49 @@ func DefaultsProfile(lc config.LaunchConfig) (Profile, error) {
 
 func defaultsProfileWithHome(lc config.LaunchConfig, userHome func() (string, error)) (Profile, error) {
 	home, err := homeIfNeeded(userHome, usesHome(lc.Defaults.AddDir))
-	return withDeclaredHarness(defaultsProfile(lc.Defaults, home), lc, lc.Defaults.Effort), err
+	p := defaultsProfile(lc.Defaults, home)
+	explicitEffort := lc.Defaults.Effort
+	// [launch.defaults.<harness>] overrides the top-level scalars for the
+	// default harness. nil (no block) leaves p exactly as defaultsProfile
+	// built it. Effort is re-derived against the possibly-overridden model.
+	if hd := lc.Defaults.HarnessDefaults(p.Harness); hd != nil {
+		p = overlayHarnessDefaults(p, hd)
+		if hd.Effort != "" {
+			explicitEffort = hd.Effort
+		}
+		p.Effort = firstNonEmpty(explicitEffort, EffortForModel(p.Model))
+	}
+	return withDeclaredHarness(p, lc, explicitEffort), err
+}
+
+// overlayHarnessDefaults overrides p's posture scalars with the non-empty
+// fields of a [launch.defaults.<harness>] block, so a per-harness default wins
+// over the top-level [launch.defaults] scalar. Effort is not set here: the
+// caller feeds it into the single final effort derivation (against the model
+// this may have just changed), so a per-harness model re-derives its level.
+func overlayHarnessDefaults(p Profile, hd *config.LaunchHarnessDefaults) Profile {
+	if hd == nil {
+		return p
+	}
+	if hd.Model != "" {
+		p.Model = hd.Model
+	}
+	if hd.Provider != "" {
+		p.Provider = hd.Provider
+	}
+	if hd.PermissionMode != "" {
+		p.PermissionMode = hd.PermissionMode
+	}
+	if hd.AllowDanger != nil {
+		p.AllowDanger = *hd.AllowDanger
+	}
+	if hd.ApprovalPolicy != "" {
+		p.ApprovalPolicy = hd.ApprovalPolicy
+	}
+	if hd.Sandbox != "" {
+		p.Sandbox = hd.Sandbox
+	}
+	return p
 }
 
 // CheckHome reports ErrHomeUnresolved when any home-relative path in lc (a
@@ -540,13 +582,24 @@ func resolve(lc config.LaunchConfig, cwd, home string) Profile {
 func resolveWithWin(lc config.LaunchConfig, home string, win *config.LaunchProject) Profile {
 	p := defaultsProfile(lc.Defaults, home)
 
-	if win != nil {
-		if win.Harness != "" {
-			if win.Harness != p.Harness && win.Model == "" {
-				p.Model = builtinModelForHarness(win.Harness)
-			}
-			p.Harness = win.Harness
+	// Finalize the harness first — a project block may switch it — so the
+	// per-harness defaults overlaid next belong to the harness that actually
+	// launches, not the top-level default harness.
+	if win != nil && win.Harness != "" {
+		if win.Harness != p.Harness && win.Model == "" {
+			p.Model = builtinModelForHarness(win.Harness)
 		}
+		p.Harness = win.Harness
+	}
+
+	// [launch.defaults.<harness>] sits between the top-level scalars and the
+	// project block: it overrides the former, the project block below overrides
+	// it. nil (no block) is a no-op, so configs without per-harness defaults
+	// resolve exactly as before.
+	hd := lc.Defaults.HarnessDefaults(p.Harness)
+	p = overlayHarnessDefaults(p, hd)
+
+	if win != nil {
 		if win.Model != "" {
 			p.Model = win.Model
 		}
@@ -571,12 +624,16 @@ func resolveWithWin(lc config.LaunchConfig, home string, win *config.LaunchProje
 	}
 
 	// Effort derivation is the LAST statement, and it runs against the FINAL
-	// model — so a project block overriding only `model` re-derives its level
-	// instead of inheriting one chosen for the defaults' model. The explicit
-	// value is recomputed from the raw config rather than read back off
-	// p.Effort, because defaultsProfile has already derived into that field and
-	// a derived "medium" is indistinguishable from a configured one.
+	// model — so a project block (or a per-harness block) overriding only
+	// `model` re-derives its level instead of inheriting one chosen for the
+	// defaults' model. The explicit value is recomputed from the raw config
+	// rather than read back off p.Effort, because defaultsProfile has already
+	// derived into that field and a derived "medium" is indistinguishable from
+	// a configured one. Precedence: top-level < per-harness < project block.
 	explicitEffort := lc.Defaults.Effort
+	if hd != nil && hd.Effort != "" {
+		explicitEffort = hd.Effort
+	}
 	if win != nil && win.Effort != "" {
 		explicitEffort = win.Effort
 	}

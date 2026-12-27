@@ -674,7 +674,16 @@ func applyHarnessOverride(p Profile, lc config.LaunchConfig, harness string) (Pr
 	}
 	p.Harness = harness
 	p.Model = builtinModelForHarness(harness)
-	p.Effort = EffortForModel(p.Model)
+	// A --harness override resets model/effort to the target's built-ins, then
+	// takes that harness's [launch.defaults.<harness>] block, so `launch
+	// --harness agy` honors the agy defaults just as a project block switching
+	// to agy does. nil (no block) keeps the pre-per-harness reset behavior.
+	if hd := lc.Defaults.HarnessDefaults(harness); hd != nil {
+		p = overlayHarnessDefaults(p, hd)
+		p.Effort = firstNonEmpty(hd.Effort, EffortForModel(p.Model))
+	} else {
+		p.Effort = EffortForModel(p.Model)
+	}
 	p.Custom = custom
 	return p, nil
 }

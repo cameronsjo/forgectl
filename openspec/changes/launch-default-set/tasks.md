@@ -8,3 +8,10 @@
 
 - [x] 2.1 Unit-test the renderer (`setLaunchDefaultKey`) and the validator (`validateLaunchDefaults`) in `internal/cli/launch_default_test.go`.
 - [x] 2.2 Document `launch default set` in `docs/commands/launch.md`.
+
+## 3. Per-harness defaults
+
+- [x] 3.1 Add `[launch.defaults.<harness>]` schema (`LaunchHarnessDefaults` + claude/codex/pi/agy fields + `HarnessDefaults` accessor) in `internal/config`.
+- [x] 3.2 Overlay the per-harness block in `internal/launch` resolution — `defaultsProfileWithHome`, `resolveWithWin`, and the `--harness` override — between the top-level scalars and the project block.
+- [x] 3.3 Add the `set <harness> <field> <value>` form with a sub-table writer and harness-context validation.
+- [x] 3.4 Cover the precedence matrix (default harness, project-block switch, `--harness` override, project-block-wins, no-op) and the writer/validation in tests.
