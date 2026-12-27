@@ -1,6 +1,6 @@
 # ADR-0015 appendix: exit codes as measured on 2026-10-06
 
-**Superseded in part:** `pr drain` and `scripts/dogfood-drain.sh`, named below, were removed with the review queue.
+**Superseded in part:** `pr drain` and `scripts/dogfood-drain.sh`, named below, were removed with the review queue; `herdr organize` and `herdr.go` were removed with `forgectl-herdr`.
 
 Evidence for [ADR-0015](0015-exit-code-table.md). It records what the code does today, so the ADR can stay a decision. Measured on `origin/main` at `2ecae571` with a built binary, stdin on `/dev/null`, a throwaway `HOME`, plus each verb's help text and the code.
 
