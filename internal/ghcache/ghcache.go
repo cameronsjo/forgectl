@@ -38,6 +38,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
@@ -152,6 +153,27 @@ type Cache struct {
 	// ttls replaces a query's own TTL, by Kind (WithTTL). Never modified once
 	// set, because copies share it.
 	ttls map[string]time.Duration
+	// logins memoizes storedLogin per host across reads in this process, shared
+	// across WithTTL and WaitForRefetch copies.
+	logins *loginCache
+}
+
+type loginCache struct {
+	mu       sync.Mutex
+	byHost   map[string]string
+	inflight map[string]*inflightLogin
+}
+
+type inflightLogin struct {
+	done  chan struct{}
+	login string
+}
+
+func newLoginCache() *loginCache {
+	return &loginCache{
+		byHost:   map[string]string{},
+		inflight: map[string]*inflightLogin{},
+	}
 }
 
 // WithTTL is c with ttl in place of the TTL of every query of that kind. A ttl
@@ -198,7 +220,7 @@ func Default() *Cache {
 
 // New is a cache whose entries are in base/gh.
 func New(base string) *Cache {
-	return &Cache{base: filepath.Clean(base), now: time.Now}
+	return &Cache{base: filepath.Clean(base), now: time.Now, logins: newLoginCache()}
 }
 
 // entry is the file format. Output is gh's stdout for the query, "" with a
@@ -273,7 +295,7 @@ func (c *Cache) Read(ctx context.Context, run exec.Runner, q Query) (string, Fre
 	if ttl, ok := c.ttls[q.Kind]; ok {
 		q.TTL = ttl
 	}
-	login := storedLogin(ctx, run, q.Host)
+	login := c.cachedLogin(ctx, run, q.Host)
 	if login == "" {
 		return live(ctx, run, q, c.now)
 	}
@@ -348,6 +370,7 @@ func (c *Cache) Read(ctx context.Context, run exec.Runner, q Query) (string, Fre
 
 	out, f, err := live(wait, run, q, c.now)
 	if storedLogin(ctx, run, q.Host) != login {
+		c.invalidateLogin(q.Host)
 		// The account changed while gh ran, so this may be the other one's
 		// answer. It is still what gh says now, but it belongs to no entry.
 		return out, f, err
@@ -474,6 +497,58 @@ func entryName(q Query, login string) string {
 const defaultHost = "github.com"
 
 var loginRe = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$`)
+
+// cachedLogin returns the memoized storedLogin for host on c, coalescing
+// concurrent lookups in this process so warm disk-cache hits spawn zero
+// `gh config get user` subprocesses. Environment token overrides on github.com
+// are checked first in memory before consulting the cache.
+func (c *Cache) cachedLogin(ctx context.Context, run exec.Runner, host string) string {
+	if host == defaultHost && ghfail.TokenFromEnv() != "" {
+		return ""
+	}
+	lc := c.logins
+	if lc == nil {
+		return storedLogin(ctx, run, host)
+	}
+	lc.mu.Lock()
+	if login, ok := lc.byHost[host]; ok {
+		lc.mu.Unlock()
+		return login
+	}
+	if call, ok := lc.inflight[host]; ok {
+		lc.mu.Unlock()
+		select {
+		case <-call.done:
+			return call.login
+		case <-ctx.Done():
+			return ""
+		}
+	}
+	call := &inflightLogin{done: make(chan struct{})}
+	lc.inflight[host] = call
+	lc.mu.Unlock()
+
+	login := storedLogin(ctx, run, host)
+
+	lc.mu.Lock()
+	delete(lc.inflight, host)
+	if ctx.Err() == nil {
+		lc.byHost[host] = login
+	}
+	call.login = login
+	close(call.done)
+	lc.mu.Unlock()
+	return login
+}
+
+func (c *Cache) invalidateLogin(host string) {
+	if c == nil || c.logins == nil {
+		return
+	}
+	c.logins.mu.Lock()
+	delete(c.logins.byHost, host)
+	c.logins.mu.Unlock()
+}
 
 // storedLogin is the login gh has stored as active for host, read from gh's
 // own config with no network call. It is "" when a token variable supplies the

@@ -172,27 +172,59 @@ func realPruneDeps(run worker.GitRunner) (pruneDeps, error) {
 // about a worktree under or beside it. session is the ledger session this
 // environment's surface verbs open.
 func worktreeHeld(run worker.GitRunner, session string) func(context.Context, worker.LedgerID, string, string) (string, error) {
-	return func(ctx context.Context, id worker.LedgerID, name, path string) (string, error) {
-		if _, err := os.Stat(id.Repo); errors.Is(err, os.ErrNotExist) {
-			return "", fmt.Errorf("the ledger's repository directory is missing, so the row stays until the repository is back at that path: %w", err)
-		} else if err != nil {
-			return "", fmt.Errorf("the ledger's repository directory: %w", err)
+	type repoWorktrees struct {
+		listed map[string]bool
+		err    error
+	}
+	var mu sync.Mutex
+	byRepo := make(map[string]repoWorktrees)
+	listedFor := func(ctx context.Context, repo string) (map[string]bool, error) {
+		mu.Lock()
+		if cached, ok := byRepo[repo]; ok {
+			mu.Unlock()
+			return cached.listed, cached.err
 		}
-		wt, err := readWorktreePresence(ctx, run, path, id.Repo)
+		mu.Unlock()
+
+		var entry repoWorktrees
+		if _, err := os.Stat(repo); errors.Is(err, os.ErrNotExist) {
+			entry.err = fmt.Errorf("the ledger's repository directory is missing, so the row stays until the repository is back at that path: %w", err)
+		} else if err != nil {
+			entry.err = fmt.Errorf("the ledger's repository directory: %w", err)
+		} else {
+			entry.listed, entry.err = worker.ListedWorktrees(ctx, run, repo)
+		}
+
+		mu.Lock()
+		byRepo[repo] = entry
+		mu.Unlock()
+		return entry.listed, entry.err
+	}
+
+	return func(ctx context.Context, id worker.LedgerID, name, path string) (string, error) {
+		listedMap, err := listedFor(ctx, id.Repo)
+		if err != nil {
+			return "", err
+		}
+		var onDisk bool
+		if _, lerr := os.Lstat(path); lerr == nil {
+			onDisk = true
+		} else if !errors.Is(lerr, os.ErrNotExist) {
+			return "", fmt.Errorf("check %s: %w", path, lerr)
+		}
+		listed := listedMap[path]
 		git := "git -C " + termsafe.QuotePath(id.Repo) + " worktree "
 		const again = ", then forgectl surface prune again"
 		switch {
-		case err != nil:
-			return "", err
-		case wt.onDisk && !wt.listed:
+		case onDisk && !listed:
 			return "exists but git does not list it as a worktree; look in " + termsafe.QuotePath(path) + " and remove it by hand", nil
-		case wt.onDisk:
+		case onDisk:
 			command, note, ok := surfaceCommand(id, "close", name, session)
 			if !ok {
 				return "still exists; " + note + "; save its work, ignored files included, then run " + git + "remove " + termsafe.QuotePath(path) + again, nil
 			}
 			return "still exists; run " + command + " once its work is saved" + note, nil
-		case wt.listed:
+		case listed:
 			return "is gone from disk but git still lists it; run " + git + "remove " + termsafe.QuotePath(path) + again, nil
 		}
 		return "", nil

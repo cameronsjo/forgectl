@@ -236,7 +236,24 @@ func Scan(opts ScanOptions) (Report, error) {
 			return nil
 		}
 
-		if hasNestedGit(path) {
+		// Matched by name: prune descent regardless of whether the type/age
+		// filters below end up excluding it from the report (the func always
+		// returns fs.SkipDir past this point). Checking both cheap filters
+		// BEFORE walking the subtree avoids descending into a 50k-file
+		// node_modules when --type python or --older-than excludes it anyway.
+		if !matchesTypeFilter(kind, opts.Types) {
+			return fs.SkipDir
+		}
+		var modTime time.Time
+		if info, ierr := d.Info(); ierr == nil {
+			modTime = info.ModTime()
+		}
+		if opts.OlderThan > 0 && time.Since(modTime) < opts.OlderThan {
+			return fs.SkipDir
+		}
+
+		size, nestedGit := measureTarget(path)
+		if nestedGit {
 			// Guarantee #1, strict form: a matched dir that contains a git
 			// working tree ANYWHERE inside it — as its own immediate .git
 			// (e.g. a dependency someone accidentally vendored with its VCS
@@ -263,28 +280,14 @@ func Scan(opts ScanOptions) (Report, error) {
 			return fs.SkipDir
 		}
 
-		// Matched by name: prune descent regardless of whether the type/age
-		// filters below end up excluding it from the report (the func always
-		// returns fs.SkipDir past this point). A matched dir's internals are
-		// never worth walking further either way — this is the perf win
-		// issue #4 cites, applied uniformly rather than only when the match
-		// happens to be reported.
-		var modTime time.Time
-		if info, ierr := d.Info(); ierr == nil {
-			modTime = info.ModTime()
-		}
-
-		if matchesTypeFilter(kind, opts.Types) && (opts.OlderThan <= 0 || time.Since(modTime) >= opts.OlderThan) {
-			size := dirSize(path)
-			report.Targets = append(report.Targets, Target{
-				Path:        path,
-				Kind:        kind,
-				Size:        size,
-				ModTime:     modTime,
-				ProjectRoot: findProjectRoot(opts.Root, path),
-			})
-			report.TotalSize += size
-		}
+		report.Targets = append(report.Targets, Target{
+			Path:        path,
+			Kind:        kind,
+			Size:        size,
+			ModTime:     modTime,
+			ProjectRoot: findProjectRoot(opts.Root, path),
+		})
+		report.TotalSize += size
 
 		return fs.SkipDir
 	})
@@ -319,37 +322,29 @@ func dirSize(root string) int64 {
 	return total
 }
 
-// hasNestedGit reports whether dir contains a .git entry anywhere within
-// it — as its own immediate child, or nested arbitrarily deep (e.g. a real
-// checkout someone placed inside a dir that happens to match a reclaim
-// name, like build/my-experiment/.git) — used by Scan to unconditionally
-// refuse a matched target containing a git working tree anywhere inside
-// (guarantee #1's strict form; see the call site's comment). Matches a
-// .git DIRECTORY (a normal repo root) or a .git FILE (a worktree/submodule
-// gitdir pointer) — either one means real, addressable git state lives
-// there.
-//
-// This is the one deliberate exception to Scan's own prune-on-match
-// performance strategy: it walks dir's full subtree rather than stopping at
-// the first level, because correctness on a path that ends in os.RemoveAll
-// outweighs the extra walk cost for the (typically much smaller) set of
-// dirs that actually match a reclaim name in the first place. The walk
-// exits at the first .git found (fs.SkipAll) rather than always completing.
-func hasNestedGit(dir string) bool {
-	found := false
+// measureTarget sums regular non-symlink file sizes under dir and checks for
+// any nested .git entry (directory or worktree/submodule gitfile) in a single
+// WalkDir pass, aborting immediately via fs.SkipAll if a .git entry is found.
+func measureTarget(dir string) (total int64, nestedGit bool) {
 	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
-		if err != nil {
-			// A permission-denied or vanished entry doesn't change the
-			// answer either way — best-effort, keep walking.
-			return nil
-		}
-		if d.Name() == ".git" {
-			found = true
+		if d != nil && d.Name() == ".git" {
+			nestedGit = true
 			return fs.SkipAll
 		}
+		if err != nil || d == nil || d.IsDir() || d.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
+		info, ierr := d.Info()
+		if ierr != nil {
+			return nil
+		}
+		total += info.Size()
 		return nil
 	})
-	return found
+	if nestedGit {
+		return 0, true
+	}
+	return total, false
 }
 
 // findProjectRoot walks up from path (a matched target dir) toward root

@@ -363,6 +363,49 @@ func TestHcReviewHost_TwoReviewsWithOneName(t *testing.T) {
 	}
 }
 
+func TestHcReviewHost_FindWithRecordedTerminalSkipsListing(t *testing.T) {
+	ctx := context.Background()
+	b := newHcBench(t)
+	const otherA = "pr-v2-r-some-owner-some-repository-43-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	const otherB = "pr-v2-r-some-owner-some-repository-44-cccccccccccccccccccccccccccccccc"
+	r1, _ := b.start(t, hcReviewName, "exit 0")
+	r2, _ := b.start(t, otherA, "exit 0")
+	r3, _ := b.start(t, otherB, "exit 0")
+	b.waitFinished(t, "t1")
+	b.waitFinished(t, "t2")
+	b.waitFinished(t, "t3")
+
+	// Clear call log before Find: with a non-pending recorded ID, Find must
+	// run only `server status --json` and `get --json -- t2` (2 hc calls, no ls).
+	b.write(t, "calls", "")
+	got, err := b.host.Find(ctx, pr.ReviewKey{Name: otherA, ID: r2.ID})
+	if err != nil || got.ID != r2.ID || got.State != pr.StateFinished {
+		t.Fatalf("Find = %+v, %v; want %s finished", got, err, r2.ID)
+	}
+	var lines []string
+	for _, line := range strings.Split(strings.TrimSpace(b.read(t, "calls")), "\n") {
+		if line != "" {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], "server ") || !strings.HasPrefix(lines[1], "get ") {
+		t.Fatalf("Find ran %d hc call(s): %q; want [server ..., get ...]", len(lines), lines)
+	}
+
+	// List across multiple terminals fetches them concurrently via Reviews() and
+	// preserves every terminal's record.
+	rows, err := b.host.List(ctx, nil)
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("List = %+v, %v; want 3 finished reviews", rows, err)
+	}
+	gotIDs := states(rows)
+	for _, wantID := range []string{r1.ID, r2.ID, r3.ID} {
+		if gotIDs[wantID] != pr.StateFinished {
+			t.Errorf("List missing finished review %s in %+v", wantID, rows)
+		}
+	}
+}
+
 func TestHcReviewHost_StartRefusesAnotherCoreThanTheRecorded(t *testing.T) {
 	ctx := context.Background()
 	b := newHcBench(t)

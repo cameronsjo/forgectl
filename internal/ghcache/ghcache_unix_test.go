@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,13 +22,19 @@ import (
 // answer. It counts the calls that would reach GitHub.
 type fakeGH struct {
 	exec.Runner
-	login  string
-	answer func(ctx context.Context) (string, error)
-	calls  atomic.Int32
+	login       string
+	answer      func(ctx context.Context) (string, error)
+	onConfig    func()
+	calls       atomic.Int32
+	configCalls atomic.Int32
 }
 
 func (f *fakeGH) Run(ctx context.Context, _ string, args ...string) (string, error) {
 	if args[0] == "config" {
+		f.configCalls.Add(1)
+		if f.onConfig != nil {
+			f.onConfig()
+		}
 		if f.login == "" {
 			return "", errors.New("could not find key")
 		}
@@ -215,17 +222,24 @@ func TestRead_RefusedOutputIsAFailureAndIsNotStored(t *testing.T) {
 }
 
 // Two accounts never share an entry, and with no stored login to key on
-// nothing is read or written.
+// nothing is read or written. Each simulated `gh auth switch` / `logout`
+// opens a fresh Cache handle as a new CLI invocation would.
 func TestRead_KeysOnTheStoredLogin(t *testing.T) {
 	r := newRig(t)
+	reopen := func() {
+		r.Cache = New(r.base)
+		r.now = func() time.Time { return r.clock }
+	}
 	r.must(t, query())
 	r.gh.login, r.gh.answer = "other", says(`["theirs"]`)
+	reopen()
 	if out, _ := r.must(t, query()); out != `["theirs"]` {
 		t.Fatalf("second account read %q, want its own answer", out)
 	}
 
 	before := len(r.files(t))
 	r.gh.login = ""
+	reopen()
 	calls := r.gh.calls.Load()
 	r.must(t, query())
 	r.must(t, query())
@@ -233,6 +247,7 @@ func TestRead_KeysOnTheStoredLogin(t *testing.T) {
 		t.Errorf("signed out: gh ran %d time(s) for two reads, want 2", got)
 	}
 	r.gh.login = "octo"
+	reopen()
 	t.Setenv("GH_TOKEN", "ghp_SECRETVALUE")
 	calls = r.gh.calls.Load()
 	r.must(t, query())
@@ -241,6 +256,58 @@ func TestRead_KeysOnTheStoredLogin(t *testing.T) {
 	}
 	if after := len(r.files(t)); after != before {
 		t.Errorf("files went from %d to %d with no login to key on", before, after)
+	}
+}
+
+func TestRead_MemoizesStoredLoginInProcess(t *testing.T) {
+	r := newRig(t)
+	// First cold read looks up the login once before the lock and once after
+	// live() to detect mid-fetch account switches.
+	r.must(t, query())
+	afterCold := r.gh.configCalls.Load()
+	if afterCold != 2 {
+		t.Fatalf("cold read configCalls = %d, want 2", afterCold)
+	}
+
+	// Subsequent warm hits in the same process — including WithTTL and
+	// WaitForRefetch copies — spawn zero `gh config get user` subprocesses.
+	for range 5 {
+		if out, f := r.must(t, query()); out != `["one"]` || f.Stale {
+			t.Fatalf("warm read = %q %+v", out, f)
+		}
+	}
+	for _, c := range []*Cache{r.WithTTL("prs", time.Minute), r.WaitForRefetch()} {
+		out, f, err := c.Read(t.Context(), r.gh, query())
+		if err != nil || out != `["one"]` || f.Stale {
+			t.Fatalf("derived cache read = %q %+v, %v", out, f, err)
+		}
+	}
+	if got := r.gh.configCalls.Load() - afterCold; got != 0 {
+		t.Fatalf("warm cache hits ran `gh config` %d time(s), want 0", got)
+	}
+	if got := r.gh.calls.Load(); got != 1 {
+		t.Fatalf("live gh calls = %d, want 1", got)
+	}
+
+	// Concurrent warm reads on a fresh Cache instance coalesce their initial
+	// login lookup into a single `gh config get user` call.
+	fresh := New(r.base)
+	fresh.now = r.now
+	r.gh.onConfig = func() { time.Sleep(25 * time.Millisecond) }
+	defer func() { r.gh.onConfig = nil }()
+	beforeConcurrent := r.gh.configCalls.Load()
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			out, f, err := fresh.Read(t.Context(), r.gh, query())
+			if err != nil || out != `["one"]` || f.Stale {
+				t.Errorf("concurrent warm read = %q %+v, %v", out, f, err)
+			}
+		})
+	}
+	wg.Wait()
+	if got := r.gh.configCalls.Load() - beforeConcurrent; got != 1 {
+		t.Fatalf("concurrent warm reads ran `gh config` %d time(s), want 1", got)
 	}
 }
 
