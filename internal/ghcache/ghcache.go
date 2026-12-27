@@ -80,6 +80,10 @@ const (
 	maxEntryBytes = 16 << 20
 	// entryVersion is the entry's format. Another version reads as absent.
 	entryVersion = 1
+	// storedLoginTTL bounds in-process memoization of `gh config get user` so a
+	// multi-query burst shares one lookup while an external `gh auth switch` or
+	// `gh auth logout` is observed promptly.
+	storedLoginTTL = 2 * time.Second
 )
 
 // Query is one gh read. Args is its argv after "gh".
@@ -160,8 +164,13 @@ type Cache struct {
 
 type loginCache struct {
 	mu       sync.Mutex
-	byHost   map[string]string
+	byHost   map[string]cachedLoginEntry
 	inflight map[string]*inflightLogin
+}
+
+type cachedLoginEntry struct {
+	login string
+	at    time.Time
 }
 
 type inflightLogin struct {
@@ -171,7 +180,7 @@ type inflightLogin struct {
 
 func newLoginCache() *loginCache {
 	return &loginCache{
-		byHost:   map[string]string{},
+		byHost:   map[string]cachedLoginEntry{},
 		inflight: map[string]*inflightLogin{},
 	}
 }
@@ -295,7 +304,7 @@ func (c *Cache) Read(ctx context.Context, run exec.Runner, q Query) (string, Fre
 	if ttl, ok := c.ttls[q.Kind]; ok {
 		q.TTL = ttl
 	}
-	login := c.cachedLogin(ctx, run, q.Host)
+	login := c.cachedLogin(ctx, run, q.Host, q.Refresh)
 	if login == "" {
 		return live(ctx, run, q, c.now)
 	}
@@ -498,11 +507,12 @@ const defaultHost = "github.com"
 
 var loginRe = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$`)
 
-// cachedLogin returns the memoized storedLogin for host on c, coalescing
-// concurrent lookups in this process so warm disk-cache hits spawn zero
-// `gh config get user` subprocesses. Environment token overrides on github.com
-// are checked first in memory before consulting the cache.
-func (c *Cache) cachedLogin(ctx context.Context, run exec.Runner, host string) string {
+// cachedLogin returns the memoized storedLogin for host on c within
+// storedLoginTTL, coalescing concurrent lookups in this process so a multi-query
+// warm read spawns at most one `gh config get user` subprocess. Refresh queries
+// bypass and replace any cached entry immediately, and environment token
+// overrides on github.com are checked first in memory.
+func (c *Cache) cachedLogin(ctx context.Context, run exec.Runner, host string, refresh bool) string {
 	if host == defaultHost && ghfail.TokenFromEnv() != "" {
 		return ""
 	}
@@ -510,10 +520,15 @@ func (c *Cache) cachedLogin(ctx context.Context, run exec.Runner, host string) s
 	if lc == nil {
 		return storedLogin(ctx, run, host)
 	}
+	now := c.stamp()
 	lc.mu.Lock()
-	if login, ok := lc.byHost[host]; ok {
-		lc.mu.Unlock()
-		return login
+	if refresh {
+		delete(lc.byHost, host)
+	} else if entry, ok := lc.byHost[host]; ok {
+		if age := now.Sub(entry.at); age >= 0 && age < storedLoginTTL {
+			lc.mu.Unlock()
+			return entry.login
+		}
 	}
 	if call, ok := lc.inflight[host]; ok {
 		lc.mu.Unlock()
@@ -529,11 +544,12 @@ func (c *Cache) cachedLogin(ctx context.Context, run exec.Runner, host string) s
 	lc.mu.Unlock()
 
 	login := storedLogin(ctx, run, host)
+	at := c.stamp()
 
 	lc.mu.Lock()
 	delete(lc.inflight, host)
 	if ctx.Err() == nil {
-		lc.byHost[host] = login
+		lc.byHost[host] = cachedLoginEntry{login: login, at: at}
 	}
 	call.login = login
 	close(call.done)

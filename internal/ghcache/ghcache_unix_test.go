@@ -222,32 +222,27 @@ func TestRead_RefusedOutputIsAFailureAndIsNotStored(t *testing.T) {
 }
 
 // Two accounts never share an entry, and with no stored login to key on
-// nothing is read or written. Each simulated `gh auth switch` / `logout`
-// opens a fresh Cache handle as a new CLI invocation would.
+// nothing is read or written.
 func TestRead_KeysOnTheStoredLogin(t *testing.T) {
 	r := newRig(t)
-	reopen := func() {
-		r.Cache = New(r.base)
-		r.now = func() time.Time { return r.clock }
-	}
 	r.must(t, query())
+	r.clock = r.clock.Add(storedLoginTTL)
 	r.gh.login, r.gh.answer = "other", says(`["theirs"]`)
-	reopen()
 	if out, _ := r.must(t, query()); out != `["theirs"]` {
 		t.Fatalf("second account read %q, want its own answer", out)
 	}
 
 	before := len(r.files(t))
+	r.clock = r.clock.Add(storedLoginTTL)
 	r.gh.login = ""
-	reopen()
 	calls := r.gh.calls.Load()
 	r.must(t, query())
 	r.must(t, query())
 	if got := r.gh.calls.Load() - calls; got != 2 {
 		t.Errorf("signed out: gh ran %d time(s) for two reads, want 2", got)
 	}
+	r.clock = r.clock.Add(storedLoginTTL)
 	r.gh.login = "octo"
-	reopen()
 	t.Setenv("GH_TOKEN", "ghp_SECRETVALUE")
 	calls = r.gh.calls.Load()
 	r.must(t, query())
@@ -269,8 +264,9 @@ func TestRead_MemoizesStoredLoginInProcess(t *testing.T) {
 		t.Fatalf("cold read configCalls = %d, want 2", afterCold)
 	}
 
-	// Subsequent warm hits in the same process — including WithTTL and
+	// Subsequent warm hits within storedLoginTTL — including WithTTL and
 	// WaitForRefetch copies — spawn zero `gh config get user` subprocesses.
+	r.clock = r.clock.Add(time.Second)
 	for range 5 {
 		if out, f := r.must(t, query()); out != `["one"]` || f.Stale {
 			t.Fatalf("warm read = %q %+v", out, f)
@@ -294,7 +290,6 @@ func TestRead_MemoizesStoredLoginInProcess(t *testing.T) {
 	fresh := New(r.base)
 	fresh.now = r.now
 	r.gh.onConfig = func() { time.Sleep(25 * time.Millisecond) }
-	defer func() { r.gh.onConfig = nil }()
 	beforeConcurrent := r.gh.configCalls.Load()
 	var wg sync.WaitGroup
 	for range 8 {
@@ -306,8 +301,18 @@ func TestRead_MemoizesStoredLoginInProcess(t *testing.T) {
 		})
 	}
 	wg.Wait()
+	r.gh.onConfig = nil
 	if got := r.gh.configCalls.Load() - beforeConcurrent; got != 1 {
 		t.Fatalf("concurrent warm reads ran `gh config` %d time(s), want 1", got)
+	}
+
+	// Refresh=true bypasses the cached login immediately even inside
+	// storedLoginTTL so `gh auth switch` is observed on an explicit refresh.
+	r.gh.login, r.gh.answer = "other", says(`["theirs"]`)
+	refQ := query()
+	refQ.Refresh = true
+	if out, _ := r.must(t, refQ); out != `["theirs"]` {
+		t.Fatalf("refresh after account switch inside storedLoginTTL = %q, want [\"theirs\"]", out)
 	}
 }
 

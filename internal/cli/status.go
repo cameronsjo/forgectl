@@ -204,10 +204,9 @@ func newStatusCmd(deps module.Deps) *cobra.Command {
 // defaultStatusSources wires each section to the read path its own verb
 // uses, so the overview reports what the individual commands report.
 func defaultStatusSources(deps module.Deps) statusSources {
-	ghCache := githubCache(deps.Cfg.GhCache)
 	prs := func(load func(*pr.Client, context.Context) (pr.Dashboard, []string, error)) status.Source[prDashJSON] {
 		return func(ctx context.Context) (prDashJSON, []string, error) {
-			client := newPrClient(deps.Runner, prGitHubHostOption(deps.Runner, deps.Cfg.Github.Host), pr.WithDashCache(ghCache))
+			client := newPrClient(deps.Runner, prGitHubHostOption(deps.Runner, deps.Cfg.Github.Host), pr.WithDashCache(githubCache(deps.Cfg.GhCache)))
 			dash, notes, err := load(client, ctx)
 			if err != nil {
 				return prDashJSON{}, nil, err
