@@ -62,6 +62,7 @@ deep-dive get a link here.
 | `bench` | Discover, health-check, and wire the local dev bench (hearth, chronicle) | [bench](docs/commands/bench.md) |
 | `sessions` | Drain local session ledgers into the cross-machine concordance | Usage below |
 | `env` | Safe `.env` management: key names visible, values never | [env](docs/commands/env.md) |
+| `creds` | See every credential in a repository's SOPS files by name, and replace one from start to finish | [creds](docs/commands/creds.md) |
 | `branch` | Prune stale/orphaned git branches (alias: `br`) | Usage below |
 | `clean` | Reclaim dep/build directories under a project root (alias: `cln`) | Usage below |
 | `docker` | Build/run/shell images tagged from git repo/branch/sha | Usage below |

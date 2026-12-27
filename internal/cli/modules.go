@@ -23,6 +23,7 @@ func allModules() []module.Manifest {
 		sessionsModule,
 		reviewModule,
 		envModule,
+		credsModule,
 		initModule,
 		doctorModule,
 		upgradeModule,
