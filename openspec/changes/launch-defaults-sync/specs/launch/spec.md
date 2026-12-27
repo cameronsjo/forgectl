@@ -33,3 +33,23 @@ When `[launch] defaults_source` is set, forgectl SHALL also write the `[launch.d
 
 - **WHEN** `[launch] defaults_source` is empty and the operator runs `forgectl launch default set effort high`
 - **THEN** only `config.toml` changes and the command prints the per-machine note
+
+### Requirement: Reading synced launch defaults
+
+When `[launch] defaults_source` is set, forgectl SHALL fill any unset `[launch.defaults]` / `[launch.defaults.<harness>]` field from that file when it resolves a launch, so a value another machine set and pushed reaches this machine through the dotfiles pull, with no config.toml rewrite. This machine's own config.toml SHALL win over the file. A missing file SHALL change nothing; an unreadable or unparseable one SHALL warn and change nothing, so a launch never depends on the file.
+
+#### Scenario: A value only in the synced file is used
+
+- **WHEN** `defaults_source` names a file with `[launch.defaults] effort = "high"` and this machine's config sets no effort
+- **THEN** the resolved effort is `high`
+
+#### Scenario: This machine's own value wins
+
+- **WHEN** the synced file sets `effort = "high"` and this machine's config sets `effort = "low"`
+- **THEN** the resolved effort is `low`
+
+#### Scenario: A missing or broken synced file is ignored
+
+- **WHEN** `defaults_source` names a file that does not exist or does not parse
+- **THEN** the launch resolves from this machine's config alone, and a broken file is reported with a warning
+

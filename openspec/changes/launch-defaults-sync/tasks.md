@@ -15,3 +15,9 @@
 - [x] 3.1 Unit-test `expandDefaultsSource`, the mirror (incl. a fresh file), and the per-harness mirror.
 - [x] 3.2 Test commit+push against a bare remote, that an unrelated change is not swept in, the no-change no-op, and the not-a-repo error.
 - [x] 3.3 Document `defaults_source` and `defaults_sync` in `docs/commands/launch.md`.
+
+## 4. Reading the synced defaults
+
+- [x] 4.1 When `defaults_source` is set, fill any unset default from that file as every launch surface resolves config (`autoMigrateOrWarnLegacyLaunch`), this machine's own config winning.
+- [x] 4.2 A missing file changes nothing; an unreadable or unparseable one warns and changes nothing.
+- [x] 4.3 Cover fill, local-wins, per-harness, missing, no-source, and a two-machine round trip (set+push on one, clone+read on the other).

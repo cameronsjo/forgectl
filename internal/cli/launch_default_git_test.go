@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cameronsjo/forgectl/internal/config"
 	fexec "github.com/cameronsjo/forgectl/internal/exec"
 )
 
@@ -120,5 +121,42 @@ func TestPushDefaultsSource_NotARepo(t *testing.T) {
 	}
 	if oc.committed || oc.pushed {
 		t.Errorf("nothing should be committed or pushed outside a repo: %+v", oc)
+	}
+}
+
+// TestSyncRoundTrip_TwoMachines is the end-to-end round trip: machine A runs
+// `launch default set` with defaults_sync on (writing + committing + pushing
+// the shared file), then machine B clones the same remote and resolves the new
+// value through overlaySyncedDefaults — no config.toml rewrite on B.
+func TestSyncRoundTrip_TwoMachines(t *testing.T) {
+	workA, bare, sourceA := initSyncRepo(t)
+	rootDir := filepath.Dir(bare)
+
+	// Machine A: a machine-local config.toml pointing at the synced file, with
+	// sync on. `set` writes A's config, mirrors to the synced file, and pushes.
+	aConfig := filepath.Join(t.TempDir(), "config.toml")
+	body := "[launch]\ndefaults_source = \"" + sourceA + "\"\ndefaults_sync = true\n"
+	if err := os.WriteFile(aConfig, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd, out, _ := bufCmd()
+	if err := runLaunchDefaultSet(cmd, &config.LegacyMigrationBoundary{ConfigPath: aConfig}, "effort", "high"); err != nil {
+		t.Fatalf("machine A set: %v", err)
+	}
+	if !strings.Contains(out.String(), "pick it up on their next apply") {
+		t.Fatalf("A did not report a push:\n%s", out.String())
+	}
+	_ = workA
+
+	// Machine B: clone the same remote; its synced file now carries A's value.
+	workB := filepath.Join(rootDir, "workB")
+	git(t, rootDir, "clone", bare, workB)
+	sourceB := filepath.Join(workB, "forge", "launch-defaults.toml")
+
+	// B has no local effort, so it takes A's value from the synced file.
+	lcB := config.LaunchConfig{DefaultsSource: sourceB}
+	got := overlaySyncedDefaults(lcB)
+	if got.Defaults.Effort != "high" {
+		t.Errorf("machine B resolved effort %q, want high from the synced file", got.Defaults.Effort)
 	}
 }

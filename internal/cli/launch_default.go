@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -218,7 +219,11 @@ func writeLaunchDefault(cmd *cobra.Command, boundary *config.LegacyMigrationBoun
 
 	// defaults_sync on: commit just this file and push it, so the change is
 	// hands-off. A failure leaves the commit local and says what to do.
-	switch oc := pushDefaultsSource(cmd.Context(), exec.OSRunner{}, expanded); {
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	switch oc := pushDefaultsSource(ctx, exec.OSRunner{}, expanded); {
 	case oc.noChange:
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "The shared default already matches %s; nothing to push.\n", termsafe.QuotePath(expanded))
 	case oc.pushed:

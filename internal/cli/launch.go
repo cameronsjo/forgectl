@@ -596,7 +596,10 @@ func resolveLaunchConfigSource(boundary *config.LegacyMigrationBoundary, cfg con
 // to print, or "": callers use it rather than cfg.LaunchUnknownKeysWarning,
 // because the merge may have just removed those keys from config.toml (#1743).
 func autoMigrateOrWarnLegacyLaunch(boundary *config.LegacyMigrationBoundary, cfg config.Config) (config.LaunchConfig, string, string, string) {
-	return autoMigrateOrWarnLegacyLaunchWithOps(boundary, cfg, nativeMigrationTxnOps())
+	lc, notice, from, warn := autoMigrateOrWarnLegacyLaunchWithOps(boundary, cfg, nativeMigrationTxnOps())
+	// Fill any unset default from the synced defaults_source file, so a value
+	// another machine set reaches this one. This machine's own config wins.
+	return overlaySyncedDefaults(lc), notice, from, warn
 }
 
 // autoMigrateOrWarnLegacyLaunchWithOps is autoMigrateOrWarnLegacyLaunch with
