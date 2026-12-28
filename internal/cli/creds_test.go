@@ -204,7 +204,7 @@ func TestCredsReplace_No(t *testing.T) {
 
 func TestCredsReplace_PipedValueStaysOut(t *testing.T) {
 	f := newCredsFixture(t, false)
-	stubNotATerminal(t)
+	stubTerminal(t, false)
 	const value = "made-up-provider-key"
 	out, errOut, err := f.run(t, value+"\n", "replace", "app.provider", "--yes")
 	if err != nil {
@@ -218,11 +218,33 @@ func TestCredsReplace_PipedValueStaysOut(t *testing.T) {
 	}
 }
 
-func stubNotATerminal(t *testing.T) {
+func stubTerminal(t *testing.T, tty bool) {
 	t.Helper()
 	old := isTerminal
-	isTerminal = func() bool { return false }
+	isTerminal = func() bool { return tty }
 	t.Cleanup(func() { isTerminal = old })
+}
+
+// --yes and --json say not to ask, so a hidden prompt would just hang.
+func TestCredsReplace_NoHiddenPrompt(t *testing.T) {
+	for _, tt := range []struct {
+		tty  bool
+		args []string
+	}{
+		{true, []string{"--yes"}},
+		{true, []string{"--pr-only", "--json"}},
+		{false, []string{"--pr-only"}},
+	} {
+		f := newCredsFixture(t, tt.tty)
+		stubTerminal(t, true)
+		_, errOut, err := f.run(t, "", append([]string{"replace", "app.provider"}, tt.args...)...)
+		if err == nil || ExitCode(err) != exitUsage || !strings.Contains(err.Error(), "--clipboard") {
+			t.Errorf("%v: err = %v", tt.args, err)
+		}
+		if len(f.replaced) != 0 || strings.Contains(errOut, "Value:") {
+			t.Errorf("%v: it went on: %q", tt.args, errOut)
+		}
+	}
 }
 
 func TestCredsReplace_Refuses(t *testing.T) {
@@ -248,7 +270,7 @@ func TestCredsReplace_JSON(t *testing.T) {
 	f.res.Stage, f.res.New = credspkg.StagePutBack, credspkg.Refused
 	f.err = &credspkg.Error{Result: f.res, Err: credspkg.ErrNewRefused}
 	out, _, err := f.run(t, "", "replace", "app.token", "--yes", "--json")
-	if ExitCode(err) != 1 {
+	if err == nil || ExitCode(err) != 1 {
 		t.Errorf("exit = %d (%v)", ExitCode(err), err)
 	}
 	var got credReplaceJSON

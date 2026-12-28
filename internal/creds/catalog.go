@@ -105,7 +105,16 @@ var ErrNoCatalog = errors.New("no " + CatalogFile + " there")
 // Load reads the catalogue and the stores it lists. History and readers are
 // separate, because they cost a Git call and a walk of the templates.
 func Load(root string) (*Catalog, error) {
-	data, err := os.ReadFile(filepath.Join(root, CatalogFile)) //nolint:gosec // G304: a fixed name in the operator's own repository
+	// Rooted reads: a link in the repository can't lead out of it.
+	dir, err := os.OpenRoot(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ErrNoCatalog
+	}
+	if err != nil {
+		return nil, fmt.Errorf("open the repository: %w", err)
+	}
+	defer func() { _ = dir.Close() }()
+	data, err := dir.ReadFile(CatalogFile)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, ErrNoCatalog
 	}
@@ -131,7 +140,7 @@ func Load(root string) (*Catalog, error) {
 		if !filepath.IsLocal(store) {
 			return nil, fmt.Errorf("%s names a store outside the repository", CatalogFile)
 		}
-		entries, err := loadStore(root, store, stores.Content[i+1])
+		entries, err := loadStore(dir, store, stores.Content[i+1])
 		if err != nil {
 			return nil, err
 		}
@@ -142,8 +151,8 @@ func Load(root string) (*Catalog, error) {
 	return c, nil
 }
 
-func loadStore(root, store string, listed *yaml.Node) ([]Entry, error) {
-	data, err := os.ReadFile(filepath.Join(root, store)) //nolint:gosec // G304: a local path from the operator's own catalogue
+func loadStore(dir *os.Root, store string, listed *yaml.Node) ([]Entry, error) {
+	data, err := dir.ReadFile(store)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", store, err)
 	}
@@ -224,13 +233,27 @@ func child(n *yaml.Node, key string) *yaml.Node {
 	return nil
 }
 
-// Find returns the entry with that name. The error names close matches, and
-// never the argument: a value pasted into the name's place must not be echoed.
+// Find returns the entry with that name, and refuses a name that two slots
+// share: picking one could replace the wrong credential. The error names close
+// matches, and never the argument: a value pasted into the name's place must
+// not be echoed.
 func (c *Catalog) Find(name string) (Entry, error) {
+	var same []Entry
 	for _, e := range c.Entries {
 		if e.Name == name {
-			return e, nil
+			same = append(same, e)
 		}
+	}
+	switch len(same) {
+	case 0:
+	case 1:
+		return same[0], nil
+	default:
+		var at []string
+		for _, e := range same {
+			at = append(at, fmt.Sprintf("%s line %d", e.Store, e.Line))
+		}
+		return Entry{}, fmt.Errorf("more than one credential has that name: %s. Rename one, so this can't change the wrong one", strings.Join(at, ", "))
 	}
 	var near []string
 	if len(name) >= 3 {
@@ -268,7 +291,7 @@ func (e Entry) CanReplace() error {
 
 var (
 	appdataRE  = lazyregexp.New(`(?:^|/)appdata/([^/]+)/`)
-	serviceRE  = lazyregexp.New(`^  ([A-Za-z0-9][A-Za-z0-9_.-]*):\s*$`)
+	serviceRE  = lazyregexp.New(`^  ([A-Za-z0-9][A-Za-z0-9_.-]*):(?:\s+&\S+)?(?:\s+#.*)?\s*$`)
 	topLevelRE = lazyregexp.New(`^([A-Za-z0-9_-]+):`)
 	dottedRE   = lazyregexp.New(`\$secrets((?:\.[A-Za-z_][A-Za-z0-9_-]*)+)`)
 	digRE      = lazyregexp.New(`\bdig((?:\s+"[^"]*")+)\s+\(?\$secrets`)
@@ -278,12 +301,17 @@ var (
 
 // AddReaders fills Readers from the repository's tracked templates.
 func (c *Catalog) AddReaders(files []string) error {
+	dir, err := os.OpenRoot(c.Root)
+	if err != nil {
+		return fmt.Errorf("open the repository: %w", err)
+	}
+	defer func() { _ = dir.Close() }()
 	found := make(map[string]map[string]bool, len(c.Entries))
 	for _, file := range files {
 		if !filepath.IsLocal(file) {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(c.Root, file)) //nolint:gosec // G304: a tracked file of the operator's own repository
+		data, err := dir.ReadFile(file)
 		if errors.Is(err, os.ErrNotExist) {
 			continue // tracked, and deleted in this checkout
 		}

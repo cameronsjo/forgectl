@@ -366,6 +366,9 @@ func (c *credsCmd) runReplace(cmd *cobra.Command, name string, f credsReplaceFla
 	if f.dryRun {
 		return writeCredsDryRun(cmd.OutOrStdout(), entry, f)
 	}
+	if err := c.canTakeValue(cmd, entry, f); err != nil {
+		return err
+	}
 	if c.deps.SensitiveRunner == nil {
 		return errors.New("the sops writer has no execution seam wired; this is a forgectl bug, please report it")
 	}
@@ -388,12 +391,30 @@ func (c *credsCmd) runReplace(cmd *cobra.Command, name string, f credsReplaceFla
 	res, err := c.rt.replace(cmd.Context(), replacer, root, credspkg.Options{
 		Name:   entry.Name,
 		PROnly: f.prOnly,
-		Value:  func() (string, error) { return c.newValue(cmd, entry, f.clipboard) },
+		Value: func() (string, error) {
+			// Again, because main's catalogue may ask for a value where this checkout's makes one.
+			if err := c.canTakeValue(cmd, credspkg.Entry{}, f); err != nil {
+				return "", err
+			}
+			return c.newValue(cmd, entry, f.clipboard)
+		},
 	})
 	if errors.Is(err, credspkg.ErrDeclined) {
 		return noteCancelled(cmd.OutOrStdout())
 	}
 	return writeCredsOutcome(cmd, entry, cat.After, res, err, f.asJSON)
+}
+
+// canTakeValue refuses a run that would stop at a hidden prompt nobody expects:
+// --yes and --json both say not to ask, and a prompt needs a terminal both ways.
+func (c *credsCmd) canTakeValue(cmd *cobra.Command, entry credspkg.Entry, f credsReplaceFlags) error {
+	if entry.Make != "" || f.clipboard || !isTerminal() {
+		return nil
+	}
+	if f.yes || f.asJSON || !c.interactive(cmd) {
+		return WithExitCode(errors.New("this one needs a value: pipe it in, or add --clipboard"), exitUsage)
+	}
+	return nil
 }
 
 // newValue takes the operator's value. The prompt names no argument, for the

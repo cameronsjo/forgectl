@@ -11,7 +11,7 @@ forgectl creds show <name> [--json]          # one credential
 forgectl creds replace <name>                # new value, pull request, merge, deploy, test
 #   --clipboard   take the value from the clipboard
 #   --pr-only     open the pull request and stop; nothing goes live
-#   --yes         don't ask before it goes live
+#   --yes         don't ask before it goes live; pipe the value in, or use --clipboard
 #   --dry-run     say what would happen
 ```
 
@@ -42,7 +42,9 @@ A date with `<` in front means "that day or earlier". Git can't see past a commi
 
 If the service refuses the new value after the deploy, the old one goes back the same way. If another change to the file merges first, the same value is written again on top of it.
 
-When it stops early, the error says how far it got: nothing changed, the pull request is open, or it is merged and may not be live.
+When it stops early, the error says how far it got: nothing changed, the pull request is open, or it is merged and may not be live. If the old value can't be put back, it says to treat the refused one as live, and which pull request holds the old one.
+
+Two slots with the same name are refused, because the wrong one could be changed.
 
 ## What the repository needs
 
@@ -84,4 +86,4 @@ stores:
 - `stage` is `dry_run`, `nothing_changed`, `pull_request_open`, `merged`, `live` or `put_back`
 - `new_value` and `old_value` are `accepted`, `refused`, `no_test` or `unclear`
 
-It exits 0 only when the change got as far as you asked. It exits 130 when you say no at the question, and 2 when nobody can be asked and no flag says how far to go.
+It exits 0 only when the change got as far as you asked. It exits 130 when you say no at the question, and 2 when nobody can be asked and no flag says how far to go, or when `--yes` or `--json` leaves it without a value.

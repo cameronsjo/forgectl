@@ -139,6 +139,45 @@ func TestFind_NeverEchoesTheArgument(t *testing.T) {
 	}
 }
 
+// Two slots with one name: taking the first could replace the wrong one.
+func TestFind_RefusesASharedName(t *testing.T) {
+	twoStores := testRoot(t)
+	write(t, twoStores, CatalogFile, testCatalog+"  other.sops.yaml:\n    app.token: {who: self, change: slot, make: hex32}\n")
+	write(t, twoStores, "other.sops.yaml", testStore)
+	dotted := testRoot(t)
+	write(t, dotted, "secrets.sops.yaml", "app.token: ENC[AES256_GCM,data:YWFh,iv:YmJi,tag:Y2Nj,type:str]\n"+testStore)
+	for want, root := range map[string]string{"other.sops.yaml line 2": twoStores, "secrets.sops.yaml line 3": dotted} {
+		_, err := load(t, root).Find("app.token")
+		if err == nil || !strings.Contains(err.Error(), "more than one") || !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want %q", err, want)
+		}
+	}
+}
+
+func TestReads_StayInTheRepository(t *testing.T) {
+	outside := t.TempDir()
+	write(t, outside, "elsewhere", testStore)
+	link := func(root, name string) {
+		t.Helper()
+		_ = os.Remove(filepath.Join(root, name))
+		if err := os.Symlink(filepath.Join(outside, "elsewhere"), filepath.Join(root, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"secrets.sops.yaml", CatalogFile} {
+		root := testRoot(t)
+		link(root, name)
+		if _, err := Load(root); err == nil {
+			t.Errorf("read %s through a link that leaves the repository", name)
+		}
+	}
+	root := testRoot(t)
+	link(root, "a.tmpl")
+	if err := load(t, root).AddReaders([]string{"a.tmpl"}); err == nil {
+		t.Error("read a template through a link that leaves the repository")
+	}
+}
+
 func TestCanReplace(t *testing.T) {
 	c := load(t, testRoot(t))
 	for name, want := range map[string]string{
@@ -176,18 +215,19 @@ services:
     environment:
       A: "{{ $secrets.app.token }}"
       # B: "{{ $secrets.app.pasted }}"
-  worker:
+  worker: # in the background
     environment:
       C: "{{ index $secrets "app" "inner" "both" }}"
 `)
+	write(t, root, "stack/anchor.yml.tmpl", "services:\n  first:\n    a: 1\n  second: &second\n    b: \"{{ $secrets.app.pasted }}\"\n")
 	write(t, root, "stack/group.tmpl", "{{ range $k, $v := $secrets.app.inner }}x{{ end }}\n")
 	c := load(t, root)
-	if err := c.AddReaders([]string{"stack/appdata/door/config.yaml.tmpl", "stack/compose/core.yml.tmpl", "stack/group.tmpl", "gone.tmpl", "../outside.tmpl"}); err != nil {
+	if err := c.AddReaders([]string{"stack/appdata/door/config.yaml.tmpl", "stack/compose/core.yml.tmpl", "stack/anchor.yml.tmpl", "stack/group.tmpl", "gone.tmpl", "../outside.tmpl"}); err != nil {
 		t.Fatal(err)
 	}
 	for name, want := range map[string][]string{
 		"app.token":        {"door", "web"},
-		"app.pasted":       {"door"},
+		"app.pasted":       {"door", "second"},
 		"app.inner.both":   {"stack/group", "worker"},
 		"app.inner.master": {"stack/group"},
 		"stray":            {"stack/compose/core.yml"},

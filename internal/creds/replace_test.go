@@ -41,6 +41,10 @@ type estate struct {
 	pr         *prView
 	prBranch   string
 	closed     int
+	created    int
+	// closeFails is "open" when the close does nothing, and "closed" when only
+	// the branch stays behind.
+	closeFails string
 	deployed   string
 	deployFail bool
 	// verdict answers the verify script: the file's ciphertext is all it sees.
@@ -138,6 +142,12 @@ func (e *estate) gh(args []string) (string, error) {
 	const url = "https://github.com/example/estate/pull/7"
 	switch args[1] {
 	case "create":
+		e.created++
+		if e.created > 1 {
+			e.prBranch = flag("--head")
+			e.pr = &prView{State: "OPEN", Head: e.git(e.origin, "rev-parse", "refs/heads/"+e.prBranch)}
+			return fmt.Sprintf("https://github.com/example/estate/pull/%d\n", 6+e.created), nil
+		}
 		e.prBranch = flag("--head")
 		e.pr = &prView{State: "OPEN", Head: e.git(e.origin, "rev-parse", "refs/heads/"+e.prBranch)}
 		return url + "\n", nil
@@ -161,8 +171,14 @@ func (e *estate) gh(args []string) (string, error) {
 		}
 		return string(out), nil
 	case "close":
+		if e.closeFails == "open" {
+			return "", &fakeFailure{code: 1}
+		}
 		e.closed++
 		e.pr.State = "CLOSED"
+		if e.closeFails != "" {
+			return "", &fakeFailure{code: 1}
+		}
 		return "", nil
 	case "merge":
 		if flag("--match-head-commit") != e.pr.Head {
@@ -498,6 +514,87 @@ func TestReplace_PutsTheOldOneBack(t *testing.T) {
 		t.Error("the old value was not deployed")
 	}
 	e.checkClean(t)
+}
+
+// The refused value is what is live until the old one is deployed, whatever the
+// second pull request is doing.
+func TestReplace_PutBackFails(t *testing.T) {
+	for name, tt := range map[string]struct {
+		breakIt func(*estate)
+		want    string
+	}{
+		"a check fails":  {func(e *estate) { e.checks = []prCheck{{Name: "scan", Bucket: "fail"}} }, "a required check failed: scan"},
+		"the deploy too": {func(e *estate) { e.deployFail = true }, "the deploy did not finish"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEstate(t)
+			e.verdict = func(e *estate, _ string) int {
+				tt.breakIt(e)
+				return 3
+			}
+			res, err := e.replacer().Replace(t.Context(), e.root, Options{Name: "app.token"})
+			if !errors.Is(err, ErrNewRefused) {
+				t.Fatalf("err = %v", err)
+			}
+			for _, want := range []string{tt.want, "pull/8 holds the old one", "Treat the refused value as live"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("no %q in %v", want, err)
+				}
+			}
+			if strings.Contains(err.Error(), "Nothing is live") {
+				t.Errorf("it says nothing is live: %v", err)
+			}
+			if res.Stage != StageLive || res.New != Refused || !strings.HasSuffix(res.PullRequest, "/pull/7") {
+				t.Errorf("res = %+v", res)
+			}
+			e.checkClean(t)
+		})
+	}
+}
+
+// Someone else can push to the branch and merge it between two looks.
+func TestReplace_MergedWithAnotherCommit(t *testing.T) {
+	e := newEstate(t)
+	e.onView = func(e *estate) {
+		e.pr.State, e.pr.Head = "MERGED", strings.Repeat("a", 40)
+		e.pr.MergeCommit.Oid = strings.Repeat("b", 40)
+	}
+	res, err := e.replacer().Replace(t.Context(), e.root, Options{Name: "app.token"})
+	if err == nil || !strings.Contains(err.Error(), "did not make") || res.Stage != StageMerged || e.deployed != "" {
+		t.Fatalf("res = %+v, deployed %q, err = %v", res, e.deployed, err)
+	}
+}
+
+func TestReplace_CloseFails(t *testing.T) {
+	for state, opened := range map[string]int{"open": 1, "closed": 2} {
+		t.Run(state, func(t *testing.T) {
+			e := newEstate(t)
+			e.closeFails = state
+			e.onView = func(e *estate) {
+				e.mergeState = "CLEAN"
+				if e.created == 1 {
+					e.mergeState = "DIRTY"
+				}
+			}
+			res, err := e.replacer().Replace(t.Context(), e.root, Options{Name: "app.token"})
+			if e.created != opened {
+				t.Errorf("%d pull requests opened, want %d", e.created, opened)
+			}
+			if stopped := err != nil && res.Stage == StageOpen && strings.Contains(err.Error(), "did not close"); stopped != (state == "open") {
+				t.Errorf("res = %+v, err = %v", res, err)
+			}
+		})
+	}
+}
+
+// A clone of one other branch keeps no origin/main of its own.
+func TestReplace_FromASingleBranchClone(t *testing.T) {
+	e := newEstate(t)
+	e.git(e.root, "config", "remote.origin.fetch", "+refs/heads/develop:refs/remotes/origin/develop")
+	e.git(e.root, "update-ref", "-d", "refs/remotes/origin/main")
+	if _, err := e.replacer().Replace(t.Context(), e.root, Options{Name: "app.token"}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Putting the whole old file back would undo someone else's change.

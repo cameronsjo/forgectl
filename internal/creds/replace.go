@@ -95,6 +95,9 @@ func (e *Error) Error() string {
 		where = e.Result.PullRequest + " is merged, but the new value may not be live yet."
 	case StageLive:
 		where = "The new value is live."
+		if e.Result.New == Refused {
+			where = "Treat the refused value as live, and check the service now."
+		}
 	case StagePutBack:
 		where = "The old value is live again."
 	}
@@ -351,16 +354,19 @@ func (j *job) putBack(ctx context.Context, entry Entry) error {
 	if err := os.WriteFile(path, j.before, 0o600); err != nil {
 		return err
 	}
-	first := j.res.PullRequest
+	// ship reports on its own pull request through j.res. Until the old value is
+	// deployed, what the operator needs to hear is that the refused one is live.
+	live := j.res
 	merged, err := j.ship(ctx, tree, "put back "+entry.Name, false)
-	if err != nil {
-		return err
+	back := j.res.PullRequest
+	j.res = live
+	if err == nil {
+		err = j.deploy(ctx, tree, merged)
 	}
-	if err := j.deploy(ctx, tree, merged); err != nil {
-		return err
+	if err != nil && back != live.PullRequest {
+		return fmt.Errorf("%w (%s holds the old one)", err, back)
 	}
-	j.res.PullRequest = first
-	return nil
+	return err
 }
 
 func (j *job) stop(err error) (Result, error) {
@@ -468,9 +474,16 @@ func (j *job) gitHubRepo(ctx context.Context) (string, error) {
 	return m[1], nil
 }
 
+// fetchMain updates origin/main. It names the destination, because a clone of
+// one other branch maps no fetch of main to it.
+func (j *job) fetchMain(ctx context.Context) error {
+	_, err := j.remote(ctx, j.root, "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main")
+	return err
+}
+
 // freshTree checks out origin/main in a scratch worktree.
 func (j *job) freshTree(ctx context.Context) (string, error) {
-	if _, err := j.remote(ctx, j.root, "fetch", "--quiet", "origin", "main"); err != nil {
+	if err := j.fetchMain(ctx); err != nil {
 		return "", fmt.Errorf("fetch main: %w", err)
 	}
 	j.trees++
@@ -598,7 +611,7 @@ func (j *job) merge(ctx context.Context, url, head string) (string, error) {
 		case err != nil:
 			wait = "GitHub to answer"
 		case view.State == "MERGED":
-			return j.merged(ctx, view, url)
+			return j.merged(ctx, view, url, head)
 		case view.State != "OPEN":
 			j.res.Stage = StageNothing
 			return "", errors.New("the pull request was closed")
@@ -608,7 +621,11 @@ func (j *job) merge(ctx context.Context, url, head string) (string, error) {
 			// Merging main in can't be right: SOPS rewrites the same lines on every
 			// edit. The slot is written again on top of the new main.
 			if _, err := j.gh(ctx, "pr", "close", url, "--delete-branch"); err != nil {
-				return "", fmt.Errorf("%w, and the pull request did not close: %w", errStoreMoved, err)
+				// Deleting the branch can fail after the close. Without a closed pull
+				// request a second try would leave two open, so it stops here.
+				if view, _, again := j.pullRequest(ctx, url); again != nil || view.State != "CLOSED" {
+					return "", fmt.Errorf("the encrypted file changed on main meanwhile, and the pull request did not close: %w", err)
+				}
 			}
 			return "", errStoreMoved
 		default:
@@ -622,7 +639,7 @@ func (j *job) merge(ctx context.Context, url, head string) (string, error) {
 			if _, err := j.gh(ctx, "pr", "merge", url, "--merge", "--match-head-commit", head, "--delete-branch"); err != nil {
 				// It may have merged all the same; only GitHub knows.
 				if view, _, again := j.pullRequest(ctx, url); again == nil && view.State == "MERGED" {
-					return j.merged(ctx, view, url)
+					return j.merged(ctx, view, url, head)
 				}
 				return "", fmt.Errorf("GitHub did not merge it: %w", err)
 			}
@@ -631,7 +648,7 @@ func (j *job) merge(ctx context.Context, url, head string) (string, error) {
 				j.res.Stage = StageMerged
 				return "", fmt.Errorf("read the merge: %w", err)
 			}
-			return j.merged(ctx, view, url)
+			return j.merged(ctx, view, url, head)
 		}
 		if wait != last {
 			j.Say("Waiting for " + wait + ".")
@@ -646,13 +663,18 @@ func (j *job) merge(ctx context.Context, url, head string) (string, error) {
 	}
 }
 
-func (j *job) merged(ctx context.Context, view prView, url string) (string, error) {
+// merged returns the commit a merged pull request made on main. Someone else may
+// have merged it, so it checks that this run's own commit is what went in.
+func (j *job) merged(ctx context.Context, view prView, url, head string) (string, error) {
 	j.res.Stage = StageMerged
+	if view.Head != head {
+		return "", errors.New("the pull request was merged with a commit this run did not make")
+	}
 	if len(view.MergeCommit.Oid) != 40 || !isHex(view.MergeCommit.Oid) {
 		return "", errors.New("GitHub did not say which commit the merge made")
 	}
 	// The deploy script asks whether the live commit contains this one.
-	_, _ = j.remote(ctx, j.root, "fetch", "--quiet", "origin", "main")
+	_ = j.fetchMain(ctx)
 	j.Say("Merged " + url)
 	return view.MergeCommit.Oid, nil
 }

@@ -151,6 +151,11 @@ func TestScreen_ScrollsWithTheCursor(t *testing.T) {
 func TestScreen_DrawsNothingUnsafe(t *testing.T) {
 	bad := creds.Entry{Name: "app.\x1b[2Jx\u202e", Who: creds.WhoYou, Note: "a\x1b]0;title\x07b", Readers: []string{"r\nr"}}
 	next, _ := newModel([]creds.Entry{bad}, theme.Default(), testNow).Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	// The styled text, because stripping would hide an escape that got through.
+	raw := next.(model).View().Content
+	if strings.Contains(raw, "\x1b[2J") || strings.Contains(raw, "\x1b]") || strings.Contains(raw, "\x07") {
+		t.Errorf("an escape sequence reached the terminal: %q", raw)
+	}
 	out := shown(next.(model))
 	if strings.ContainsAny(out, "\x1b\x07\u202e") || strings.Contains(out, "\nr\n") {
 		t.Errorf("control characters reached the screen: %q", out)
