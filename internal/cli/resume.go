@@ -918,7 +918,7 @@ stderr, so stdout stays pipeable. Fields:
 
   id           session uuid; always present
   name         display name; ABSENT when unknown
-  name_source  where name came from: rename | store | ai-title | lane
+  name_source  where name came from: rename | store | custom-title | ai-title | lane
   repo         basename of cwd; absent when no cwd is recorded
   branch       git branch from the transcript; absent when unknown
   cwd          always present

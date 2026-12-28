@@ -189,3 +189,50 @@ func LiveEntries(p Paths) []RegistryEntry {
 	sort.Slice(out, func(i, j int) bool { return out[i].SessionID < out[j].SessionID })
 	return out
 }
+
+// readLiveRegistry scans ~/.claude/sessions once, returning the sorted winning
+// live entries (matching LiveEntries) alongside the per-session live process
+// counts from <pid>.json files (matching liveHolders), probing each pid once.
+func readLiveRegistry(p Paths) ([]RegistryEntry, map[string]int) {
+	holders := map[string]int{}
+	dir := p.registryDir()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, holders
+	}
+	byID := map[string]RegistryEntry{}
+	for _, de := range entries {
+		if de.IsDir() {
+			continue
+		}
+		stem, ok := strings.CutSuffix(de.Name(), ".json")
+		if !ok {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, de.Name())) // #nosec G304 -- a .json under the caller's own ~/.claude/sessions
+		if err != nil {
+			continue
+		}
+		var e RegistryEntry
+		if json.Unmarshal(data, &e) != nil || !validSessionID(e.SessionID) {
+			continue
+		}
+		e.Live = pidAlive(e.Pid)
+		if !e.Live {
+			continue
+		}
+		if filePid, err := strconv.Atoi(stem); err == nil && filePid == e.Pid {
+			holders[e.SessionID]++
+		}
+		if prev, seen := byID[e.SessionID]; seen && !supersedes(e, prev) {
+			continue
+		}
+		byID[e.SessionID] = e
+	}
+	out := make([]RegistryEntry, 0, len(byID))
+	for _, e := range byID {
+		out = append(out, e)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].SessionID < out[j].SessionID })
+	return out, holders
+}

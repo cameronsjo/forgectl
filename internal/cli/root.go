@@ -228,6 +228,20 @@ func newRoot(deps module.Deps) *cobra.Command {
 	return newRootWithModules(deps, allModules(), true)
 }
 
+// isRootVersionArgs reports a flag-only root version invocation (`--version`
+// or `-v`, without `-h` / `--help`), which needs neither the module registry
+// nor the lazy completion tree.
+func isRootVersionArgs(args []string) bool {
+	first, _ := firstNonFlag(args)
+	if first != "" {
+		return false
+	}
+	if !slices.Contains(args, "--version") && !slices.Contains(args, "-v") {
+		return false
+	}
+	return !slices.Contains(args, "--help") && !slices.Contains(args, "-h")
+}
+
 // newRootForArgs builds only the single module matching argv's first verb,
 // avoiding constructing all 37 Cobra command trees on typed single-verb
 // invocations. Bare invocations, root --help, menu, completion, and unknown
@@ -235,11 +249,8 @@ func newRoot(deps module.Deps) *cobra.Command {
 func newRootForArgs(deps module.Deps, args []string) *cobra.Command {
 	first, _ := firstNonFlag(args)
 	if first == "" {
-		// Fast-path bare --version / -v without building all 37 modules.
-		if slices.Contains(args, "--version") || slices.Contains(args, "-v") {
-			if !slices.Contains(args, "--help") && !slices.Contains(args, "-h") {
-				return newRootWithModules(deps, nil, false)
-			}
+		if isRootVersionArgs(args) {
+			return newRootWithModules(deps, nil, false)
 		}
 		return newRoot(deps)
 	}

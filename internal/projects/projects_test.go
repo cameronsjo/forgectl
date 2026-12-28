@@ -1848,3 +1848,24 @@ func TestDiscover_SubmoduleIsNotAWingMember(t *testing.T) {
 		t.Error("a bare name resolved to a submodule; want a refusal")
 	}
 }
+
+func TestDeclaredSubmodules_ParsesMultipleAndQuotedPaths(t *testing.T) {
+	wing := t.TempDir()
+	body := "[submodule \"a\"]\n\tpath = libfoo\n[submodule \"b\"]\n\tpath = \"quoted-sub\"\n[submodule \"c\"]\n\tpath = .\n"
+	if err := os.WriteFile(filepath.Join(wing, ".gitmodules"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"libfoo", "quoted-sub", "member-a", "member-b"} {
+		if err := os.MkdirAll(filepath.Join(wing, name, ".git"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cands := discoverWingCandidates(wing)
+	var got []string
+	for _, c := range cands {
+		got = append(got, c.name)
+	}
+	if want := []string{"member-a", "member-b"}; !slices.Equal(got, want) {
+		t.Fatalf("discoverWingCandidates = %v, want %v", got, want)
+	}
+}

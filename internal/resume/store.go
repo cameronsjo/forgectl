@@ -1,12 +1,14 @@
 package resume
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -137,6 +139,114 @@ func LoadAll(dir string) map[string]*Record {
 		}
 	}
 	return out
+}
+
+// loadForEntries reads only the records for the given live registry entries,
+// avoiding an O(store) directory walk and thousands of dead-record reads on
+// turns where pruning is throttled.
+func loadForEntries(dir string, entries []RegistryEntry) map[string]*Record {
+	out := make(map[string]*Record, len(entries))
+	if dir == "" {
+		return out
+	}
+	for _, e := range entries {
+		if r, ok := Load(dir, e.SessionID); ok {
+			out[r.ID] = r
+		}
+	}
+	return out
+}
+
+// recordUnchanged reports whether rec holds the exact same persisted session
+// and task state as prior while prior's LastSeen stamp is less than
+// pruneInterval (24h) old, allowing Snapshot to skip a redundant atomic write.
+func recordUnchanged(prior, rec *Record, now time.Time) bool {
+	if prior == nil || prior.LastSeen.IsZero() {
+		return false
+	}
+	age := now.Sub(prior.LastSeen)
+	if age < 0 || age >= pruneInterval {
+		return false
+	}
+	return prior.ID == rec.ID &&
+		prior.Cwd == rec.Cwd &&
+		prior.Name == rec.Name &&
+		prior.NameSource == rec.NameSource &&
+		prior.Version == rec.Version &&
+		prior.Branch == rec.Branch &&
+		prior.TaskDir == rec.TaskDir &&
+		prior.Proc == rec.Proc &&
+		prior.EmptySince.Equal(rec.EmptySince) &&
+		slices.Equal(prior.SeenTasks, rec.SeenTasks) &&
+		tasksEqual(prior.Tasks, rec.Tasks)
+}
+
+func tasksEqual(a, b []Task) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if !jsonBytesEqual(a[i].Raw, b[i].Raw) ||
+			a[i].ID != b[i].ID ||
+			a[i].Subject != b[i].Subject ||
+			a[i].Description != b[i].Description ||
+			a[i].ActiveForm != b[i].ActiveForm ||
+			a[i].Status != b[i].Status ||
+			!slices.Equal(a[i].Blocks, b[i].Blocks) ||
+			!slices.Equal(a[i].BlockedBy, b[i].BlockedBy) {
+			return false
+		}
+	}
+	return true
+}
+
+// jsonBytesEqual compares two JSON payloads ignoring insignificant ASCII
+// whitespace outside string literals. Save uses json.MarshalIndent, which
+// re-indents Task.Raw without changing tokens, whereas ReadTaskDir holds the
+// task file's original bytes.
+func jsonBytesEqual(a, b []byte) bool {
+	if bytes.Equal(a, b) {
+		return true
+	}
+	ia, ib := 0, 0
+	inStr := false
+	for {
+		if !inStr {
+			for ia < len(a) && isJSONSpace(a[ia]) {
+				ia++
+			}
+			for ib < len(b) && isJSONSpace(b[ib]) {
+				ib++
+			}
+		}
+		if ia >= len(a) || ib >= len(b) {
+			return ia == len(a) && ib == len(b)
+		}
+		ca, cb := a[ia], b[ib]
+		if ca != cb {
+			return false
+		}
+		ia++
+		ib++
+		if inStr {
+			switch ca {
+			case '\\':
+				if ia >= len(a) || ib >= len(b) || a[ia] != b[ib] {
+					return false
+				}
+				ia++
+				ib++
+			case '"':
+				inStr = false
+			}
+		} else if ca == '"' {
+			inStr = true
+		}
+	}
+}
+
+func isJSONSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
 }
 
 // Delete removes one session's record.

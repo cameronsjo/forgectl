@@ -171,6 +171,48 @@ func TestInstalledVersion_PrefersVersionsSymlink(t *testing.T) {
 	}
 }
 
+func TestInstalledVersion_PrefersMacOSBundleSymlink(t *testing.T) {
+	const bundleExec = "share/claude/versions/bundles/2.1.358@9f8e7d6c/claude.app/Contents/MacOS/claude"
+	t.Run("chained versions symlink to bundle", func(t *testing.T) {
+		root := installLayout(t, []string{bundleExec}, "")
+		verLink := filepath.Join(root, "share", "claude", "versions", "2.1.358")
+		if err := os.Symlink(filepath.Join(root, bundleExec), verLink); err != nil {
+			t.Fatal(err)
+		}
+		binLink := filepath.Join(root, "bin", "claude")
+		if err := os.MkdirAll(filepath.Dir(binLink), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(verLink, binLink); err != nil {
+			t.Fatal(err)
+		}
+		if err := CheckVersionsLink(binLink); err != nil {
+			t.Errorf("CheckVersionsLink(%s) = %v, want nil", binLink, err)
+		}
+		run := versionRunner("9.9.9 (Claude Code)", nil)
+		got, err := InstalledVersion(context.Background(), binLink, run)
+		if err != nil || got != "2.1.358" {
+			t.Fatalf("got %q, %v; want 2.1.358", got, err)
+		}
+		if len(run.Calls) != 0 {
+			t.Errorf("spawned --version despite a bundle symlink: %+v", run.Calls)
+		}
+	})
+
+	t.Run("direct symlink to bundle and capitalized Claude.app", func(t *testing.T) {
+		const capExec = "share/claude/versions/bundles/2.1.359/Claude.app/Contents/MacOS/Claude"
+		root := installLayout(t, []string{capExec}, capExec)
+		run := versionRunner("9.9.9 (Claude Code)", nil)
+		got, err := InstalledVersion(context.Background(), filepath.Join(root, "bin", "claude"), run)
+		if err != nil || got != "2.1.359" {
+			t.Fatalf("got %q, %v; want 2.1.359", got, err)
+		}
+		if len(run.Calls) != 0 {
+			t.Errorf("spawned --version despite a bundle symlink: %+v", run.Calls)
+		}
+	})
+}
+
 func TestInstalledVersion_FallsBackToVersionFlag(t *testing.T) {
 	for name, tc := range map[string]struct {
 		files []string
@@ -180,6 +222,8 @@ func TestInstalledVersion_FallsBackToVersionFlag(t *testing.T) {
 		"plain file named like a version": {files: []string{"opt/2.1"}, bin: "opt/2.1"},
 		"symlink outside a versions dir":  {files: []string{"opt/2.1.290"}, link: "opt/2.1.290", bin: "bin/claude"},
 		"pre-release version dir entry":   {files: []string{"versions/2.1.286-beta"}, link: "versions/2.1.286-beta", bin: "bin/claude"},
+		"pre-release bundle dir entry":    {files: []string{"versions/bundles/2.1.358-beta@abc/claude.app/Contents/MacOS/claude"}, link: "versions/bundles/2.1.358-beta@abc/claude.app/Contents/MacOS/claude", bin: "bin/claude"},
+		"bundle dir with empty hash":      {files: []string{"versions/bundles/2.1.358@/claude.app/Contents/MacOS/claude"}, link: "versions/bundles/2.1.358@/claude.app/Contents/MacOS/claude", bin: "bin/claude"},
 		"binary does not exist":           {bin: "nowhere/claude"},
 	} {
 		t.Run(name, func(t *testing.T) {
