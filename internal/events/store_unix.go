@@ -5,7 +5,6 @@
 package events
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -18,6 +17,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/cameronsjo/forgectl/internal/jsonl"
 	"github.com/cameronsjo/forgectl/internal/privdir"
 )
 
@@ -239,9 +239,11 @@ func readLines(dir int, name string) ([][]byte, error) {
 		return nil, nil
 	}
 	var out [][]byte
-	sc := bufio.NewScanner(io.LimitReader(f, 2*maxLogBytes))
-	sc.Buffer(make([]byte, 0, 4096), 64<<10)
+	sc := jsonl.NewScanner(io.LimitReader(f, 2*maxLogBytes), 64<<10)
 	for sc.Scan() {
+		if sc.TooLong() {
+			continue
+		}
 		if line := bytes.TrimSpace(sc.Bytes()); len(line) > 0 {
 			out = append(out, append([]byte(nil), line...))
 		}
