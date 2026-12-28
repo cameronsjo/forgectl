@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/cameronsjo/forgectl/internal/clihost"
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/fangsafe/fangsafetest"
 	"github.com/cameronsjo/forgectl/internal/module"
@@ -30,7 +31,7 @@ func runWithProbe(t *testing.T, unsafe bool, args ...string) (string, string, in
 	root.SilenceErrors = true
 	root.AddCommand(
 		&cobra.Command{Use: "fail", RunE: func(*cobra.Command, []string) error { return errors.New("it broke") }},
-		&cobra.Command{Use: "silent", RunE: func(*cobra.Command, []string) error { return &silentCodedError{code: 3} }},
+		&cobra.Command{Use: "silent", RunE: func(*cobra.Command, []string) error { return clihost.NewSilentCodedError(3) }},
 	)
 	var out, errOut bytes.Buffer
 	root.SetOut(&out)

@@ -156,6 +156,11 @@ func execute(ctx context.Context) error {
 	// they are not reachable from a call site.
 	normalizeColorEnv()
 
+	args := normalizeArgs(processArgs())
+	if handled, err := tryCompanionFastPath(args, currentExternalCommandRuntime()); handled {
+		return err
+	}
+
 	// Both steps below return before fang exists and before the config gate,
 	// so a failure here reports itself through preFangFailure: its own line,
 	// or under --json the verb's one failure object. The tree does not exist
@@ -169,7 +174,6 @@ func execute(ctx context.Context) error {
 	var legacyBoundary *config.LegacyMigrationBoundary
 	var cfg config.Config
 	defaultRoot := func() *cobra.Command { return buildRoot(productionDeps(config.Config{}, nil, io.Discard)) }
-	args := normalizeArgs(processArgs())
 	env, err := captureEnvSnapshot()
 	if err != nil {
 		if !invokesHookVerb(args) {
@@ -227,7 +231,7 @@ func execute(ctx context.Context) error {
 		}
 	}
 
-	if handled, err := tryExtensionRungs(root, args, defaultExternalCommandRuntime()); handled {
+	if handled, err := tryExtensionRungs(root, args, currentExternalCommandRuntime()); handled {
 		return err
 	}
 
@@ -727,7 +731,7 @@ func runHubVerb(ctx context.Context, deps module.Deps, root *cobra.Command, argv
 			return err
 		}
 	}
-	if handled, err := tryExtensionRungs(root, argv, defaultExternalCommandRuntime()); handled {
+	if handled, err := tryExtensionRungs(root, argv, currentExternalCommandRuntime()); handled {
 		return err
 	}
 	return execDispatch(ctx, deps, root, argv, th)

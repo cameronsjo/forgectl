@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0 WITH Commons-Clause
+
 package docscli
 
 import (
@@ -5,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/cameronsjo/forgectl/internal/clihost"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -36,7 +39,7 @@ func docsFail(cmd *cobra.Command, verb, root string, err error, code int, asJSON
 	if !asJSON {
 		return WithExitCode(err, code)
 	}
-	obj := docsErrorJSON{Error: jsonErrorText(err), Code: code, Root: root}
+	obj := docsErrorJSON{Error: clihost.JSONErrorText(err), Code: code, Root: root}
 	if encErr := termsafe.JSONEncoder(cmd.ErrOrStderr()).Encode(obj); encErr != nil {
 		return WithExitCode(fmt.Errorf("%s: encode error: %w", verb, encErr), code)
 	}
@@ -58,7 +61,7 @@ func docsFlagError(verb string) func(*cobra.Command, error) error {
 func docsArgs(verb string, inner cobra.PositionalArgs) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, args []string) error {
 		if err := inner(cmd, args); err != nil {
-			return docsFail(cmd, verb, "", usageArgError(cmd, args, err), 2, jsonFlagParsed(cmd))
+			return docsFail(cmd, verb, "", clihost.UsageArgError(cmd, args, err), 2, jsonFlagParsed(cmd))
 		}
 		return nil
 	}
