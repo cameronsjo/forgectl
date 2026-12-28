@@ -111,10 +111,11 @@ type Session struct {
 // carried alongside the name so the picker and `resume ls --json` can say
 // where a label came from — an ai-title is a guess, a /rename name is not.
 const (
-	NameFromRename  = "rename"
-	NameFromStore   = "store"
-	NameFromAITitle = "ai-title"
-	NameFromLane    = "lane"
+	NameFromRename      = "rename"
+	NameFromStore       = "store"
+	NameFromCustomTitle = "custom-title"
+	NameFromAITitle     = "ai-title"
+	NameFromLane        = "lane"
 )
 
 // Opts tunes a Scan.
@@ -140,6 +141,12 @@ type Opts struct {
 	// LiveOnly and ParkedOnly each keep only the running, or only the parked,
 	// sessions. Limit still applies.
 	LiveOnly, ParkedOnly bool
+	// ExactID short-circuits Scan when Filter names an existing session's
+	// exact ID: only that session's records and transcript are read, and it is
+	// returned alone. When no session has that exact ID (or it is excluded by
+	// IncludeLive/LiveOnly/ParkedOnly), Scan falls back to the normal
+	// substring scan so hex-prefix and folder-substring filters keep working.
+	ExactID bool
 }
 
 // DefaultLimit is how many sessions `forgectl resume` shows when unbounded.
@@ -171,6 +178,15 @@ type historyRecord struct {
 func Scan(p Paths, opts Opts) ([]Session, error) {
 	if opts.Limit <= 0 {
 		opts.Limit = DefaultLimit
+	}
+	if opts.ExactID && validSessionID(opts.Filter) {
+		s, ok, err := lookupID(p, opts)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			return []Session{s}, nil
+		}
 	}
 
 	byID, err := scanHistory(p.historyPath())
@@ -208,68 +224,15 @@ func Scan(p Paths, opts Opts) ([]Session, error) {
 
 	sessions := make([]*Session, 0, len(byID))
 	for _, s := range byID {
-		s.Repo = repoName(s.Cwd)
-		if snap, ok := store[s.ID]; ok {
-			s.Tasks = snap.Tasks
-			s.TaskDir = snap.TaskDir
-			if s.Cwd == "" {
-				s.Cwd = snap.Cwd
-			}
-			// A snapshot is written at every turn end, so LastSeen can be
-			// newer than the last recorded prompt — and once the registry
-			// entry is pruned at process exit it may be the only surviving
-			// activity signal. Widening here (not just when the id is new)
-			// keeps a session from sorting below its true recency, or
-			// falling out of the limit cut altogether.
-			if snap.LastSeen.After(s.LastActive) {
-				s.LastActive = snap.LastSeen
-			}
-			if snap.Name != "" {
-				s.Name, s.NameSource = snap.Name, NameFromStore
-			}
-			if snap.Version != "" {
-				s.Version = snap.Version
-			}
-			if snap.Branch != "" {
-				s.Branch = snap.Branch
-			}
-		}
+		var regPtr *RegistryEntry
 		if e, ok := reg[s.ID]; ok {
-			s.Version, s.Live = e.Version, e.Live
-			// A pid is reported only while it is live. A stale <pid>.json
-			// left by a crash names a process that is gone (or a reused
-			// pid that is someone else's), and `resume ls --json` promises
-			// pid absent unless live.
-			if e.Live {
-				s.Pid = e.Pid
-			}
-			if e.Cwd != "" {
-				s.Cwd, s.Repo = e.Cwd, repoName(e.Cwd)
-			}
-			// The registry reports activity a prompt does not: a session
-			// working through a long turn has a fresh updatedAt and a
-			// stale last prompt, and "when was I last in this" is what
-			// the ordering answers.
-			if u := e.Updated(); u.After(s.LastActive) {
-				s.LastActive = u
-			}
-			// The registry's name is the /rename name straight from the
-			// live process: the highest authority there is.
-			if e.Name != "" {
-				s.Name, s.NameSource = e.Name, NameFromRename
-			}
+			regPtr = &e
 		}
-		if m, ok := parked[s.ID]; ok && !s.Live {
-			s.ParkedAt = m.ParkedAt
-			// Where the parked process ran, which history can disagree with.
-			if m.Cwd != "" {
-				s.Cwd, s.Repo = m.Cwd, repoName(m.Cwd)
-			}
+		var parkedPtr *ParkedMark
+		if m, ok := parked[s.ID]; ok {
+			parkedPtr = &m
 		}
-		if !opts.IncludeLive && s.Live {
-			continue
-		}
-		if (opts.LiveOnly && !s.Live) || (opts.ParkedOnly && s.ParkedAt.IsZero()) {
+		if !applySessionSources(s, store[s.ID], regPtr, parkedPtr, opts) {
 			continue
 		}
 		sessions = append(sessions, s)
@@ -307,7 +270,8 @@ func Scan(p Paths, opts Opts) ([]Session, error) {
 		pool = len(sessions)
 	}
 
-	out := collect(p, sessions[:pool], opts)
+	var idx projectIndex
+	out := collect(p, sessions[:pool], opts, &idx)
 
 	// A bounded search that comes back short is not the same as nothing
 	// more being there. When the pool does not fill the page, a match past it
@@ -317,17 +281,135 @@ func Scan(p Paths, opts Opts) ([]Session, error) {
 	// widen to everything whenever the pool comes back short. Sessions the
 	// pool already enriched are not read again.
 	if len(out) < opts.Limit && opts.Filter != "" && pool < len(sessions) {
-		out = collect(p, sessions, opts)
+		out = collect(p, sessions, opts, &idx)
 	}
 	return out, nil
 }
 
+// applySessionSources folds store, registry, and parked records onto s and
+// reports whether s survives opts' liveness and parked filters. Shared by Scan
+// and lookupID so field precedence cannot drift between the two paths.
+func applySessionSources(s *Session, snap *Record, reg *RegistryEntry, parked *ParkedMark, opts Opts) bool {
+	s.Repo = repoName(s.Cwd)
+	if snap != nil {
+		s.Tasks = snap.Tasks
+		s.TaskDir = snap.TaskDir
+		if s.Cwd == "" {
+			s.Cwd = snap.Cwd
+		}
+		// A snapshot is written at every turn end, so LastSeen can be
+		// newer than the last recorded prompt — and once the registry
+		// entry is pruned at process exit it may be the only surviving
+		// activity signal. Widening here (not just when the id is new)
+		// keeps a session from sorting below its true recency, or
+		// falling out of the limit cut altogether.
+		if snap.LastSeen.After(s.LastActive) {
+			s.LastActive = snap.LastSeen
+		}
+		if snap.Name != "" {
+			s.Name, s.NameSource = snap.Name, NameFromStore
+		}
+		if snap.Version != "" {
+			s.Version = snap.Version
+		}
+		if snap.Branch != "" {
+			s.Branch = snap.Branch
+		}
+	}
+	if reg != nil {
+		s.Version, s.Live = reg.Version, reg.Live
+		// A pid is reported only while it is live. A stale <pid>.json
+		// left by a crash names a process that is gone (or a reused
+		// pid that is someone else's), and `resume ls --json` promises
+		// pid absent unless live.
+		if reg.Live {
+			s.Pid = reg.Pid
+		}
+		if reg.Cwd != "" {
+			s.Cwd, s.Repo = reg.Cwd, repoName(reg.Cwd)
+		}
+		// The registry reports activity a prompt does not: a session
+		// working through a long turn has a fresh updatedAt and a
+		// stale last prompt, and "when was I last in this" is what
+		// the ordering answers.
+		if u := reg.Updated(); u.After(s.LastActive) {
+			s.LastActive = u
+		}
+		// The registry's name is the /rename name straight from the
+		// live process: the highest authority there is.
+		if reg.Name != "" {
+			s.Name, s.NameSource = reg.Name, NameFromRename
+		}
+	}
+	if parked != nil && !s.Live {
+		s.ParkedAt = parked.ParkedAt
+		// Where the parked process ran, which history can disagree with.
+		if parked.Cwd != "" {
+			s.Cwd, s.Repo = parked.Cwd, repoName(parked.Cwd)
+		}
+	}
+	if !opts.IncludeLive && s.Live {
+		return false
+	}
+	if (opts.LiveOnly && !s.Live) || (opts.ParkedOnly && s.ParkedAt.IsZero()) {
+		return false
+	}
+	return true
+}
+
+// lookupID resolves a single session by exact ID without decoding other
+// sessions' history lines, store files, or transcripts. The caller has already
+// checked validSessionID(opts.Filter).
+func lookupID(p Paths, opts Opts) (Session, bool, error) {
+	id := opts.Filter
+	s, err := scanHistoryID(p.historyPath(), id)
+	if err != nil {
+		return Session{}, false, err
+	}
+	var snapPtr *Record
+	if snap, ok := Load(p.StoreDir, id); ok {
+		snapPtr = snap
+	}
+	var regPtr *RegistryEntry
+	if e, ok := readRegistryID(p.registryDir(), id); ok {
+		regPtr = &e
+	}
+	var parkedPtr *ParkedMark
+	if m, ok := loadParkedMark(p.StoreDir, id); ok {
+		parkedPtr = &m
+	}
+	if s == nil {
+		switch {
+		case snapPtr != nil:
+			s = &Session{ID: id, Cwd: snapPtr.Cwd, LastActive: snapPtr.LastSeen}
+		case regPtr != nil:
+			s = &Session{ID: id, Cwd: regPtr.Cwd, LastActive: regPtr.Updated()}
+		case parkedPtr != nil:
+			s = &Session{ID: id, Cwd: parkedPtr.Cwd, LastActive: parkedPtr.ParkedAt}
+		default:
+			return Session{}, false, nil
+		}
+	}
+	if !applySessionSources(s, snapPtr, regPtr, parkedPtr, opts) {
+		return Session{}, false, nil
+	}
+	enrich(p, s, nil)
+	return *s, true, nil
+}
+
 // collect enriches candidates in order and keeps the ones matching the filter,
 // stopping at Limit.
-func collect(p Paths, candidates []*Session, opts Opts) []Session {
+func collect(p Paths, candidates []*Session, opts Opts, idx *projectIndex) []Session {
 	out := make([]Session, 0, opts.Limit)
 	for _, s := range candidates {
-		enrich(p, s)
+		// When s already holds a higher-precedence name (rename or store),
+		// enrich can only populate s.Branch, which Matches never inspects —
+		// so a non-matching candidate can be rejected without opening its
+		// transcript.
+		if opts.Filter != "" && s.Name != "" && !Matches(*s, opts.Filter) {
+			continue
+		}
+		enrich(p, s, idx)
 		if !Matches(*s, opts.Filter) {
 			continue
 		}
@@ -413,6 +495,47 @@ func scanHistory(path string) (map[string]*Session, error) {
 	return byID, nil
 }
 
+// scanHistoryID extracts the history record for a single session ID, skipping
+// JSON decoding on every line that does not mention id.
+func scanHistoryID(path, id string) (*Session, error) {
+	f, err := openRegular(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, termsafe.Error(err)
+	}
+	defer func() { _ = f.Close() }()
+
+	needle := []byte(id)
+	var s *Session
+	forEachLineUpTo(f, historyLineMax, func(line []byte) bool {
+		if !bytes.Contains(line, needle) {
+			return false
+		}
+		var rec historyRecord
+		if json.Unmarshal(line, &rec) != nil || rec.SessionID != id {
+			return false
+		}
+		ts := time.UnixMilli(rec.Timestamp)
+		if s == nil {
+			s = &Session{
+				ID: rec.SessionID, Cwd: rec.Project,
+				LastPrompt: firstLine(workerTask(rec.Display)), LastActive: ts,
+			}
+			return false
+		}
+		if ts.After(s.LastActive) {
+			s.LastActive, s.LastPrompt = ts, firstLine(workerTask(rec.Display))
+			if rec.Project != "" {
+				s.Cwd = rec.Project
+			}
+		}
+		return false
+	})
+	return s, nil
+}
+
 // repoName is the picker's repo column. filepath.Base is not enough on its
 // own: it answers "." for an empty path, and a session recovered from a store
 // record with no cwd would show a bare dot where a repo name belongs.
@@ -473,19 +596,24 @@ func firstLine(s string) string {
 }
 
 // enrich fills in what only the transcript and the per-repo lane file know:
-// the git branch, the ai-title fallback name, and the lane name below it.
-// Both reads are best-effort — a session with neither is still resumable.
-func enrich(p Paths, s *Session) {
+// the git branch, the custom-title or ai-title fallback name, and the lane
+// name below it. Both reads are best-effort — a session with neither is still
+// resumable.
+func enrich(p Paths, s *Session, idx *projectIndex) {
 	if s.enriched {
 		return
 	}
 	s.enriched = true
-	branch, title := readTranscript(p, s.ID, s.Cwd, nil)
-	if s.Branch == "" {
-		s.Branch = branch
-	}
-	if s.Name == "" && title != "" {
-		s.Name, s.NameSource = title, NameFromAITitle
+	needBranch := s.Branch == ""
+	needTitle := s.Name == ""
+	if needBranch || needTitle {
+		branch, title, titleSource := readTranscriptNeeds(p, s.ID, s.Cwd, idx, needBranch, needTitle)
+		if needBranch {
+			s.Branch = branch
+		}
+		if needTitle && title != "" {
+			s.Name, s.NameSource = title, titleSource
+		}
 	}
 	if s.Name == "" {
 		if lane := readLaneName(s.Cwd, s.ID); lane != "" {
@@ -496,9 +624,10 @@ func enrich(p Paths, s *Session) {
 
 // transcriptRecord is the subset of a transcript line we read.
 type transcriptRecord struct {
-	Type      string `json:"type"`
-	GitBranch string `json:"gitBranch"`
-	AITitle   string `json:"aiTitle"`
+	Type        string `json:"type"`
+	GitBranch   string `json:"gitBranch"`
+	CustomTitle string `json:"customTitle"`
+	AITitle     string `json:"aiTitle"`
 }
 
 // transcriptBufSize is the read buffer for a transcript line (and the piece
@@ -508,10 +637,17 @@ type transcriptRecord struct {
 // we want lives on one.
 const transcriptBufSize = 64 << 10 // 64 KiB
 
-// transcriptTailSize is how much of a transcript's end readTranscript reads
-// for the current git branch. Every user and assistant record carries
-// gitBranch, so the last one sits within the final few records.
+// transcriptTailSize is how much of a transcript's end readTranscriptNeeds
+// reads for the current git branch and latest custom-title or ai-title. Every
+// user and assistant record carries gitBranch, renamed sessions emit
+// custom-title on every turn, and Claude Code re-emits ai-title near EOF.
 const transcriptTailSize = 256 << 10 // 256 KiB
+
+// transcriptHeadSize bounds the fallback read from byte 0 when the tail window
+// lacked a title or branch on a transcript larger than transcriptTailSize.
+// Over half of large transcripts carry no ai-title anywhere, so an unbounded
+// forward scan would stream gigabytes of middle turns to find nothing.
+const transcriptHeadSize = 256 << 10 // 256 KiB
 
 // historyLineMax bounds one history.jsonl line. A history record carries its
 // pasted prompt inline, so lines run to megabytes and each one is a session we
@@ -564,6 +700,15 @@ func forEachLineUpTo(r io.Reader, limit int, fn func(line []byte) (stop bool)) {
 	skipping := false
 	for {
 		piece, err := br.ReadSlice('\n')
+		if len(long) == 0 && !skipping && !errors.Is(err, bufio.ErrBufferFull) {
+			if len(piece) > 0 && len(piece) <= limit && fn(piece) {
+				return
+			}
+			if err != nil {
+				return
+			}
+			continue
+		}
 		if !skipping {
 			long = append(long, piece...)
 			skipping = len(long) > limit
@@ -581,50 +726,61 @@ func forEachLineUpTo(r io.Reader, limit int, fn func(line []byte) (stop bool)) {
 	}
 }
 
-// readTranscript pulls the current git branch and the ai-title out of a
-// session's transcript.
+// readTranscript pulls the current git branch and the transcript title
+// (custom-title over ai-title) out of a session's transcript.
 //
-// It STREAMS rather than reading the file whole, and that is the point: a
-// transcript is tens of megabytes and Scan calls this once per candidate
-// session — up to Limit*prefilterFactor of them when a filter is set. The
-// title appears within the first handful of records, so the forward pass
-// stops there. The branch is the LAST gitBranch, since a session that
-// switched branches is on the one it switched to (#1705), and that record
-// sits near the end; so the branch comes from the final transcriptTailSize
-// bytes, and the forward pass reads the whole file for it only when the tail
-// held none. Either way the common case touches a few hundred kilobytes per
-// session instead of the whole file.
-//
-// The substring pre-filter is the second half: a transcript is almost entirely
-// message bodies, and only a small minority of lines carry either field, so
-// most lines are rejected without a JSON decode.
+// It reads the final transcriptTailSize bytes first for both fields — where the
+// latest gitBranch, re-emitted custom-title, and re-emitted ai-title sit — and
+// falls back to a bounded transcriptHeadSize head read only when a large
+// transcript's tail lacked one of them, never streaming multi-megabyte middle
+// turns when a session has no ai-title at all.
 func readTranscript(p Paths, id, cwd string, idx *projectIndex) (branch, title string) {
+	branch, title, _ = readTranscriptNeeds(p, id, cwd, idx, true, true)
+	return branch, title
+}
+
+func readTranscriptNeeds(p Paths, id, cwd string, idx *projectIndex, needBranch, needTitle bool) (branch, title, titleSource string) {
+	if !needBranch && !needTitle {
+		return "", "", ""
+	}
 	path := transcriptPath(p, id, cwd, idx)
 	if path == "" {
-		return "", ""
+		return "", "", ""
 	}
 	f, err := openRegular(path)
 	if err != nil {
-		return "", ""
+		return "", "", ""
 	}
 	defer func() { _ = f.Close() }()
 
 	fi, err := f.Stat()
 	if err != nil {
-		return "", ""
+		return "", "", ""
 	}
-	branch = lastBranch(f, fi.Size())
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return branch, ""
-	}
-	// When the tail held no branch, and did not already cover the whole
-	// file, the forward pass keeps the last branch it sees instead.
-	scanBranch := branch == "" && fi.Size() > transcriptTailSize
+	size := fi.Size()
+	off := max(size-transcriptTailSize, 0)
+	branch, title, titleSource = tailTranscript(f, off, needBranch, needTitle)
 
-	forEachLine(f, func(line []byte) bool {
+	// When the tail already started at byte 0, nothing earlier exists.
+	// Otherwise fall back to a bounded read of the head (never past off or
+	// transcriptHeadSize) so an early-only ai-title or gitBranch still
+	// resolves without streaming gigabytes of middle turns.
+	scanBranch := needBranch && branch == "" && off > 0
+	scanTitle := needTitle && title == "" && off > 0
+	if !scanBranch && !scanTitle {
+		return branch, title, titleSource
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return branch, title, titleSource
+	}
+
+	headBytes := min(off, int64(transcriptHeadSize))
+	var headCustom, headAI string
+	forEachLine(io.LimitReader(f, headBytes), func(line []byte) bool {
 		hasBranch := scanBranch && bytes.Contains(line, []byte(`"gitBranch"`))
-		wantsTitle := title == "" && bytes.Contains(line, []byte(`"ai-title"`))
-		if !hasBranch && !wantsTitle {
+		hasCustom := scanTitle && bytes.Contains(line, []byte(`"custom-title"`))
+		hasAI := scanTitle && headCustom == "" && bytes.Contains(line, []byte(`"ai-title"`))
+		if !hasBranch && !hasCustom && !hasAI {
 			return false
 		}
 		var rec transcriptRecord
@@ -634,21 +790,31 @@ func readTranscript(p Paths, id, cwd string, idx *projectIndex) (branch, title s
 		if hasBranch && rec.GitBranch != "" {
 			branch = rec.GitBranch
 		}
-		if wantsTitle && rec.Type == "ai-title" && rec.AITitle != "" {
-			title = rec.AITitle
+		if hasCustom && rec.Type == "custom-title" && rec.CustomTitle != "" {
+			headCustom = rec.CustomTitle
 		}
-		return !scanBranch && title != ""
+		if hasAI && rec.Type == "ai-title" && rec.AITitle != "" {
+			headAI = rec.AITitle
+		}
+		return false
 	})
-	return branch, title
+	if scanTitle {
+		switch {
+		case headCustom != "":
+			title, titleSource = headCustom, NameFromCustomTitle
+		case headAI != "":
+			title, titleSource = headAI, NameFromAITitle
+		}
+	}
+	return branch, title, titleSource
 }
 
-// lastBranch returns the last gitBranch recorded in the final
-// transcriptTailSize bytes of f, or "" when none is there. A read that starts
+// tailTranscript scans from off to EOF in one pass for the latest gitBranch
+// and latest title (custom-title outranking ai-title). A read that starts
 // mid-file drops the partial line it lands in.
-func lastBranch(f *os.File, size int64) string {
-	off := max(size-transcriptTailSize, 0)
+func tailTranscript(f *os.File, off int64, needBranch, needTitle bool) (branch, title, titleSource string) {
 	if _, err := f.Seek(off, io.SeekStart); err != nil {
-		return ""
+		return "", "", ""
 	}
 	r := bufio.NewReaderSize(f, transcriptBufSize)
 	if off > 0 {
@@ -659,22 +825,41 @@ func lastBranch(f *os.File, size int64) string {
 				break
 			}
 			if !errors.Is(err, bufio.ErrBufferFull) {
-				return ""
+				return "", "", ""
 			}
 		}
 	}
-	branch := ""
+	var customTitle, aiTitle string
 	forEachLine(r, func(line []byte) bool {
-		if !bytes.Contains(line, []byte(`"gitBranch"`)) {
+		hasBranch := needBranch && bytes.Contains(line, []byte(`"gitBranch"`))
+		hasCustom := needTitle && bytes.Contains(line, []byte(`"custom-title"`))
+		hasAI := needTitle && customTitle == "" && bytes.Contains(line, []byte(`"ai-title"`))
+		if !hasBranch && !hasCustom && !hasAI {
 			return false
 		}
 		var rec transcriptRecord
-		if json.Unmarshal(line, &rec) == nil && rec.GitBranch != "" {
+		if json.Unmarshal(line, &rec) != nil {
+			return false
+		}
+		if hasBranch && rec.GitBranch != "" {
 			branch = rec.GitBranch
+		}
+		if hasCustom && rec.Type == "custom-title" && rec.CustomTitle != "" {
+			customTitle = rec.CustomTitle
+		}
+		if hasAI && rec.Type == "ai-title" && rec.AITitle != "" {
+			aiTitle = rec.AITitle
 		}
 		return false
 	})
-	return branch
+	switch {
+	case customTitle != "":
+		return branch, customTitle, NameFromCustomTitle
+	case aiTitle != "":
+		return branch, aiTitle, NameFromAITitle
+	default:
+		return branch, "", ""
+	}
 }
 
 // transcriptPath locates <projects>/<slug>/<id>.jsonl. The slug is the cwd
@@ -695,6 +880,9 @@ func transcriptPath(p Paths, id, cwd string, idx *projectIndex) string {
 		if _, err := os.Stat(guess); err == nil {
 			return guess
 		}
+	}
+	if idx != nil {
+		return idx.find(p, name)
 	}
 	dirs, err := idx.list(p)
 	if err != nil {

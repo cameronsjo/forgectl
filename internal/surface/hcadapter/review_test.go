@@ -7,7 +7,13 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/surface/backend"
 )
 
 // TestCoreAnswers_OnlyForTheSelectedListeningCore: `pr list` runs hc only after
@@ -94,5 +100,83 @@ func TestLabelReview_RefusesAKeyThatIsNotADigest(t *testing.T) {
 		if err := a.LabelReview(key, false); err == nil || a.labels != nil {
 			t.Errorf("LabelReview(%q) = %v, labels %v; want a refusal", key, err, a.labels)
 		}
+	}
+}
+
+func TestReviews_FetchesTerminalsConcurrentlyInListingOrder(t *testing.T) {
+	tag, err := backend.NewRecoveryTag()
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := tag.OwnershipName()
+	const digest = "abcdefghijklmnopqrstuvwxyz234567"
+	replies := map[string]string{
+		"t1": `{"address":"t1","created_ms":1700000000001,"state":"live","labels":{"forgectl.surface":"` + owner + `","forgectl.review":"` + digest + `"}}`,
+		"t3": `{"address":"t3","created_ms":1700000000003,"state":"finished","labels":{"forgectl.surface":"` + owner + `","forgectl.review":"` + digest + `"}}`,
+		"t5": `{"address":"t5","created_ms":1700000000005,"state":"live","labels":{"forgectl.surface":"` + owner + `","forgectl.review":"` + digest + `"}}`,
+	}
+	allKnown := map[string]string{
+		"t1": "", "t2": "", "t3": "", "t4": "", "t5": "", "m5/t9": "",
+	}
+
+	var active, maxActive, remoteGets atomic.Int32
+	runner := &exec.FakeSensitiveRunner{RunFunc: func(cmd exec.SensitiveCommand) (exec.SensitiveResult, error) {
+		switch verbOf(cmd) {
+		case "server":
+			return ok(`{"core":{"id":"core-1","name":"m"}}`), nil
+		case "ls":
+			return ok(`{"hidden_finished":0,"terminals":[{"address":"t1"},{"address":"t2"},{"address":"m5/t9"},{"address":"t3"},{"address":"t4"},{"address":"t5"}]}`), nil
+		case "get":
+			addr := lastAddress(cmd, allKnown)
+			if addr == "m5/t9" {
+				remoteGets.Add(1)
+			}
+			cur := active.Add(1)
+			for {
+				prev := maxActive.Load()
+				if cur <= prev || maxActive.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			if addr == "t1" {
+				time.Sleep(30 * time.Millisecond)
+			} else {
+				time.Sleep(10 * time.Millisecond)
+			}
+			active.Add(-1)
+			if addr == "t2" {
+				return fail(cmd.Kind, `{"error":{"kind":"not_found","message":"gone"}}`, 3)
+			}
+			if addr == "t4" {
+				return fail(cmd.Kind, `{"error":{"kind":"internal","message":"wedged"}}`, 1)
+			}
+			return ok(replies[addr]), nil
+		}
+		return fail(cmd.Kind, `{}`, 1)
+	}}
+
+	a, err := New(runner, "/usr/local/bin/hc", func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, got, err := a.Reviews(context.Background())
+	if err != nil {
+		t.Fatalf("Reviews: %v", err)
+	}
+	var addrs []string
+	for _, r := range got {
+		addrs = append(addrs, r.Address)
+	}
+	if want := []string{"t1", "t3", "t4", "t5"}; !slices.Equal(addrs, want) {
+		t.Fatalf("Reviews addresses = %v, want %v", addrs, want)
+	}
+	if !got[1].Finished || !got[2].Unreadable || got[0].Unreadable || got[3].Unreadable {
+		t.Fatalf("Reviews records = %+v", got)
+	}
+	if remoteGets.Load() != 0 {
+		t.Fatalf("remote address m5/t9 reached hc get %d time(s)", remoteGets.Load())
+	}
+	if peak := maxActive.Load(); peak < 2 {
+		t.Fatalf("peak concurrent hc get = %d, want >= 2", peak)
 	}
 }

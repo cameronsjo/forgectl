@@ -5,7 +5,18 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
+)
+
+type cwdSymlinkResolution struct {
+	clean    string
+	resolved string
+}
+
+var (
+	evalCWDSymlinks = filepath.EvalSymlinks
+	lastResolvedCWD atomic.Pointer[cwdSymlinkResolution]
 )
 
 // claudeSettingsFiles are the project settings files Claude Code reads from
@@ -49,9 +60,16 @@ func SettingsRoot(cwd string) string {
 }
 
 func settingsRoot(cwd, userConfigDir string) string {
-	start, err := filepath.EvalSymlinks(filepath.Clean(cwd))
-	if err != nil {
-		return cwd
+	clean := filepath.Clean(cwd)
+	var start string
+	if cached := lastResolvedCWD.Swap(nil); cached != nil && cached.clean == clean {
+		start = cached.resolved
+	} else {
+		var err error
+		start, err = evalCWDSymlinks(clean)
+		if err != nil {
+			return cwd
+		}
 	}
 	if own, err := hasClaudeSettings(start); err != nil || own {
 		return cwd
@@ -62,10 +80,10 @@ func settingsRoot(cwd, userConfigDir string) string {
 			return cwd
 		}
 		if isRoot {
-			if dir == start || isUserConfigDir(filepath.Join(dir, ".claude"), userConfigDir) {
+			if dir == start {
 				return cwd
 			}
-			if has, err := hasClaudeSettings(dir); err == nil && has {
+			if has, err := hasClaudeSettings(dir); err == nil && has && !isUserConfigDir(filepath.Join(dir, ".claude"), userConfigDir) {
 				return dir
 			}
 			return cwd

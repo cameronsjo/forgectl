@@ -153,14 +153,24 @@ func (r Runner) Tick(ctx context.Context) error {
 	return r.Store.lock(nil, func() error {
 		ctx, stop := r.guard(ctx)
 		defer stop()
-		jobs, states, err := r.load()
+		jobs, states, changed, err := r.load()
 		if err != nil {
 			return err
 		}
-		if err := r.Store.save(states); err != nil {
-			return err
+		if changed {
+			if err := r.Store.save(states); err != nil {
+				return err
+			}
 		}
 		for _, first := range jobs {
+			when, err := first.When()
+			if err != nil {
+				return err
+			}
+			// In local time: an at slot is a wall-clock time.
+			if !when.Due(states[first.Name].base().Local(), r.Now()) {
+				continue
+			}
 			now, err := r.Jobs()
 			if err != nil {
 				return err
@@ -168,14 +178,6 @@ func (r Runner) Tick(ctx context.Context) error {
 			job, ok := find(now, first.Name)
 			if !ok || When(job) != states[job.Name].Schedule {
 				continue // removed or rescheduled since; the next tick sees to it
-			}
-			when, err := job.When()
-			if err != nil {
-				return err
-			}
-			// In local time: an at slot is a wall-clock time.
-			if !when.Due(states[job.Name].base().Local(), r.Now()) {
-				continue
 			}
 			if ctx.Err() != nil {
 				return nil // told to stop; the rest stay due
@@ -202,7 +204,7 @@ func (r Runner) RunNow(ctx context.Context, name string, dryRun bool, onWait fun
 	err := r.Store.lock(onWait, func() error {
 		ctx, stop := r.guard(ctx)
 		defer stop()
-		jobs, states, err := r.load()
+		jobs, states, _, err := r.load()
 		if err != nil {
 			return err
 		}
@@ -230,19 +232,19 @@ func (r Runner) guard(ctx context.Context) (context.Context, context.CancelFunc)
 	return r.Guard(ctx)
 }
 
-// load reads the jobs and their state, brought in line. The caller holds the
-// lock.
-func (r Runner) load() ([]config.ScheduleJob, map[string]JobState, error) {
+// load reads the jobs and their state, brought in line, and reports whether
+// reconcile changed states. The caller holds the lock.
+func (r Runner) load() ([]config.ScheduleJob, map[string]JobState, bool, error) {
 	jobs, err := r.Jobs()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	states, err := r.Store.Load()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
-	r.reconcile(jobs, states)
-	return jobs, states, nil
+	changed := r.reconcile(jobs, states)
+	return jobs, states, changed, nil
 }
 
 func find(jobs []config.ScheduleJob, name string) (config.ScheduleJob, bool) {
@@ -262,11 +264,14 @@ func When(job config.ScheduleJob) string {
 	return "at " + job.At
 }
 
-// reconcile brings states in line with the declared jobs. The caller holds the
-// lock, so a run still marked running belongs to a process that died.
-func (r Runner) reconcile(jobs []config.ScheduleJob, states map[string]JobState) {
+// reconcile brings states in line with the declared jobs and reports whether
+// any entry was added, updated, or removed. The caller holds the lock, so a
+// run still marked running belongs to a process that died.
+func (r Runner) reconcile(jobs []config.ScheduleJob, states map[string]JobState) bool {
+	changed := false
 	for _, job := range jobs {
-		st := states[job.Name]
+		st, existed := states[job.Name]
+		prev := st
 		// A new schedule counts from now, as a new job does: its earlier
 		// slots were never promised, so none of them was missed.
 		if when := When(job); st.Schedule != when {
@@ -282,13 +287,29 @@ func (r Runner) reconcile(jobs []config.ScheduleJob, states map[string]JobState)
 		if st.Outcome == OutcomeRunning {
 			st.Outcome, st.Exit = OutcomeInterrupted, -1
 		}
+		if !existed || !sameJobState(prev, st) {
+			changed = true
+		}
 		states[job.Name] = st
 	}
 	for name := range states {
 		if _, ok := find(jobs, name); !ok {
 			delete(states, name)
+			changed = true
 		}
 	}
+	return changed
+}
+
+func sameJobState(a, b JobState) bool {
+	return a.FirstSeen.Equal(b.FirstSeen) &&
+		a.Schedule == b.Schedule &&
+		a.LastStart.Equal(b.LastStart) &&
+		a.LastEnd.Equal(b.LastEnd) &&
+		a.Outcome == b.Outcome &&
+		a.Exit == b.Exit &&
+		a.DryRun == b.DryRun &&
+		a.Trigger == b.Trigger
 }
 
 // run runs one job and records it. The start is saved first: if this process

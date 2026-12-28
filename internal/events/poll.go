@@ -35,19 +35,32 @@ func poll(ctx context.Context, st *Store, f Fetcher, now func() time.Time) (Poll
 	if err != nil {
 		return PollResult{}, err
 	}
+	refs := w.Refs()
+	if len(refs) == 0 {
+		return PollResult{}, nil
+	}
 	var res PollResult
 	var snaps []PRState
-	for _, ref := range w.Refs() {
-		if ctx.Err() != nil {
-			return res, ctx.Err()
-		}
-		snap, err := f.Fetch(ctx, ref)
+	if bf, ok := f.(BatchFetcher); ok {
+		var err error
+		snaps, res.Skipped, err = bf.FetchBatch(ctx, refs)
+		res.Read = len(snaps)
 		if err != nil {
-			res.Skipped++
-			continue
+			return res, err
 		}
-		res.Read++
-		snaps = append(snaps, snap)
+	} else {
+		for _, ref := range refs {
+			if ctx.Err() != nil {
+				return res, ctx.Err()
+			}
+			snap, err := f.Fetch(ctx, ref)
+			if err != nil {
+				res.Skipped++
+				continue
+			}
+			res.Read++
+			snaps = append(snaps, snap)
+		}
 	}
 	if len(snaps) == 0 {
 		return res, nil

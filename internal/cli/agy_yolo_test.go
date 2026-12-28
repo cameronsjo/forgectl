@@ -64,8 +64,44 @@ func TestLaunch_AgyHarnessAndYoloFlags(t *testing.T) {
 		t.Errorf("agy mcp list: err=%v out=%q stderr=%s", err, out, stderr)
 	}
 	out, stderr, err = run(nil, "launch", "which", "--harness", "agy", "--json")
-	if err != nil || !strings.Contains(out, `"harness": "agy"`) {
+	if err != nil || !strings.Contains(out, `"harness": "agy"`) || !strings.Contains(out, `"agy_skip_permissions": false`) {
 		t.Errorf("which --harness agy: err=%v out=%s stderr=%s", err, out, stderr)
+	}
+}
+
+func TestLaunchExec_AgySkipPermissionsTerminalAndNoDanger(t *testing.T) {
+	stubAgy := filepath.Join(t.TempDir(), "agy")
+	if err := os.WriteFile(stubAgy, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil { //nolint:gosec // test fixture
+		t.Fatal(err)
+	}
+	t.Setenv("FORGECTL_AGY_BIN", "")
+	t.Setenv("FORGECTL_LAUNCH_NO_DANGER", "")
+	cfg := config.Config{Launch: config.LaunchConfig{Defaults: config.LaunchDefaults{
+		Harness:        "claude",
+		Model:          "opus",
+		PermissionMode: "auto",
+		AllowDanger:    new(true),
+		AgyBinaryPath:  stubAgy,
+	}}}
+	got := pinLaunchStdoutTerminal(t, true)
+	if err := launchExec(nil, cfg, []string{"--harness=agy", "--agy-skip-permissions"}); err != nil {
+		t.Fatalf("TTY agy skip-permissions: %v", err)
+	}
+	if !slices.Equal(*got, []string{"--dangerously-skip-permissions", "--mode", "auto"}) {
+		t.Fatalf("TTY agy skip-permissions argv = %q, want [--dangerously-skip-permissions --mode auto]", *got)
+	}
+	if err := launchExec(nil, cfg, []string{"--harness=agy", "--agy-skip-permissions", "--no-danger"}); err != nil {
+		t.Fatalf("TTY agy skip-permissions + no-danger: %v", err)
+	}
+	if !slices.Equal(*got, []string{"--sandbox", "--mode", "auto"}) {
+		t.Fatalf("TTY agy skip-permissions + no-danger argv = %q, want [--sandbox --mode auto]", *got)
+	}
+	gotNonTTY := pinLaunchStdoutTerminal(t, false)
+	if err := launchExec(nil, cfg, []string{"--harness=agy", "--agy-skip-permissions"}); err != nil {
+		t.Fatalf("non-TTY agy skip-permissions: %v", err)
+	}
+	if !slices.Equal(*gotNonTTY, []string{"--sandbox", "--mode", "auto"}) {
+		t.Fatalf("non-TTY agy skip-permissions argv = %q, want [--sandbox --mode auto]", *gotNonTTY)
 	}
 }
 

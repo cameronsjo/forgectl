@@ -761,15 +761,15 @@ func runDeskStatus(cmd *cobra.Command, deps module.Deps, dirFlag, name string, a
 		return err
 	}
 	defer d.Close() //nolint:errcheck // Scan's own writes are synced
-	snap, err := d.Scan()
-	if err != nil {
-		return err
-	}
 	now := deskNow().UTC()
 	out := cmd.OutOrStdout()
 	if name != "" {
-		name = resolveName(name, func(n string) bool { return snapshotHasItem(snap, n) })
-		return printDeskDetail(out, d, snap, name, now, asJSON, withScript)
+		name = resolveName(name, d.HasItem)
+		return printDeskItemDetail(out, d, name, now, asJSON, withScript)
+	}
+	snap, err := d.Scan()
+	if err != nil {
+		return err
 	}
 	if asJSON {
 		return writeJSON(out, deskStatusJSON{
@@ -919,6 +919,11 @@ func deskDetail(d *desk.Desk, snap *desk.Snapshot, name string, now time.Time, w
 	if !ok {
 		return deskDetailJSON{}, deskNotFound("desk status", "item", name, "waiting", waitingNames(d))
 	}
+	return deskDetailForItem(d, it, now, withScript, false), nil
+}
+
+func deskDetailForItem(d *desk.Desk, it desk.Item, now time.Time, withScript, freshContent bool) deskDetailJSON {
+	name := it.Name
 	events, eventsExist, _ := detailEvents(d, it)
 	res := deskDetailJSON{
 		Item: itemView(it, now), Log: d.LogPath(name), Events: events, EventsExists: eventsExist,
@@ -928,29 +933,34 @@ func deskDetail(d *desk.Desk, snap *desk.Snapshot, name string, now time.Time, w
 		},
 	}
 	var script []byte
+	var scriptSum string
 	readScript := false
 	switch it.State {
 	case desk.StateWaiting, desk.StateHeld, desk.StateRefused:
 		// The hash compared is the one in the meta on disk: a read-only scan
 		// hashes a hand-dropped item in memory, but until a writing verb
 		// records it there is no queued hash to match.
-		info, ierr := d.PendingItem(name)
-		if data, err := d.PendingBytes(name); err == nil {
-			script, readScript = data, true
-			if ierr == nil && info.InPending && info.HasMeta && info.Meta.SHA256 != "" {
-				res.HashMatches = new(desk.SHA256Hex(data) == info.Meta.SHA256)
+		if freshContent && it.Content != nil && it.Meta.SHA256 != "" {
+			script, scriptSum, readScript = it.Content, it.Meta.SHA256, true
+		} else if data, err := d.PendingBytes(name); err == nil {
+			script, scriptSum, readScript = data, desk.SHA256Hex(data), true
+		}
+		if readScript {
+			if metaSHA, ok := d.PendingMetaSHA(name); ok {
+				res.HashMatches = new(scriptSum == metaSHA)
 			}
 		}
 	default:
 		if data, _, err := d.Record(name); err == nil {
-			res.Record = &deskRecordDigest{SHA256: desk.SHA256Hex(data), Bytes: len(data)}
+			sum := desk.SHA256Hex(data)
+			res.Record = &deskRecordDigest{SHA256: sum, Bytes: len(data)}
 			if it.State == desk.StateRunning || it.State == desk.StateLost || it.State == desk.StateDone {
-				script, readScript = data, true
+				script, scriptSum, readScript = data, sum, true
 			}
 		}
 	}
 	if readScript {
-		res.ScriptSHA256 = new(desk.SHA256Hex(script))
+		res.ScriptSHA256 = new(scriptSum)
 		res.ScriptUTF8 = new(utf8.Valid(script))
 		res.ScriptHiddenRunes = new(hiddenRunes(script))
 		if withScript {
@@ -980,7 +990,7 @@ func deskDetail(d *desk.Desk, snap *desk.Snapshot, name string, now time.Time, w
 	if res.Steps == nil {
 		res.Steps = []deskStepJSON{}
 	}
-	return res, nil
+	return res
 }
 
 // hiddenRunes counts the characters in data that termsafe classes as
@@ -1010,15 +1020,30 @@ func trimToRuneStart(b []byte) []byte {
 	return b
 }
 
+func printDeskItemDetail(out io.Writer, d *desk.Desk, name string, now time.Time, asJSON, withScript bool) error {
+	it, ok, err := d.Item(name)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return deskNotFound("desk status", "item", name, "waiting", waitingNames(d))
+	}
+	return writeDeskDetail(out, d, it, deskDetailForItem(d, it, now, withScript, true), asJSON)
+}
+
 func printDeskDetail(out io.Writer, d *desk.Desk, snap *desk.Snapshot, name string, now time.Time, asJSON, withScript bool) error {
 	res, err := deskDetail(d, snap, name, now, withScript)
 	if err != nil {
 		return err
 	}
+	it, _ := findItem(snap, name)
+	return writeDeskDetail(out, d, it, res, asJSON)
+}
+
+func writeDeskDetail(out io.Writer, d *desk.Desk, it desk.Item, res deskDetailJSON, asJSON bool) error {
 	if asJSON {
 		return writeJSON(out, res)
 	}
-	it, _ := findItem(snap, name)
 	_, _, showEvents := detailEvents(d, it)
 	v := res.Item
 	w := &stickyWriter{w: out}

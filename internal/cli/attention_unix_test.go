@@ -52,15 +52,18 @@ func newAttnEnv(t *testing.T) attnEnv {
 	t.Setenv("HERDR_SOCKET_PATH", attnSocket)
 	oldHc := attentionHcList
 	oldHcRunning := attentionHcRunning
+	oldHerdrSession := attentionHerdrSession
 	// No test reaches a real hc: a dev machine's own hc would make results
 	// depend on its live terminals or sockets.
 	attentionHcList = func(context.Context) ([]byte, string, error) {
 		return nil, "", errors.New("hc: test has no hc")
 	}
 	attentionHcRunning = func(context.Context) bool { return false }
+	attentionHerdrSession = func() error { return nil }
 	t.Cleanup(func() {
 		attentionHcList = oldHc
 		attentionHcRunning = oldHcRunning
+		attentionHerdrSession = oldHerdrSession
 	})
 	return e
 }
@@ -221,6 +224,7 @@ func TestAttentionListDeskTerminalFromCore(t *testing.T) {
 	add("03-forged", "../../sh", here)
 	add("04-othercore", "t148", "ffffffffffffffffffffffffffffffff")
 
+	attentionHcRunning = func(context.Context) bool { return true }
 	calls := fakeHcLs(t, here, "t148")
 	l := attnList(t, module.Deps{Runner: herdrDown()})
 	if *calls != 1 {
@@ -901,5 +905,65 @@ func TestAttentionListDoesNotAutoStartHcForSweepWorkers(t *testing.T) {
 	l := attnList(t, module.Deps{Runner: herdrDown()})
 	if *calls != 0 || l.Sources.Core != sourceAbsent || len(l.Rows) != 1 {
 		t.Errorf("hc calls %d, core %q, rows %d; want 0, absent, 1", *calls, l.Sources.Core, len(l.Rows))
+	}
+}
+
+func TestAttentionListDoesNotAutoStartHcForDeskTerminal(t *testing.T) {
+	e := newAttnEnv(t)
+	for _, sub := range []string{"pending", "running", "done", "skipped"} {
+		if err := os.MkdirAll(filepath.Join(e.desk, sub), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const here = "0123456789abcdef0123456789abcdef"
+	body := "# WHAT: ship fix\necho ship\n"
+	writeDeskFile(t, filepath.Join(e.desk, "pending", "01-ship.sh"), body)
+	writeDeskFile(t, filepath.Join(e.desk, "pending", "01-ship.meta.json"),
+		`{"added_at":"2026-10-16T11:55:00Z","sha256":"`+sha(body)+`","kind":"script","terminal":"t10","terminal_core":"`+here+`"}`)
+	calls := fakeHcLs(t, here, "t10")
+	// attentionHcRunning is false from newAttnEnv: hc is stopped, so hc ls
+	// must not run even though a pending desk item carries "terminal".
+	l := attnList(t, module.Deps{Runner: herdrDown()})
+	if *calls != 0 || l.Sources.Core != sourceAbsent || len(l.Rows) != 1 || l.Rows[0].Terminal != "" {
+		t.Errorf("hc calls %d, core %q, rows %+v; want 0, absent, 1 row with no terminal", *calls, l.Sources.Core, l.Rows)
+	}
+}
+
+func TestAttentionListSkipsHerdrWithoutSessionSocket(t *testing.T) {
+	realHerdrSession := attentionHerdrSession
+	newAttnEnv(t)
+	attentionHerdrSession = realHerdrSession
+
+	runnerCalls := 0
+	countRunner := &exec.FakeRunner{RunFunc: func(name string, args []string) (string, error) {
+		runnerCalls++
+		return `{"id":"cli:agent:list","result":{"agents":[]}}`, nil
+	}}
+
+	// Outside a herdr session (HERDR_ENV unset, no socket): Runner is never invoked.
+	t.Setenv("HERDR_ENV", "")
+	t.Setenv("HERDR_SOCKET_PATH", "")
+	l := attnList(t, module.Deps{Runner: countRunner})
+	if runnerCalls != 0 || l.Sources.Herdr != sourceUnavailable {
+		t.Errorf("outside herdr session: runnerCalls=%d herdr=%q, want 0 and unavailable", runnerCalls, l.Sources.Herdr)
+	}
+
+	// Inside a herdr session with a real Unix socket: Runner is invoked once.
+	sockDir, err := os.MkdirTemp("/tmp", "ah")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sock := filepath.Join(sockDir, "h.sock")
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sock, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	t.Setenv("HERDR_ENV", "1")
+	t.Setenv("HERDR_SOCKET_PATH", sock)
+	l = attnList(t, module.Deps{Runner: countRunner})
+	if runnerCalls != 1 || l.Sources.Herdr != sourceOK {
+		t.Errorf("live herdr session: runnerCalls=%d herdr=%q, want 1 and ok", runnerCalls, l.Sources.Herdr)
 	}
 }

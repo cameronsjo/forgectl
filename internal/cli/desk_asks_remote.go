@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"io"
 	osexec "os/exec"
-	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/cameronsjo/forgectl/internal/desk/ask"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // Asks on another machine. The desk directory is machine-local, and a laptop
@@ -59,11 +59,11 @@ func deskAskerToken(getenv func(string) string) (string, error) {
 var (
 	// deskAsksHostRe is an ssh config alias or a hostname. No user@, no
 	// path, no option: a leading "-" or an "@" is refused.
-	deskAsksHostRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$`)
+	deskAsksHostRe = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$`)
 	// deskAsksBinNameRe is a bare binary name, found on the remote PATH.
-	deskAsksBinNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	deskAsksBinNameRe = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	// deskAsksBinPathRe is an absolute path of plain path characters.
-	deskAsksBinPathRe = regexp.MustCompile(`^/[A-Za-z0-9._/-]+$`)
+	deskAsksBinPathRe = lazyregexp.New(`^/[A-Za-z0-9._/-]+$`)
 )
 
 // deskAsksRemote is where asks go: an ssh destination and the forgectl

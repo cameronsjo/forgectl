@@ -299,9 +299,54 @@ var sweepRemove = os.Remove
 // each time, which is what a one-shot caller wants and what transcriptPath did
 // before this existed.
 type projectIndex struct {
-	loaded bool
-	dirs   []string
-	err    error
+	loaded      bool
+	dirs        []string
+	err         error
+	filesLoaded bool
+	files       map[string]string
+}
+
+// find returns the full path to <id>.jsonl across every directory under
+// ~/.claude/projects, populating a filename map once on the first lookup so a
+// batch of N missing transcripts pays one ReadDir per project folder instead
+// of N*len(dirs) os.Stat syscalls. Only top-level *.jsonl entries are indexed
+// (never walking subdirectories or non-.jsonl symlinks such as memory/).
+func (i *projectIndex) find(p Paths, name string) string {
+	if i == nil {
+		return ""
+	}
+	if !i.filesLoaded {
+		i.filesLoaded = true
+		dirs, err := i.list(p)
+		if err == nil {
+			files := make(map[string]string, len(dirs))
+			root := p.projectsDir()
+			for _, d := range dirs {
+				dirPath := filepath.Join(root, d)
+				entries, err := os.ReadDir(dirPath)
+				if err != nil {
+					continue
+				}
+				for _, e := range entries {
+					if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") {
+						continue
+					}
+					if _, seen := files[e.Name()]; seen {
+						continue
+					}
+					full := filepath.Join(dirPath, e.Name())
+					if e.Type()&fs.ModeSymlink != 0 {
+						if fi, err := os.Stat(full); err != nil || fi.IsDir() {
+							continue
+						}
+					}
+					files[e.Name()] = full
+				}
+			}
+			i.files = files
+		}
+	}
+	return i.files[name]
 }
 
 func (i *projectIndex) list(p Paths) ([]string, error) {

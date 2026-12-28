@@ -15,7 +15,6 @@ import (
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/githubauth"
 	"github.com/cameronsjo/forgectl/internal/module"
-	netpkg "github.com/cameronsjo/forgectl/internal/net"
 	"github.com/cameronsjo/forgectl/internal/pr"
 	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
@@ -27,9 +26,7 @@ import (
 const prAgentEnv = "FORGECTL_PR_AGENT"
 
 // prModule declares the clean-room PR review core module (ADR-0005): owns
-// the [pr] section (the bulk-launch concurrency cap), and separately reads
-// [net] for the reachability probe (net owns that section). No alias
-// surface.
+// the [pr] section (the bulk-launch concurrency cap). No alias surface.
 var prModule = module.Manifest{
 	Name:      "pr",
 	Tier:      module.TierCore,
@@ -38,7 +35,7 @@ var prModule = module.Manifest{
 }
 
 // newPrCmd builds `forgectl pr` over the registry Deps — the clean-room PR
-// review command group, building its own pr/net clients from deps.Runner.
+// review command group, building its own pr client from deps.Runner.
 func newPrCmd(deps module.Deps) *cobra.Command {
 	cfg := deps.Cfg
 	// The window-env resolver runs at dispatch, not here — a bad [proxy]
@@ -58,11 +55,10 @@ func newPrCmd(deps module.Deps) *cobra.Command {
 		prGitHubHostOption(deps.Runner, cfg.Github.Host),
 		pr.WithDashCache(githubCache(cfg.GhCache)),
 	)
-	netClient := netpkg.New(deps.Runner, netpkg.WithNetConfig(cfg.Net))
 	// err discarded: a failed config-dir lookup yields "", which LoadReviewed
 	// reads as an empty store and persist() rejects loudly — never a silent bad write.
 	reviewedPath, _ := config.PrReviewedPath()
-	return newPrCmdForClient(cfg, client, netClient, reviewedPath, deps.Theme)
+	return newPrCmdForClient(cfg, client, reviewedPath, deps.Theme)
 }
 
 // prGitHubHostOption wires the pr client's host pin: the configured [github]
@@ -77,7 +73,7 @@ func prGitHubHostOption(run exec.Runner, raw string) pr.Option {
 	return pr.WithGitHubHost(host, func(h string) exec.Runner { return githubauth.Runner(run, h) })
 }
 
-func newPrCmdForClient(cfg config.Config, client *pr.Client, netClient *netpkg.Client, reviewedPath string, th theme.Theme) *cobra.Command {
+func newPrCmdForClient(cfg config.Config, client *pr.Client, reviewedPath string, th theme.Theme) *cobra.Command {
 
 	var (
 		agent    string
@@ -126,11 +122,6 @@ the release that started it.`,
 			ref, err := client.ResolveRef(ctx, args[0])
 			if err != nil {
 				return err
-			}
-
-			// Warn (don't fail) when off-network before a gh round-trip.
-			if reachable, err := netClient.Reachable(ctx); err == nil && !reachable {
-				fmt.Fprintln(cmd.ErrOrStderr(), "warning: network unreachable; the gh round-trip may fail")
 			}
 
 			// A named PR ref is a third party's content by construction,

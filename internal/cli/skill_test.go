@@ -183,7 +183,7 @@ var skillExternalSpans = map[string]bool{"docker ps": true}
 
 // skillPluginVerbs are top-level verbs dispatched to standalone forgectl-<verb>
 // plugin binaries via Rung B PATH lookup rather than registered in newRoot.
-var skillPluginVerbs = map[string]bool{"docs": true}
+var skillPluginVerbs = map[string]bool{"docs": true, "sessions": true}
 
 var skillWord = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 

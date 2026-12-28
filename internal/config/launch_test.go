@@ -212,3 +212,26 @@ func TestLaunchConfig_InheritOnlyWorkerIsNotZero(t *testing.T) {
 		t.Error("a [launch.worker] setting only inherit_launcher_mode must not report as an absent section")
 	}
 }
+
+func TestLaunchConfig_AgySkipPermissionsIsZeroAndLegacyMerge(t *testing.T) {
+	lc := LaunchConfig{Defaults: LaunchDefaults{AgySkipPermissions: new(false)}}
+	if lc.IsZero() {
+		t.Error("a [launch.defaults] setting only agy_skip_permissions must not report as an absent section")
+	}
+
+	merged, added := MergeLegacyIntoLaunch(
+		Config{Launch: LaunchConfig{Defaults: LaunchDefaults{Model: "opus"}}},
+		LaunchConfig{Defaults: LaunchDefaults{AgySkipPermissions: new(true)}},
+	)
+	if added != 1 || merged.Defaults.AgySkipPermissions == nil || !*merged.Defaults.AgySkipPermissions {
+		t.Errorf("MergeLegacyIntoLaunch backfill: added=%d ptr=%v", added, merged.Defaults.AgySkipPermissions)
+	}
+
+	preserved, added2 := MergeLegacyIntoLaunch(
+		Config{Launch: LaunchConfig{Defaults: LaunchDefaults{AgySkipPermissions: new(false)}}},
+		LaunchConfig{Defaults: LaunchDefaults{AgySkipPermissions: new(true)}},
+	)
+	if added2 != 0 || preserved.Defaults.AgySkipPermissions == nil || *preserved.Defaults.AgySkipPermissions {
+		t.Errorf("MergeLegacyIntoLaunch preserve explicit false: added=%d ptr=%v", added2, preserved.Defaults.AgySkipPermissions)
+	}
+}

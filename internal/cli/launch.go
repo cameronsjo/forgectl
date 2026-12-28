@@ -108,6 +108,7 @@ then execs the configured harness with that posture — no prompts.
   forgectl launch --here [args…]   stay in this directory (see below)
   forgectl launch --harness <name> override the resolved harness for this launch
   forgectl launch --yolo [args…]   elevate an interactive launch to full bypass
+  forgectl launch --agy-skip-permissions [args…]  enable --dangerously-skip-permissions alongside --mode on interactive agy launches
   forgectl launch --role <name>    apply a [launch.roles.<name>] role profile
   forgectl launch --dry-run […]    print the resolved invocation without starting it
   forgectl launch --no-danger […]  turn allow_danger off for this launch only
@@ -127,6 +128,13 @@ claude/agy, danger-full-access + never on codex, unchanged on pi, or the
 bypassPermissions entry of a declared harness). It fails closed under
 --no-danger, FORGECTL_LAUNCH_NO_DANGER, allow_danger = false, workers, and
 handoffs.
+
+--agy-skip-permissions (or agy_skip_permissions = true in [launch.defaults] /
+[[launch.project]]) replaces --sandbox with --dangerously-skip-permissions on
+interactive terminal agy launches while preserving --mode (plan, accept-edits,
+auto) for Shift+Tab mode cycling. Explicit agy_skip_permissions = false in
+config.toml, allow_danger = false, --no-danger, FORGECTL_LAUNCH_NO_DANGER,
+print mode, and non-terminal stdout all withhold it.
 
 --no-danger, or FORGECTL_LAUNCH_NO_DANGER=1, drops
 --allow-dangerously-skip-permissions whatever allow_danger says, and refuses a
@@ -242,6 +250,7 @@ func launchExec(boundary *config.LegacyMigrationBoundary, cfg config.Config, arg
 		StayInCWD:                ownFlags.here,
 		Harness:                  ownFlags.harness,
 		Yolo:                     ownFlags.yolo,
+		AgySkipPermissions:       ownFlags.agySkipPermissions,
 		Role:                     ownFlags.role,
 		AllowUnsafePluginDisable: ownFlags.allowGuardedPluginDisable,
 		NoDanger:                 noDanger,
@@ -294,6 +303,7 @@ const (
 	hereFlag                      = "--here"
 	harnessFlag                   = "--harness"
 	yoloFlag                      = "--yolo"
+	agySkipPermissionsFlag        = "--agy-skip-permissions"
 	roleFlag                      = "--role"
 	dryRunFlag                    = "--dry-run"
 	allowGuardedPluginDisableFlag = "--allow-guarded-plugin-disable"
@@ -333,6 +343,7 @@ type launchOwnFlags struct {
 	here                      bool
 	harness                   string
 	yolo                      bool
+	agySkipPermissions        bool
 	role                      string
 	dryRun                    bool
 	allowGuardedPluginDisable bool
@@ -353,6 +364,9 @@ func consumeLaunchFlags(args []string) ([]string, launchOwnFlags, error) {
 			args = args[1:]
 		case tok == yoloFlag:
 			f.yolo = true
+			args = args[1:]
+		case tok == agySkipPermissionsFlag:
+			f.agySkipPermissions = true
 			args = args[1:]
 		case tok == dryRunFlag:
 			f.dryRun = true
