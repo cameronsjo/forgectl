@@ -44,7 +44,7 @@ const logKeepDays = 7
 //	match = "~/Projects/minute"
 //	model = "sonnet"
 //
-//	[net]                # forgectl net — cached reachability probe
+//	[net]                # legacy reachability probe section (retained and ignored)
 //	probe_host = "1.1.1.1"           # baked default; public host
 //	probe_port = 443
 //	ttl_seconds = 60
@@ -333,20 +333,21 @@ func (w LaunchWorker) isZero() bool {
 // nothing. The whole point of the key is raising or lowering a derived level,
 // not suppressing one.
 type LaunchDefaults struct {
-	Harness         string            `toml:"harness"` // claude (default) | codex | pi | agy
-	Model           string            `toml:"model"`
-	Provider        string            `toml:"provider"` // Pi provider; empty = Pi's own default
-	Effort          string            `toml:"effort"`   // low|medium|high|xhigh|max; unset = derived from Model
-	PermissionMode  string            `toml:"permission_mode"`
-	AllowDanger     *bool             `toml:"allow_danger"`
-	ApprovalPolicy  string            `toml:"approval_policy"` // Codex: untrusted|on-request|never
-	Sandbox         string            `toml:"sandbox"`         // Codex: read-only|workspace-write|danger-full-access
-	Env             map[string]string `toml:"env"`
-	AddDir          []string          `toml:"add_dir"`
-	BinaryPath      string            `toml:"binary_path"`       // explicit claude path; env FORGECTL_CLAUDE_BIN wins
-	CodexBinaryPath string            `toml:"codex_binary_path"` // env FORGECTL_CODEX_BIN wins
-	PiBinaryPath    string            `toml:"pi_binary_path"`    // env FORGECTL_PI_BIN wins
-	AgyBinaryPath   string            `toml:"agy_binary_path"`   // env FORGECTL_AGY_BIN wins
+	Harness            string            `toml:"harness"` // claude (default) | codex | pi | agy
+	Model              string            `toml:"model"`
+	Provider           string            `toml:"provider"` // Pi provider; empty = Pi's own default
+	Effort             string            `toml:"effort"`   // low|medium|high|xhigh|max; unset = derived from Model
+	PermissionMode     string            `toml:"permission_mode"`
+	AllowDanger        *bool             `toml:"allow_danger"`
+	ApprovalPolicy     string            `toml:"approval_policy"` // Codex: untrusted|on-request|never
+	Sandbox            string            `toml:"sandbox"`         // Codex: read-only|workspace-write|danger-full-access
+	Env                map[string]string `toml:"env"`
+	AddDir             []string          `toml:"add_dir"`
+	BinaryPath         string            `toml:"binary_path"`       // explicit claude path; env FORGECTL_CLAUDE_BIN wins
+	CodexBinaryPath    string            `toml:"codex_binary_path"` // env FORGECTL_CODEX_BIN wins
+	PiBinaryPath       string            `toml:"pi_binary_path"`    // env FORGECTL_PI_BIN wins
+	AgyBinaryPath      string            `toml:"agy_binary_path"`   // env FORGECTL_AGY_BIN wins
+	AgySkipPermissions *bool             `toml:"agy_skip_permissions"`
 
 	// binaryTrust is why the file each binary path came from cannot be trusted
 	// to choose an executable (BinaryFileError). Unexported, so the decoder
@@ -437,17 +438,18 @@ func untrustedLegacy(lc LaunchConfig) LaunchConfig {
 
 // LaunchProject is one [[launch.project]] directory-keyed override block.
 type LaunchProject struct {
-	Match          string            `toml:"match"`
-	Harness        string            `toml:"harness"`
-	Model          string            `toml:"model"`
-	Provider       string            `toml:"provider"`
-	Effort         string            `toml:"effort"`
-	PermissionMode string            `toml:"permission_mode"`
-	AllowDanger    *bool             `toml:"allow_danger"`
-	ApprovalPolicy string            `toml:"approval_policy"`
-	Sandbox        string            `toml:"sandbox"`
-	Env            map[string]string `toml:"env"`
-	AddDir         []string          `toml:"add_dir"`
+	Match              string            `toml:"match"`
+	Harness            string            `toml:"harness"`
+	Model              string            `toml:"model"`
+	Provider           string            `toml:"provider"`
+	Effort             string            `toml:"effort"`
+	PermissionMode     string            `toml:"permission_mode"`
+	AllowDanger        *bool             `toml:"allow_danger"`
+	AgySkipPermissions *bool             `toml:"agy_skip_permissions"`
+	ApprovalPolicy     string            `toml:"approval_policy"`
+	Sandbox            string            `toml:"sandbox"`
+	Env                map[string]string `toml:"env"`
+	AddDir             []string          `toml:"add_dir"`
 }
 
 // IsZero reports whether the [launch] section was absent or empty — the signal
@@ -481,13 +483,9 @@ func (wc WorkflowConfig) IsZero() bool {
 	return len(wc.StripGlobs) == 0
 }
 
-// NetConfig is the [net] section: the endpoint `forgectl net` probes for
-// reachability, and how long a cached answer stays fresh. A zero value means
-// "section absent" — internal/net's Client applies its own built-in defaults
-// (probe_host 1.1.1.1, probe_port 443, ttl_seconds 60, timeout_ms 1000) for
-// whichever fields are left unset. Those defaults point at a public host, so
-// an unconfigured [net] answers "is the internet up" — set probe_host to an
-// internal-only endpoint for an internal-network answer.
+// NetConfig is the legacy [net] section, retained so existing config.toml
+// files containing [net] continue to parse harmlessly without unrecognized-key
+// warnings after the reachability probe package was removed.
 type NetConfig struct {
 	ProbeHost  string `toml:"probe_host"`
 	ProbePort  int    `toml:"probe_port"`
@@ -1266,7 +1264,7 @@ func expandTilde(path, home string) string {
 // holds maps/slices, so it is not comparable with == — check each field.
 func (d LaunchDefaults) isZero() bool {
 	return d.Harness == "" && d.Model == "" && d.Provider == "" && d.Effort == "" && d.PermissionMode == "" &&
-		d.AllowDanger == nil && d.ApprovalPolicy == "" && d.Sandbox == "" &&
+		d.AllowDanger == nil && d.AgySkipPermissions == nil && d.ApprovalPolicy == "" && d.Sandbox == "" &&
 		len(d.Env) == 0 && len(d.AddDir) == 0 && d.BinaryPath == "" &&
 		d.CodexBinaryPath == "" && d.PiBinaryPath == "" && d.AgyBinaryPath == ""
 }
@@ -1727,7 +1725,7 @@ func WorkflowStateDir() (string, error) {
 // TrustStorePath returns the on-disk path for the workflow-blessing trust
 // store: <os.UserConfigDir()>/forgectl/trust.toml (macOS: ~/Library/Application
 // Support/forgectl/trust.toml; Linux: ~/.config/forgectl/trust.toml). It derives
-// from the same configDir() base as ConfigPath/NetCachePath, so all of them
+// from the same configDir() base as ConfigPath and WorkflowsDir, so all of them
 // never drift. The store lists enrolled machine keys and is itself a blessed
 // file — its .blessing sidecar sits alongside it (internal/bless).
 func TrustStorePath() (string, error) {
@@ -1736,19 +1734,6 @@ func TrustStorePath() (string, error) {
 		return "", err
 	}
 	return filepath.Join(dir, "trust.toml"), nil
-}
-
-// NetCachePath returns the on-disk path for the internal/net reachability
-// cache: <os.UserConfigDir()>/forgectl/net-cache.json (macOS: ~/Library/
-// Application Support/forgectl/net-cache.json; Linux: ~/.config/forgectl/
-// net-cache.json). It derives from the same configDir() base as ConfigPath
-// and WorkflowsDir, so all three never drift.
-func NetCachePath() (string, error) {
-	dir, err := configDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "net-cache.json"), nil
 }
 
 // UpdateLogDir returns the default directory for `forgectl update`'s
@@ -1769,7 +1754,7 @@ func UpdateLogDir() (string, error) {
 // last-built-tag cache: <os.UserConfigDir()>/forgectl/docker-lasttag (macOS:
 // ~/Library/Application Support/forgectl/docker-lasttag; Linux:
 // ~/.config/forgectl/docker-lasttag). It derives from the same configDir()
-// base as ConfigPath/NetCachePath, so all three never drift. `run`/`shell`
+// base as ConfigPath and WorkflowsDir, so all three never drift. `run`/`shell`
 // read this to reuse the tag `build` most recently produced when --tag is
 // omitted.
 func DockerLastTagPath() (string, error) {
@@ -1812,7 +1797,7 @@ func ReviewReviewedPath() (string, error) {
 // session breadcrumbs: <os.UserConfigDir()>/forgectl/pr-sessions (macOS:
 // ~/Library/Application Support/forgectl/pr-sessions; Linux:
 // ~/.config/forgectl/pr-sessions). It derives from the same configDir() base
-// as ConfigPath/WorkflowsDir/NetCachePath, so all four never drift. The
+// as ConfigPath and WorkflowsDir, so all three never drift. The
 // breadcrumb location check (internal/pr) enforces that a breadcrumb path
 // resolves to inside this dir before any `git -C <workspace>` can run.
 func PrSessionsDir() (string, error) {
@@ -1870,7 +1855,7 @@ func PrFindingsDir() (string, error) {
 // resume` session snapshots: <os.UserConfigDir()>/forgectl/resume-sessions
 // (macOS: ~/Library/Application Support/forgectl/resume-sessions; Linux:
 // ~/.config/forgectl/resume-sessions). It derives from the same configDir()
-// base as ConfigPath/PrSessionsDir/NetCachePath, so none of them drift.
+// base as ConfigPath and PrSessionsDir, so none of them drift.
 //
 // One JSON file per Claude Code session id. The store exists because two
 // things a session owns do NOT survive its exit: the /rename name, and the
@@ -1984,6 +1969,11 @@ func MergeLegacyIntoLaunch(cfg Config, legacy LaunchConfig) (merged LaunchConfig
 	if d.AllowDanger == nil && l.AllowDanger != nil {
 		v := *l.AllowDanger
 		d.AllowDanger = &v
+		added++
+	}
+	if d.AgySkipPermissions == nil && l.AgySkipPermissions != nil {
+		v := *l.AgySkipPermissions
+		d.AgySkipPermissions = &v
 		added++
 	}
 	if len(d.Env) == 0 && len(l.Env) > 0 {

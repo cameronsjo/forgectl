@@ -316,3 +316,40 @@ func TestBuildInvocation_RunDirectory(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildInvocation_EvaluatesCWDSymlinksOnce(t *testing.T) {
+	root := projectDir(t)
+	writeTree(t, root, ".git/", ".claude/settings.json", "pkg/")
+	sub := filepath.Join(root, "pkg")
+	bin := ResolvedBinary{Path: "/stub/harness", Source: BinaryPATH}
+
+	calls := 0
+	prev := evalCWDSymlinks
+	evalCWDSymlinks = func(path string) (string, error) {
+		if path == sub {
+			calls++
+		}
+		return prev(path)
+	}
+	t.Cleanup(func() {
+		evalCWDSymlinks = prev
+		lastResolvedCWD.Store(nil)
+	})
+
+	built, err := BuildInvocation(InvocationRequest{
+		Config:         config.LaunchConfig{Defaults: config.LaunchDefaults{Harness: "claude", Model: "opus"}},
+		CWD:            sub,
+		BaseEnv:        []string{"PWD=" + sub},
+		Resolve:        fixedResolver(bin),
+		StdoutTerminal: true,
+	})
+	if err != nil {
+		t.Fatalf("BuildInvocation: %v", err)
+	}
+	if built.Invocation.CWD != root {
+		t.Fatalf("Invocation.CWD = %q, want %q", built.Invocation.CWD, root)
+	}
+	if calls != 1 {
+		t.Errorf("evalCWDSymlinks(sub) ran %d times across Resolve + settingsRoot, want 1", calls)
+	}
+}

@@ -9,7 +9,6 @@ import (
 
 	"github.com/cameronsjo/forgectl/internal/config"
 	internalexec "github.com/cameronsjo/forgectl/internal/exec"
-	netpkg "github.com/cameronsjo/forgectl/internal/net"
 	"github.com/cameronsjo/forgectl/internal/pr"
 	"github.com/cameronsjo/forgectl/internal/theme"
 )
@@ -39,8 +38,7 @@ func assertNoReviewMutationCalls(t *testing.T, ledger *reviewLedger, calls []int
 func TestPrRemoteDispatchCapabilityRefusesBeforePrepare(t *testing.T) {
 	ledger, fake := refusingHost(), prepareRunner()
 	client := ledger.client(t, fake)
-	netClient := netpkg.New(fake)
-	cmd := newPrCmdForClient(config.Config{}, client, netClient, filepath.Join(t.TempDir(), "reviewed.json"), theme.Theme{})
+	cmd := newPrCmdForClient(config.Config{}, client, filepath.Join(t.TempDir(), "reviewed.json"), theme.Theme{})
 	cmd.SetOut(new(bytes.Buffer))
 	cmd.SetErr(new(bytes.Buffer))
 	cmd.SilenceUsage = true

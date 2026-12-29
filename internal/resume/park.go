@@ -439,7 +439,7 @@ func (e SystemParkEnv) IsWorker(pid int) (bool, error) {
 // a task file the snapshot could not read.
 func (e SystemParkEnv) Capture(sessionID string) error {
 	now := time.Now()
-	res := Snapshot(e.paths, now)
+	res := snapshot(e.paths, now, true)
 	rec, ok := Load(e.paths.StoreDir, sessionID)
 	if ok && !rec.LastSeen.Before(now) {
 		return tasksSaved(rec)

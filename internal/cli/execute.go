@@ -7,8 +7,10 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/charmbracelet/fang"
 	cterm "github.com/charmbracelet/x/term"
@@ -165,23 +167,25 @@ func execute(ctx context.Context) error {
 	// (#738). The hook then runs on built-in defaults with no legacy boundary;
 	// every other verb stops here, as before.
 	var legacyBoundary *config.LegacyMigrationBoundary
+	var cfg config.Config
 	defaultRoot := func() *cobra.Command { return buildRoot(productionDeps(config.Config{}, nil, io.Discard)) }
+	args := normalizeArgs(processArgs())
 	env, err := captureEnvSnapshot()
 	if err != nil {
-		if args := normalizeArgs(processArgs()); !invokesHookVerb(args) {
+		if !invokesHookVerb(args) {
 			return preFangFailure(defaultRoot, args, WithExitCode(err, preFangUsageExit(args)))
 		}
-	} else {
+	} else if needsLegacyBoundary(args) {
 		legacyBoundary, err = prepareLegacyBoundary(env, config.NativeMigrationFS())
 		if err != nil {
-			return preFangFailure(defaultRoot, normalizeArgs(processArgs()), err)
+			return preFangFailure(defaultRoot, args, err)
 		}
 		defer legacyBoundary.Close() //nolint:errcheck
-	}
-
-	var cfg config.Config
-	if legacyBoundary != nil && !errors.Is(legacyBoundary.Refusal, config.ErrLegacyPathControl) {
-		cfg = config.LoadPath(legacyBoundary.ConfigPath)
+		if legacyBoundary != nil && !errors.Is(legacyBoundary.Refusal, config.ErrLegacyPathControl) {
+			cfg = config.LoadPath(legacyBoundary.ConfigPath)
+		}
+	} else if configPath := envConfigPath(env); configPath != "" {
+		cfg = config.LoadPath(configPath)
 	}
 	closer := setupLogger(cfg)
 	defer closer.Close()
@@ -189,7 +193,6 @@ func execute(ctx context.Context) error {
 	slog.Debug("Starting forgectl.", "version", meta.Version)
 	var themeWarning strings.Builder
 	deps := productionDeps(cfg, legacyBoundary, &themeWarning)
-	args := normalizeArgs(processArgs())
 	buildRootArgs = args
 	root := buildRoot(deps)
 	buildRootArgs = nil
@@ -235,7 +238,9 @@ func execute(ctx context.Context) error {
 		if termIsDumb() {
 			return preFangFailure(builtRoot, args, WithExitCode(errHubDumbTerminal, classExit(classUsage)))
 		}
-		root = buildRoot(deps)
+		if len(args) != 0 {
+			root = buildRoot(deps)
+		}
 		slog.Debug("Launching TUI.", "no_icons", noIcons)
 		opts := hubRunOptions(ctx, deps, root)
 		opts.NoIcons = noIcons
@@ -319,17 +324,97 @@ func productionDeps(cfg config.Config, boundary *config.LegacyMigrationBoundary,
 	}
 }
 
+// legacyBoundaryVerbs are the normalized top-level verbs (and group aliases)
+// whose execution can inspect or refuse over deps.LegacyBoundary
+// (~/.config/claunch/claunch.conf). Hook verbs (`resume snapshot`, `surface
+// event`) and stateless verbs (`--version`, `version`, `events`, `attention`,
+// …) skip legacy fd-pinning and TOML probing on startup.
+var legacyBoundaryVerbs = map[string]bool{
+	"launch": true, "cl": true,
+	"resume": true,
+	"doctor": true,
+	"config": true, "cfg": true,
+	"init": true,
+	"menu": true,
+}
+
+func needsLegacyBoundary(args []string) bool {
+	if invokesHookVerb(args) {
+		return false
+	}
+	first, _ := firstNonFlag(args)
+	if first == "" {
+		// Bare invoke (`forgectl`) can open the interactive hub menu, from
+		// which the operator may run launch, resume, config, init, or doctor.
+		// Flag-only invocations (`--version`, `-v`, `--help`, `-h`, `--skill`)
+		// never open the hub and never read LegacyBoundary.
+		return len(args) == 0
+	}
+	return legacyBoundaryVerbs[first]
+}
+
+// envConfigPath derives the config.toml path from an already-captured
+// EnvSnapshot when prepareLegacyBoundary is skipped, mirroring its
+// control-character refusal so a hostile $HOME or $XDG_CONFIG_HOME is never
+// opened.
+func envConfigPath(env config.EnvSnapshot) string {
+	for _, v := range []string{env.Home, env.XDGConfigHome, env.UserConfigHome} {
+		for _, r := range v {
+			if unicode.IsControl(r) {
+				return ""
+			}
+		}
+	}
+	base := env.UserConfigHome
+	if base == "" {
+		if env.Home == "" && env.XDGConfigHome == "" {
+			return ""
+		}
+		var err error
+		if base, err = os.UserConfigDir(); err != nil {
+			return ""
+		}
+	}
+	return filepath.Clean(filepath.Join(base, "forgectl", "config.toml"))
+}
+
+// needsCompletionCmd reports whether args can invoke, complete, list, or
+// suggest Cobra's lazy `completion` builtin. Known top-level verbs and
+// `--version` / `-v` skip constructing the five completion commands.
+func needsCompletionCmd(root *cobra.Command, args []string) bool {
+	if isRootVersionArgs(args) {
+		return false
+	}
+	first, _ := firstNonFlag(args)
+	if first == "" {
+		return true
+	}
+	if first == "completion" || strings.HasPrefix(first, "__complete") || first == "help" || first == "man" {
+		return true
+	}
+	return findChild(root, first) == nil
+}
+
 // execCommand hands args to Cobra via fang, which renders styled help,
 // errors, and version output. Shared by the normal-dispatch and
 // headless-menu-route paths in Execute; the only difference between them is
 // where fang writes output, which the caller sets via root.SetOut first.
 func execCommand(ctx context.Context, root *cobra.Command, args []string, th theme.Theme) error {
 	// `completion` is a lazy builtin, so classifyUsageErrors (newRoot) never saw it.
-	// Register it now (idempotent) and give it the same usage class (ADR-0015).
-	root.InitDefaultCompletionCmd()
-	if c, _, err := root.Find([]string{"completion"}); err == nil && c != nil && c != root {
-		classifyUsageErrors(c)
+	// Register it only when this invocation can reach completion, root help, or
+	// top-level unknown-command suggestions; otherwise keep Cobra's ExecuteC from
+	// allocating the five completion commands too.
+	prevDisableCompletion := root.CompletionOptions.DisableDefaultCmd
+	if needsCompletionCmd(root, args) {
+		root.CompletionOptions.DisableDefaultCmd = false
+		root.InitDefaultCompletionCmd()
+		if c, _, err := root.Find([]string{"completion"}); err == nil && c != nil && c != root {
+			classifyUsageErrors(c)
+		}
+	} else {
+		root.CompletionOptions.DisableDefaultCmd = true
 	}
+	defer func() { root.CompletionOptions.DisableDefaultCmd = prevDisableCompletion }()
 	// Before cobra: it prints help for an unknown command under --help, and for a
 	// group with no Run, and exits 0 either way (forgectl#1080, #1090).
 	if err := unknownSubcommand(root, args); err != nil {
@@ -576,10 +661,12 @@ func newSilentCodedError(code int) error {
 	return &silentCodedError{code: code}
 }
 
+var runHubTUI hubRunner = tui.Run
+
 // runAction opens the hub and runs what was chosen in it, after Bubble Tea has
 // released the terminal.
 func runAction(ctx context.Context, deps module.Deps, root *cobra.Command, opts tui.RunOptions) error {
-	return runActionWith(ctx, opts, tui.Run, func(argv []string) error {
+	return runActionWith(ctx, opts, runHubTUI, func(argv []string) error {
 		return runHubVerb(ctx, deps, root, argv, opts.Theme)
 	})
 }

@@ -75,6 +75,7 @@ allow_danger    = true       # adds --allow-dangerously-skip-permissions (reacha
 # pi_binary_path = ""          # $FORGECTL_PI_BIN overrides this
 # Antigravity CLI settings (used when harness = "agy"):
 # agy_binary_path = ""         # $FORGECTL_AGY_BIN overrides this
+# agy_skip_permissions = false # interactive TTY agy sessions replace --sandbox with --dangerously-skip-permissions alongside --mode
 
 # Per-project overrides — add as many [[launch.project]] blocks as you like.
 # [[launch.project]]

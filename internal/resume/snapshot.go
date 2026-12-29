@@ -18,9 +18,10 @@ type SnapshotResult struct {
 // Snapshot captures what a live session owns and Claude Code will discard.
 //
 // It runs from a Stop hook at every turn end, so it is built to be cheap and
-// idempotent: a handful of registry files, one task directory per live
-// session, and an atomic per-session write. Nothing here can fail a turn — the
-// caller reports errors and still exits 0.
+// idempotent: one registry directory pass, direct store loads for live
+// sessions whenever the daily prune is throttled, and atomic per-session
+// writes elided when nothing changed and LastSeen is under 24h old. Nothing
+// here can fail a turn — the caller reports errors and still exits 0.
 //
 // What it captures is exactly what does not survive on its own:
 //
@@ -32,26 +33,48 @@ type SnapshotResult struct {
 // already hold the id, cwd, branch and title indefinitely, and duplicating
 // durable data is how a cache starts lying.
 func Snapshot(p Paths, now time.Time) SnapshotResult {
+	return snapshot(p, now, false)
+}
+
+func snapshot(p Paths, now time.Time, forceWrite bool) SnapshotResult {
 	var res SnapshotResult
-	// Read the store ONCE, and serve everything from it. The directory claims
-	// used to be built inside ResolveTaskDir, i.e. once per live session per
-	// turn, with every record carrying full task bodies; the per-session prior
-	// used to be a second read of a file this map already holds. Prune consumes
-	// the same map, so bounding the store costs no additional reads.
-	//
-	// The one exception is a pass that must first wait out a possible exit
-	// cleanup: it reads the store again afterwards, so it never writes back a
-	// record older than the wait.
-	store := LoadAll(p.StoreDir)
-	settled := partlyEmptied(p, store)
+	live, holders := readLiveRegistry(p)
+	willPrune := p.StoreDir != "" && !p.NoPrune && !prunedRecently(p.StoreDir, now)
+
+	loadStore := func(entries []RegistryEntry) map[string]*Record {
+		if willPrune {
+			return LoadAll(p.StoreDir)
+		}
+		return loadForEntries(p.StoreDir, entries)
+	}
+
+	store := loadStore(live)
+	settled := partlyEmptiedFor(p, live, holders, store)
 	if len(settled) > 0 {
 		settleWait()
-		store = LoadAll(p.StoreDir)
+		holders = liveHolders(p)
+		live = LiveEntries(p)
+		store = loadStore(live)
 	}
-	holders := liveHolders(p)
+
 	claimed := claimsFrom(store)
-	keep := map[string]bool{}
-	for _, e := range LiveEntries(p) {
+	allClaims := willPrune
+	ensureClaims := func() {
+		if allClaims {
+			return
+		}
+		allClaims = true
+		for dir, owner := range claimsFrom(LoadAll(p.StoreDir)) {
+			if _, ok := claimed[dir]; !ok {
+				claimed[dir] = owner
+			}
+		}
+	}
+
+	var teams teamDirIndex
+	parked := LoadParked(p.StoreDir)
+	keep := make(map[string]bool, len(live))
+	for _, e := range live {
 		prior, hadPrior := store[e.SessionID]
 
 		rec := &Record{ID: e.SessionID, Cwd: e.Cwd, Version: e.Version, LastSeen: now}
@@ -69,7 +92,7 @@ func Snapshot(p Paths, now time.Time) SnapshotResult {
 		if hadPrior {
 			priorDir = prior.TaskDir
 		}
-		dir := ResolveTaskDir(p, e.SessionID, e.Cwd, priorDir, claimed)
+		dir := resolveTaskDirWith(p, e.SessionID, e.Cwd, priorDir, claimed, ensureClaims, &teams)
 		if dir != "" {
 			rec.TaskDir = dir
 			if priorDir != dir {
@@ -87,8 +110,13 @@ func Snapshot(p Paths, now time.Time) SnapshotResult {
 		// take this id off the prune table — a record this pass could not
 		// rewrite is the last one it may delete.
 		keep[e.SessionID] = true
-		if err := unmarkResumed(p.StoreDir, e); err != nil {
+		if err := unmarkResumedFrom(p.StoreDir, parked, e); err != nil {
 			res.Errs = append(res.Errs, err)
+		}
+		if !forceWrite && recordUnchanged(prior, rec, now) {
+			res.Sessions++
+			res.Tasks += len(rec.Tasks)
+			continue
 		}
 		if err := Save(p.StoreDir, rec); err != nil {
 			res.Errs = append(res.Errs, err)
@@ -101,9 +129,11 @@ func Snapshot(p Paths, now time.Time) SnapshotResult {
 	// files as debris" are different events with different blast radii, and a
 	// sum makes them indistinguishable after the fact — which is exactly the
 	// question anyone asks first when a record they wanted is gone.
-	pr := Prune(p, store, keep, now)
-	res.Pruned, res.Swept = pr.Removed, pr.Orphans
-	res.Errs = append(res.Errs, pr.Errs...)
+	if willPrune {
+		pr := Prune(p, store, keep, now)
+		res.Pruned, res.Swept = pr.Removed, pr.Orphans
+		res.Errs = append(res.Errs, pr.Errs...)
+	}
 	return res
 }
 

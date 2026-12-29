@@ -318,6 +318,15 @@ func (h *hcReviewHost) Find(ctx context.Context, key pr.ReviewKey) (pr.HostedRev
 	if err != nil {
 		return pr.HostedReview{}, err
 	}
+	if key.ID != "" {
+		if id, perr := pr.ParseHcReviewID(key.ID); perr == nil && !id.Pending {
+			server, cerr := a.Core(ctx)
+			if cerr != nil {
+				return pr.HostedReview{}, cerr
+			}
+			return settle(ctx, a, server, nil, key)
+		}
+	}
 	server, terminals, err := a.Reviews(ctx)
 	if err != nil {
 		return pr.HostedReview{}, err

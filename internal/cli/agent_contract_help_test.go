@@ -35,8 +35,6 @@ func TestAgentContractHelpText(t *testing.T) {
 		{[]string{"surface", "brief"}, []string{"only refused is safe to retry", "unconfirmed already sent Enter"}},
 		{[]string{"config"}, []string{`"entries"`, `"env_resolved"`}},
 		{[]string{"doctor"}, []string{`"checks"`, `"healthy"`}},
-		{[]string{"sessions", "why"}, []string{`"session_id"`, `"key_decisions"`}},
-		{[]string{"sessions", "last"}, []string{`"session_id"`, `"artifacts"`}},
 		{[]string{"desk", "status"}, []string{`"found"`, `"pending"`, `"events"`}},
 		{[]string{"desk", "plan"}, []string{`"waves"`, `"warnings"`}},
 	} {

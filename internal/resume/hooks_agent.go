@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -51,8 +51,8 @@ type AgentSpec struct {
 }
 
 var (
-	agentLabelRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]*$`)
-	agentEnvKeyRe = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
+	agentLabelRe  = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9.-]*$`)
+	agentEnvKeyRe = lazyregexp.New(`^[A-Z_][A-Z0-9_]*$`)
 )
 
 // Validate refuses a spec launchd would misread or refuse: a relative path

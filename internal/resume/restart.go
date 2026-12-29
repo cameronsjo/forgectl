@@ -298,22 +298,18 @@ func checkPane(want OutdatedSession, obs Observation) (Check, bool) {
 }
 
 // IsClaudeExec reports whether an exec path names a Claude Code binary: a file
-// named claude (the native installer's ~/.local/bin/claude link, as execve saw
-// it), or a versions/<X> target the link points at. Anything else — node
-// running an npm install, a reused pid running something unrelated — is not
-// recognized, which refuses rather than guesses.
+// named claude (the native installer's ~/.local/bin/claude link or macOS
+// claude.app/Contents/MacOS/claude binary), or a versioned target under
+// versions/. Anything else — node running an npm install, a reused pid running
+// something unrelated — is not recognized, which refuses rather than guesses.
 func IsClaudeExec(path string) bool {
 	if path == "" {
 		return false
 	}
-	base := filepath.Base(path)
-	if base == "claude" {
+	if filepath.Base(path) == "claude" {
 		return true
 	}
-	if filepath.Base(filepath.Dir(path)) != "versions" {
-		return false
-	}
-	_, err := ParseVersion(base)
+	_, err := versionFromTarget(path)
 	return err == nil
 }
 

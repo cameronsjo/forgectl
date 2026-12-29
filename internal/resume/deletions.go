@@ -89,9 +89,13 @@ func canJudge(p Paths, e RegistryEntry, prior *Record, dir string, holders int) 
 // partlyEmptied lists the live sessions whose task list has lost some tasks
 // and kept others since their last snapshot.
 func partlyEmptied(p Paths, store map[string]*Record) map[string]bool {
-	holders := liveHolders(p)
+	live, holders := readLiveRegistry(p)
+	return partlyEmptiedFor(p, live, holders, store)
+}
+
+func partlyEmptiedFor(p Paths, live []RegistryEntry, holders map[string]int, store map[string]*Record) map[string]bool {
 	out := map[string]bool{}
-	for _, e := range LiveEntries(p) {
+	for _, e := range live {
 		prior := store[e.SessionID]
 		if prior == nil || !canJudge(p, e, prior, prior.TaskDir, holders[e.SessionID]) {
 			continue

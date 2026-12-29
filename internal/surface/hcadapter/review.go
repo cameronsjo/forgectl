@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/surface/backend"
@@ -98,7 +99,7 @@ func (a *Adapter) RequireCore(server backend.ServerID) { a.wantCore = server }
 // Origin reads the core Start would use and draws the tag it would start under.
 // Like every hc call it starts a core when none runs.
 func (a *Adapter) Origin(ctx context.Context) (ReviewOrigin, error) {
-	server, err := a.core(ctx)
+	server, err := a.Core(ctx)
 	if err != nil {
 		return ReviewOrigin{}, err
 	}
@@ -109,13 +110,18 @@ func (a *Adapter) Origin(ctx context.Context) (ReviewOrigin, error) {
 	return ReviewOrigin{Source: a.source, Server: server, Tag: tag}, nil
 }
 
-func (a *Adapter) core(ctx context.Context) (backend.ServerID, error) {
+// Core reads the identity of the hc core that answers now, starting one when
+// none runs.
+func (a *Adapter) Core(ctx context.Context) (backend.ServerID, error) {
 	server, cause := a.readiness(ctx)
 	if cause != nil {
 		return backend.ServerID{}, fmt.Errorf("%w: hc server status: %v", ErrUnreadable, *cause)
 	}
 	return server, nil
 }
+
+// reviewGetConcurrency bounds concurrent `hc get` calls inside Reviews.
+const reviewGetConcurrency = 8
 
 // Reviews lists every review terminal on the core that answers, live and
 // finished, and says which core that is. Shells opened beside a review are not
@@ -126,7 +132,7 @@ func (a *Adapter) core(ctx context.Context) (backend.ServerID, error) {
 // Each listed address is read with `hc get`, so a row rests on the same record
 // every other identity check in this package reads.
 func (a *Adapter) Reviews(ctx context.Context) (backend.ServerID, []ReviewTerminal, error) {
-	server, err := a.core(ctx)
+	server, err := a.Core(ctx)
 	if err != nil {
 		return backend.ServerID{}, nil, err
 	}
@@ -148,7 +154,7 @@ func (a *Adapter) Reviews(ctx context.Context) (backend.ServerID, []ReviewTermin
 	if derr := decodeStdout(res.Stdout, &listing); derr != nil || listing.Terminals == nil {
 		return backend.ServerID{}, nil, fmt.Errorf("%w: hc ls returned no terminal list", ErrUnreadable)
 	}
-	out := make([]ReviewTerminal, 0, len(listing.Terminals))
+	addrs := make([]string, 0, len(listing.Terminals))
 	for _, row := range listing.Terminals {
 		if row.Address == "" {
 			return backend.ServerID{}, nil, fmt.Errorf("%w: hc ls listed a terminal with no address", ErrUnreadable)
@@ -156,14 +162,44 @@ func (a *Adapter) Reviews(ctx context.Context) (backend.ServerID, []ReviewTermin
 		if strings.Contains(row.Address, "/") {
 			continue
 		}
-		t, state, _ := a.get(ctx, row.Address)
+		addrs = append(addrs, row.Address)
+	}
+	type slot struct {
+		term ReviewTerminal
+		keep bool
+	}
+	slots := make([]slot, len(addrs))
+	readOne := func(i int, addr string) {
+		t, state, _ := a.get(ctx, addr)
 		switch {
 		case state == getAbsent:
 			// Removed since the listing.
 		case state != getFound:
-			out = append(out, ReviewTerminal{Address: row.Address, Unreadable: true})
+			slots[i] = slot{term: ReviewTerminal{Address: addr, Unreadable: true}, keep: true}
 		default:
-			out = append(out, a.reviewTerminal(t, server))
+			slots[i] = slot{term: a.reviewTerminal(t, server), keep: true}
+		}
+	}
+	if len(addrs) <= 1 {
+		for i, addr := range addrs {
+			readOne(i, addr)
+		}
+	} else {
+		sem := make(chan struct{}, reviewGetConcurrency)
+		var wg sync.WaitGroup
+		for i, addr := range addrs {
+			sem <- struct{}{}
+			wg.Go(func() {
+				defer func() { <-sem }()
+				readOne(i, addr)
+			})
+		}
+		wg.Wait()
+	}
+	out := make([]ReviewTerminal, 0, len(addrs))
+	for _, s := range slots {
+		if s.keep {
+			out = append(out, s.term)
 		}
 	}
 	return server, out, nil

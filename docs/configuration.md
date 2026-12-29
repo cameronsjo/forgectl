@@ -52,7 +52,7 @@ Several command groups own their own config section, documented alongside that c
 - [`k8s`](commands/k8s.md) — bounded, terminal-safe log streaming
 - [`docs`](commands/docs.md) — `[docs]`, local markdown reader
 - [`theme`](commands/theme.md) — `[theme]`, `[theme.colors]`, the palette every styled surface draws from
-- [`herdr`](commands/herdr.md) — `[herdr.organize]`, the rules that group herdr tabs into workspaces
+- `herdr` — `[herdr.organize]` belonged to the removed `forgectl-herdr` plugin; a valid `[herdr.organize]` table in an existing config still loads and does nothing
 - [`desk`](commands/desk.md#forgectl-desk-add-file) — `[desk]`, `notify_herdr` and `notify_macos`: whether `desk add` signals the operator through herdr and macOS (both default on)
 - [`attention`](commands/attention.md#config) — `[attention]`, `worker_prefix` (default `cos-`): sessions whose names start with it are tagged `origin: worker`. A refused value exits 2 and names the key
 - [`sweep`](commands/sweep.md#config) — `[sweep]`, `owner`, `since` (YYYY-MM-DD), `briefs` (absolute path) and `reviewers` (cadence-review marker names that count, a claim filter): nothing is defaulted, and a missing key exits 2 and names it; `--owner`, `--since` and `--briefs` override the first three
@@ -136,8 +136,8 @@ terminal that answers, about 4.5 s per render on a bare pty that never answers
 (#1099). Piped output never queries.
 
 A bad `[theme]` never stops the binary starting: it is reported by `doctor` and
-`launch doctor`, and the default palette is used. forgectl, `forgectl-docs` and
-`forgectl-herdr` also print one `[theme] ignored` line on stderr, except under
+`launch doctor`, and the default palette is used. forgectl and `forgectl-docs`
+also print one `[theme] ignored` line on stderr, except under
 `--json`. Run `forgectl theme show` to
 see what actually resolved, including which roles came from an override and
 whether any override is inert. Role names and the contrast column are

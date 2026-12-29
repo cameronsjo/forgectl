@@ -3,6 +3,7 @@ package lazyregexp
 import (
 	"reflect"
 	"regexp"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -71,6 +72,8 @@ func TestRegexp_ForwardsToRegexp(t *testing.T) {
 				args = append(args, reflect.ValueOf([]byte(str)))
 			case reflect.Int:
 				args = append(args, reflect.ValueOf(2))
+			case reflect.Func:
+				args = append(args, reflect.ValueOf(strings.ToUpper))
 			default:
 				t.Fatalf("%s: no test argument for a %s", name, in)
 			}

@@ -49,7 +49,7 @@ var worktreeDirs = []string{".claude", "worktrees"}
 // parent is the main checkout, and that is the top. A bare-repo layout has no
 // main checkout, so it keeps the worktree's own top.
 func RepoTop(ctx context.Context, run GitRunner, dir string) (string, error) {
-	out, err := gitenv.Run(ctx, run, gitenv.Local, "-C", dir, "rev-parse", "--show-toplevel")
+	out, err := gitenv.Run(ctx, run, gitenv.Local, "-C", dir, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
 	if errors.Is(err, osexec.ErrNotFound) {
 		return "", fmt.Errorf("worker: git is not installed: %w", err)
 	}
@@ -57,16 +57,15 @@ func RepoTop(ctx context.Context, run GitRunner, dir string) (string, error) {
 		// git's own message carries the whole git command line, which names
 		// no fix; the raw error goes to the log and the caller gets the
 		// next step (forgectl#1095).
-		slog.Debug("git rev-parse --show-toplevel failed.", "dir", dir, "error", err)
+		slog.Debug("git rev-parse --show-toplevel --git-common-dir failed.", "dir", dir, "error", err)
 		return "", fmt.Errorf("worker: %s is not inside a git checkout; run from inside the repository, or pass --repo with its path or project name", dir)
 	}
-	top := strings.TrimSpace(out)
-	common, err := gitenv.Run(ctx, run, gitenv.Local, "-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if err != nil {
-		return "", fmt.Errorf("worker: read the common git dir of %s: %w", dir, err)
-	}
-	if common = strings.TrimSpace(common); filepath.Base(common) == ".git" {
-		top = filepath.Dir(common)
+	topLine, commonLine, hasCommon := strings.Cut(strings.TrimSpace(out), "\n")
+	top := strings.TrimSpace(topLine)
+	if hasCommon {
+		if common := strings.TrimSpace(commonLine); filepath.Base(common) == ".git" {
+			top = filepath.Dir(common)
+		}
 	}
 	if !filepath.IsAbs(top) {
 		return "", fmt.Errorf("worker: git reported a non-absolute top level for %s", dir)

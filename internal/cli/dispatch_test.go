@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/forgive"
 	"github.com/cameronsjo/forgectl/internal/module"
 )
 
@@ -12,6 +14,26 @@ func TestNormalizeArgs_DoesNotMutateInput(t *testing.T) {
 	got := normalizeArgs(in)
 	if len(got) != 2 || got[0] != "projects" || got[1] != "list" {
 		t.Errorf("normalizeArgs(%v) = %v, want unchanged", in, got)
+	}
+}
+
+func TestHasArgvTokens_MatchesModuleRegistry(t *testing.T) {
+	want := len(argvModules()) > 0
+	if hasArgvTokens != want {
+		t.Fatalf("hasArgvTokens = %v, but len(argvModules()) > 0 is %v; update hasArgvTokens when adding or removing ArgvTokens", hasArgvTokens, want)
+	}
+}
+
+func TestNormalizeArgsWith_ForgivesModuleAndSubAlias(t *testing.T) {
+	mods := []argvForgiveness{{
+		name:     "tmux",
+		tokens:   map[string]bool{"tmux": true, "tm": true},
+		resolver: forgive.NewResolver(map[string][]string{"kill": {"rm"}, "list": {"ls"}}),
+	}}
+	got := normalizeArgsWith([]string{"--no-icons", "TM.", "rm", "--", "LS."}, mods)
+	want := []string{"--no-icons", "tmux", "kill", "--", "LS."}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("normalizeArgsWith = %v, want %v", got, want)
 	}
 }
 

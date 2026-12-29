@@ -1271,3 +1271,40 @@ func TestEnumerate_BaseOfOpenStackedPRIsBlocked(t *testing.T) {
 		}
 	}
 }
+
+func TestPrune_MultipleRemoteDeletes_ResolvesRemoteOnce(t *testing.T) {
+	var getURLCalls int
+	fake := &exec.FakeRunner{
+		RunFunc: func(name string, args []string) (string, error) {
+			args = gitenvtest.Strip(args)
+			switch {
+			case name == "git" && len(args) > 0 && args[0] == "push":
+				return "", nil
+			case isGetURL(name, args):
+				getURLCalls++
+				return githubRemoteURL, nil
+			case name == "gh" && len(args) > 0 && args[0] == "api":
+				return "", ghNotFound(args)
+			}
+			return "", nil
+		},
+	}
+
+	items := []Classification{
+		{Info: Info{Name: "feat/one", RemoteExists: true, RemoteTip: squashedTip, MergedOnServer: true}, Group: SafeToDelete},
+		{Info: Info{Name: "feat/two", RemoteExists: true, RemoteTip: squashedTip, MergedOnServer: true}, Group: SafeToDelete},
+		{Info: Info{Name: "feat/three", RemoteExists: true, RemoteTip: squashedTip, MergedOnServer: true}, Group: SafeToDelete},
+	}
+	results := New(fake).Prune(context.Background(), items, PruneOptions{RemoteName: "origin", Remote: true})
+	if len(results) != 3 {
+		t.Fatalf("len(results) = %d, want 3", len(results))
+	}
+	for _, r := range results {
+		if r.Err != nil || !r.Deleted {
+			t.Fatalf("prune result %+v, want deleted with nil err", r)
+		}
+	}
+	if getURLCalls != 1 {
+		t.Fatalf("git remote get-url ran %d time(s) across 3 remote deletes, want 1", getURLCalls)
+	}
+}

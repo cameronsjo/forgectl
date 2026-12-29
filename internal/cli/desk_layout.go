@@ -10,7 +10,6 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -18,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/cameronsjo/forgectl/internal/herdr"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/module"
 )
 
@@ -284,7 +284,7 @@ func printLayoutPlan(cmd *cobra.Command, ratio float64, columns, total int, desk
 }
 
 // shellWordRe is a word a POSIX shell reads as itself, unquoted.
-var shellWordRe = regexp.MustCompile(`^[A-Za-z0-9_./][A-Za-z0-9_./:=+-]*$`)
+var shellWordRe = lazyregexp.New(`^[A-Za-z0-9_./][A-Za-z0-9_./:=+-]*$`)
 
 // shellQuote renders s as one POSIX shell word for a command line typed into
 // a pane: as it is when it needs no quoting, else single-quoted. Text that

@@ -3,6 +3,7 @@ package projects
 import (
 	"context"
 	"strings"
+	"sync"
 
 	"github.com/cameronsjo/forgectl/internal/gitenv"
 )
@@ -51,8 +52,13 @@ type PullResult struct {
 	Err    error
 }
 
+// pullConcurrency caps concurrent `git pull --rebase` network invocations in
+// PullAll while preserving deterministic discovery order.
+const pullConcurrency = 6
+
 // PullAll walks dir (c.Dir when dir is empty) the same way Discover does, then
-// runs `git pull --rebase` in every discovered repo, sequentially. A repo with
+// runs `git pull --rebase` across every discovered repo with bounded
+// concurrency, returning outcomes in deterministic discovery order. A repo with
 // a dirty working tree (modified or untracked files) is skipped rather than
 // pulled — Ahead alone doesn't count as dirty since a rebase pull handles
 // unpushed local commits fine. A repo whose git status check itself failed
@@ -66,31 +72,40 @@ func (c *Client) PullAll(ctx context.Context, dir string) ([]PullResult, error) 
 	if err != nil {
 		return nil, err
 	}
-	results := make([]PullResult, 0, len(projs))
+	targets := make([]Project, 0, len(projs))
 	for _, p := range projs {
 		// discoverDir includes plain non-git directories too (list/pick display
 		// them, and a non-git dir carries the same zero GitStatus as a clean
 		// repo). They are not repos to pull, so skip them — shelling `git pull`
 		// into a non-repo errors and would misreport as PullFailed.
-		if !isGitRepo(p.Dir) {
-			continue
+		if isGitRepo(p.Dir) {
+			targets = append(targets, p)
 		}
-		if p.Status.State == StatusUnknown {
-			results = append(results, PullResult{Name: p.Name, Dir: p.Dir, Status: PullSkippedUnknown})
-			continue
-		}
-		if p.Status.Modified > 0 || p.Status.Untracked > 0 {
-			results = append(results, PullResult{Name: p.Name, Dir: p.Dir, Status: PullSkippedDirty})
-			continue
-		}
-		// The checkout's own config may name an ext:: or fd:: remote and
-		// allow it with protocol.<name>.allow=always, which then runs the
-		// remote's command (measured on git 2.43). RunBinRefusing's -c
-		// outranks that, and its GIT_ALLOW_PROTOCOL filter outranks an
-		// inherited list that names them (#987).
-		out, err := gitenv.RunBinRefusing(ctx, c.run, c.gitBinary(), gitenv.Transport, []string{"ext", "fd"}, "-C", p.Dir, "pull", "--rebase")
-		results = append(results, PullResult{Name: p.Name, Dir: p.Dir, Status: classifyPull(out, err), Err: err})
 	}
+	results := make([]PullResult, len(targets))
+	sem := make(chan struct{}, pullConcurrency)
+	var wg sync.WaitGroup
+	for i, p := range targets {
+		switch {
+		case p.Status.State == StatusUnknown:
+			results[i] = PullResult{Name: p.Name, Dir: p.Dir, Status: PullSkippedUnknown}
+		case p.Status.Modified > 0 || p.Status.Untracked > 0:
+			results[i] = PullResult{Name: p.Name, Dir: p.Dir, Status: PullSkippedDirty}
+		default:
+			sem <- struct{}{}
+			wg.Go(func() {
+				defer func() { <-sem }()
+				// The checkout's own config may name an ext:: or fd:: remote and
+				// allow it with protocol.<name>.allow=always, which then runs the
+				// remote's command (measured on git 2.43). RunBinRefusing's -c
+				// outranks that, and its GIT_ALLOW_PROTOCOL filter outranks an
+				// inherited list that names them (#987).
+				out, pullErr := gitenv.RunBinRefusing(ctx, c.run, c.gitBinary(), gitenv.Transport, []string{"ext", "fd"}, "-C", p.Dir, "pull", "--rebase")
+				results[i] = PullResult{Name: p.Name, Dir: p.Dir, Status: classifyPull(out, pullErr), Err: pullErr}
+			})
+		}
+	}
+	wg.Wait()
 	return results, nil
 }
 

@@ -229,7 +229,7 @@ var resumePaths = resume.DefaultPaths
 // resumePaths: internal/resume's fixture builder is unexported, so without a
 // seam here no cli-layer test can produce the two-or-more sessions the
 // ambiguous path exists to handle.
-var scanSessions = scanFor
+var scanSessions = scanForMatch
 
 // scanFor loads the resumable sessions matching filter. Live sessions are
 // included deliberately: hiding one would turn "you cannot resume this, it is
@@ -241,6 +241,17 @@ func scanFor(filter string, limit int) ([]resume.Session, error) {
 		return nil, fmt.Errorf("locate session records: %w", err)
 	}
 	return resume.Scan(paths, resume.Opts{Filter: filter, Limit: limit, IncludeLive: true})
+}
+
+// scanForMatch is scanFor with ExactID enabled, matching matchSessions's rule
+// that a filter naming a session's whole ID resolves to that session alone
+// without scanning every other transcript on disk.
+func scanForMatch(filter string, limit int) ([]resume.Session, error) {
+	paths, err := resumePaths()
+	if err != nil {
+		return nil, fmt.Errorf("locate session records: %w", err)
+	}
+	return resume.Scan(paths, resume.Opts{Filter: filter, Limit: limit, IncludeLive: true, ExactID: true})
 }
 
 // resumeMatches is what the filters found.
@@ -729,7 +740,7 @@ func resumeSessionWith(cmd *cobra.Command, cfg config.Config, boundary *config.L
 	}
 	// One pass over the transcript serves both --keep-permission-mode and
 	// Code Mode.
-	modes := transcriptModes(s)
+	modes := transcriptModes(s, flags.keepMode)
 	// After the AllowDanger clear, so an unattended resume can never carry
 	// bypassPermissions in through the transcript either.
 	if flags.keepMode {
@@ -870,15 +881,15 @@ func refuseReadOnlySession(id string) error {
 }
 
 // transcriptModes reads s's transcript once for the modes a resume carries:
-// the last permission mode (for --keep-permission-mode, checked by
-// launch.CarryPermissionMode) and whether Code Mode was last on. Both are
-// zero when the transcript cannot be read.
-func transcriptModes(s resume.Session) resume.Modes {
+// the last permission mode (when wantPerm is set for --keep-permission-mode,
+// checked by launch.CarryPermissionMode) and whether Code Mode was last on.
+// Both are zero when the transcript cannot be read.
+func transcriptModes(s resume.Session, wantPerm bool) resume.Modes {
 	paths, err := resumePaths()
 	if err != nil {
 		return resume.Modes{}
 	}
-	return resume.ReadModes(paths, s.ID, s.Cwd)
+	return resume.ReadModesFor(paths, s.ID, s.Cwd, wantPerm)
 }
 
 // forkTaskNote annotates the dry-run task line so a fork's task behavior is
@@ -907,7 +918,7 @@ stderr, so stdout stays pipeable. Fields:
 
   id           session uuid; always present
   name         display name; ABSENT when unknown
-  name_source  where name came from: rename | store | ai-title | lane
+  name_source  where name came from: rename | store | custom-title | ai-title | lane
   repo         basename of cwd; absent when no cwd is recorded
   branch       git branch from the transcript; absent when unknown
   cwd          always present

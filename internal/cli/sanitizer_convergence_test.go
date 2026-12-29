@@ -10,12 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/spf13/cobra"
-
 	runnerexec "github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/resume"
-	"github.com/cameronsjo/forgectl/internal/sessions"
 	"github.com/cameronsjo/forgectl/internal/workflow"
 )
 
@@ -81,34 +78,6 @@ func convergedHumanSinks() []humanSink {
 					t.Fatal("exec failure must be handled")
 				}
 				return stderr.String()
-			},
-		},
-		{
-			name: "sessions-search-text-row",
-			render: func(t *testing.T, value string) string {
-				t.Helper()
-				var out bytes.Buffer
-				hit := sessions.SearchHit{
-					Path: value, Title: value, Type: value,
-					Project: value, Machine: value, Snippet: value,
-				}
-				if err := printSearchHits(&out, []sessions.SearchHit{hit}); err != nil {
-					t.Fatalf("printSearchHits: %v", err)
-				}
-				return out.String()
-			},
-		},
-		{
-			name: "sessions-last-human-header",
-			render: func(t *testing.T, value string) string {
-				t.Helper()
-				summary := &sessions.SessionSummary{
-					SessionID: value, Project: value, GitBranch: value,
-				}
-				out, _ := renderCmd(t, func(cmd *cobra.Command) error {
-					return printLastSession(cmd, "repo", summary, false)
-				})
-				return out
 			},
 		},
 	}

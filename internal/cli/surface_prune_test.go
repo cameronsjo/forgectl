@@ -396,6 +396,30 @@ esac
 	}
 }
 
+func TestWorktreeHeld_MemoizesListedWorktreesPerRepo(t *testing.T) {
+	realPruneRepo(t)
+	var listCalls int
+	runner := &exec.FakeRunner{
+		RunFunc: func(name string, args []string) (string, error) {
+			if slices.Contains(args, "worktree") && slices.Contains(args, "list") {
+				listCalls++
+			}
+			return (exec.OSRunner{}).Run(t.Context(), name, args...)
+		},
+	}
+	held := worktreeHeld(runner, pruneSession)
+	id := worker.LedgerID{Repo: pruneRepo, Session: pruneSession}
+	for _, w := range []string{"w1", "w2", "w3", "w4"} {
+		reason, err := held(t.Context(), id, w, worker.WorktreePath(pruneRepo, w))
+		if err != nil || reason != "" {
+			t.Fatalf("held(%s) = %q, %v; want empty, nil", w, reason, err)
+		}
+	}
+	if listCalls != 1 {
+		t.Fatalf("git worktree list ran %d time(s) for 4 workers in one repo, want 1", listCalls)
+	}
+}
+
 // TestRunPruneClosedRowWithoutClosedAt pins, against real paths, that a
 // closed ledger row from before closed_at existed goes only once its recorded
 // worktree is gone.

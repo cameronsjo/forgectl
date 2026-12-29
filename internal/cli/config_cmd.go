@@ -118,14 +118,15 @@ type launchResolvedView struct {
 	// Effort is "" when no level resolved — the model is unmapped and no
 	// config layer set one, so launch emits no --effort and Claude Code's own
 	// default applies. omitempty keeps that distinct in JSON from a level.
-	Effort         string `json:"effort,omitempty"`
-	ApprovalPolicy string `json:"approval_policy,omitempty"`
-	Sandbox        string `json:"sandbox,omitempty"`
-	PermissionMode string `json:"permission_mode,omitempty"`
-	AllowDanger    *bool  `json:"allow_danger,omitempty"`
-	BinaryLabel    string `json:"binary_label"`
-	BinaryPath     string `json:"binary_path"`
-	Projects       int    `json:"projects"`
+	Effort             string `json:"effort,omitempty"`
+	ApprovalPolicy     string `json:"approval_policy,omitempty"`
+	Sandbox            string `json:"sandbox,omitempty"`
+	PermissionMode     string `json:"permission_mode,omitempty"`
+	AllowDanger        *bool  `json:"allow_danger,omitempty"`
+	AgySkipPermissions *bool  `json:"agy_skip_permissions,omitempty"`
+	BinaryLabel        string `json:"binary_label"`
+	BinaryPath         string `json:"binary_path"`
+	Projects           int    `json:"projects"`
 	// ConfigPath is the file this profile came from, and ConfigNote says why
 	// when it is not simply that file's [launch] section ("legacy",
 	// "missing — built-in defaults"): the same pair `launch which --json`
@@ -551,6 +552,8 @@ func resolveLaunchView(cfg config.Config) launchResolvedView {
 		view.PermissionMode = ld.PermissionMode
 		allow := ld.AllowDanger
 		view.AllowDanger = &allow
+		skip := ld.AgySkipPermissions && ld.AllowDanger
+		view.AgySkipPermissions = &skip
 		bin, err = launch.AgyPath(cfg.Launch.Defaults)
 	default:
 		if ld.Custom != nil {
@@ -657,6 +660,7 @@ func renderConfigText(out io.Writer, entries []configEntry, rep config.Report, h
 		}
 		_, _ = fmt.Fprintf(out, "  launch.permission    %s\n", safeTitle(resolved.PermissionMode))
 		_, _ = fmt.Fprintf(out, "  launch.allow_danger  %v\n", resolved.AllowDanger != nil && *resolved.AllowDanger)
+		_, _ = fmt.Fprintf(out, "  launch.agy_skip_permissions  %v\n", resolved.AgySkipPermissions != nil && *resolved.AgySkipPermissions)
 	case "claude":
 		// Spelled out rather than left blank: this block is a fixed field list,
 		// so an empty column would read as "unset" when the operative fact is

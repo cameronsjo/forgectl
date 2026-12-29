@@ -146,14 +146,15 @@ type launchWhichJSON struct {
 	ConfigPath string `json:"config_path"`
 	// ConfigNote is "" for the file's own [launch] section, else why it is
 	// not: "legacy", "missing — built-in defaults", and the like.
-	ConfigNote     string   `json:"config_note"`
-	Matched        string   `json:"matched"`
-	Harness        string   `json:"harness"`
-	Model          string   `json:"model"`
-	Effort         string   `json:"effort"`
-	PermissionMode string   `json:"permission_mode"`
-	AllowDanger    bool     `json:"allow_danger"`
-	EnvKeys        []string `json:"env_keys"`
+	ConfigNote         string   `json:"config_note"`
+	Matched            string   `json:"matched"`
+	Harness            string   `json:"harness"`
+	Model              string   `json:"model"`
+	Effort             string   `json:"effort"`
+	PermissionMode     string   `json:"permission_mode"`
+	AllowDanger        bool     `json:"allow_danger"`
+	AgySkipPermissions *bool    `json:"agy_skip_permissions,omitempty"`
+	EnvKeys            []string `json:"env_keys"`
 	// InjectedEnvKeys names the variables forgectl itself adds to the harness
 	// environment — the bench telemetry block and the [proxy] launch_profile.
 	// Names only, same rule as EnvKeys: this answers "will my proxy be
@@ -386,7 +387,7 @@ func buildLaunchWhichJSON(p launch.Profile, cwd, runDir string, src launchConfig
 	if addDir == nil {
 		addDir = []string{}
 	}
-	return launchWhichJSON{
+	doc := launchWhichJSON{
 		Directory:       cwd,
 		RunDirectory:    runDir,
 		Config:          src.label(),
@@ -404,6 +405,11 @@ func buildLaunchWhichJSON(p launch.Profile, cwd, runDir string, src launchConfig
 		UnmappedFields:  launch.UnmappedFields(p),
 		Refused:         declaredHarnessRefusal(p),
 	}
+	if p.Harness == "agy" {
+		skip := p.AgySkipPermissions && p.AllowDanger
+		doc.AgySkipPermissions = &skip
+	}
+	return doc
 }
 
 // declaredHarnessRefusal is why a launch would refuse p's declared harness, or
@@ -468,6 +474,7 @@ func printLaunchProfile(w io.Writer, th theme.Theme, p launch.Profile, cwd, runD
 		}
 		row("permission", p.PermissionMode)
 		row("allow danger", fmt.Sprintf("%t", p.AllowDanger))
+		row("skip perms", fmt.Sprintf("%t", p.AgySkipPermissions && p.AllowDanger))
 	case "claude":
 		// Omitted rather than shown empty when no level resolved: an absent
 		// --effort means Claude Code's own default applies, which is a

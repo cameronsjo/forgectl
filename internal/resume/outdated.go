@@ -177,8 +177,9 @@ func InstalledVersion(ctx context.Context, binPath string, run exec.Runner) (str
 }
 
 // versionFromLink returns the version named by binPath's symlink target when
-// that target is versions/<parseable version>, and otherwise an error saying
-// why not.
+// that target is versions/<parseable version> or a macOS .app bundle inside
+// versions/bundles/<parseable version>[@<hash>]/claude.app/Contents/MacOS/claude,
+// and otherwise an error saying why not.
 func versionFromLink(binPath string) (string, error) {
 	fi, err := os.Lstat(binPath)
 	if err != nil {
@@ -191,14 +192,60 @@ func versionFromLink(binPath string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve symlink: %w", err)
 	}
-	if filepath.Base(filepath.Dir(target)) != "versions" {
-		return "", fmt.Errorf("symlink target %q is not inside a versions directory", target)
+	return versionFromTarget(target)
+}
+
+// versionFromTarget parses the Claude Code version embedded in a resolved
+// installer binary path: either flat versions/<version> or a macOS bundle
+// versions/[bundles/]<version>[@<hash>]/claude.app/Contents/MacOS/claude.
+func versionFromTarget(target string) (string, error) {
+	if filepath.Base(filepath.Dir(target)) == "versions" {
+		name := filepath.Base(target)
+		if _, err := ParseVersion(name); err != nil {
+			return "", fmt.Errorf("symlink target %q does not name a version: %w", target, err)
+		}
+		return name, nil
 	}
-	name := filepath.Base(target)
-	if _, err := ParseVersion(name); err != nil {
-		return "", fmt.Errorf("symlink target %q does not name a version: %w", target, err)
+	exe := filepath.Base(target)
+	macOSDir := filepath.Dir(target)
+	contentsDir := filepath.Dir(macOSDir)
+	appDir := filepath.Dir(contentsDir)
+	appBase := filepath.Base(appDir)
+	if (exe == "claude" || exe == "Claude") &&
+		filepath.Base(macOSDir) == "MacOS" &&
+		filepath.Base(contentsDir) == "Contents" &&
+		(appBase == "claude.app" || appBase == "Claude.app") {
+		verEntryDir := filepath.Dir(appDir)
+		parentDir := filepath.Dir(verEntryDir)
+		parentBase := filepath.Base(parentDir)
+		if parentBase == "versions" || (parentBase == "bundles" && filepath.Base(filepath.Dir(parentDir)) == "versions") {
+			entry := filepath.Base(verEntryDir)
+			ver, hash, hasAt := strings.Cut(entry, "@")
+			if hasAt && !validBundleHash(hash) {
+				return "", fmt.Errorf("symlink target %q does not name a version: invalid bundle hash in %q", target, entry)
+			}
+			if _, err := ParseVersion(ver); err != nil {
+				return "", fmt.Errorf("symlink target %q does not name a version: %w", target, err)
+			}
+			return ver, nil
+		}
 	}
-	return name, nil
+	return "", fmt.Errorf("symlink target %q is not inside a versions directory", target)
+}
+
+func validBundleHash(s string) bool {
+	if s == "" || len(s) > 128 {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= '0' && r <= '9', r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z':
+		case r == '-', r == '_', r == '.':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func truncateForError(s string) string {

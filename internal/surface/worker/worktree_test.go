@@ -276,3 +276,36 @@ func TestRepoTopOutsideARepoNamesTheFix(t *testing.T) {
 		t.Errorf("error = %q; want no git command line", msg)
 	}
 }
+
+type countingGitRunner struct {
+	fexec.OSRunner
+	calls int
+}
+
+func (r *countingGitRunner) RunWithEnvFiltered(ctx context.Context, env map[string]string, unset []string, name string, args ...string) (string, error) {
+	r.calls++
+	return r.OSRunner.RunWithEnvFiltered(ctx, env, unset, name, args...)
+}
+
+func TestRepoTop_SpawnsSingleGitRevParse(t *testing.T) {
+	top := gitRepo(t)
+	wt, err := AddWorktree(context.Background(), fexec.OSRunner{}, top, "w-one-git", "feat/w-one-git", baseOf(t, top))
+	if err != nil {
+		t.Fatalf("AddWorktree: %v", err)
+	}
+	for name, dir := range map[string]string{"main": top, "linked worktree": wt.Path} {
+		t.Run(name, func(t *testing.T) {
+			counter := &countingGitRunner{}
+			got, err := RepoTop(context.Background(), counter, dir)
+			if err != nil {
+				t.Fatalf("RepoTop: %v", err)
+			}
+			if got != top {
+				t.Errorf("RepoTop(%q) = %q, want %q", dir, got, top)
+			}
+			if counter.calls != 1 {
+				t.Errorf("RepoTop spawned %d git calls, want 1", counter.calls)
+			}
+		})
+	}
+}

@@ -56,14 +56,16 @@ func TestSurfaceLaunchAgyYoloDryRunAndRefusals(t *testing.T) {
 
 	before := repoSnapshot(t, top)
 
-	// Interactive --harness agy --yolo --dry-run succeeds and never runs hc.
-	out, err := run(top, "--surface", "hc", "--name", "w1", "--harness", "agy", "--yolo", "--dry-run")
-	if err != nil {
-		t.Fatalf("dry run: %v", err)
-	}
-	for _, want := range []string{"dry_run=true\n", "surface=hc\n", "name=w1\n", "harness=agy\n"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("preview lacks %q:\n%s", want, out)
+	// Interactive --harness agy --yolo and --agy-skip-permissions --dry-run succeed and never run hc.
+	for _, flag := range []string{"--yolo", "--agy-skip-permissions"} {
+		out, err := run(top, "--surface", "hc", "--name", "w1", "--harness", "agy", flag, "--dry-run")
+		if err != nil {
+			t.Fatalf("dry run (%s): %v", flag, err)
+		}
+		for _, want := range []string{"dry_run=true\n", "surface=hc\n", "name=w1\n", "harness=agy\n"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("preview (%s) lacks %q:\n%s", flag, want, out)
+			}
 		}
 	}
 
@@ -74,18 +76,48 @@ func TestSurfaceLaunchAgyYoloDryRunAndRefusals(t *testing.T) {
 		want error
 	}{
 		{
-			name: "worktree worker",
+			name: "worktree worker yolo",
 			args: []string{top, "--surface", "hc", "--name", "w1", "--harness", "agy", "--worktree", "feat/w1", "--yolo"},
 			want: launch.ErrWorkerPosture,
 		},
 		{
-			name: "read-only worker",
+			name: "read-only worker yolo",
 			args: []string{top, "--surface", "hc", "--name", "w1", "--harness", "agy", "--read-only", "--yolo"},
 			want: launch.ErrWorkerPosture,
 		},
 		{
-			name: "handoff brief",
+			name: "handoff brief yolo",
 			args: []string{top, "--surface", "hc", "--name", "w1", "--harness", "agy", "--brief", "do work", "--yolo"},
+			want: launch.ErrHandoffPosture,
+		},
+		{
+			name: "worktree worker agy-skip-permissions on claude",
+			args: []string{top, "--surface", "hc", "--name", "w1", "--harness", "claude", "--worktree", "feat/w1", "--agy-skip-permissions"},
+			want: launch.ErrWorkerPosture,
+		},
+		{
+			name: "read-only worker agy-skip-permissions on claude",
+			args: []string{top, "--surface", "hc", "--name", "w1", "--harness", "claude", "--read-only", "--agy-skip-permissions"},
+			want: launch.ErrWorkerPosture,
+		},
+		{
+			name: "handoff brief agy-skip-permissions on claude",
+			args: []string{top, "--surface", "hc", "--name", "w1", "--harness", "claude", "--brief", "do work", "--agy-skip-permissions"},
+			want: launch.ErrHandoffPosture,
+		},
+		{
+			name: "worktree worker agy-skip-permissions",
+			args: []string{top, "--surface", "hc", "--name", "w1", "--harness", "agy", "--worktree", "feat/w1", "--agy-skip-permissions"},
+			want: launch.ErrWorkerPosture,
+		},
+		{
+			name: "read-only worker agy-skip-permissions",
+			args: []string{top, "--surface", "hc", "--name", "w1", "--harness", "agy", "--read-only", "--agy-skip-permissions"},
+			want: launch.ErrWorkerPosture,
+		},
+		{
+			name: "handoff brief agy-skip-permissions",
+			args: []string{top, "--surface", "hc", "--name", "w1", "--harness", "agy", "--brief", "do work", "--agy-skip-permissions"},
 			want: launch.ErrHandoffPosture,
 		},
 	}
@@ -105,5 +137,27 @@ func TestSurfaceLaunchAgyYoloDryRunAndRefusals(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(state); len(entries) != 0 {
 		t.Errorf("state dir modified: %v", entries)
+	}
+
+	// Verify buildSurfaceLaunchInvocationWithOptions threads agySkipPermissions and noDanger into argv.
+	var stderr bytes.Buffer
+	built, err := buildSurfaceLaunchInvocationWithOptions(
+		deps.Cfg.Launch, top, nil, nil, "agy", false, "", false, false, false, true, "", &stderr,
+	)
+	if err != nil {
+		t.Fatalf("buildSurfaceLaunchInvocationWithOptions(agySkipPermissions=true): %v", err)
+	}
+	if got := strings.Join(built.Invocation.Args, " "); got != "--dangerously-skip-permissions --mode auto" {
+		t.Errorf("surface agySkipPermissions argv = %q, want %q", got, "--dangerously-skip-permissions --mode auto")
+	}
+
+	builtNoDanger, err := buildSurfaceLaunchInvocationWithOptions(
+		deps.Cfg.Launch, top, nil, nil, "agy", false, "", false, true, false, true, "", &stderr,
+	)
+	if err != nil {
+		t.Fatalf("buildSurfaceLaunchInvocationWithOptions(noDanger=true): %v", err)
+	}
+	if got := strings.Join(builtNoDanger.Invocation.Args, " "); got != "--sandbox --mode auto" {
+		t.Errorf("surface noDanger argv = %q, want %q", got, "--sandbox --mode auto")
 	}
 }
