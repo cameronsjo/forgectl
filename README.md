@@ -214,7 +214,7 @@ forgectl recipe afk --target w1:p2        # override the Herdr target; r afk is 
 forgectl recipe afk --compact-only        # skip the prompt step — for a caller that already journaled
 forgectl recipe afk --rename parked       # /rename the session before compacting
 forgectl recipe afk --skip-receipt        # do not read the pane back to confirm /compact ran
-forgectl recipe afk --prompt /cadence:journaling  # submit a different slash command instead of /go:afk
+forgectl recipe afk --prompt /cadence:save-state  # submit a different slash command instead of /go:afk
 
 # workflow — see [docs/commands/workflow.md](docs/commands/workflow.md)
 

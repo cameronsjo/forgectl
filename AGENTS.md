@@ -9,7 +9,7 @@ Agents drive it under the agent contract in [ADR-0008](docs/adr/0008-agent-contr
 Two facts an agent working in a cadence-equipped session should know:
 
 - In a cadence-equipped session, the secret guards block direct edits and shell reads of `.env`-shaped files; `forgectl env` is the invocation form they accept. `forgectl env set KEY` reads the value from stdin or the clipboard, never argv.
-- Friction met from a Claude Code session can be filed with `/cadence:feedback`. Humans file here directly.
+- Friction met from a Claude Code session can be filed with `/cadence:file-issue feedback`. Humans file here directly.
 
 ## Specs and changes (OpenSpec)
 

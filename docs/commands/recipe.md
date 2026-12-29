@@ -9,7 +9,7 @@ forgectl recipe afk --target w1:p2        # override the Herdr target; r afk is 
 forgectl recipe afk --compact-only        # skip the prompt step — for a caller that already journaled
 forgectl recipe afk --rename parked       # /rename the session before compacting
 forgectl recipe afk --skip-receipt        # do not read the pane back to confirm /compact ran
-forgectl recipe afk --prompt /cadence:journaling  # submit a different slash command instead of /go:afk
+forgectl recipe afk --prompt /cadence:save-state  # submit a different slash command instead of /go:afk
 ```
 
 ## `afk` — journal and compact the current Herdr agent pane
@@ -91,7 +91,7 @@ a confusing herdr-side one after the first step has already run.
 **`--prompt` is allowlisted the same way as `--rename`**, including the same
 128-rune limit: it must start with `/`, and after that only ASCII letters,
 digits, `:`, and `-` are allowed — covering plugin-namespaced commands like
-`/go:afk` and `/cadence:journaling` — and it is refused if it contains one of
+`/go:afk` and `/cadence:save-state` — and it is refused if it contains one of
 the receipt markers above, for the same independence reason. That check only
 sees the flag's literal text, though: it cannot see what the named command
 *prints*. A `--prompt` naming a command whose own output happens to render

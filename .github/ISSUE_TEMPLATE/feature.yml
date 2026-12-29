@@ -7,7 +7,7 @@ body:
     id: component
     attributes:
       label: Component
-      description: Which part owns this? (Also set the title prefix to match, e.g. feat(cadence-forge).)
+      description: Which part owns this? (Also set the title prefix to match, e.g. feat(cadence).)
       options: [forgectl, claunch, other]
     validations:
       required: true
