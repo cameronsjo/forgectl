@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   ARTIFICER · Design tokens · v0.25.0 (apothecary × deco × speakeasy)
+   ARTIFICER · Design tokens · v2.0.0 (apothecary × deco × speakeasy)
    AuDHD-optimized, Ghostty-rooted, with warm Jazz-Age accents.
    Default theme = dark. Add data-theme="light" on <html> for ivory paper mode.
 
@@ -12,7 +12,7 @@
      • rose #c4808a promoted to warning (was #e5afb7)
      • deep purple #331567 + lifted purple #5a3a9a (replaces lilac #c9b5e8)
      • steel #b8cad4 (slightly brighter than #9fb6c4)
-     • light: ivory paper #f5ead0 floor, champagne #eddcc0 raised
+     • light: champagne paper #f0e2cd floor, ivory #f7eddd raised
    ═══════════════════════════════════════════════════════════════════════════ */
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -34,19 +34,22 @@
    DIAGRAMS      primitives for hand-drawn SVG
    NAVIGATION    the spine — .crumb (where am I) · .sidenav (what sections) ·
                  .appbar (global chrome) · .tabs (switch view within a surface)
-   BRAND         wordmark (lowercase "artificer." + burnished stop)
+   BRAND         wordmark (lowercase "artificer." + burnished stop) ·
+                 Sploot the corgi (block-glyph critter; artificer-sploot.js)
    RESPONSIVE    breakpoints · touch escalation · safe-area · table reflow
+   STATUS        board · pips · lifecycle · command row · log tail
+   DETAILS       hold to delete · submenus · rolling numbers · icon swap ·
+                 progress ring · swipe row · and the rest
    PRIMITIVES    v0.10.0 — avatar · accordion · selectable rows · date/time
    ═══════════════════════════════════════════════════════════════════════════ */
 
 /* ─── Self-hosted fonts ──────────────────────────────────────────────────
    JetBrains Mono — code, identifiers, numerals, dense tool body
-   iA Writer Quattro S / V — the two roles split by surface (see FONTS.md):
-   S is interface chrome (labels, controls, tabular UI numerals), V is
-   body prose. No bare 'iA Writer Quattro' face ships — it was a duplicate
-   of S/V's own glyph set with no role of its own.
+   Recursive — interface chrome (labels, controls, tabular UI numerals)
+   Bricolage Grotesque — body prose (see FONTS.md for the role split)
    All SIL OFL 1.1. Files live in src/assets/fonts/. See FONTS.md for the
-   rationale and the Windows faux-bold disposition. */
+   rationale. Both are variable fonts: one file per family covers every
+   weight, so no weight is ever synthesized. */
 @font-face {
   font-family: 'JetBrains Mono';
   src: url('assets/fonts/jetbrains-mono-400.woff2') format('woff2');
@@ -62,44 +65,108 @@
   src: url('assets/fonts/jetbrains-mono-700.woff2') format('woff2');
   font-weight: 700; font-style: normal; font-display: swap;
 }
-
-/* iA Writer Quattro S — tabular-numeral variant. Interface chrome: labels,
-   controls, badges, dense tabular UI numerals. Same metrics as Quattro, so
-   the fallback chain doesn't reflow when this variant is missing. */
+/* Box drawing, block elements, geometric shapes (U+2500–25FF). The three
+   faces above are Latin subsets without them, so text art — Sploot, `├──`
+   trees, `╭─╮` boxes, `●` dot matrices — fell back to the OS mono, whose
+   advance widths and block heights differ, and misaligned. One 3.4 KB file
+   (JetBrains Mono 2.304 Regular; block geometry is weight-independent)
+   extends the family by unicode-range, declared once per shipped weight: a
+   face whose weight descriptor differs lands in a separate matching group and
+   is never consulted for those weights. Regenerate: see FONTS.md. */
 @font-face {
-  font-family: 'iA Writer Quattro S';
-  src: url('assets/fonts/ia-writer-quattro-s-400.woff2') format('woff2');
+  font-family: 'JetBrains Mono';
+  src: url('assets/fonts/jetbrains-mono-blocks.woff2') format('woff2');
   font-weight: 400; font-style: normal; font-display: swap;
+  unicode-range: U+2500-25FF;
 }
 @font-face {
-  font-family: 'iA Writer Quattro S';
-  src: url('assets/fonts/ia-writer-quattro-s-400-italic.woff2') format('woff2');
-  font-weight: 400; font-style: italic; font-display: swap;
+  font-family: 'JetBrains Mono';
+  src: url('assets/fonts/jetbrains-mono-blocks.woff2') format('woff2');
+  font-weight: 500; font-style: normal; font-display: swap;
+  unicode-range: U+2500-25FF;
 }
 @font-face {
-  font-family: 'iA Writer Quattro S';
-  src: url('assets/fonts/ia-writer-quattro-s-700.woff2') format('woff2');
+  font-family: 'JetBrains Mono';
+  src: url('assets/fonts/jetbrains-mono-blocks.woff2') format('woff2');
   font-weight: 700; font-style: normal; font-display: swap;
-}
-@font-face {
-  font-family: 'iA Writer Quattro S';
-  src: url('assets/fonts/ia-writer-quattro-s-700-italic.woff2') format('woff2');
-  font-weight: 700; font-style: italic; font-display: swap;
+  unicode-range: U+2500-25FF;
 }
 
-/* iA Writer Quattro V — display variant (slightly tighter, more contrast).
-   Body prose face. Only 400 weight ships from iA — a bold body run
-   (headlines set on --font-body) synthesizes faux-bold in the browser,
-   same as any face missing a weight. */
+/* Recursive — interface chrome: labels, controls, badges, form fields, nav,
+   tabular UI numerals (its digits are fixed-width by default). Variable:
+   wght 300–1000 plus a slnt axis that serves italic as a true oblique.
+   Latin subset of the Sans Linear default (CASL 0, MONO 0). ONE face with
+   an oblique 0–15deg range covers upright and italic: a separate
+   `font-style: normal` face would tie with the range at 0deg, and the
+   browser would pick the later-declared one for upright text anyway. */
 @font-face {
-  font-family: 'iA Writer Quattro V';
-  src: url('assets/fonts/ia-writer-quattro-v-400.woff2') format('woff2');
+  font-family: 'Recursive';
+  src: url('assets/fonts/recursive-variable.woff2') format('woff2-variations'),
+       url('assets/fonts/recursive-variable.woff2') format('woff2');
+  font-weight: 300 1000; font-style: oblique 0deg 15deg; font-display: swap;
+}
+
+/* Bricolage Grotesque — body prose: document surfaces, .meta, headline/body
+   type utilities. Variable: wght 200–800 plus an optical-size axis the
+   browser drives from font-size (font-optical-sizing: auto), so headlines
+   get the tighter display cut and body text the open text cut. No italic
+   ships upstream; italic prose is a synthesized slant. Latin subset. */
+@font-face {
+  font-family: 'Bricolage Grotesque';
+  src: url('assets/fonts/bricolage-grotesque-variable.woff2') format('woff2-variations'),
+       url('assets/fonts/bricolage-grotesque-variable.woff2') format('woff2');
+  font-weight: 200 800; font-style: normal; font-display: swap;
+}
+
+/* Poiret One — page titles and big numbers only (ADR 0051). One thin weight, so
+   it is never set under 2rem. Its digits are not fixed-width: a number in a
+   table or a running text stays in Recursive or JetBrains Mono. Latin subset. */
+@font-face {
+  font-family: 'Poiret One';
+  src: url('assets/fonts/poiret-one-400.woff2') format('woff2');
   font-weight: 400; font-style: normal; font-display: swap;
 }
+
+/* Fallback metrics: Arial resized to the three faces above, so text keeps its
+   width and line height when the real font arrives. Liberation Sans and Arimo
+   have Arial's metrics. size-adjust is the measured width ratio; the ascent
+   and descent are the real font's own, divided by it. How to re-measure:
+   FONTS.md § Fallback behavior. unicode-range keeps characters outside the
+   Latin subset on the rest of the stack. */
 @font-face {
-  font-family: 'iA Writer Quattro V';
-  src: url('assets/fonts/ia-writer-quattro-v-400-italic.woff2') format('woff2');
-  font-weight: 400; font-style: italic; font-display: swap;
+  font-family: 'Recursive Fallback';
+  src: local('Arial'), local('Liberation Sans'), local('Arimo');
+  font-weight: 300 599; font-style: normal;
+  size-adjust: 114.2%; ascent-override: 83.2%; descent-override: 21.9%; line-gap-override: 0%;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2212;
+}
+@font-face {
+  font-family: 'Recursive Fallback';
+  src: local('Arial Bold'), local('Liberation Sans Bold'), local('Arimo Bold');
+  font-weight: 600 1000; font-style: normal;
+  size-adjust: 106%; ascent-override: 89.6%; descent-override: 23.6%; line-gap-override: 0%;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2212;
+}
+@font-face {
+  font-family: 'Bricolage Grotesque Fallback';
+  src: local('Arial'), local('Liberation Sans'), local('Arimo');
+  font-weight: 200 599; font-style: normal;
+  size-adjust: 104.9%; ascent-override: 88.7%; descent-override: 25.7%; line-gap-override: 0%;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2212;
+}
+@font-face {
+  font-family: 'Bricolage Grotesque Fallback';
+  src: local('Arial Bold'), local('Liberation Sans Bold'), local('Arimo Bold');
+  font-weight: 600 800; font-style: normal;
+  size-adjust: 100.7%; ascent-override: 92.4%; descent-override: 26.8%; line-gap-override: 0%;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2212;
+}
+@font-face {
+  font-family: 'Poiret One Fallback';
+  src: local('Arial'), local('Liberation Sans'), local('Arimo');
+  font-weight: 400; font-style: normal;
+  size-adjust: 90.7%; ascent-override: 105.8%; descent-override: 23.2%; line-gap-override: 0%;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2212;
 }
 
 /* ─── DARK (default) ──────────────────────────────────────────────────── */
@@ -111,19 +178,38 @@
   --bg-inactive:     #1d1f21;   /* unfocused panes */
 
   /* Foreground — bone, not chrome. Softer than #fff but still AAA. */
-  --fg:              #e8e6e1;   /* warm off-white, 11.2:1 on --bg */
+  --fg:              #e8e6e1;   /* warm off-white, 11.21:1 on --bg */
   --fg-secondary:    #c5c8c6;
-  --fg-muted:        #5a7a8a;   /* steel-blue muted — meta/comment text, between secondary and disabled */
+  --fg-muted:        #5a7a8a;   /* steel-blue muted — comments and marks. 3.05:1 on --bg: not for text a reader needs */
   --fg-disabled:     #666666;
 
   /* Structure */
-  --border:          #4a4f5c;
-  --border-lifted:   #5a606e;   /* lifted border — diagram rails, perceptible on canvas */
+  --border:          #665a48;
+  --border-lifted:   #9c8658;   /* lifted border — diagram rails, perceptible on canvas */
+  --border-control:  color-mix(in srgb, var(--fg-secondary) 72%, var(--bg)); /* @kind color */ /* edge of a control you type into or tick; at least 3:1 on --bg and --bg-well */
+
+  /* Line and depth (ADR 0048). Lines carry structure. Depth has three jobs:
+     what needs you and what floats sits a step up, what you type into sits a
+     step down, and what you press moves. Mixed from the palette, so a palette
+     change carries through. */
+  --bg-rail:         color-mix(in srgb, var(--bg-inactive) 35%, var(--bg)); /* @kind color */ /* side navigation */
+  --bg-well:         color-mix(in srgb, var(--bg-inactive) 55%, var(--bg)); /* @kind color */ /* inputs, search, code: a step down */
+  --bg-plate:        color-mix(in srgb, var(--brand-purple) 14%, var(--bg-raised)); /* @kind color */ /* the banner: a step up, and the one purple surface in dark */
+  --bg-sheet:        var(--bg-overlay); /* @kind color */   /* modal, palette, popover: floats */
+  --fg-placeholder:  color-mix(in srgb, var(--fg-secondary) 88%, var(--bg)); /* @kind color */ /* at least 4.5:1 on --bg-well */
+  /* What you are not on, in dark (.focus-dim). Still body text: at least 4.5:1. */
+  --fg-quiet: color-mix(in srgb, var(--fg) 68%, var(--bg));
+  --metal:           color-mix(in srgb, var(--accent) 75%, var(--accent-fill)); /* @kind color */ /* brass line: frame, header and menu rules, field edge; at least 3:1 on every surface */
+  /* The stepped line (ADR 0051): three gold lines, thick to thin. Use it as the
+     stops of a linear-gradient() in a border-image, 10px wide. */
+  --rule-stepped:    var(--metal) 0 3px, transparent 0 5px, var(--metal) 0 7px, transparent 0 9px, var(--metal) 0 10px, transparent 0; /* @kind other */
+  --rule-stepped-up: var(--metal) 0 1px, transparent 0 3px, var(--metal) 0 5px, transparent 0 7px, var(--metal) 0 10px, transparent 0; /* @kind other */ /* the same line, thin end first */
+  --edge:            rgba(255, 255, 255, 0.08); /* @kind color */ /* lit top edge of anything raised */
 
   /* ── Jazz Age accents, contrast-tuned for dark bg ──────────────────── */
   --accent:          #dbbb6f;   /* burnished gold — interactive */
   --accent-bright:   #e3c885;   /* hover/focus, slightly lifted */
-  --accent-fill:     #c4932a;   /* deep gold, fill-only (buttons, badges, selection) */
+  --accent-fill:     #dbbb6f;   /* the same gold as a fill (buttons, badges) */
   --attention:       #c4808a;   /* dusty rose — "look when you can" */
   --attention-fill:  #c4808a;   /* rose, fill-only */
   --urgent:          #a04540;   /* brick — destructive, errors */
@@ -132,7 +218,7 @@
   --success:         #4a8a5e;   /* apothecary green — completed, merged, autoAccept */
   --success-fill:    #2d6644;   /* deep apothecary fill — badges/dots, ivory-on 5.67 AA */
   --steel:           #b8cad4;   /* honest middle; meta / secondary UI */
-  --steel-fill:      #5a7a8a;
+  --steel-fill:      #4a6878;   /* deep steel fill — ivory-on 4.96 / bone-on 4.75 AA (#496) */
 
   /* Brand — personal signature (gold + purple = Cameron). Not semantic.
      bare = deep, NOT a foreground role (chart series-3, whimsy gradient stop).
@@ -159,15 +245,18 @@
 
   /* Type, radii, spacing, motion — identical across themes */
   --font-mono:  'JetBrains Mono', 'Berkeley Mono', ui-monospace, 'SF Mono', Menlo, monospace;
-  /* iA Writer Quattro V — display/body variant. Body prose face: document
-     surfaces, .meta, headline/body type utilities. Falls back to serif →
-     system-ui. */
-  --font-body:      'iA Writer Quattro V', 'Iowan Old Style', 'Charter',
-                    'Source Sans 3', system-ui, -apple-system, sans-serif;
-  /* iA Writer Quattro S — tabular-numeral variant. Interface chrome face:
-     labels, controls, badges, form fields, nav, tabular UI numerals. */
-  --font-interface: 'iA Writer Quattro S', 'Iowan Old Style', 'Charter',
-                    'Source Sans 3', system-ui, -apple-system, sans-serif;
+  /* Bricolage Grotesque — body prose face: document surfaces, .meta,
+     headline/body type utilities. Falls back to resized Arial, then
+     Source Sans 3 → system-ui. */
+  --font-body:      'Bricolage Grotesque', 'Bricolage Grotesque Fallback', 'Source Sans 3',
+                    system-ui, -apple-system, sans-serif;
+  /* Recursive — interface chrome face: labels, controls, badges, form
+     fields, nav, tabular UI numerals. */
+  --font-interface: 'Recursive', 'Recursive Fallback', 'Source Sans 3',
+                    system-ui, -apple-system, sans-serif;
+  /* Poiret One — page titles and big numbers, 2rem and up. */
+  --font-display:   'Poiret One', 'Poiret One Fallback', 'Bricolage Grotesque',
+                    system-ui, -apple-system, sans-serif;
   /* --font-sans is a legacy alias kept resolvable for public-API back-compat —
      new rules use --font-body or --font-interface directly (see FONTS.md). */
   --font-sans:  var(--font-body);
@@ -175,25 +264,32 @@
   /* Type sizes are REM (root = browser default, never overridden) so text
      honors the user's browser font-size preference, not just zoom. 1rem = 16px
      at default. Spacing/radii/component-internal px stay px on purpose. */
-  --t-headline-lg-size: 1.75rem;    --t-headline-lg-lh: 1.3;  --t-headline-lg-ls: -0.01em; /* 28px */
-  --t-headline-md-size: 1.375rem;   --t-headline-md-lh: 1.35;                               /* 22px */
-  --t-body-lg-size:     1rem;       --t-body-lg-lh:     1.65;                               /* 16px */
-  --t-body-md-size:     0.875rem;   --t-body-md-lh:     1.6;                                /* 14px */
-  --t-label-md-size:    0.8125rem;  --t-label-md-lh:    1.3;                                /* 13px */
-  --t-label-sm-size:    0.75rem;    --t-label-sm-lh:    1.3;                                /* 12px */
-  --t-label-xs-size:    0.6875rem;  --t-label-xs-lh:    1.3;                                /* 11px — micro-chrome (v0.9.0 tier; restored v0.10.1) */
-  --t-code-size:        0.875rem;   --t-code-lh:        1.5;                                /* 14px */
+  --t-display-size:     4rem;       --t-display-lh:     1.05; /* @kind other */ --t-display-ls: 0; /* @kind other */           /* 64px — the page title, 48px on a phone */
+  --t-display-stroke:   0.02em; /* @kind other */  /* a hair of extra weight: Poiret One has one thin cut */
+  --t-headline-lg-size: 1.75rem;    --t-headline-lg-lh: 1.3; /* @kind other */  --t-headline-lg-ls: -0.01em; /* @kind other */ /* 28px */
+  --t-headline-md-size: 1.375rem;   --t-headline-md-lh: 1.35; /* @kind other */                               /* 22px */
+  --t-body-lg-size:     1rem;       --t-body-lg-lh:     1.65; /* @kind other */                               /* 16px */
+  --t-body-md-size:     0.875rem;   --t-body-md-lh:     1.6; /* @kind other */                                /* 14px */
+  --t-label-md-size:    0.8125rem;  --t-label-md-lh:    1.3; /* @kind other */                                /* 13px */
+  --t-label-sm-size:    0.75rem;    --t-label-sm-lh:    1.3; /* @kind other */                                /* 12px */
+  --t-label-xs-size:    0.6875rem;  --t-label-xs-lh:    1.3; /* @kind other */                                /* 11px — micro-chrome (v0.9.0 tier; restored v0.10.1) */
+  /* Text people read, as opposed to controls: body copy, table cells, field
+     labels, hints and notes. Light raises these and nothing else (ADR 0050). */
+  --t-read-size:        0.875rem;   --t-read-lh:        1.6; /* @kind other */                                /* 14px, 16px in light */
+  --t-read-label-size:  0.8125rem;                                                                            /* 13px, 16px in light */
+  --t-read-sm-size:     0.75rem;                                                                              /* 12px, 15px in light */
+  --t-code-size:        0.875rem;   --t-code-lh:        1.5; /* @kind other */                                /* 14px */
 
-  --letter-spacing-body: 0.01em;
-  --word-spacing-body:   0.16em;
+  --letter-spacing-body: 0.01em; /* @kind other */
+  --word-spacing-body:   0.16em; /* @kind other */
 
-  --radius-sm: 4px;  --radius-md: 8px;  --radius-lg: 12px;  --radius-pill: 999px; /* fully-rounded pills: toggle track, chip */
+  --radius-sm: 3px;  --radius-md: 4px;  --radius-lg: 6px;  --radius-pill: 999px; /* fully-rounded pills: toggle track, chip */
 
   --s-xs: 4px; --s-sm: 8px; --s-md: 16px; --s-lg: 24px; --s-xl: 32px; --s-2xl: 48px; --s-3xl: 96px;
 
-  --dur-instant: 80ms; --dur-fast: 160ms; --dur-max: 300ms;
-  --ease: cubic-bezier(0.2, 0.7, 0.3, 1);
-  --ease-linear: linear;          /* continuous translation only (motion pattern #02) */
+  --dur-instant: 80ms; /* @kind other */ --dur-fast: 160ms; /* @kind other */ --dur-max: 300ms; /* @kind other */
+  --ease: cubic-bezier(0.2, 0.7, 0.3, 1); /* @kind other */
+  --ease-linear: linear; /* @kind other */          /* continuous translation only (motion pattern #02) */
 
   /* Focus ring — tokenized so themes/consumers retune; a11y floor: never 0. */
   --focus-width: 2px;
@@ -201,53 +297,65 @@
   --focus-offset-loose: 4px;      /* sliders / thumbs that need air */
   --focus-offset-inset: -2px;     /* rings drawn inside (nav items, table rows) */
 
-  --shadow-overlay: 0 4px 12px rgba(0, 0, 0, 0.35);
-  --shadow-popover: 0 2px 8px rgba(0, 0, 0, 0.30);
+  /* Stroke weights — the line hierarchy for drawn marks (diagrams, charts,
+     brand linework). Three rungs; a new mark picks one. `.dia-edge` keeps
+     its 1.25 width, which sits between hair and fine. */
+  --stroke-hair: 1px;             /* outlines, rails, leaders, texture lines */
+  --stroke-fine: 1.5px;           /* the emphasized line: accent node, data line */
+  --stroke-bold: 3px;             /* the one heavy rule in a drawing (no class reads it yet) */
+
+  --shadow-lift:    inset 0 1px 0 var(--edge), 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 18px -10px rgba(0, 0, 0, 0.45);
+  --shadow-sink:    inset 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-overlay: inset 0 1px 0 var(--edge), 0 2px 4px rgba(0, 0, 0, 0.3), 0 24px 48px -16px rgba(0, 0, 0, 0.6);
+  --shadow-popover: inset 0 1px 0 var(--edge), 0 2px 8px rgba(0, 0, 0, 0.35);
 
   /* z-index scale — six rungs, no improvising */
-  --z-base:    1;     /* in-flow */
-  --z-raised:  10;    /* sticky elements, dropdown triggers */
-  --z-overlay: 100;   /* sidebars, theme toggle */
-  --z-popover: 1000;  /* tooltips, popovers, dropdowns */
-  --z-modal:   2000;  /* dialogs, scrim + content */
-  --z-toast:   3000;  /* always-on-top notifications */
+  --z-base:    1; /* @kind other */     /* in-flow */
+  --z-raised:  10; /* @kind other */    /* sticky elements, dropdown triggers */
+  --z-overlay: 100; /* @kind other */   /* sidebars, theme toggle */
+  --z-popover: 1000; /* @kind other */  /* tooltips, popovers, dropdowns */
+  --z-modal:   2000; /* @kind other */  /* dialogs, scrim + content */
+  --z-toast:   3000; /* @kind other */  /* always-on-top notifications */
 
   /* Artificer v0.10.1 — baseline contract: see CLAUDE.md § Baseline contract */
-  --art-version: "0.25.0";
+  --art-version: "2.0.0"; /* @kind other */
 
   color-scheme: dark;
 }
 
-/* ─── LIGHT — ivory paper floor, champagne raised, indigo ink ────────── */
+/* ─── LIGHT — champagne paper, ivory raised, indigo ink ────────── */
 :root[data-theme="light"] {
-  --bg:              #f5ead0;   /* ivory paper · the floor */
-  --bg-raised:       #eddcc0;   /* champagne · the lifted card */
-  --bg-overlay:      #e4d4b0;   /* modal, palette */
-  --bg-inactive:     #dcc99c;   /* dimmed panes */
+  --t-read-size:     1rem;       --t-read-lh: 1.65; /* @kind other */  /* 16px — light is for reading */
+  --t-read-label-size: 1rem;     /* 16px */
+  --t-read-sm-size:  0.9375rem;  /* 15px */
+  --bg:              #f0e2cd;   /* champagne paper · the floor */
+  --bg-raised:       #f7eddd;   /* ivory · a step up is lighter */
+  --bg-overlay:      #fdfaf3;   /* modal, palette */
+  --bg-inactive:     #dfccae;   /* dimmed panes */
 
   --fg:              #20203e;   /* midnight indigo */
-  --fg-secondary:    #4a3f2a;   /* warm muted */
-  --fg-muted:        #5a7a8a;
+  --fg-secondary:    #4a3d30;   /* warm muted */
+  --fg-muted:        #4a5c69;
   --fg-disabled:     #8a8070;
 
-  --border:          #cbb88a;
-  --border-lifted:   #b8a674;   /* lifted border — diagram rails */
+  --border:          #ceb27e;
+  --border-lifted:   #a78652;   /* lifted border — diagram rails */
 
-  --accent:          #7a5a10;   /* deep gold, AA 5.33 on ivory */
-  --accent-bright:   #866010;   /* slightly lighter */
-  --accent-fill:     #c4932a;   /* standard gold for button fills */
-  --attention:       #8a6618;   /* dark gold doubles as attention in light */
-  --attention-fill:  #dbbb6f;
-  --urgent:          #8a2418;   /* deep brick, AAA on ivory */
+  --accent:          #714b14;   /* antique gold, 6.06:1 on --bg */
+  --accent-bright:   #573606;   /* deeper on hover, 8.51:1 on --bg */
+  --accent-fill:     #dbbb6f;   /* the same gold as dark */
+  --attention:       #8f3450;   /* deep rose, 5.93:1 on --bg */
+  --attention-fill:  #e0a5ab;
+  --urgent:          #8a2418;   /* deep brick, 7.02:1 on --bg */
   --urgent-fill:     #a04540;   /* brick fill */
-  --urgent-text:     #8a2418;   /* = urgent · ivory 7.49 AAA · v0.19.0 #122-B */
+  --urgent-text:     #8a2418;   /* = urgent, 7.02:1 on --bg */
   --success:         #2a5a3a;   /* deep apothecary green */
   --success-fill:    #2a5a3a;   /* fill == bare success in light; ivory-on 6.70 AA */
   --steel:           #2e4a5a;
-  --steel-fill:      #5a7a8a;
+  --steel-fill:      #4a6878;
 
-  --brand-purple:        #4a25a0;  /* deep — chart series-3, whimsy gradient stop · 8.51:1 on ivory */
-  --brand-purple-bright: #5a35b0;  /* lifted — syntax keyword foreground · 6.83:1 on ivory · v0.10.1 */
+  --brand-purple:        #4a25a0;  /* deep — chart series-3, whimsy gradient stop · champagne-safe */
+  --brand-purple-bright: #5a35b0;  /* lifted — syntax keyword foreground · 6.40:1 on --bg */
   --brand-purple-fill:   #331567;  /* deep purple, fill */
 
   --diff-add-bg:     #d8e4cc;   /* derived light tint of apothecary green */
@@ -258,13 +366,19 @@
   --ink:             #20203e;
   --navy:            #20203e;   /* alias */
 
-  --on-accent:       #20203e;   /* ink on gold-fill button — ivory→ink v0.19.0 #122-A · 5.65 AA */
+  --on-accent:       #20203e;   /* ink on gold-fill button — 8.49:1 */
   --on-attention:    #20203e;
   --on-urgent:       #f5ead0;
   --on-success:      #f5ead0;
 
-  --shadow-overlay: 0 4px 12px rgba(32, 32, 62, 0.18);
-  --shadow-popover: 0 2px 8px rgba(32, 32, 62, 0.14);
+  /* Light sits almost flat: a hairline and a breath of shadow (ADR 0049). */
+  --edge:            rgba(255, 255, 255, 0.6);
+  --bg-plate:        var(--bg-raised); /* @kind color */
+  --bg-sheet:        var(--bg-overlay); /* @kind color */
+  --shadow-lift:    0 0 0 1px rgba(86, 58, 22, 0.1), 0 1px 2px rgba(86, 58, 22, 0.1);
+  --shadow-sink:    inset 0 1px 2px rgba(86, 58, 22, 0.13);
+  --shadow-overlay: 0 0 0 1px rgba(86, 58, 22, 0.12), 0 2px 8px -2px rgba(86, 58, 22, 0.16);
+  --shadow-popover: 0 0 0 1px rgba(86, 58, 22, 0.1), 0 2px 5px rgba(86, 58, 22, 0.12);
 
   color-scheme: light;
 }
@@ -272,30 +386,33 @@
 /* Honor OS preference when no explicit theme set */
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) {
-    --bg:              #f5ead0;
-    --bg-raised:       #eddcc0;
-    --bg-overlay:      #e4d4b0;
-    --bg-inactive:     #dcc99c;
+    --t-read-size:     1rem;       --t-read-lh: 1.65; /* @kind other */  /* 16px — light is for reading */
+    --t-read-label-size: 1rem;     /* 16px */
+    --t-read-sm-size:  0.9375rem;  /* 15px */
+    --bg:              #f0e2cd;
+    --bg-raised:       #f7eddd;
+    --bg-overlay:      #fdfaf3;
+    --bg-inactive:     #dfccae;
     --fg:              #20203e;
-    --fg-secondary:    #4a3f2a;
-    --fg-muted:        #5a7a8a;
+    --fg-secondary:    #4a3d30;
+    --fg-muted:        #4a5c69;
     --fg-disabled:     #8a8070;
-    --border:          #cbb88a;
-    --border-lifted:   #b8a674;
-    --accent:          #7a5a10;
-    --accent-bright:   #866010;
-    --accent-fill:     #c4932a;
-    --attention:       #8a6618;
-    --attention-fill:  #dbbb6f;
+    --border:          #ceb27e;
+    --border-lifted:   #a78652;
+    --accent:          #714b14;
+    --accent-bright:   #573606;
+    --accent-fill:     #dbbb6f;
+    --attention:       #8f3450;
+    --attention-fill:  #e0a5ab;
     --urgent:          #8a2418;
     --urgent-fill:     #a04540;
     --urgent-text:     #8a2418;
     --success:         #2a5a3a;
     --success-fill:    #2a5a3a;
     --steel:           #2e4a5a;
-    --steel-fill:      #5a7a8a;
+    --steel-fill:      #4a6878;
     --brand-purple:        #4a25a0;
-    --brand-purple-bright: #5a35b0;  /* v0.10.1 — syntax keyword foreground · 6.83:1 */
+    --brand-purple-bright: #5a35b0;  /* v0.10.1 — syntax keyword foreground · 6.40:1 */
     --brand-purple-fill:   #331567;
     --diff-add-bg:     #d8e4cc;
     --diff-del-bg:     #ecd6d4;
@@ -305,18 +422,34 @@
     --on-attention:    #20203e;
     --on-urgent:       #f5ead0;
     --on-success:      #f5ead0;
-    --shadow-overlay:  0 4px 12px rgba(32, 32, 62, 0.18);
-    --shadow-popover:  0 2px 8px rgba(32, 32, 62, 0.14);
+    --edge:            rgba(255, 255, 255, 0.6);
+    --bg-plate:        var(--bg-raised); /* @kind color */
+    --bg-sheet:        var(--bg-overlay); /* @kind color */
+    --shadow-lift:    0 0 0 1px rgba(86, 58, 22, 0.1), 0 1px 2px rgba(86, 58, 22, 0.1);
+    --shadow-sink:    inset 0 1px 2px rgba(86, 58, 22, 0.13);
+    --shadow-overlay: 0 0 0 1px rgba(86, 58, 22, 0.12), 0 2px 8px -2px rgba(86, 58, 22, 0.16);
+    --shadow-popover: 0 0 0 1px rgba(86, 58, 22, 0.1), 0 2px 5px rgba(86, 58, 22, 0.12);
     color-scheme: light;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :root { --dur-instant: 0ms; --dur-fast: 0ms; --dur-max: 0ms; }
+  :root { --dur-instant: 0ms; /* @kind other */ --dur-fast: 0ms; /* @kind other */ --dur-max: 0ms; /* @kind other */ }
 }
+
+/* Cascade layer (#112): declare Tailwind's standard layer order so Artificer
+   always sits above `@layer base` (Preflight) and below `@layer utilities`
+   regardless of whether `artificer.css` is imported before or after Tailwind.
+   `@font-face` and `:root` custom properties stay outside the layer, and
+   unlayered consumer CSS overrides cleanly without specificity wars. */
+@layer theme, base, components, utilities;
+@layer components {
 
 /* ═══ Base ══════════════════════════════════════════════════════════════ */
 *, *::before, *::after { box-sizing: border-box; }
+/* Honor the standard HTML hidden attribute even on display-setting primitives
+   (.btn, .cluster, .stack, etc.), which otherwise beat the UA rule (#581). */
+[hidden] { display: none !important; }
 
 /* The root is NEVER overridden (#211). html stays at the browser preference
    (100% of the user's setting; 16px by default) so every rem-bound --t-*-size
@@ -330,7 +463,7 @@ html, body {
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font-body);
-  line-height: var(--t-body-md-lh);
+  line-height: var(--t-read-lh);
   letter-spacing: var(--letter-spacing-body);
   margin: 0; padding: 0;
   -webkit-font-smoothing: antialiased;
@@ -338,7 +471,7 @@ html, body {
   transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
 
-body { font-size: var(--t-body-md-size); }
+body { font-size: var(--t-read-size); }
 
 /* Tool-surface override: dashboards, terminals, data tables, settings.
    Apply <body class="surface-tool"> (or to a top-level container) to flip the
@@ -347,10 +480,20 @@ body { font-size: var(--t-body-md-size); }
 .surface-tool .btn,
 .surface-tool .field > label, .surface-tool .field > .hint, .surface-tool .field > .error,
 .surface-tool .badge, .surface-tool .table th, .surface-tool .checkbox, .surface-tool .radio,
-.surface-tool .toggle, .surface-tool .theme-toggle, .surface-tool .tooltip {
-  /* labels/hints/microcopy on tool surfaces stay interface-faced, per the rule */
+.surface-tool .toggle, .surface-tool .theme-toggle, .surface-tool .tooltip,
+.surface-tool .note, .surface-tool .last-updated,
+.surface-tool .banner, .surface-tool .banner *,
+.surface-tool .crumb, .surface-tool .crumb *,
+.surface-tool .sidenav, .surface-tool .sidenav * {
+  /* Mono marks data: ids, code, numbers in cells. Labels, hints, navigation
+     and the banner's sentence are interface text. */
   font-family: var(--font-interface);
 }
+.surface-tool .banner code, .surface-tool .banner kbd, .surface-tool .note code { font-family: var(--font-mono); }
+/* A title reads as a title on every surface, so these hold their own face. */
+.surface-tool .t-display, .surface-tool h1.dash__title { font-family: var(--font-display); }
+.surface-tool .section-title, .surface-tool .subsection-title,
+.surface-tool .dash__title:not(h1), .surface-tool .modal__title { font-family: var(--font-body); }
 
 /* Document island — inverse of .surface-tool. Marks a prose region inside a
    tool surface that opts its body face back to --font-body (colophons, legal
@@ -361,40 +504,96 @@ body { font-size: var(--t-body-md-size); }
    to it, so they're re-declared explicitly below. */
 .surface-document, .surface-document * { font-family: var(--font-body); }
 /* code/kbd are bare-tag selectors ((0,0,1)) and lose to .surface-document *
-   ((0,1,0)) on specificity, not source order — re-declared here to hold mono. */
-.surface-document code, .surface-document kbd { font-family: var(--font-mono); }
+   ((0,1,0)) on specificity, not source order — re-declared here to hold mono.
+   The universal rule also reaches every element INSIDE them, so a highlighter's
+   token <span>s (chroma, Shiki, Prism) fell back to --font-body and a code
+   block's columns stopped lining up: pre and the descendants of pre/code/kbd
+   (and of their .code/.kbd class forms) hold mono too. */
+.surface-document code, .surface-document kbd, .surface-document pre,
+.surface-document pre *, .surface-document code *, .surface-document kbd *,
+.surface-document .code *, .surface-document .kbd * { font-family: var(--font-mono); }
 
 /* ═══ Type utilities ════════════════════════════════════════════════════
-   Headlines and body run on --font-body (Quattro V) by default — document
-   mode; label utilities run on --font-interface (Quattro S).
+   Headlines and body run on --font-body (Bricolage Grotesque) by default — document
+   mode; label utilities run on --font-interface (Recursive).
    On tool surfaces, wrap the surface in <… class="surface-tool"> to flip to mono.
    .t-mono-* are explicit mono utilities for code blocks and identifier displays. */
-.t-headline-lg { font-family: var(--font-body); font-weight: 700; font-size: var(--t-headline-lg-size); line-height: var(--t-headline-lg-lh); letter-spacing: var(--t-headline-lg-ls); color: var(--fg); }
-.t-headline-md { font-family: var(--font-body); font-weight: 700; font-size: var(--t-headline-md-size); line-height: var(--t-headline-md-lh); color: var(--fg); }
+.t-display     { font-family: var(--font-display); font-weight: 400; -webkit-text-stroke: var(--t-display-stroke) currentColor; font-size: var(--t-display-size); line-height: var(--t-display-lh); letter-spacing: var(--t-display-ls); color: var(--fg); text-wrap: balance; }
+@media (max-width: 640px) { .t-display { font-size: 3rem; /* tuned */ } }
+.t-headline-lg { font-family: var(--font-body); font-weight: 500; font-size: var(--t-headline-lg-size); line-height: var(--t-headline-lg-lh); letter-spacing: var(--t-headline-lg-ls); color: var(--fg); text-wrap: balance; }
+.t-headline-md { font-family: var(--font-body); font-weight: 500; font-size: var(--t-headline-md-size); line-height: var(--t-headline-md-lh); color: var(--fg); text-wrap: balance; }
 .t-body-lg     { font-family: var(--font-body); font-weight: 400; font-size: var(--t-body-lg-size); line-height: var(--t-body-lg-lh); }
 .t-body-md     { font-family: var(--font-body); font-weight: 400; font-size: var(--t-body-md-size); line-height: var(--t-body-md-lh); }
 .t-label-md    { font-family: var(--font-interface); font-weight: 500; font-size: var(--t-label-md-size); line-height: var(--t-label-md-lh); }
 .t-label-sm    { font-family: var(--font-interface); font-weight: 400; font-size: var(--t-label-sm-size); line-height: var(--t-label-sm-lh); }
 .t-label-xs    { font-family: var(--font-interface); font-weight: 500; font-size: var(--t-label-xs-size); line-height: var(--t-label-xs-lh); } /* micro-chrome: keycaps, timestamps, dense table meta. Never body. */
 .t-code        { font-family: var(--font-mono); font-weight: 400; font-size: var(--t-code-size); line-height: var(--t-code-lh); color: var(--accent); }
-.t-mono-headline-lg { font-family: var(--font-mono); font-weight: 700; font-size: var(--t-headline-lg-size); line-height: var(--t-headline-lg-lh); letter-spacing: var(--t-headline-lg-ls); color: var(--fg); }
+.t-mono-headline-lg { font-family: var(--font-mono); font-weight: 700; font-size: var(--t-headline-lg-size); line-height: var(--t-headline-lg-lh); letter-spacing: var(--t-headline-lg-ls); color: var(--fg); text-wrap: balance; }
 .t-mono-body-md     { font-family: var(--font-mono); font-weight: 400; font-size: var(--t-body-md-size); line-height: var(--t-body-md-lh); }
 
 .anchor { font-weight: 700; color: var(--fg); }
-.meta { color: var(--fg-secondary); font-family: var(--font-body); font-size: var(--t-body-md-size); max-width: 66ch; }
-.note { color: var(--fg-secondary); font-size: var(--t-label-sm-size); }   /* inherits body family — mono on tool surfaces, sans on doc surfaces. */
+.meta { color: var(--fg-secondary); font-family: var(--font-body); font-size: var(--t-read-size); max-width: 66ch; text-wrap: pretty; }
+.note { color: var(--fg-secondary); font-size: var(--t-read-sm-size); }   /* body face on a document, interface face on a tool surface */
 .num  { font-variant-numeric: tabular-nums; }
 
 /* Doc-page chrome — section header convention promoted from live-spec
    (10+ identical instances; same shape as the .crumb-at-14 promotion). */
+/* Mixed case, medium weight, full --fg: a heading that leads the section
+   instead of shouting over it. No label in the system is uppercase (avatar initials are). */
 .section-title {
-  font-family: var(--font-mono); font-weight: 700; font-size: var(--t-headline-md-size);
-  letter-spacing: .04em; text-transform: uppercase;
-  color: var(--fg-secondary);
+  font-family: var(--font-body); font-weight: 500; font-size: var(--t-headline-md-size);
+  line-height: var(--t-headline-md-lh); letter-spacing: -0.01em;
+  color: var(--fg); text-wrap: balance;
   margin: var(--s-2xl) 0 var(--s-md);
   padding-bottom: var(--s-sm);
   border-bottom: 1px solid var(--border);
 }
+/* A block that draws its own top line serves as the heading's line too, in the
+   same place, so two never stack. */
+.section-title:has(+ :is(.accordion, .figure, .kv--props, .empty-state, .alert, .callout, .list-group)),
+.section-title:has(+ div > :is(.accordion, .figure, .callout):first-child) {
+  border-bottom: 0; padding-bottom: 0; margin-bottom: var(--s-sm);
+}
+/* Sibling of .section-title for the h3 under it (#508). */
+.subsection-title {
+  font-family: var(--font-body); font-weight: 600;
+  font-size: var(--t-body-lg-size); line-height: 1.4;
+  color: var(--fg); text-wrap: balance;
+  margin: var(--s-lg) 0 var(--s-sm);
+}
+/* Small label above a heading, block, or demo (#507). */
+.eyebrow {
+  font-family: var(--font-interface); font-weight: 500;
+  font-size: var(--t-label-md-size); line-height: var(--t-label-md-lh);
+  color: var(--fg-secondary);
+}
+.eyebrow--accent { color: var(--accent); }
+/* Index label: a numbered section head, "03 / queue." (#577). Section heads
+   only. The slash and the gold stop are drawn here, with empty alt text where
+   the engine supports it, so the accessible name stays "03 queue". */
+.index-label {
+  font-family: var(--font-interface); font-weight: 700;
+  font-size: var(--t-body-md-size); line-height: 1.3;
+  text-transform: lowercase; letter-spacing: 0;
+  color: var(--fg);
+}
+.index-label::after { content: "."; content: "." / ""; color: var(--accent); }
+.index-label__n { font-weight: 400; color: var(--fg-secondary); font-variant-numeric: tabular-nums; }
+.index-label__n::after { content: " /"; content: " /" / ""; }
+/* Callout: a note between two hairlines in the tier color (#461). Tier
+   modifiers recolor the lines and the title; the title (.callout__title) must
+   name the tier in text, so color never carries the meaning alone. */
+.callout { border: 1px solid var(--accent); border-width: 1px 0; padding: var(--s-md) 0; }
+/* In a run of callouts, one line between each pair. */
+.callout + .callout { border-top-width: 0; }
+.callout__title { margin-bottom: var(--s-xs); color: var(--accent); }
+.callout--steel     { border-color: var(--steel); }
+.callout--attention { border-color: var(--attention); }
+.callout--urgent    { border-color: var(--urgent-text); }
+.callout--steel .callout__title     { color: var(--steel); }
+/* Mixed toward the text color: the bare token is 4.4:1 on light. */
+.callout--attention .callout__title { color: color-mix(in srgb, var(--attention) 85%, var(--fg)); }
+.callout--urgent .callout__title    { color: var(--urgent-text); }
 
 code, .code {
   font-family: var(--font-mono);
@@ -427,18 +626,35 @@ a:focus-visible { outline: var(--focus-width) solid var(--accent); outline-offse
   font-family: var(--font-interface); font-size: var(--t-label-md-size); font-weight: 500; line-height: 1;
   padding: 10px 20px; border-radius: var(--radius-sm); border: 1px solid transparent;
   cursor: pointer; white-space: nowrap; text-decoration: none;
-  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+  transition: background var(--dur-instant) var(--ease), color var(--dur-instant) var(--ease), border-color var(--dur-instant) var(--ease), transform var(--dur-instant) var(--ease), box-shadow var(--dur-instant) var(--ease), filter var(--dur-instant) var(--ease);
 }
 .btn:focus-visible { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset); }
 
-.btn--primary       { background: var(--accent-fill); color: var(--on-accent); }
-.btn--primary:hover { background: var(--accent-bright); }
+/* A filled button goes down when pressed. */
+.btn--destructive { box-shadow: inset 0 0 0 1px color-mix(in srgb, black 14%, transparent), 0 1px 2px color-mix(in srgb, black 18%, transparent); }
+.btn--destructive:active { box-shadow: var(--shadow-sink); }
+.btn--primary:active, .btn--destructive:active { transform: translateY(1px); filter: brightness(0.94); }
+/* The one primary button has stepped corners (ADR 0051): two rectangles of the
+   same fill, one short and wide, one tall and narrow. A clip-path would also cut
+   off the focus ring. */
+.btn--primary {
+  --btn-notch: 5px;
+  color: var(--on-accent); font-weight: 700; border-radius: 0;
+  background: linear-gradient(var(--accent-fill), var(--accent-fill)) 50% / 100% calc(100% - 2 * var(--btn-notch)) no-repeat border-box,
+              linear-gradient(var(--accent-fill), var(--accent-fill)) 50% / calc(100% - 2 * var(--btn-notch)) 100% no-repeat border-box;
+}
+@media (forced-colors: active) { .btn--primary { background: ButtonFace; } }
+/* Lift the gold fill rather than swapping to --accent-bright (#866010 in light
+   mode dropped ink-on-hover to 2.76:1; brightness lift stays >= 6:1 in both
+   modes, matching .btn--destructive:hover — #575). */
+.btn--primary:hover:not(:active) { filter: brightness(1.08); }
 
 .btn--secondary       { background: transparent; color: var(--accent); border-color: var(--accent); }
 .btn--secondary:hover { background: color-mix(in oklch, var(--accent) 14%, transparent); color: var(--accent-bright); border-color: var(--accent-bright); }
 
 .btn--ghost       { background: transparent; color: var(--fg-secondary); }
-.btn--ghost:hover { background: var(--bg-raised); color: var(--fg); }
+.btn--ghost:hover { background: color-mix(in oklch, var(--fg) 6%, transparent); color: var(--fg); }
+.btn--ghost:active, .btn--secondary:active { background: color-mix(in oklch, var(--fg) 14%, transparent); }
 
 /* An action that READS as text. <button> is the correct element when a control
    acts rather than navigates — an SPA switching views, a disclosure toggle,
@@ -469,17 +685,18 @@ a:focus-visible { outline: var(--focus-width) solid var(--accent); outline-offse
 .btn--icon-prominent { color: var(--fg); }
 
 .btn--destructive       { background: var(--urgent-fill); color: var(--on-urgent); }
-.btn--destructive:hover { filter: brightness(1.08); }
+.btn--destructive:hover:not(:active) { filter: brightness(1.08); }
 
 /* Size axis — orthogonal to role. Compose freely: .btn--secondary.btn--sm.
    .btn--sm is for dense/overlay/mouse contexts (toolbar, card corner, inline).
    The @media (pointer: coarse) touch escalation (below) still applies — on a
    finger, .btn--sm gets the same min-height: 44px floor as the base size. */
-.btn--sm { padding: 6px 12px; /* tuned */ font-size: var(--t-label-sm-size); }
+.btn--sm { --btn-notch: 3px; padding: 6px 12px; /* tuned */ font-size: var(--t-label-sm-size); }
 .btn--lg { padding: 14px 28px; /* tuned */ font-size: var(--t-body-md-size); }
 
 .btn[disabled], .btn--disabled {
   background: var(--bg-raised); color: var(--fg-disabled); border-color: transparent; cursor: not-allowed;
+  box-shadow: none; transform: none; filter: none;
 }
 
 /* ═══ Cards ═════════════════════════════════════════════════════════════ */
@@ -488,35 +705,54 @@ a:focus-visible { outline: var(--focus-width) solid var(--accent); outline-offse
   border-radius: var(--radius-md); padding: var(--s-lg);
   border: 1px solid transparent;
 }
-.card--active    { background: var(--bg); border-left: 2px solid var(--accent); }
-.card--attention { background: var(--bg); border-left: 2px solid var(--attention); }
-.card--urgent    { background: var(--bg); border-left: 2px solid var(--urgent); }
-.card--success   { background: var(--bg); border-left: 2px solid var(--success); }
+/* State cards ring the whole card in the tier color (the base .card already
+   reserves a 1px transparent border, so nothing shifts). The old 2px left edge
+   bent into the corner radius at both ends. */
+.card--active    { background: var(--bg); border-color: var(--accent); }
+.card--attention { background: var(--bg); border-color: var(--attention); }
+.card--urgent    { background: var(--bg); border-color: var(--urgent); }
+.card--success   { background: var(--bg); border-color: var(--success); }
+/* A group of settings: a line above, the group's name beside its fields from
+   720px up. Markup: <fieldset class="card"> with one .stack that starts with
+   an h2 or h3. */
+fieldset.card {
+  min-width: 0; margin: 0; padding: var(--s-xl) 0 0;
+  background: none; border: 0; border-top: 1px solid var(--border-lifted); border-radius: 0;
+}
+@media (min-width: 720px) {
+  fieldset.card > .stack:has(> :is(h2, h3):first-child) { position: relative; gap: var(--s-lg); padding-left: 232px; min-height: var(--s-2xl); }
+  fieldset.card > .stack > :is(h2, h3):first-child { position: absolute; left: 0; top: 0; width: 200px; }
+}
 
 /* ═══ Inputs ════════════════════════════════════════════════════════════ */
+/* A field is a well: a step down from the page, with one visible edge under it. */
 .input, .textarea, .select {
-  background: var(--bg); color: var(--fg);
+  background: var(--bg-well); color: var(--fg);
   font-family: var(--font-mono); font-size: var(--t-body-md-size); line-height: 1.4;
   padding: 10px 14px;
-  border: 1px solid var(--border); border-radius: var(--radius-sm); width: 100%;
+  border: 0 solid var(--metal); border-bottom-width: 2px;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0; width: 100%;
+  box-shadow: var(--shadow-sink);
   transition: border-color var(--dur-fast) var(--ease);
 }
 .input:focus, .textarea:focus, .select:focus { outline: none; border-color: var(--accent); }
-.input::placeholder { color: var(--fg-disabled); }
-.input[aria-invalid="true"] { border-color: var(--urgent); }
+.input:focus-visible, .textarea:focus-visible, .select:focus-visible { outline: var(--focus-width) solid var(--accent); outline-offset: 1px; }
+/* Opt-in auto-growing textarea via CSS field-sizing (progressive enhancement, #586). */
+.textarea--auto { field-sizing: content; }
+.input::placeholder, .textarea::placeholder { color: var(--fg-placeholder); }
+.input[aria-invalid="true"] { border-color: var(--urgent-text); }
 /* Custom indicator for .select — appearance:none lets iOS WebKit honour
    author min-height (fixes the touch-target floor, #123). Two linear
    gradients form a downward chevron using --fg-secondary only; no hex,
    no SVG, no wrapper element.
-     Layer 1 (135deg): lower-right triangle = left arm of the ∨
-     Layer 2 ( 45deg): lower-left triangle  = right arm of the ∨
-   Together they tile into a ▽ at the element's right edge. */
+     Layer 1 ( 45deg): upper-right triangle = left half of the ▽
+     Layer 2 (135deg): upper-left triangle  = right half of the ▽ */
 .select {
   appearance: none;
   -webkit-appearance: none;
   background-image:
-    linear-gradient(135deg, transparent 50%, var(--fg-secondary) 50%),
-    linear-gradient(45deg, var(--fg-secondary) 50%, transparent 50%);
+    linear-gradient(45deg, transparent 50%, var(--fg-secondary) 50%),
+    linear-gradient(135deg, var(--fg-secondary) 50%, transparent 50%);
   background-position: calc(100% - 26px) center, calc(100% - 21px) center;
   background-size: 5px 5px, 5px 5px;
   background-repeat: no-repeat, no-repeat;
@@ -526,9 +762,9 @@ a:focus-visible { outline: var(--focus-width) solid var(--accent); outline-offse
 .select:disabled { color: var(--fg-disabled); cursor: not-allowed; }
 
 .field { display: flex; flex-direction: column; gap: var(--s-sm); }
-.field > label { font-family: var(--font-interface); font-size: var(--t-label-md-size); font-weight: 500; color: var(--fg); }
-.field > .hint  { font-family: var(--font-interface); font-size: var(--t-label-sm-size); color: var(--fg-secondary); }
-.field > .error { font-family: var(--font-interface); font-size: var(--t-label-sm-size); color: var(--urgent-text); }
+.field > label { font-family: var(--font-interface); font-size: var(--t-read-label-size); font-weight: 500; color: var(--fg); }
+.field > .hint  { font-family: var(--font-interface); font-size: var(--t-read-sm-size); color: var(--fg-secondary); }
+.field > .error { font-family: var(--font-interface); font-size: var(--t-read-sm-size); color: var(--urgent-text); }
 
 /* ═══ Badges ════════════════════════════════════════════════════════════ */
 .badge {
@@ -548,11 +784,17 @@ a:focus-visible { outline: var(--focus-width) solid var(--accent); outline-offse
    surface, both themes — measured with scripts/contrast.mjs). */
 .badge--steel     { background: color-mix(in oklch, var(--steel-fill) 15%, transparent); color: var(--steel); border: 1px solid var(--steel-fill); }
 
-.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; background: currentColor; }
 .dot--accent    { background: var(--accent-fill); }
 .dot--attention { background: var(--attention-fill); }
 .dot--urgent    { background: var(--urgent-fill); }
 .dot--success   { background: var(--success-fill); }
+/* A tier dot inside a filled badge of the same tier painted fill-on-fill and
+   vanished, leaving a gap before the label. Inside a filled badge the dot takes
+   the badge's on-color text, so dot and label always read as one mark. A bare
+   .dot (no tier) is currentColor everywhere — the ghost "idle" badge's dot. */
+.badge--accent > .dot, .badge--attention > .dot,
+.badge--urgent > .dot, .badge--success > .dot { background: currentColor; }
 
 /* ═══ Cell glyphs ════════════════════════════════════════════════════════ */
 /*
@@ -612,13 +854,20 @@ kbd, .kbd {
 
 /* ═══ Dividers ══════════════════════════════════════════════════════════ */
 hr, .divider { border: none; border-top: 1px solid var(--border); margin: var(--s-lg) 0; }
+/* Rule vocabulary (#577): three styles, each naming the kind of break. The
+   plain hairline separates sections, the double rule ends the sheet, and the
+   dotted rule sets off an aside. */
+.divider--end   { border-top: 3px double var(--border-lifted); }
+.divider--aside { border-top: 1px dotted var(--border-lifted); }
 
 /* ═══ Focus-pane ════════════════════════════════════════════════════════ */
 .pane--inactive {
   opacity: 0.55; background: var(--bg-inactive); filter: saturate(0.6);
   transition: opacity var(--dur-fast) var(--ease), filter var(--dur-fast) var(--ease);
 }
-.pane--active { border-left: 2px solid var(--accent); }
+/* Inset ring, not a left edge: follows any radius the pane carries, and adds
+   no width (an outline never takes layout space). */
+.pane--active { outline: 1px solid var(--accent); outline-offset: -1px; }
 
 /* ═══ Selection ═════════════════════════════════════════════════════════ */
 ::selection { background: var(--accent-fill); color: var(--on-accent); }
@@ -630,32 +879,28 @@ hr, .divider { border: none; border-top: 1px solid var(--border); margin: var(--
 *::-webkit-scrollbar-thumb { background: var(--border); border-radius: var(--radius-sm); border: 2px solid transparent; background-clip: padding-box; }
 *::-webkit-scrollbar-thumb:hover { background: var(--fg-disabled); background-clip: padding-box; border: 2px solid transparent; }
 
-/* ═══ Theme toggle — shared across pages ═══════════════════════════════
-   Pins to the top-right of the viewport on every page that drops the
-   button into the document. Sits on the overlay rung so it survives
-   over a sticky .appbar or sidenav. Opt out with .theme-toggle--inline
-   when a page wants the control to live in a specific row instead. */
+/* ═══ Theme toggle — older one-button control ══════════════════════════
+   Kept so pages that ship it still work. artificer-theme.js writes the current
+   mode as a word (Dark, Light, Auto) and a click moves to the next one. New
+   pages use .theme-switch, below .sidenav__footer. Fixed to the top-right
+   corner unless .theme-toggle--inline puts it in a row. */
 .theme-toggle {
   position: fixed; top: var(--s-md); right: var(--s-md); z-index: var(--z-overlay);
   display: inline-flex; align-items: center; gap: 6px;
-  background: var(--bg-raised); color: var(--fg-secondary);
-  border: 1px solid var(--border); border-radius: var(--radius-sm);
-  padding: 6px 10px; cursor: pointer;
-  font-family: var(--font-interface); font-size: var(--t-label-xs-size); font-weight: 500;
-  letter-spacing: 0.08em; text-transform: uppercase;
-  transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
-  box-shadow: 0 1px 2px rgba(0,0,0,.18);
+  background: var(--bg); color: var(--fg-secondary);
+  border: 0 solid var(--accent); border-bottom-width: 2px;
+  min-height: 28px; padding: 0; cursor: pointer;
+  font-family: var(--font-interface); font-size: var(--t-label-md-size); font-weight: 500;
+  transition: color var(--dur-fast) var(--ease);
 }
-.theme-toggle:hover { color: var(--fg); border-color: var(--accent); box-shadow: 0 2px 6px rgba(0,0,0,.22); }
+.theme-toggle:hover { color: var(--fg); }
 .theme-toggle .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent-fill); }
-/* Canonical icon form — artificer-theme.js injects the half-circle glyph
-   into an empty [data-theme-toggle] button and adds this class. A pinned
-   mode (dark/light) renders the glyph in accent; auto stays quiet — the
-   gold is the "you overrode the OS" signal. */
-.theme-toggle--icon { padding: 6px; }
-.theme-toggle--icon .icon { display: block; }
-.theme-toggle--icon:not([data-theme-mode="auto"]) { color: var(--accent); }
-.theme-toggle--inline { position: static; top: auto; right: auto; z-index: auto; box-shadow: none; }
+.theme-toggle--inline { position: static; top: auto; right: auto; z-index: auto; background: none; }
+/* Not bound yet, or JavaScript is off: the button is empty and does nothing,
+   so keep it out of sight, the tab order and the accessibility tree. The
+   module sets data-theme-mode when it binds. visibility, not display, so the
+   button keeps its place in the layout, as it did before. (#531) */
+[data-theme-toggle]:not([data-theme-mode]) { visibility: hidden; }
 @media (max-width: 640px) {
   .theme-toggle { top: var(--s-sm); right: var(--s-sm); }
 }
@@ -692,10 +937,12 @@ hr, .divider { border: none; border-top: 1px solid var(--border); margin: var(--
 .container--sm   { max-width: 560px; }
 .container--md   { max-width: 820px; }
 .container--lg   { max-width: 1120px; }
+/* Page-level block padding for a top-level <main> (#506): top --s-2xl, bottom --s-3xl. */
+.container--page { padding-block: var(--s-2xl) var(--s-3xl); }
 
 /* Page shell: sticky masthead + scrolling main. */
 .page-shell      { display: grid; grid-template-rows: auto 1fr; min-height: 100vh; }
-.page-shell > header { position: sticky; top: 0; z-index: var(--z-overlay); background: var(--bg); border-bottom: 1px solid var(--border); }
+.page-shell > header { position: sticky; top: 0; z-index: var(--z-overlay); background: var(--bg); border-bottom: 10px solid var(--metal); border-image: linear-gradient(to top, var(--rule-stepped-up)) 0 0 10 / 0 0 10px; }
 
 /* Colophon — page-foot document seam (#97). The band at a page's bottom for
    attribution, links, and fine print — the one place a tool surface routinely
@@ -713,9 +960,8 @@ hr, .divider { border: none; border-top: 1px solid var(--border); margin: var(--
 .colophon :where(p, ul, ol, li, a, small, dd, dt, .btn--link) { font-family: var(--font-body); }
 .colophon__label {
   display: block; margin-bottom: var(--s-xs);
-  font-family: var(--font-mono); font-size: var(--t-label-xs-size);
-  font-weight: 500; letter-spacing: .06em; text-transform: uppercase;
-  color: var(--fg-secondary);
+  font-family: var(--font-interface); font-size: var(--t-label-md-size);
+  font-weight: 500; color: var(--fg);
 }
 .colophon__fine {
   margin-top: var(--s-lg); padding-top: var(--s-md);
@@ -775,25 +1021,36 @@ hr, .divider { border: none; border-top: 1px solid var(--border); margin: var(--
 @keyframes scrim-in { from { opacity: 0 } to { opacity: 1 } }
 
 .modal {
-  background: var(--bg-overlay); color: var(--fg);
+  background: var(--bg-sheet); color: var(--fg);
   border-radius: var(--radius-lg); padding: var(--s-xl);
   width: 100%; max-width: 480px;
   box-shadow: var(--shadow-overlay);
-  border: 1px solid var(--border);
+  border: 1px solid transparent;   /* drawn only in forced colors, where shadows vanish */
+  overscroll-behavior: contain;
   animation: modal-in var(--dur-fast) var(--ease);
 }
 .modal--lg   { max-width: 720px; }
 .modal--xl   { max-width: min(96vw, 1100px); }
 .modal--full { max-width: 100vw; border-radius: 0; }
+/* Slide-over inspector: a full-height .modal on the right edge, in a
+   .scrim--flush. Trap focus and put `inert` on the page behind it. */
+.modal--side {
+  align-self: stretch; margin-left: auto; overflow-y: auto;
+  border-width: 0 0 0 1px; border-radius: 0;
+  padding-right: calc(var(--s-xl) + env(safe-area-inset-right, 0px));
+  padding-bottom: calc(var(--s-xl) + env(safe-area-inset-bottom, 0px));
+  animation-name: modal-side-in;
+}
+@keyframes modal-side-in { from { opacity: 0; transform: translateX(8px) } to { opacity: 1; transform: none } }
 @keyframes modal-in { from { opacity: 0; transform: translateY(8px) } to { opacity: 1; transform: none } }
-.modal__title  { font-family: var(--font-mono); font-weight: 700; font-size: var(--t-headline-md-size); line-height: var(--t-headline-md-lh); margin: 0 0 var(--s-sm); }
-.modal__body   { color: var(--fg-secondary); margin: 0 0 var(--s-lg); line-height: 1.6; }
+.modal__title  { font-family: var(--font-body); font-weight: 500; font-size: var(--t-headline-md-size); line-height: var(--t-headline-md-lh); margin: 0 0 var(--s-sm); text-wrap: balance; }
+.modal__body   { color: var(--fg-secondary); margin: 0 0 var(--s-lg); line-height: 1.6; text-wrap: pretty; }
 .modal__footer { display: flex; gap: var(--s-sm); justify-content: flex-end; }
 
 .popover {
-  background: var(--bg-overlay); color: var(--fg);
+  background: var(--bg-sheet); color: var(--fg);
   border-radius: var(--radius-md); padding: var(--s-md);
-  border: 1px solid var(--border);
+  border: 1px solid transparent;
   box-shadow: var(--shadow-popover);
   font-family: var(--font-interface); font-size: var(--t-label-sm-size); line-height: 1.5;
   z-index: var(--z-popover);
@@ -822,6 +1079,10 @@ hr, .divider { border: none; border-top: 1px solid var(--border); margin: var(--
 .has-tooltip:focus-within .tooltip {
   opacity: 1; visibility: visible; pointer-events: auto;
 }
+/* artificer-motion.js sets data-tips: the first tooltip waits, and once one has
+   shown, its neighbors show at once. Keyboard focus never waits. */
+[data-tips="cold"] .has-tooltip:hover:not(:focus-within) .tooltip { transition-delay: 400ms; }
+[data-tips="warm"] .has-tooltip:hover .tooltip { transition-duration: 0ms; }
 /* Position modifiers — replace per-instance inline styles. Arrow via ::after,
    a border-triangle in --fg so it matches the bubble across both themes. */
 .tooltip--top,
@@ -846,13 +1107,13 @@ hr, .divider { border: none; border-top: 1px solid var(--border); margin: var(--
    stays consistent with the rest of the system. */
 .checkbox, .radio {
   display: inline-flex; align-items: flex-start; gap: var(--s-sm);
-  font-family: var(--font-interface); font-size: var(--t-label-md-size); line-height: 1.4;
+  font-family: var(--font-interface); font-size: var(--t-read-label-size); line-height: 1.4;
   cursor: pointer; user-select: none;
 }
 .checkbox > input, .radio > input {
   appearance: none; -webkit-appearance: none;
   width: 16px; height: 16px; flex-shrink: 0; margin: 2px 0 0;
-  background: var(--bg); border: 1px solid var(--border);
+  background: var(--bg-well); border: 1px solid var(--border-control);
   cursor: pointer; transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
 }
 .checkbox > input { border-radius: 3px; }
@@ -872,13 +1133,13 @@ hr, .divider { border: none; border-top: 1px solid var(--border); margin: var(--
 /* Toggle / switch */
 .toggle {
   display: inline-flex; align-items: center; gap: var(--s-sm);
-  font-family: var(--font-interface); font-size: var(--t-label-md-size);
+  font-family: var(--font-interface); font-size: var(--t-read-label-size);
   cursor: pointer; user-select: none;
 }
 .toggle > input {
   appearance: none; -webkit-appearance: none;
   width: 32px; height: 18px; border-radius: var(--radius-pill);
-  background: var(--border); border: none; position: relative;
+  background: var(--border-control); border: none; position: relative;
   cursor: pointer; transition: background var(--dur-fast) var(--ease);
   flex-shrink: 0;
 }
@@ -894,17 +1155,27 @@ hr, .divider { border: none; border-top: 1px solid var(--border); margin: var(--
 /* Search input — input + leading icon slot */
 .search {
   display: flex; align-items: center; gap: var(--s-sm);
-  background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--bg-well); border: 0 solid var(--metal); border-bottom-width: 2px;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0; box-shadow: var(--shadow-sink);
   padding: 0 12px;
   transition: border-color var(--dur-fast) var(--ease);
 }
 .search:focus-within { border-color: var(--accent); }
+.search:has(> input:focus-visible) { outline: var(--focus-width) solid var(--accent); outline-offset: 1px; }
 .search > input {
   flex: 1; min-width: 0; background: transparent; border: none; outline: none;
   font-family: var(--font-mono); font-size: var(--t-body-md-size);
   padding: 10px 0; color: var(--fg);
 }
-.search > input::placeholder { color: var(--fg-disabled); }
+.search > input::placeholder { color: var(--fg-placeholder); }
+/* One ring, not two. The box draws the ring (above), so the input inside it
+   does not. Same suppress-and-compensate as .palette__search (#175). */
+.search > input:focus-visible { outline: none; }
+@media (forced-colors: active) {
+  .search:has(> input:focus-visible) { outline-color: CanvasText; }
+}
+/* An icon inside a flex row: no baseline gap under it, so it centers. */
+:is(.search, .sidenav a, .sidenav button) > [data-icon] > svg { display: block; }
 .search > .icon { color: var(--fg-secondary); flex-shrink: 0; }
 
 /* Slider */
@@ -916,8 +1187,8 @@ hr, .divider { border: none; border-top: 1px solid var(--border); margin: var(--
 /* File field */
 .file-field {
   display: flex; align-items: center; gap: var(--s-sm);
-  border: 1px dashed var(--border); border-radius: var(--radius-sm);
-  padding: var(--s-md); background: var(--bg);
+  border: 1px dashed var(--border-control); border-radius: var(--radius-sm);
+  padding: var(--s-md); background: var(--bg-well);
   font-family: var(--font-interface); font-size: var(--t-label-md-size); color: var(--fg-secondary);
 }
 .file-field input[type="file"] { display: none; }
@@ -957,9 +1228,9 @@ hr, .divider { border: none; border-top: 1px solid var(--border); margin: var(--
 
 .code-block {
   font-family: var(--font-mono); font-size: var(--t-label-md-size); line-height: 1.6;
-  background: var(--bg-inactive); color: var(--fg);
+  background: var(--bg-well); color: var(--fg); box-shadow: var(--shadow-sink);
   padding: var(--s-md) var(--s-lg);
-  border-radius: var(--radius-md); border: 1px solid var(--border);
+  border-radius: var(--radius-md); border: 1px solid transparent;
   overflow-x: auto;
   white-space: pre;
   margin: 0;
@@ -991,37 +1262,95 @@ hr, .divider { border: none; border-top: 1px solid var(--border); margin: var(--
 /* Doc-page example container — promoted from live-spec .demo (15 pages).
    Pulls markup toward semantic <figure> + <figcaption class="meta">. */
 .figure {
-  background: var(--bg-raised);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: var(--s-lg);
+  border: 1px solid var(--border); border-width: 1px 0;
+  padding: var(--s-lg) 0;
   margin-top: var(--s-sm);
 }
 .figure--frame { padding: 0; overflow: hidden; position: relative; }
 .figure--flush { padding: 0; overflow: hidden; }
+/* Embed: a labeled diagram or media card (#461). Compose on .figure--frame:
+   .figure__bar holds an .eyebrow kind label and an optional reset control;
+   .figure__body centers the content. The bar's icon button drops to 32px
+   (>= 24px floor); the coarse-pointer rule still lifts it to 44px on touch. */
+.figure__bar {
+  display: flex; align-items: center; gap: var(--s-sm);
+  padding: var(--s-xs) 0;
+  border-bottom: 1px solid var(--border);
+}
+.figure__bar > .eyebrow { flex: 1; }
+.figure__bar > .btn--icon { width: var(--s-xl); height: var(--s-xl); min-width: var(--s-xl); }
+.figure__body { display: flex; justify-content: center; padding: var(--s-lg); overflow: auto; }
+.figure__body > svg, .figure__body > img { max-width: 100%; height: auto; }
 
 .table {
   width: 100%; border-collapse: collapse;
-  font-family: var(--font-mono); font-size: var(--t-body-md-size);
+  font-family: var(--font-mono); font-size: var(--t-read-size);
 }
-.table th, .table td { text-align: left; padding: var(--s-sm) var(--s-md); border-bottom: 1px solid var(--border); }
-.table th { font-family: var(--font-interface); font-size: var(--t-label-sm-size); font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; color: var(--fg-secondary); }
-.table tbody tr:hover { background: var(--bg-raised); }
+.table th, .table td { text-align: left; padding: 9px var(--s-md) 9px 0; border-bottom: 1px solid var(--border); }
+.table th:last-child, .table td:last-child { padding-right: 0; }
+.table th { font-family: var(--font-interface); font-size: var(--t-label-md-size); font-weight: 500; color: var(--fg-secondary); }
+.table thead th { border-bottom-color: var(--metal); }
+.table tbody th { font-family: var(--font-mono); font-size: var(--t-read-size); color: var(--fg); }
+/* Rows that hold buttons: room at both ends, so the row's hover shade and the
+   buttons in it do not touch the edge. */
+.table--inset :is(th, td):first-child { padding-left: var(--s-sm); }
+.table--inset :is(th, td):last-child { padding-right: var(--s-sm); }
+.table tbody tr:hover { background: color-mix(in oklch, var(--fg) 6%, transparent); }
+/* In a table the tier is a dot and a word, not a filled pill, so a finished row
+   stays quiet and only a row that needs someone stands out. */
+/* It sits in a column with plain words, so it takes the cell's type, and its dot
+   comes after the word: every word starts at the same edge. */
+.table .badge { background: none; border: 0; padding: 0; font: inherit; gap: var(--s-sm); color: var(--fg-secondary); }
+.table .badge > .dot { order: 1; }
+.table .badge--accent, .table .badge--attention { color: var(--accent); font-weight: 500; }
+.table .badge--urgent { color: var(--urgent-text); font-weight: 500; }
+.table .badge--steel  { color: var(--steel); }
+.table .badge--success > .dot { background: var(--success); }
+.table .badge--ghost > .dot { background: none; box-shadow: inset 0 0 0 1.5px var(--steel); }
 .table--zebra tbody tr:nth-child(even) { background: var(--bg-raised); }
 
-.kv { display: grid; grid-template-columns: max-content 1fr; gap: var(--s-sm) var(--s-lg); font-family: var(--font-mono); font-size: var(--t-body-md-size); }
+/* ═══ Focus dimming — dark only (ADR 0050) ════════════════════════════
+   Dark is for focusing. Put .focus-dim on a .table, or on the element whose
+   children are the fieldsets of a form, and what you are on stays lit while the
+   rest steps back to --fg-quiet. Nothing is dim until you are on something. An
+   article takes the same class; its rules are in artificer-editorial.css.
+   Badges, errors and buttons never dim: they set their own color. Off in light,
+   in print, and for anyone who asks for more contrast. */
+@media screen and (not (prefers-contrast: more)) {
+  :root[data-theme="dark"] .table.focus-dim tbody tr > *,
+  :root[data-theme="dark"] .focus-dim > fieldset :is(h2, h3, legend, label, .hint) { transition: color var(--dur-fast) var(--ease); }
+  :root[data-theme="dark"] .table.focus-dim tbody:has(tr:focus-within) tr:not(:focus-within, :hover) :is(th, td, td a, th a),
+  :root[data-theme="dark"] .table.focus-dim tbody:has(tr:focus-within) tr:not(:focus-within, :hover) td::before { color: var(--fg-quiet); }
+  :root[data-theme="dark"] .focus-dim:has(> fieldset:focus-within) > fieldset:not(:focus-within)
+    :is(h2, h3, legend, label, .hint, .input:not(:disabled), .select:not(:disabled), .textarea:not(:disabled)) { color: var(--fg-quiet); }
+}
+@media screen and (hover: hover) and (not (prefers-contrast: more)) {
+  :root[data-theme="dark"] .table.focus-dim tbody:has(tr:hover) tr:not(:focus-within, :hover) :is(th, td, td a, th a),
+  :root[data-theme="dark"] .table.focus-dim tbody:has(tr:hover) tr:not(:focus-within, :hover) td::before { color: var(--fg-quiet); }
+}
+
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: var(--s-sm) var(--s-lg); font-family: var(--font-mono); font-size: var(--t-read-size); }
 .kv dt { color: var(--fg-secondary); }
 .kv dd { margin: 0; color: var(--fg); }
+/* Properties block (#461): .kv between two hairlines, one divider per row,
+   an optional leading icon on each key, and wrapping tag values in the dd. */
+.kv--props {
+  gap: 0; border: 1px solid var(--border); border-width: 1px 0;
+}
+.kv--props dt, .kv--props dd { padding: 9px var(--s-lg) 9px 0; border-bottom: 1px solid var(--border); }
+.kv--props dt:last-of-type, .kv--props dd:last-of-type { border-bottom: none; }
+.kv--props dt { display: flex; align-items: center; gap: var(--s-xs); font-family: var(--font-interface); font-size: var(--t-label-md-size); }
+.kv--props dt > .icon { color: var(--fg-disabled); flex: none; }
+.kv--props dd { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-xs); }
 
 /* ═══ States — empty, skeleton, progress ══════════════════════════════ */
 .empty-state {
   display: flex; flex-direction: column; align-items: flex-start;
-  gap: var(--s-sm); padding: var(--s-2xl) var(--s-lg);
-  border: 1px dashed var(--border); border-radius: var(--radius-md);
-  background: transparent;
+  gap: var(--s-sm); padding: var(--s-2xl) 0;
+  border: 1px dashed var(--border-lifted); border-width: 1px 0;
 }
-.empty-state__title { font-family: var(--font-mono); font-weight: 700; font-size: var(--t-body-lg-size); margin: 0; }
-.empty-state__body  { font-family: var(--font-mono); font-size: var(--t-body-md-size); color: var(--fg-secondary); margin: 0; max-width: 50ch; line-height: 1.55; }
+.empty-state__title { font-family: var(--font-body); font-weight: 500; font-size: var(--t-headline-md-size); margin: 0; text-wrap: balance; }
+.empty-state__body  { font-family: var(--font-interface); font-size: var(--t-body-md-size); color: var(--fg-secondary); margin: 0; max-width: 50ch; line-height: 1.55; }
 
 .skeleton {
   display: block; background: var(--bg-raised); border-radius: var(--radius-sm);
@@ -1035,6 +1364,8 @@ hr, .divider { border: none; border-top: 1px solid var(--border); margin: var(--
 }
 @keyframes skeleton-shimmer { from { transform: translateX(-100%) } to { transform: translateX(100%) } }
 @media (prefers-reduced-motion: reduce) { .skeleton::after { animation: none; opacity: .25; } }
+/* No shimmer, for a surface that animates only state changes. */
+.skeleton--static::after { content: none; }
 .skeleton--text  { height: 0.85em; }
 .skeleton--title { height: 1.5em; width: 60%; }
 .skeleton--block { height: 80px; }
@@ -1043,6 +1374,37 @@ hr, .divider { border: none; border-top: 1px solid var(--border); margin: var(--
   width: 100%; height: 4px; background: var(--bg-raised); border-radius: 2px; overflow: hidden;
 }
 .progress__bar { height: 100%; background: var(--accent-fill); transition: width var(--dur-max) var(--ease); }
+
+/* Tick scale: long, mid and short ticks under a .progress bar (#577). Ticks
+   fall at 0/50/100%, every quarter, and every --tick-step. --threshold adds
+   one full-height attention tick at --tick-at. Decorative: keep it aria-hidden
+   and put the limit in the bar's text. */
+.tick-scale {
+  --tick-step: 5%; /* @kind other */
+  height: 12px;
+  margin-top: var(--s-xs);
+  -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  border-right: var(--stroke-hair) solid var(--chart-axis);
+  background:
+    repeating-linear-gradient(90deg, var(--chart-axis) 0 1px, transparent 1px 50%) 0 0 / 100% 100% no-repeat,
+    repeating-linear-gradient(90deg, var(--chart-axis) 0 1px, transparent 1px 25%) 0 0 / 100% var(--s-sm) no-repeat,
+    repeating-linear-gradient(90deg, var(--chart-axis) 0 1px, transparent 1px var(--tick-step)) 0 0 / 100% var(--s-xs) no-repeat;
+}
+.tick-scale--threshold { --tick-at: 80%; /* @kind other */ position: relative; }
+.tick-scale--threshold::before {
+  content: ""; position: absolute; inset-block: 0; left: var(--tick-at);
+  width: 2px; margin-left: -1px; background: var(--attention);
+}
+/* Forced colors drop gradients; draw the ticks in system ink instead. */
+@media (forced-colors: active) {
+  .tick-scale { --chart-axis: CanvasText; --attention: Highlight; forced-color-adjust: none; }
+}
+.tick-scale__labels {
+  display: grid; grid-template-columns: 1fr auto 1fr;
+  font-size: var(--t-label-xs-size); line-height: var(--t-label-xs-lh);
+  color: var(--fg-secondary); font-variant-numeric: tabular-nums;
+}
+.tick-scale__labels > :last-child { text-align: end; }
 
 /* ─── Bar — horizontal meter (row + track + fill) ──────────────────────
    The liftable horizontal bar the gallery lacked. BEM'd to sidestep the
@@ -1079,14 +1441,15 @@ hr, .divider { border: none; border-top: 1px solid var(--border); margin: var(--
   overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
 }
 .skip-link {
-  position: absolute; top: -40px; left: var(--s-md);
+  position: absolute; top: var(--s-md); left: var(--s-md);
+  transform: translateY(calc(-100% - var(--s-xl)));
   background: var(--accent-fill); color: var(--on-accent);
   padding: var(--s-sm) 12px; border-radius: var(--radius-sm);
   font-family: var(--font-interface); font-size: var(--t-label-md-size); font-weight: 500;
   text-decoration: none; z-index: var(--z-toast);
-  transition: top var(--dur-fast) var(--ease);
+  transition: transform var(--dur-fast) var(--ease);
 }
-.skip-link:focus { top: var(--s-md); }
+.skip-link:focus { transform: none; color: var(--on-accent); }
 
 /* Global focus-ring strategy — opt every interactive element in.
    Already wired on a/.btn; this catches everything else. */
@@ -1110,13 +1473,15 @@ select:focus-visible,
    Three densities for tables, lists, and dashboards. Set on a container.
    compact = consoles, log views, ops; cozy = default; comfortable = docs.
    ═══════════════════════════════════════════════════════════════════════ */
-.density-compact     { --row-y: 4px;  --row-x: 10px; --gap: var(--s-sm); }
-.density-cozy        { --row-y: 8px;  --row-x: 16px; --gap: var(--s-md); }
-.density-comfortable { --row-y: 14px; --row-x: 20px; --gap: var(--s-lg); }
+.density-compact     { --row-y: 4px; /* @kind spacing */  --row-x: 10px; /* @kind spacing */ --gap: var(--s-sm); /* @kind spacing */ }
+.density-cozy        { --row-y: 8px; /* @kind spacing */  --row-x: 16px; /* @kind spacing */ --gap: var(--s-md); /* @kind spacing */ }
+.density-comfortable { --row-y: 14px; /* @kind spacing */ --row-x: 20px; /* @kind spacing */ --gap: var(--s-lg); /* @kind spacing */ }
 
 /* When a density is set, table cells and list items pick it up */
 [class*="density-"] .table th,
-[class*="density-"] .table td { padding: var(--row-y) var(--row-x); }
+[class*="density-"] .table td { padding: var(--row-y) var(--row-x) var(--row-y) 0; }
+[class*="density-"] .table th:last-child,
+[class*="density-"] .table td:last-child { padding-right: 0; }
 [class*="density-"] .stack    { gap: var(--gap); }
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -1145,17 +1510,34 @@ select:focus-visible,
 .table--sticky-head.table--sticky-col thead th:first-child { z-index: calc(var(--z-raised) + 1); }
 .table .num,
 .table th.num,
-.table td.num { font-variant-numeric: tabular-nums; text-align: right; }
+.table td.num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+/* Identifiers never split mid-token ("--bp-" / "tablet", "build-" / "1284"):
+   a wrapped token reads as two. Tables scroll inside their wrapper instead, so
+   table/kv code keeps a hard nowrap (released at tablet width and below, where
+   inline code is also forced to wrap even inside a nowrap ancestor). */
+.table code, .kv code { white-space: nowrap; }
+/* Inline code in running text is a plain inline that may wrap inside its own
+   container. Three properties pull against each other and no CSS holds all of
+   them: (a) a token that fits stays whole, (b) a token wider than its container
+   wraps inside it instead of overflowing (the app shell clips the spill, so the
+   text is lost), (c) punctuation glued to code never starts or ends a line.
+   A hard nowrap gives (a) and (c) but not (b). An inline-block capped with
+   max-width gives (a) and (b) but not (c): an atomic inline is a break
+   opportunity on both sides even next to "(" ")" "." ",". This keeps (b) and
+   (c) and gives up (a): a token that straddles a line end may split at a hyphen
+   or slash ("--bp-" / "tablet"), as inline code did before v0.28.
+   No wrapper box, so a link or strike round the code decorates it, nested or
+   not. Pinned by tests/regressions/inline-code-wrap.spec.mjs. */
+:not(pre) > code { overflow-wrap: anywhere; }
+@media (max-width: 800px) { :not(pre) > code, .table code, .kv code { white-space: normal; overflow-wrap: anywhere; } }
 .table tr.group-row td {
   font-family: var(--font-interface); font-size: var(--t-label-sm-size);
-  text-transform: uppercase; letter-spacing: 0.08em;
-  color: var(--fg-secondary); background: var(--bg-inactive);
-  padding: var(--s-sm) var(--row-x, var(--s-md));
+  font-weight: 500; color: var(--fg);
+  padding: var(--s-md) 0 var(--s-sm);
   border-bottom: 1px solid var(--border);
 }
 .table tfoot td {
-  font-weight: 700; border-top: 2px solid var(--border); border-bottom: none;
-  background: var(--bg-raised);
+  font-weight: 700; border-top: 1px solid var(--border-lifted); border-bottom: none;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -1163,7 +1545,7 @@ select:focus-visible,
    Page shells used by the composition page. They read on top of .container.
    ═══════════════════════════════════════════════════════════════════════ */
 /* KPI strip — 2–6 stat cards across, wraps to 2-up at narrow widths */
-.kpi-strip { display: grid; gap: var(--s-md); grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+.kpi-strip { display: grid; gap: var(--s-lg) 0; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); overflow: hidden; }
 
 /* Split-pane — sidebar + main, 280px / fr; collapses to stack on mobile.
    minmax(0,1fr) on the content track, not bare 1fr — see the .grid-* note: a
@@ -1183,27 +1565,28 @@ select:focus-visible,
 @media (max-width: 800px) { .workbench { grid-auto-flow: row; } }
 
 .workbench__pane {
-  background: var(--bg-raised); border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  background: var(--bg-well); border: 0 solid var(--border-control); border-bottom-width: 1px;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0; box-shadow: var(--shadow-sink);
   display: grid; grid-template-rows: auto 1fr; min-height: 0;
-  overflow: hidden;
 }
 .workbench__pane:focus-within { border-color: var(--accent); }
+.workbench__pane:has(> .workbench__editor:focus-visible) { outline: var(--focus-width) solid var(--accent); outline-offset: 1px; }
 
 .workbench__header {
   display: flex; align-items: center; justify-content: space-between;
   gap: var(--s-md);
   padding: var(--s-sm) var(--s-md);
   border-bottom: 1px solid var(--border);
-  font-family: var(--font-mono); font-size: var(--t-label-sm-size);
+  font-family: var(--font-interface); font-size: var(--t-label-md-size);
   color: var(--fg-secondary);
 }
 
 .workbench__editor {
   height: 100%; resize: none;
-  border: none; border-radius: 0; background: transparent;
+  border: none; border-radius: 0; background: transparent; box-shadow: none;
   padding: var(--s-md); line-height: 1.6;
 }
+.workbench__editor:focus-visible { outline: none; }   /* the pane draws the ring */
 
 /* ── Dashboard frame ── one shell, many bodies. Promoted v0.10.0 (was
    demo-only in composition.html). .dash is the framed surface; .dash__topbar
@@ -1218,55 +1601,51 @@ select:focus-visible,
 }
 .dash__topbar {
   display: flex; align-items: center; justify-content: space-between;
-  gap: var(--s-md); padding-bottom: var(--s-sm);
-  border-bottom: 1px solid var(--border);
+  gap: var(--s-md);
 }
 .dash__title {
-  font-family: var(--font-mono); font-weight: 700;
-  font-size: var(--t-body-md-size); color: var(--fg);
-  margin: 0; letter-spacing: 0.04em;
+  font-family: var(--font-body); font-weight: 500;
+  font-size: var(--t-headline-md-size); line-height: 1.25; color: var(--fg);
+  margin: 0; letter-spacing: -0.01em; text-wrap: balance;
 }
+/* As the page's h1 it is the page title, set like .t-display. */
+h1.dash__title { font-family: var(--font-display); -webkit-text-stroke: var(--t-display-stroke) currentColor; font-weight: 400; font-size: var(--t-display-size); line-height: var(--t-display-lh); letter-spacing: var(--t-display-ls); }
+@media (max-width: 640px) { h1.dash__title { font-size: 3rem; /* tuned */ } }
 .dash__actions { display: flex; gap: var(--s-sm); align-items: center; }
 
 /* Filter bar — horizontal cluster of chips, search, time-range */
 .filter-bar {
-  display: flex; flex-wrap: wrap; gap: var(--s-sm); align-items: center;
-  padding: var(--s-sm) var(--s-md);
-  background: var(--bg-raised); border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  display: flex; flex-wrap: wrap; gap: var(--s-md) var(--s-lg); align-items: center;
 }
 .filter-bar > .grow { flex: 1; min-width: 160px; }
 
 .chip {
   display: inline-flex; align-items: center; gap: 6px;
   font-family: var(--font-interface); font-size: var(--t-label-sm-size); font-weight: 500;
-  padding: var(--s-xs) 10px; border-radius: var(--radius-pill);
+  min-height: 28px; padding: 0;
   background: transparent; color: var(--fg-secondary);
-  border: 1px solid var(--border);
+  border: 0 solid transparent; border-bottom-width: 2px;
   cursor: pointer; white-space: nowrap;
   transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
 }
-.chip:hover { color: var(--fg); border-color: var(--fg-secondary); }
-.chip[aria-pressed="true"], .chip--active {
-  background: color-mix(in oklch, var(--accent) 14%, transparent);
-  color: var(--accent); border-color: var(--accent);
-}
+.chip:hover { color: var(--fg); border-color: var(--border-lifted); }
+.chip[aria-pressed="true"], .chip--active { color: var(--fg); border-color: var(--accent); }
+/* Chips have no box, so the row's gap keeps them apart. */
+.cluster:has(> .chip) { gap: var(--s-sm) var(--s-md); }
 .chip__count { font-variant-numeric: tabular-nums; color: var(--fg-secondary); }
 
 /* Time-range segmented control */
-.timerange { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
+.timerange { display: inline-flex; }
 .timerange button {
   background: transparent; color: var(--fg-secondary);
-  font-family: var(--font-mono); font-size: var(--t-label-sm-size); font-weight: 500;
-  padding: 6px 12px; border: none; cursor: pointer;
-  border-right: 1px solid var(--border);
-  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+  font-family: var(--font-interface); font-size: var(--t-label-sm-size); font-weight: 500;
+  min-height: 28px; padding: 0 var(--s-sm); cursor: pointer;
+  border: 0 solid transparent; border-bottom-width: 2px;
+  transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
-.timerange button:last-child { border-right: none; }
-.timerange button:hover { color: var(--fg); background: var(--bg-raised); }
-.timerange button[aria-pressed="true"] {
-  background: var(--bg-raised); color: var(--accent);
-}
+.timerange button:hover { color: var(--fg); border-color: var(--border-lifted); }
+.timerange button[aria-pressed="true"] { color: var(--fg); border-color: var(--accent); }
+@media (pointer: coarse) { .timerange button { min-height: 44px; } }
 
 /* ═══════════════════════════════════════════════════════════════════════
    COMPOSITION · live-update atoms
@@ -1274,8 +1653,7 @@ select:focus-visible,
 /* Pulsing dot — for "this is live" indicators */
 .live-tick {
   display: inline-flex; align-items: center; gap: 6px;
-  font-family: var(--font-interface); font-size: var(--t-label-xs-size); letter-spacing: .06em;
-  text-transform: uppercase; color: var(--fg-secondary);
+  font-family: var(--font-interface); font-size: var(--t-label-sm-size); color: var(--fg-secondary);
 }
 .live-tick::before {
   content: ""; width: 6px; height: 6px; border-radius: 50%;
@@ -1290,7 +1668,7 @@ select:focus-visible,
 @media (prefers-reduced-motion: reduce) { .live-tick::before { animation: none; } }
 
 .last-updated {
-  font-family: var(--font-mono); font-size: var(--t-label-xs-size);
+  font-family: var(--font-interface); font-size: var(--t-label-sm-size);
   color: var(--fg-secondary); font-variant-numeric: tabular-nums;
 }
 
@@ -1329,48 +1707,45 @@ select:focus-visible,
    ═══════════════════════════════════════════════════════════════════════ */
 :root {
   /* Structural — the chart's chrome */
-  --chart-grid:        color-mix(in oklch, var(--border) 70%, transparent);
-  --chart-grid-strong: var(--border);
-  --chart-axis:        var(--fg-secondary);
-  --chart-axis-label:  var(--fg-secondary);
-  --chart-plot-bg:     transparent;
+  --chart-grid:        color-mix(in oklch, var(--border) 70%, transparent); /* @kind color */
+  --chart-grid-strong: var(--border); /* @kind color */
+  --chart-axis:        var(--fg-secondary); /* @kind color */
+  --chart-axis-label:  var(--fg-secondary); /* @kind color */
+  --chart-plot-bg:     transparent; /* @kind color */
 
   /* Series — categorical 5-color palette, contrast-tuned for both themes.
      Order matters: series 1 is the accent. Keep total ≤ 5; beyond that,
      re-encode (split charts, group, or use sequential ramp). */
-  --series-1: var(--accent);          /* gold */
-  --series-2: var(--steel);           /* steel-blue */
-  --series-3: var(--brand-purple);    /* purple */
-  --series-4: var(--success);         /* olive */
-  --series-5: var(--attention);       /* rose */
+  --series-1: var(--accent); /* @kind color */          /* gold */
+  --series-2: var(--steel); /* @kind color */           /* steel-blue */
+  --series-3: var(--brand-purple); /* @kind color */    /* purple */
+  --series-4: var(--success); /* @kind color */         /* apothecary green */
+  --series-5: var(--attention); /* @kind color */       /* rose */
 
   /* Sequential ramp — single-hue, 5 stops light→dark.
      Use for quantitative encoding (heatmap, choropleth). */
-  --ramp-1: color-mix(in oklch, var(--accent) 25%, var(--bg));
-  --ramp-2: color-mix(in oklch, var(--accent) 45%, var(--bg));
-  --ramp-3: color-mix(in oklch, var(--accent) 65%, var(--bg));
-  --ramp-4: color-mix(in oklch, var(--accent) 85%, var(--bg));
-  --ramp-5: var(--accent);
+  --ramp-1: color-mix(in oklch, var(--accent) 25%, var(--bg)); /* @kind color */
+  --ramp-2: color-mix(in oklch, var(--accent) 45%, var(--bg)); /* @kind color */
+  --ramp-3: color-mix(in oklch, var(--accent) 65%, var(--bg)); /* @kind color */
+  --ramp-4: color-mix(in oklch, var(--accent) 85%, var(--bg)); /* @kind color */
+  --ramp-5: var(--accent); /* @kind color */
 
-  /* Diverging — for signed deltas. Vermillion-low → neutral → olive-high. */
-  --diverge-low:  var(--urgent);
-  --diverge-mid:  var(--fg-disabled);
-  --diverge-high: var(--success);
+  /* Diverging — for signed deltas. Brick-low → neutral → apothecary-green-high. */
+  --diverge-low:  var(--urgent); /* @kind color */
+  --diverge-mid:  var(--fg-disabled); /* @kind color */
+  --diverge-high: var(--success); /* @kind color */
 }
 
-/* Chart shell — gives it a card-like surface, optional header row,
+/* Chart shell — a line above, an optional header row,
    and a fixed aspect-ratio plot area so SVG charts size predictably. */
 .chart {
-  background: var(--bg-raised);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: var(--s-md) var(--s-lg) var(--s-lg);
+  border-top: 1px solid var(--border-lifted);
+  padding: var(--s-md) 0 0;
   display: flex; flex-direction: column; gap: var(--s-sm);
 }
 .chart__header { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-md); }
-.chart__title  { font-family: var(--font-mono); font-size: var(--t-label-sm-size); font-weight: 700;
-                 letter-spacing: .08em; text-transform: uppercase; color: var(--fg-secondary); margin: 0; }
-.chart__value  { font-family: var(--font-mono); font-size: var(--t-headline-lg-size); font-weight: 700;
+.chart__title  { font-family: var(--font-interface); font-size: var(--t-label-md-size); font-weight: 500; color: var(--fg-secondary); margin: 0; }
+.chart__value  { font-family: var(--font-interface); font-size: var(--t-headline-lg-size); font-weight: 300;
                  color: var(--fg); font-variant-numeric: tabular-nums; line-height: 1; }
 .chart__plot   { width: 100%; aspect-ratio: 16 / 7; position: relative; }
 .chart__plot--tall { aspect-ratio: 16 / 9; }
@@ -1392,19 +1767,41 @@ select:focus-visible,
 .series-3 { color: var(--series-3); fill: var(--series-3); stroke: var(--series-3); }
 .series-4 { color: var(--series-4); fill: var(--series-4); stroke: var(--series-4); }
 .series-5 { color: var(--series-5); fill: var(--series-5); stroke: var(--series-5); }
+/* A line keeps its own fill="none"; the class above would paint it as an area. */
+[class*="series-"][fill="none"] { fill: none; }
 
 /* Sparkline — small inline trend, no axis. Used in tables and stat cards. */
 .sparkline {
   display: inline-block; vertical-align: middle;
   width: 80px; height: 22px;
 }
-.sparkline path.line { fill: none; stroke: var(--series-1); stroke-width: 1.5; }
+.sparkline path.line { fill: none; stroke: var(--series-1); stroke-width: var(--stroke-fine); }
 .sparkline path.area { fill: var(--series-1); opacity: .14; stroke: none; }
 .sparkline circle.last-point { fill: var(--series-1); }
 
 /* Sparkbar — micro bar chart, same footprint as sparkline */
 .sparkbars { display: inline-flex; align-items: flex-end; gap: 2px; height: 22px; vertical-align: middle; }
-.sparkbars > span { width: 4px; background: var(--series-1); border-radius: 1px 1px 0 0; opacity: .9; }
+/* --bar (0–100) sizes a bar; set it with el.style.setProperty('--bar', n), which
+   a style-src 'self' CSP allows. An inline height still wins. */
+.sparkbars > span { width: 4px; height: calc(var(--bar) * 1%); background: var(--series-1); border-radius: 1px 1px 0 0; opacity: .9; }
+
+/* Glyph data marks: the same readings as real text (#577), so they copy into a
+   terminal intact. .glyph-spark holds block eighths (U+2581 to U+2588);
+   .glyph-meter holds full blocks, with the part still to go (U+2591) in
+   __rest. Two anti-aliased glyph edges leave a seam where they meet, so a thin
+   same-color stroke closes it. The light shade is a dot pattern that a stroke
+   would fill in solid, so __rest stays unstroked. */
+.glyph-spark, .glyph-meter {
+  font-family: var(--font-mono); font-weight: 400; line-height: 1;
+  letter-spacing: 0; word-spacing: normal; white-space: pre;
+  font-kerning: none; font-variant-ligatures: none;
+  color: var(--series-1);
+  -webkit-text-stroke: 0.08em currentColor;
+}
+.glyph-spark { font-size: var(--t-body-lg-size); }
+.glyph-meter { font-size: var(--t-body-md-size); }
+/* The font is repeated here because .surface-document sets it on every child. */
+.glyph-meter__rest { font-family: var(--font-mono); -webkit-text-stroke: 0; }
 
 /* Annotation tag (for editorial mode) — text label + leader line */
 .chart-annotation {
@@ -1412,12 +1809,12 @@ select:focus-visible,
   fill: var(--fg-secondary); font-weight: 500;
 }
 .chart-annotation.strong { fill: var(--fg); font-weight: 700; }
-.chart-leader { stroke: var(--fg-secondary); stroke-width: 1; stroke-dasharray: 2 2; fill: none; }
+.chart-leader { stroke: var(--fg-secondary); stroke-width: var(--stroke-hair); stroke-dasharray: 2 2; fill: none; }
 
 /* Gauge — percentage indicator in a half-ring */
 .gauge { width: 120px; aspect-ratio: 2 / 1.1; display: block; }
-.gauge .track { fill: none; stroke: var(--bg-inactive); stroke-width: 12; stroke-linecap: round; }
-.gauge .fill  { fill: none; stroke: var(--series-1); stroke-width: 12; stroke-linecap: round;
+.gauge .track { fill: none; stroke: var(--bg-inactive); stroke-width: 12; }
+.gauge .fill  { fill: none; stroke: var(--series-1); stroke-width: 12;
                 transition: stroke-dashoffset var(--dur-max) var(--ease); }
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -1426,19 +1823,19 @@ select:focus-visible,
    Mermaid + React Flow override the same tokens via their respective theming.
    ═══════════════════════════════════════════════════════════════════════ */
 :root {
-  --dia-node-bg:     var(--bg-raised);
-  --dia-node-fg:     var(--fg);
-  --dia-node-border: var(--border);
-  --dia-edge:        var(--fg-secondary);
-  --dia-edge-strong: var(--fg);
-  --dia-rail:        var(--border-lifted);
+  --dia-node-bg:     var(--bg-raised); /* @kind color */
+  --dia-node-fg:     var(--fg); /* @kind color */
+  --dia-node-border: var(--border); /* @kind color */
+  --dia-edge:        var(--fg-secondary); /* @kind color */
+  --dia-edge-strong: var(--fg); /* @kind color */
+  --dia-rail:        var(--border-lifted); /* @kind color */
 }
 .dia-node {
   fill: var(--dia-node-bg);
   stroke: var(--dia-node-border);
-  stroke-width: 1;
+  stroke-width: var(--stroke-hair);
 }
-.dia-node--accent { stroke: var(--accent); stroke-width: 1.5; }
+.dia-node--accent { stroke: var(--accent); stroke-width: var(--stroke-fine); }
 .dia-node--ghost  { fill: transparent; stroke-dasharray: 4 3; }
 .dia-node-label { fill: var(--dia-node-fg); font-family: var(--font-mono); font-size: var(--t-label-sm-size); font-weight: 500; }
 .dia-node-meta  { fill: var(--fg-secondary); font-family: var(--font-mono); font-size: 10px; /* tuned */ }
@@ -1446,15 +1843,15 @@ select:focus-visible,
 .dia-edge {
   stroke: var(--dia-edge); stroke-width: 1.25; fill: none;
 }
-.dia-edge--strong { stroke: var(--dia-edge-strong); stroke-width: 1.5; }
+.dia-edge--strong { stroke: var(--dia-edge-strong); stroke-width: var(--stroke-fine); }
 .dia-edge--dashed { stroke-dasharray: 4 3; }
 .dia-edge-label   { fill: var(--fg-secondary); font-family: var(--font-mono); font-size: 10px; /* tuned */
                     paint-order: stroke; stroke: var(--bg); stroke-width: 4; }
 
-.dia-rail { stroke: var(--dia-rail); stroke-width: 1; stroke-dasharray: 2 4; }
+.dia-rail { stroke: var(--dia-rail); stroke-width: var(--stroke-hair); stroke-dasharray: 2 4; }
 .dia-swimlane-label {
   fill: var(--fg-secondary); font-family: var(--font-interface); font-size: var(--t-label-xs-size);
-  letter-spacing: .08em; text-transform: uppercase; font-weight: 600;
+  font-weight: 600;
 }
 
 /* ─── HTML diagram node — the CSS twin of the SVG .dia-node ─────────────
@@ -1473,9 +1870,9 @@ select:focus-visible,
 }
 .dia-box--accent { border-color: var(--accent); }
 .dia-box--ghost  { background: transparent; border-style: dashed; }
-/* Colored type-tab down the left edge; family tint driven by a series token:
+/* Colored type-tab along the top edge; family tint driven by a series token:
    <div class="dia-box dia-box--tab" style="--dia-tab: var(--series-3)"> */
-.dia-box--tab { border-left: 3px solid var(--dia-tab, var(--series-1)); }
+.dia-box--tab { border-top: 3px solid var(--dia-tab, var(--series-1)); }
 
 /* ─── Flow / pipeline — horizontal step-chains with connectors ──────────
    Left-to-right chain of steps joined by drawn connectors, with optional
@@ -1514,7 +1911,7 @@ select:focus-visible,
 }
 .flow-frame__label {
   font-family: var(--font-interface); font-size: var(--t-label-xs-size);
-  letter-spacing: .08em; text-transform: uppercase; font-weight: 600;
+  font-weight: 600;
   color: var(--fg-secondary); margin-bottom: var(--s-sm);
 }
 
@@ -1525,7 +1922,7 @@ select:focus-visible,
    holds a .stack of .dia-box nodes (composes the HTML node above). Distinct
    from the horizontal single-node .flow chain. */
 .spine {
-  --spine-gutter: 32px;
+  --spine-gutter: 32px; /* @kind spacing */
   display: flex; flex-direction: column; gap: var(--s-lg);
 }
 .phase {
@@ -1583,20 +1980,23 @@ select:focus-visible,
 /* ── Breadcrumb ── location in a hierarchy. Inline; last item is current. */
 .crumb {
   font-family: var(--font-interface); font-size: var(--t-label-sm-size);
-  letter-spacing: 0.12em; text-transform: uppercase;
   color: var(--fg-secondary); margin: 0 0 var(--s-md);
 }
 .crumb a { color: var(--fg-secondary); text-decoration: none; }
-.crumb a:hover, .crumb a:focus-visible { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.crumb a:focus-visible { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+@media (hover: hover) {
+  .crumb a:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+}
 .crumb [aria-current="page"] { color: var(--fg); }
 .crumb__sep { color: var(--fg-disabled); margin: 0 0.4em; }
 
 /* ── Sidebar nav ── the between-surface spine. Sections of one product. */
 .sidenav {
   display: flex; flex-direction: column; gap: 2px;
-  padding: var(--s-md);
-  background: var(--bg-raised); border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  padding: var(--s-md) var(--s-md) var(--s-md) var(--s-lg);
+  background: var(--bg-rail); border: 0 solid var(--metal); border-right-width: 10px;
+  border-image: linear-gradient(to left, var(--rule-stepped)) 0 10 0 0 / 0 10px 0 0;
+  overscroll-behavior: contain;
 }
 /* Group label. Hierarchy at scale (#94): a long spine of uniform 44px rows
    reads flat with only the active row as an anchor, so the header is made to
@@ -1606,10 +2006,10 @@ select:focus-visible,
    non-scrolling navs are unaffected (nothing pins, the divider just separates). */
 .sidenav__group {
   font-family: var(--font-interface); font-size: var(--t-label-sm-size);
-  letter-spacing: 0.12em; text-transform: uppercase; color: var(--fg-secondary);
-  padding: var(--s-sm) var(--s-sm) var(--s-xs);
+  color: var(--fg-secondary);
+  padding: var(--s-sm) 0 var(--s-xs);
   position: sticky; top: 0; z-index: var(--z-raised);
-  background: var(--bg-raised);   /* opaque over rows scrolling beneath; matches .sidenav surface */
+  background: var(--bg-rail);   /* opaque over rows scrolling beneath; matches .sidenav surface */
 }
 .sidenav__group:not(:first-child) {
   margin-top: var(--s-sm); padding-top: var(--s-md);
@@ -1622,7 +2022,7 @@ select:focus-visible,
 .sidenav a,
 .sidenav button {
   display: flex; align-items: center; gap: var(--s-sm);
-  min-height: 44px; padding: 6px 10px;   /* 44px nav touch target (a11y #8) */
+  min-height: 44px; padding: 6px 0;   /* 44px nav touch target (a11y #8) */
   border-radius: var(--radius-sm);
   color: var(--fg-secondary); font-family: var(--font-interface);
   font-size: var(--t-label-md-size); text-decoration: none;
@@ -1640,26 +2040,33 @@ select:focus-visible,
 .sidenav a > .count,
 .sidenav button > .count {
   margin-left: auto; font-variant-numeric: tabular-nums;
-  font-size: var(--t-label-sm-size); color: var(--fg-disabled);
+  font-size: var(--t-label-sm-size); color: var(--fg-secondary);
 }
 /* Hover only where hover exists — a touch tap latches :hover on the tapped
    row until the next tap lands elsewhere, leaving a stuck highlight that
    reads as a phantom active state. */
 @media (hover: hover) {
   .sidenav a:hover,
-  .sidenav button:hover { background: var(--bg); color: var(--fg); }
+  .sidenav button:hover { color: var(--fg); }
 }
 .sidenav a:focus-visible,
 .sidenav button:focus-visible { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset-inset); }
 .sidenav a[aria-current="page"],
 .sidenav button[aria-current="page"] {
-  background: var(--bg); color: var(--accent);
-  box-shadow: inset 2px 0 0 var(--accent);   /* active rail — no layout shift */
+  position: relative;
+  color: var(--fg);
+}
+/* You are here — a gold line under the label. The weight stays the same, so
+   nothing moves when the current page changes. */
+.sidenav :is(a, button)[aria-current="page"]:not(:has(> .label)),
+.sidenav :is(a, button)[aria-current="page"] > .label {
+  text-decoration: underline var(--accent) 2px;
+  text-underline-offset: 6px;
 }
 
 /* Rail — collapsed, icon-only (~56px). Labels go SR-only, not display:none,
    so the link keeps an accessible name. Counts → a dot. */
-.sidenav--rail { width: 56px; padding: var(--s-sm) 6px; }
+.sidenav--rail { width: 56px; padding: var(--s-sm) var(--s-xs); border-right-width: 4px; border-right-style: double; border-image: none; }
 .sidenav--rail .sidenav__group { display: none; }
 .sidenav--rail .sidenav__footer { display: none; }   /* text row can't collapse to icon-only */
 .sidenav--rail a,
@@ -1668,6 +2075,14 @@ select:focus-visible,
 .sidenav--rail button > .label {
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0;
+}
+/* Icon only: the line sits under the icon. */
+.sidenav--rail :is(a, button)[aria-current="page"]::before {
+  content: ""; position: absolute; left: 14px; bottom: 6px; width: var(--s-md); height: 2px;
+  background: var(--accent);
+}
+@media (forced-colors: active) {
+  .sidenav--rail :is(a, button)[aria-current="page"]::before { background: Highlight; forced-color-adjust: none; }
 }
 .sidenav--rail a > .count,
 .sidenav--rail button > .count {
@@ -1696,8 +2111,8 @@ select:focus-visible,
   list-style: none; cursor: pointer;
   min-height: 44px;   /* interactive nav row — a11y #8 touch floor */
   font-family: var(--font-interface); font-size: var(--t-label-sm-size);
-  letter-spacing: 0.12em; text-transform: uppercase; color: var(--fg-secondary);
-  padding: var(--s-xs) var(--s-sm);
+  color: var(--fg-secondary);
+  padding: var(--s-xs) 0;
   border-radius: var(--radius-sm);
   transition: color var(--dur-fast) var(--ease);
 }
@@ -1722,31 +2137,37 @@ select:focus-visible,
   border-top: 1px solid var(--border);
 }
 
-/* Footer row — bottom-anchored settings-class home (the theme toggle's
-   drawer seat, #17's pattern). The drawer's .sidenav is a min-height:100%
-   flex column, so margin-top:auto pins this to the bottom, above the
-   safe-area padding. Compose: <span>Theme</span> + a canonical
-   .theme-toggle--inline (empty [data-theme-toggle] button). This also
-   resolves the z-index collision where the open drawer (--z-modal + 1)
-   covers a fixed .theme-toggle (--z-overlay). */
+/* Footer row — the last row of the side menu, home of the theme switch. The
+   drawer's .sidenav is a min-height:100% flex column, so margin-top:auto pins
+   this to the bottom, above the safe-area padding.
+   Compose: <div class="theme-switch" data-theme-switch></div>. */
 .sidenav__footer {
   margin-top: auto;
   display: flex; align-items: center; justify-content: space-between; gap: var(--s-sm);
-  min-height: 44px; padding: var(--s-sm) var(--s-sm) 0;
+  min-height: 44px; padding: var(--s-sm) 0 0;
   border-top: 1px solid var(--border);
   font-family: var(--font-interface); font-size: var(--t-label-md-size);
   color: var(--fg-secondary);
 }
-/* The nav-row reset (.sidenav button: width 100%, background none, border 0,
-   font inherit) hits ANY button in the sidenav — including this footer's
-   toggle, which it strips of its pill and stretches full-width. Restore the
-   toggle's own presentation at higher specificity. */
-.sidenav__footer .theme-toggle {
-  width: auto; flex: none;
-  background: var(--bg-raised);
-  border: 1px solid var(--border);
-  padding: 6px 10px;
-  font-family: var(--font-interface); font-size: var(--t-label-xs-size); font-weight: 500;
+
+/* Theme switch — Dark, Light, Auto as three words, a gold line under the one in
+   use. artificer-theme.js fills an empty [data-theme-switch] host, so a page
+   without JavaScript shows nothing. Always the last thing: the foot of the side
+   menu, or the foot of the page. Never in a header, never floating. */
+.theme-switch { display: inline-flex; flex-wrap: wrap; gap: 0 var(--s-md); min-height: 28px; }
+/* The extra class outranks `.sidenav button` and the .surface-tool face. */
+.theme-switch > .theme-switch__mode {
+  appearance: none; background: none; width: auto; flex: none;
+  min-height: 28px; padding: 0; cursor: pointer;
+  border: 0 solid transparent; border-bottom-width: 2px; border-radius: 0;
+  font: 500 var(--t-label-md-size)/1.3 var(--font-interface); color: var(--fg-secondary);
+  transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+.theme-switch > .theme-switch__mode:hover { color: var(--fg); border-color: var(--border-lifted); }
+.theme-switch > .theme-switch__mode[aria-pressed="true"] { color: var(--fg); border-color: var(--accent); }
+.theme-switch > .theme-switch__mode:focus-visible { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset); }
+@media (pointer: coarse) {
+  .theme-switch > .theme-switch__mode { min-width: 44px; min-height: 44px; }
 }
 
 /* Drawer — off-canvas sidenav for mobile. Toggle [data-nav-open] on a
@@ -1763,6 +2184,8 @@ select:focus-visible,
   position: fixed; top: 0; bottom: 0; left: 0;
   z-index: calc(var(--z-modal) + 1);
   width: min(280px, 80vw); overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   transform: translateX(-100%);
   transition: transform var(--dur-max) var(--ease);
 }
@@ -1776,7 +2199,8 @@ select:focus-visible,
 .appbar {
   display: flex; align-items: center; gap: var(--s-md);
   height: 56px; padding: 0 var(--s-md);
-  background: var(--bg); border-bottom: 1px solid var(--border);
+  background: var(--bg); border-bottom: 10px solid var(--metal);
+  border-image: linear-gradient(to top, var(--rule-stepped-up)) 0 0 10 / 0 0 10px;
   position: sticky; top: 0; z-index: var(--z-overlay);
 }
 .appbar__brand {
@@ -1826,6 +2250,7 @@ select:focus-visible,
    aria-selected) or links (aria-current). Underline marks the active view.
    NOT for filtering one view's parameters — that's .timerange. */
 .tabs {
+  position: relative;
   display: flex; flex-wrap: nowrap; gap: var(--s-md); align-items: stretch;
   overflow-x: auto;
   /* overflow-y must be pinned: with overflow-x alone it computes to auto, and
@@ -1845,9 +2270,21 @@ select:focus-visible,
   border-bottom: 2px solid transparent;
   transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
 }
-.tabs button:hover, .tabs a:hover { color: var(--fg); }
+@media (hover: hover) {
+  .tabs button:hover, .tabs a:hover { color: var(--fg); }
+}
 .tabs [aria-selected="true"], .tabs [aria-current="page"] {
   color: var(--accent); border-bottom-color: var(--accent);
+}
+/* One line that glides to the tab you pick. artificer-tabs.js sets data-tabs-line
+   and the two properties; without it each tab keeps its own underline. A border,
+   not a background, so it survives forced colors. */
+.tabs[data-tabs-line] [aria-selected="true"] { border-bottom-color: transparent; }
+.tabs[data-tabs-line]::after {
+  content: ""; position: absolute; bottom: -1px; left: 0; pointer-events: none;
+  width: 1px; border-bottom: 2px solid var(--accent); transform-origin: 0 0;
+  transform: translateX(var(--tab-x, 0)) scaleX(var(--tab-w, 0));
+  transition: transform var(--dur-fast) var(--ease);
 }
 /* Inset focus ring (--focus-offset-inset: -2px) — the correct token for tabs
    (see token cheatsheet "nav items, table rows, tabs"). Drawn inside the
@@ -1878,6 +2315,77 @@ select:focus-visible,
 
 
 /* ═══════════════════════════════════════════════════════════════════════
+   BRAND · Sploot — the system's critter: a Pembroke corgi drawn as text in
+   quadrant block glyphs (2×2 px per character), gold like the wordmark's
+   stop. artificer-sploot.js turns <span data-sploot="pose"> into stacked
+   text layers; its pixel grids are the one source for every pose. Static:
+   the only motion is a one-shot hop on hover, a state change, not a loop.
+
+   Sizes are whole-pixel on purpose. Glyph cells are 0.6em wide and block
+   glyphs 1.32em tall, so the size must make 0.6em a whole pixel (10, 15,
+   20, 25px) and the line pitch must be a whole pixel just under 1.32em —
+   a fractional pitch lets baseline snapping open hairlines between rows.
+   The --sploot-* knobs are set only by the size modifiers; any other value
+   breaks that arithmetic.
+   ═══════════════════════════════════════════════════════════════════════ */
+.sploot {
+  --sploot-size: 1.25rem;   /* 20px → 12px cells */
+  --sploot-pitch: 1.625rem; /* 26px under 26.4px glyphs */
+  display: inline-grid;
+  vertical-align: bottom;
+  font-size: var(--sploot-size);
+  line-height: var(--sploot-pitch);
+}
+.sploot--mini { --sploot-size: 0.625rem; --sploot-pitch: 0.8125rem; }  /* 10 / 13 */
+.sploot--sm   { --sploot-size: 0.9375rem; --sploot-pitch: 1.1875rem; } /* 15 / 19 */
+.sploot--lg   { --sploot-size: 1.5625rem; --sploot-pitch: 2rem; }       /* 25 / 32 */
+.sploot__layer {
+  grid-area: 1 / 1;
+  display: block;
+  white-space: pre;
+  font-family: var(--font-mono);
+  font-weight: 400;
+  font-size: inherit;
+  line-height: inherit;
+  /* Body letter/word spacing would pry the glyphs apart. */
+  letter-spacing: 0;
+  word-spacing: normal;
+  font-kerning: none;
+  font-variant-ligatures: none;
+  /* Two glyphs' anti-aliased edges don't add up to a solid pixel where they
+     meet, leaving hairline seams (worst on light ground). A same-color
+     stroke this thin swells each glyph just past the seam. */
+  -webkit-text-stroke: 0.03em currentColor;
+}
+.sploot__body { color: var(--accent); }
+/* Overlays paint over the body in source order. Text marks (z, scent) and
+   box drawing overlap their neighbors already, so they skip the stroke. */
+.sploot__helmet,
+.sploot__zzz,
+.sploot__scent { color: var(--fg-secondary); -webkit-text-stroke: 0; }
+/* Winter scarf, `stand` only: shown December–February, when <html> carries
+   data-season="winter" (the module sets it from the reader's clock). */
+.sploot__scarf { display: none; color: var(--brand-purple); }
+:root[data-season="winter"] .sploot__scarf { display: block; }
+
+/* A napping Sploot (data-sploot-nap) changes pose, so it holds the widest one:
+   17 cells of 0.6em, the sleeper's z's included. */
+.sploot--nap { min-width: 10.2em; justify-content: start; }
+.sploot-wake { padding: 0; border: 0; background: none; cursor: pointer; }
+
+@keyframes sploot-hop {
+  0%, 100% { transform: none; }
+  45%      { transform: translateY(-0.35em); }
+}
+.sploot:hover,
+.sploot-host:hover .sploot { animation: sploot-hop var(--dur-max) var(--ease); }
+@media (prefers-reduced-motion: reduce) {
+  .sploot:hover,
+  .sploot-host:hover .sploot { animation: none; }
+}
+
+
+/* ═══════════════════════════════════════════════════════════════════════
    RESPONSIVE — breakpoints · touch escalation · safe-area · table reflow.
    v0.10.0. Reconciles Lane 3's "mobile layer" audit, with two corrections:
      1. The 44px target is a NAV rule (a11y #8: "in nav"), NOT a blanket
@@ -1890,9 +2398,9 @@ select:focus-visible,
    ═══════════════════════════════════════════════════════════════════════ */
 
 :root {
-  --bp-mobile: 640px;    /* phone */
-  --bp-tablet: 800px;    /* small tablet / split view */
-  --bp-wide:  1200px;    /* wide desktop */
+  --bp-mobile: 640px; /* @kind other */    /* phone */
+  --bp-tablet: 800px; /* @kind other */    /* small tablet / split view */
+  --bp-wide:  1200px; /* @kind other */    /* wide desktop */
 }
 
 /* Safe-area — sticky/fixed chrome clears the notch + home indicator.
@@ -1922,6 +2430,9 @@ select:focus-visible,
   /* Every button is a touch target, classed or not — demo buttons, page-local
      buttons, and library buttons all get the floor. Both dimensions per WCAG 2.5.5. */
   button, .btn, .theme-toggle { min-height: 44px; min-width: 44px; }
+  /* .figure__bar > .btn--icon shrinks to --s-xl (32px) on desktop with (0,2,0)
+     specificity; explicitly restore the 44×44 touch floor on coarse pointers (#529). */
+  .figure__bar > .btn--icon { width: 44px; height: 44px; min-width: 44px; }
   /* All text-like inputs (text/search/email/number/password/date/url/tel...).
      Width left to the layout (inputs fill their container; min-width here
      would fight flex/grid shrink and break compact search bars). */
@@ -1981,20 +2492,23 @@ select:focus-visible,
   }
   .table--responsive tbody tr {
     display: block; margin-bottom: var(--s-md);
-    border: 1px solid var(--border); border-radius: var(--radius-md);
-    padding: var(--s-sm) var(--s-md);
+    border-top: 1px solid var(--border-lifted);
+    padding: var(--s-sm) 0;
   }
+  .table--responsive .badge > .dot { order: 0; } /* cards align right, so the word keeps the edge */
   .table--responsive tbody td {
     display: block; border: none; padding: 6px 0; text-align: left;
   }
+  /* Two classes, so a density's cell padding can't push a value off the edge. */
+  .table.table--responsive tbody td { padding-inline: 0; }
   .table--responsive tbody td[data-label] {
     display: flex; align-items: center; justify-content: space-between;
     gap: var(--s-md); text-align: right;
   }
   .table--responsive tbody td[data-label]::before {
     content: attr(data-label); text-align: left;
-    font-family: var(--font-interface); font-size: var(--t-label-sm-size);
-    letter-spacing: 0.04em; text-transform: uppercase; color: var(--fg-secondary);
+    font-family: var(--font-interface); font-size: var(--t-label-md-size);
+    color: var(--fg-secondary);
   }
   .table--responsive tbody th[scope="row"] {
     display: block; text-align: left;
@@ -2090,10 +2604,31 @@ select:focus-visible,
   top: var(--sidenav-sticky-top, var(--s-md));
   align-self: start;
 }
+/* Under the shell's app bar the sticky rail fills the rest of the window, so
+   its footer stays in view on a long page. */
+.app-shell:not(.app-shell--contained) > .appbar ~ .sidenav--sticky {
+  top: var(--sidenav-sticky-top, 56px);
+  height: calc(100dvh - var(--sidenav-sticky-top, 56px)); overflow-y: auto;
+}
 .app-shell__content {
   grid-row: body; grid-column: main-start / main-end;
   min-width: 0;        /* belt-and-suspenders with the minmax(0,1fr) main track */
   overflow-x: clip;    /* a rogue wide child clips here, never scrolls the page */
+}
+/* Contained shell (#532): when .app-shell sits inside a .container (e.g. with
+   .appbar/intro above it), drop the 100dvh floor so it stays content-sized. */
+.app-shell--contained { min-height: auto; }
+/* Flush content (#532): when an outer .container already supplies inline
+   gutters, zero the bleed-grid's --s-lg side tracks without losing [bleed-*]
+   lines, and expand the clip box by one focus ring so overflow-x: clip never
+   slices focus outlines on leftmost controls. */
+.app-shell__content--flush {
+  grid-template-columns:
+    [bleed-start] 0
+    [content-start] minmax(0, 1fr) [content-end]
+    0 [bleed-end];
+  padding-inline: calc(var(--focus-width) + var(--focus-offset));
+  margin-inline: calc(-1 * (var(--focus-width) + var(--focus-offset)));
 }
 @media (max-width: 800px) {
   .app-shell { grid-template-columns: [main-start] minmax(0, 1fr) [main-end]; }
@@ -2133,12 +2668,12 @@ select:focus-visible,
 
 /* Accordion — built on native <details>/<summary>: accessible + keyboard
    for free, no JS. Wrap <details> items in .accordion; body in .accordion__body. */
-.accordion { border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; }
+.accordion { border: 1px solid var(--border); border-width: 1px 0; }
 .accordion > details { border-bottom: 1px solid var(--border); }
 .accordion > details:last-child { border-bottom: none; }
 .accordion summary {
   display: flex; align-items: center; justify-content: space-between; gap: var(--s-md);
-  min-height: 44px; padding: var(--s-sm) var(--s-md); cursor: pointer; list-style: none;
+  min-height: 44px; padding: var(--s-sm) 0; cursor: pointer; list-style: none;
   font-family: var(--font-interface); font-weight: 500; color: var(--fg);
   transition: background var(--dur-fast) var(--ease);
 }
@@ -2149,9 +2684,24 @@ select:focus-visible,
   transform: rotate(45deg); transition: transform var(--dur-fast) var(--ease);
 }
 .accordion details[open] > summary::after { transform: rotate(-135deg); }
-.accordion summary:hover { background: var(--bg-raised); }
+@media (hover: hover) {
+  .accordion summary:hover { color: var(--accent); }
+}
 .accordion summary:focus-visible { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset-inset); }
-.accordion__body { padding: 0 var(--s-md) var(--s-md); color: var(--fg-secondary); }
+.accordion__body { padding: 0 0 var(--s-md); color: var(--fg-secondary); }
+
+/* Row link — when a table row opens something, the whole row is the target.
+   Put one <a class="row-link"> in the row's name cell; its ::after covers the
+   row. Any other control in the row sits above it. */
+.table tr:has(.row-link) { position: relative; }
+.row-link { color: inherit; text-decoration: none; }
+.row-link::after { content: ""; position: absolute; inset: 0; }
+.row-link:focus-visible { outline: none; }
+.row-link:focus-visible::after { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset-inset); }
+.table tr:has(.row-link) :is(a, button, input, select, summary, label):not(.row-link) { position: relative; z-index: var(--z-raised); }
+@media (hover: hover) {
+  .table tr:hover .row-link { text-decoration: underline var(--accent); text-underline-offset: 4px; }
+}
 
 /* Selectable table rows — when rows are interactive (tabindex / role="row"),
    they must be keyboard-reachable + show focus. (No effect on plain rows.) */
@@ -2216,7 +2766,7 @@ select:focus-visible,
 .menu__option > .icon, .listbox__option > .icon { color: var(--fg-secondary); flex: none; }
 .menu__hint, .listbox__hint { margin-left: auto; color: var(--fg-secondary); font-family: var(--font-mono); font-size: var(--t-label-xs-size); }
 .menu__label, .listbox__label {
-  padding: 6px 10px 2px; font-size: var(--t-label-xs-size); letter-spacing: .08em; text-transform: uppercase;
+  padding: 6px 10px 2px; font-size: var(--t-label-sm-size);
   color: var(--fg-secondary); font-weight: 500; font-family: var(--font-interface);
 }
 .menu__sep, .listbox__sep { height: 1px; background: var(--border); margin: var(--s-xs) 0; border: none; }
@@ -2231,7 +2781,7 @@ select:focus-visible,
 .palette {
   position: fixed; top: 12vh; left: 50%; transform: translateX(-50%);
   width: min(560px, 92vw); z-index: var(--z-modal);
-  background: var(--bg-overlay); border: 1px solid var(--border);
+  background: var(--bg-sheet); border: 1px solid transparent;
   border-radius: var(--radius-lg); box-shadow: var(--shadow-overlay);
   overflow: hidden; animation: palette-in var(--dur-fast) var(--ease);
 }
@@ -2246,7 +2796,7 @@ select:focus-visible,
   flex: 1; background: transparent; border: none; outline: none; padding: 13px 0;
   color: var(--fg); font-family: var(--font-mono); font-size: var(--t-body-lg-size);
 }
-.palette__search > input::placeholder { color: var(--fg-disabled); }
+.palette__search > input::placeholder { color: var(--fg-placeholder); }
 /* The bare input outline is suppressed AND compensated (#175): the
    .palette__search:focus-within border-flip above carries the visible focus
    signal for the composed control (out-specifies input:focus-visible). */
@@ -2343,24 +2893,46 @@ select:focus-visible,
    A full-width band pinned in the LAYOUT (top of a page/section), NOT the
    transient toast-tier .notif. Use for standing conditions: "Read-only —
    viewing a snapshot", "2 nodes degraded", a maintenance window. Persists
-   until the condition clears (or the user dismisses, if dismissible). Tiers
-   reuse the status quartet — COLOR encodes the tier; texture never does.
+   until the condition clears (or the user dismisses, if dismissible). It is the
+   one raised plate on the page, closed by a double rule in the tier's color:
+   attention is gold, because it is the thing that needs you.
    DELIBERATE divergence from the toast tier (#189): banner--info is STEEL
    where notif--info is accent — a persistent structural state should read
    calmer than a transient toast; "--info" does not imply accent here.
    v0.15.0. (ADR 0017) */
 .banner {
   display: flex; align-items: center; gap: var(--s-md);
-  padding: 10px var(--s-lg);
-  background: var(--bg-raised); border: 1px solid var(--border); border-left-width: 2px;
-  font-family: var(--font-mono); font-size: var(--t-label-md-size); color: var(--fg); line-height: 1.5;
+  padding: var(--s-md) var(--s-lg);
+  background: var(--bg-plate); box-shadow: var(--shadow-lift);
+  border: 4px double var(--metal);
+  font-family: var(--font-interface); font-size: var(--t-body-lg-size); color: var(--fg); line-height: 1.5;
 }
 .banner__body { flex: 1; min-width: 0; }
 .banner__actions { display: flex; align-items: center; gap: var(--s-sm); flex: none; }
-.banner--info      { border-left-color: var(--steel);     background: color-mix(in oklch, var(--steel) 8%, var(--bg-raised)); }
-.banner--attention { border-left-color: var(--attention); background: color-mix(in oklch, var(--attention) 8%, var(--bg-raised)); }
-.banner--urgent    { border-left-color: var(--urgent);    background: color-mix(in oklch, var(--urgent) 8%, var(--bg-raised)); }
-.banner--success   { border-left-color: var(--success);   background: color-mix(in oklch, var(--success) 8%, var(--bg-raised)); }
+.banner--info      { border-color: var(--steel); }
+.banner--success   { border-color: var(--success); }
+/* The banner that needs you has stepped corners (ADR 0051): three rectangles of
+   line color, and the same three 2px smaller in the banner's own color. */
+.banner--attention, .banner--urgent {
+  --banner-line: var(--metal);
+  padding: var(--s-lg) var(--s-xl); border: 0; box-shadow: none;
+  background:
+    linear-gradient(var(--bg-plate), var(--bg-plate)) 50% / calc(100% - 36px) calc(100% - 4px) no-repeat,
+    linear-gradient(var(--bg-plate), var(--bg-plate)) 50% / calc(100% - 16px) calc(100% - 16px) no-repeat,
+    linear-gradient(var(--bg-plate), var(--bg-plate)) 50% / calc(100% - 4px) calc(100% - 36px) no-repeat,
+    linear-gradient(var(--banner-line), var(--banner-line)) 50% / calc(100% - 32px) 100% no-repeat,
+    linear-gradient(var(--banner-line), var(--banner-line)) 50% / calc(100% - 12px) calc(100% - 12px) no-repeat,
+    linear-gradient(var(--banner-line), var(--banner-line)) 50% / 100% calc(100% - 32px) no-repeat;
+  -webkit-print-color-adjust: exact; print-color-adjust: exact;
+}
+.banner--urgent { --banner-line: var(--urgent-text); }
+@media (forced-colors: active) {
+  .banner--attention, .banner--urgent { background: Canvas; border: 1px solid CanvasText; }
+}
+@media (max-width: 640px) {
+  .banner { flex-wrap: wrap; padding-inline: var(--s-md); }
+  .banner--attention, .banner--urgent { padding: var(--s-lg); }
+}
 
 /* ═══ Tree view — nested disclosure (file explorer / nested nav) ════════
    For nested hierarchy that accordion (flat) and sidenav (one level) don't
@@ -2377,7 +2949,10 @@ select:focus-visible,
   color: var(--fg-secondary); cursor: pointer;
   transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
-.tree__row:hover { background: var(--bg-raised); color: var(--fg); }
+/* Hover only where hover exists — same latch rationale as the .sidenav guard. */
+@media (hover: hover) {
+  .tree__row:hover { background: var(--bg-raised); color: var(--fg); }
+}
 /* aria-expanded / aria-selected live on the parent [role="treeitem"] (APG tree
    pattern), so reach the row through it — keying off .tree__row[aria-*] matches
    nothing (the row is a roleless div, the attrs sit on the <li>). */
@@ -2401,6 +2976,16 @@ select:focus-visible,
 [role="treeitem"][aria-expanded="true"] > .tree__row > .tree__twisty { transform: rotate(90deg); }
 .tree__row > .icon { flex: none; color: var(--fg-secondary); }
 .tree__leaf > .tree__twisty { visibility: hidden; }   /* files have no twisty; keep alignment */
+/* A long file name breaks instead of pushing the count out of the row. Only
+   with a count: `anywhere` drops the row's minimum width, which would split
+   names mid-word in a shrink-to-fit column. */
+.tree__row:has(> .count) { overflow-wrap: anywhere; }
+/* Trailing count, same slot as .sidenav's. The extra .tree outranks
+   `.sidenav a > .count`, so folders and files in one tree match. */
+.tree .tree__row > .count {
+  flex: none; margin-left: auto; font-variant-numeric: tabular-nums;
+  font-size: var(--t-label-sm-size); color: var(--fg-secondary);
+}
 
 /* ═══ Static tree — native <details> disclosure, no-JS contexts ═════════
    Deliberately NOT role="tree" — nested <details><summary> IS the honest
@@ -2421,16 +3006,53 @@ select:focus-visible,
   .tree--static .tree__row { min-height: 44px; }
 }
 
+/* Dense tree — 24px rows for a long file tree, on any .tree. It also applies
+   to links in a .sidenav, whose rows are otherwise 44px. The height is for
+   fine pointers only: on touch every row keeps its normal height. 24px is the
+   smallest pointer target allowed (WCAG 2.5.8), so don't go lower. Issue 460. */
+/* Link rows take the tree's type and inset, not the sidenav's, at any height. */
+.tree--dense .tree__row { font-family: inherit; font-size: inherit; padding-inline: var(--s-sm); }
+.tree--dense .tree__row[aria-current="page"] { text-underline-offset: 4px; }
+@media not all and (pointer: coarse) {
+  .tree--dense .tree__row {
+    min-height: 24px; padding-block: 0; font-size: var(--t-label-md-size);
+  }
+}
+
 /* ═══ Stat card — a single KPI: label + big number + optional delta ═════
    The cell of a .kpi-strip. PROMOTED to core v0.15.0 (was demo-local). Delta
    keeps the .stat__delta(.down) naming; the change-direction × polarity rework
    (.delta--better/--worse) remains the separate staged value-polarity PR. */
-.stat { display: flex; flex-direction: column; gap: var(--s-xs); padding: var(--s-md); background: var(--bg-raised); border-radius: var(--radius-md); border: 1px solid var(--border); }
-.stat__label { font-family: var(--font-mono); font-size: var(--t-label-xs-size); letter-spacing: .08em; text-transform: uppercase; color: var(--fg-secondary); }
-.stat__value { font-family: var(--font-mono); font-weight: 700; font-size: var(--t-headline-md-size); color: var(--fg); font-variant-numeric: tabular-nums; line-height: 1.1; }
+.stat { display: flex; flex-direction: column; gap: var(--s-xs); padding: 0 var(--s-lg); }
+/* Hairlines between the cells of a strip. Each cell draws its own line one
+   pixel left of itself, and the strip clips the first one of every row. */
+.kpi-strip > .stat { margin-left: -1px; border-left: 1px solid var(--border); }
+.kpi-strip > .stat:first-child { padding-inline: 1px calc(2 * var(--s-lg) - 1px); }   /* flush left, same width inside as the others */
+.stat__label { font-family: var(--font-interface); font-size: var(--t-label-md-size); color: var(--fg-secondary); }
+.stat__value { font-family: var(--font-display); font-weight: 400; -webkit-text-stroke: var(--t-display-stroke) currentColor; font-size: 3.75rem; /* tuned */ color: var(--fg); font-variant-numeric: tabular-nums; line-height: 1; }
 .stat__row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-sm); }
-.stat__delta { font-family: var(--font-mono); font-size: var(--t-label-xs-size); color: var(--success); }
-.stat__delta.down { color: var(--urgent); }
+.stat__delta { font-family: var(--font-interface); font-size: var(--t-label-sm-size); font-variant-numeric: tabular-nums; color: var(--success); }
+.stat__delta.down { color: var(--urgent-text); }
+.stat > :has(+ .stat__scale) { margin-bottom: var(--s-sm); }
+/* Where the value sits against its limit. --at and --limit are shares of the
+   scale, 0 to 1: gold is the value, the tall line is the limit. Decorative:
+   keep it aria-hidden and say the limit in a .note. Set the two with
+   el.style.setProperty() under a style-src 'self' CSP. */
+.stat__scale {
+  height: 12px; margin-top: auto;   /* on the floor of the cell, so a row of scales lines up */
+  -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  background:
+    linear-gradient(var(--metal), var(--metal)) calc(var(--at, 0) * 100%) 0 / 3px 100% no-repeat,
+    linear-gradient(var(--fg), var(--fg)) calc(var(--limit, 1) * 100%) 0 / 1px 100% no-repeat,
+    linear-gradient(var(--border-control), var(--border-control)) 0 100% / 100% 1px no-repeat,
+    repeating-linear-gradient(90deg, var(--border-control) 0 1px, transparent 1px calc((100% - 1px) / 20)) 0 100% / 100% 5px no-repeat;
+}
+@media (max-width: 640px) {
+  .kpi-strip:has(> .stat) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpi-strip > .stat { padding-inline: var(--s-md) var(--s-sm); }
+  .kpi-strip > .stat:nth-child(odd) { padding-inline: 1px calc(var(--s-md) + var(--s-sm) - 1px); }
+  .stat__value { font-size: 2.75rem; /* tuned */ }
+}
 
 /* ═══ Indeterminate-but-long progress rung (D2) ════════════════════════
    Deploy / slow query — long wait, nothing to count. NOT a bare indeterminate
@@ -2454,3 +3076,357 @@ select:focus-visible,
   /* motion suppressed → static low-opacity full track; the copy carries meaning */
   .progress--indeterminate .progress__bar { animation: none; width: 100%; opacity: .4; }
 }
+
+/* ═══ Inline alert — static in-flow notice inside a card or form ════════
+   Distinct from .banner (full-width page-level) and .notif (toast). Tiered
+   by action required: --urgent (uses --urgent-text for AA title), --attention,
+   --info (default), --success. */
+.alert {
+  display: flex; align-items: flex-start; gap: var(--s-sm);
+  padding: var(--s-md) 0;
+  border: 1px solid var(--steel); border-width: 1px 0;
+  color: var(--fg);
+  font-size: var(--t-body-md-size);
+  line-height: var(--t-body-md-lh);
+}
+.alert__body { flex: 1; min-width: 0; }
+.alert__title {
+  margin: 0;
+  font-family: var(--font-interface);
+  font-weight: 600;
+  font-size: var(--t-label-md-size);
+  line-height: var(--t-label-md-lh);
+}
+.alert__msg { margin: var(--s-xs) 0 0; color: var(--fg-secondary); }
+.alert--urgent    { border-color: var(--urgent-text); }
+.alert--urgent .alert__title { color: var(--urgent-text); }
+.alert--attention { border-color: var(--attention); }
+.alert--info      { border-color: var(--steel); }
+.alert--success   { border-color: var(--success); }
+
+/* ═══ Button group — joined/segmented control row ═══════════════════════
+   Collapses interior radii and shares the dividing border. Focused buttons
+   lift onto --z-raised so focus rings are never clipped by siblings. */
+.btn-group { display: inline-flex; align-items: stretch; }
+.btn-group > .btn { --btn-notch: 0px; border-radius: 0; position: relative; }   /* joined buttons keep square corners */
+.btn-group > .btn:first-child { border-top-left-radius: var(--radius-sm); border-bottom-left-radius: var(--radius-sm); }
+.btn-group > .btn:last-child  { border-top-right-radius: var(--radius-sm); border-bottom-right-radius: var(--radius-sm); }
+.btn-group > .btn:not(:first-child) { margin-left: -1px; }
+.btn-group > .btn:hover,
+.btn-group > .btn:focus-visible,
+.btn-group > .btn[aria-pressed="true"] { z-index: var(--z-raised); }
+
+/* ═══ List group — bordered vertical stack of rows ══════════════════════ */
+.list-group {
+  display: flex; flex-direction: column;
+  margin: 0; padding: 0; list-style: none;
+  border: 1px solid var(--border); border-width: 1px 0;
+}
+.list-group__item {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--s-sm);
+  padding: var(--s-sm) var(--s-md);
+  color: var(--fg);
+  text-decoration: none;
+  background: transparent;
+  border: 0;
+  font: inherit;
+  text-align: left;
+  width: 100%;
+}
+.list-group__item + .list-group__item { border-top: 1px solid var(--border); }
+a.list-group__item,
+button.list-group__item {
+  cursor: pointer;
+  transition: background var(--dur-instant) var(--ease), color var(--dur-instant) var(--ease);
+}
+@media (hover: hover) {
+  a.list-group__item:hover,
+  button.list-group__item:hover { background: color-mix(in oklch, var(--fg) 6%, transparent); }
+}
+a.list-group__item:focus-visible,
+button.list-group__item:focus-visible {
+  outline: var(--focus-width) solid var(--accent);
+  outline-offset: var(--focus-offset-inset);
+}
+.list-group__item--active {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+@media (pointer: coarse) {
+  a.list-group__item,
+  button.list-group__item { min-height: 44px; }
+}
+
+/* ═══ Status — board · pips · lifecycle · command row · log tail (#597) ═══
+   For a console that must answer "where is this, and who acts next?" without
+   color. Demos: live-spec/status.html. */
+
+/* Stage board — one column per stage, stacked below --bp-tablet. Columns keep
+   a readable minimum, so wrap a board of many stages in .scroll-x. */
+.board {
+  display: grid; grid-auto-flow: column;
+  grid-auto-columns: minmax(var(--board-col, 180px), 1fr);
+  gap: var(--s-md); align-items: start;
+}
+.board__col {
+  min-width: 0; padding-top: var(--s-sm);
+  border-top: 1px solid var(--border-lifted);
+}
+.board__head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-sm);
+  margin: 0 0 var(--s-sm);
+  font-family: var(--font-interface); font-size: var(--t-label-md-size); font-weight: 500; line-height: 1.4;
+}
+.board__count { font-weight: 400; font-variant-numeric: tabular-nums; color: var(--fg-secondary); }
+.board__list { list-style: none; margin: 0; padding: 0; display: grid; }
+.board__item + .board__item { border-top: 1px solid var(--border); }
+.board__item {
+  min-width: 0; padding: var(--s-sm) 0;
+  font-size: var(--t-label-md-size); line-height: 1.5; overflow-wrap: anywhere;
+}
+.board__empty { margin: 0; font-size: var(--t-label-md-size); color: var(--fg-secondary); }
+@media (max-width: 800px) {
+  .board { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Pips — progress through stages in one line: filled, ring, hollow. The fill is
+   all border, because forced-colors mode drops backgrounds.
+   <span class="pips" role="img" aria-label="Stage 3 of 5: Review"> */
+.pips { display: inline-flex; align-items: center; gap: var(--s-xs); vertical-align: middle; color: var(--fg-secondary); }
+.pips > span { flex: none; width: 8px; height: 8px; border: 1px solid currentColor; border-radius: 50%; }
+.pips > .is-done    { border-width: 4px; }
+.pips > .is-current { width: 12px; height: 12px; border-width: 3px; color: var(--accent); }
+
+/* Lifecycle — the same marks as an SVG track, with room for names, a side loop
+   and an off-ramp. Classes go on inline SVG, like .dia-*. */
+.lifecycle { display: block; color: var(--fg-secondary); }
+.lifecycle__line { fill: none; stroke: currentColor; stroke-width: var(--stroke-hair); }
+.lifecycle__line--side { stroke-dasharray: 3 3; }
+.lifecycle__node { fill: none; stroke: currentColor; stroke-width: var(--stroke-hair); }
+.lifecycle__node.is-done    { fill: currentColor; }
+.lifecycle__node.is-current { stroke: var(--accent); stroke-width: var(--stroke-bold); }
+.lifecycle__label { fill: currentColor; font-family: var(--font-interface); font-size: var(--t-label-sm-size); text-anchor: middle; }
+.lifecycle__label.is-current { fill: var(--fg); font-weight: 700; }
+@media (forced-colors: active) {
+  .lifecycle { color: CanvasText; }
+  .lifecycle__node.is-current { stroke: Highlight; }
+  .lifecycle__label.is-current { fill: CanvasText; }
+}
+
+/* Command row — a command and its copy button. artificer-copy.js
+   (data-copy-row) writes the clipboard and reports what was copied. */
+.cmd-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-sm);
+  padding: var(--s-sm) var(--s-sm) var(--s-sm) var(--s-md); background: var(--bg-well);
+  border-radius: var(--radius-sm); box-shadow: var(--shadow-sink);
+}
+.cmd-row > .cmd-row__text {
+  flex: 1 1 24ch; min-width: 0; padding: 0; background: none; border: 0;
+  font-family: var(--font-mono); font-size: var(--t-label-md-size); line-height: 1.5; color: var(--fg);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.cmd-row__status { flex-basis: 100%; font-size: var(--t-label-sm-size); color: var(--fg-secondary); overflow-wrap: anywhere; }
+.cmd-row__status:empty { position: absolute; }   /* out of the flex gap, still a live region */
+
+/* Log tail — artificer-log.js (data-log) follows the end until the reader
+   scrolls up, then counts new lines on .log__new. */
+.log { position: relative; border-radius: var(--radius-md); background: var(--bg-well); box-shadow: var(--shadow-sink); overflow: hidden; }
+.log__body {
+  max-height: var(--log-height, 240px); overflow-y: auto; overscroll-behavior: contain;
+  padding: var(--s-sm) var(--s-md);
+  font-family: var(--font-mono); font-size: var(--t-label-md-size); line-height: 1.6;
+}
+.log__body:focus-visible { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset-inset); border-radius: var(--radius-md); }
+.log__line { white-space: pre-wrap; overflow-wrap: anywhere; }
+.log__time { color: var(--fg-secondary); font-variant-numeric: tabular-nums; }
+.log__new { position: absolute; right: var(--s-md); bottom: var(--s-sm); z-index: var(--z-raised); }
+/* Solid in both states: the .btn hover tint would let log text show through. */
+.log__new, .log__new:hover { background: var(--bg); }
+
+/* Bracket corners: selection by shape (#577), so it reads without color. On a
+   .card--active they replace the ring; on a .table row they sit on the end
+   cells. Pair with aria-selected, aria-current or .sr-only text. A row that
+   .table--responsive turns into a card takes the box form. */
+.card.brackets, .table tr.brackets, .table tr.brackets > * {
+  --_ink: linear-gradient(var(--accent), var(--accent));
+  --_arm: var(--s-sm);
+  -webkit-print-color-adjust: exact; print-color-adjust: exact;
+}
+.card.brackets { --_arm: var(--s-md); border-color: transparent; border-radius: 0; }
+.card.brackets, .table tr.brackets > :only-child {
+  background-image: var(--_ink), var(--_ink), var(--_ink), var(--_ink),
+                    var(--_ink), var(--_ink), var(--_ink), var(--_ink);
+  background-size: var(--_arm) 2px, 2px var(--_arm), var(--_arm) 2px, 2px var(--_arm),
+                   var(--_arm) 2px, 2px var(--_arm), var(--_arm) 2px, 2px var(--_arm);
+  background-position: left top, left top, right top, right top,
+                       left bottom, left bottom, right bottom, right bottom;
+  background-repeat: no-repeat; background-origin: border-box;
+}
+.table tr.brackets > :first-child:not(:only-child),
+.table tr.brackets > :last-child:not(:only-child) {
+  background-image: var(--_ink), var(--_ink), var(--_ink), var(--_ink);
+  background-size: var(--_arm) 2px, 2px var(--_arm), var(--_arm) 2px, 2px var(--_arm);
+  background-repeat: no-repeat; background-origin: border-box;
+}
+.table tr.brackets > :first-child:not(:only-child) { background-position: left top, left top, left bottom, left bottom; }
+.table tr.brackets > :last-child:not(:only-child)  { background-position: right top, right top, right bottom, right bottom; }
+@media (max-width: 640px) {
+  .table--responsive tbody tr.brackets > * { --_ink: none; }
+  .table--responsive tbody tr.brackets {
+    border-color: transparent; border-radius: 0;
+    background-image: var(--_ink), var(--_ink), var(--_ink), var(--_ink),
+                      var(--_ink), var(--_ink), var(--_ink), var(--_ink);
+    background-size: var(--_arm) 2px, 2px var(--_arm), var(--_arm) 2px, 2px var(--_arm),
+                     var(--_arm) 2px, 2px var(--_arm), var(--_arm) 2px, 2px var(--_arm);
+    background-position: left top, left top, right top, right top,
+                         left bottom, left bottom, right bottom, right bottom;
+    background-repeat: no-repeat; background-origin: border-box;
+  }
+}
+/* Forced colors drop gradients: fall back to a full outline. */
+@media (forced-colors: active) {
+  .card.brackets:not(:focus-visible),
+  .table tr.brackets:not(:focus-visible) { outline: 2px solid Highlight; outline-offset: -2px; }
+}
+
+/* ═══ Details — small interactions ═════════════════════════════════════
+   Shown in live-spec/details.html. Classes marked (JS)
+   are driven by artificer-motion.js. Every duration is a --dur-* token, so
+   reduced motion turns the movement off and keeps the result. */
+
+/* Hold to confirm (JS: data-hold). The fill is progress, so it stays under
+   reduced motion. Letting go drains it in --dur-fast. */
+.btn--hold { position: relative; isolation: isolate; overflow: hidden; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: manipulation; }
+.btn--hold::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: color-mix(in srgb, black 40%, transparent);
+  transform: scaleX(0); transform-origin: 0 50%;
+  transition: transform var(--dur-fast) var(--ease);
+}
+.btn--hold.is-holding::before { transform: scaleX(1); transition: transform 1s var(--ease-linear); }
+@media (forced-colors: active) { .btn--hold::before { background: Highlight; } }
+
+/* Nested corners: outer radius = inner radius + the gap between them. */
+.nest {
+  padding: var(--nest-gap, var(--s-xs));
+  border-radius: calc(var(--nest-radius, var(--radius-sm)) + var(--nest-gap, var(--s-xs)));
+}
+
+/* A popover that grows out of the control that opened it. Name the corner
+   nearest that control: style="--grow-from: top right". */
+.popover--grow { transform-origin: var(--grow-from, top left); animation: popover-grow var(--dur-fast) var(--ease); }
+@keyframes popover-grow { from { opacity: 0; transform: scale(0.94) } to { opacity: 1; transform: none } }
+
+/* Submenus (JS: data-submenus). The panel sits beside its item and stays open
+   while the pointer heads for it. */
+.menu-host { position: relative; width: fit-content; }
+.menu-host > .menu__sub { position: absolute; width: max-content; padding: 0; border-radius: calc(var(--radius-sm) + var(--s-xs)); }
+.menu__option[aria-haspopup="menu"]::after {
+  content: ""; flex: none; margin-left: auto; width: 6px; height: 6px;
+  border: solid var(--fg-secondary); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg);
+}
+.menu__option[aria-expanded="true"] { background: var(--bg-raised); }
+
+/* Rolling number (JS: ArtificerMotion.roll). The real digit is the text; the
+   old one is drawn beside it and leaves. */
+.roll__slot  { display: inline-block; position: relative; clip-path: inset(0); font-variant-numeric: tabular-nums; }
+.roll__digit { --_roll: 100%; display: inline-block; position: relative; animation: roll-in var(--dur-max) var(--ease); }
+.roll__digit--down { --_roll: -100%; }
+.roll__digit::before {
+  content: attr(data-from); content: attr(data-from) / "";
+  position: absolute; left: 0; top: calc(var(--_roll) * -1);
+}
+@keyframes roll-in { from { transform: translateY(var(--_roll)) } to { transform: none } }
+
+/* Icon swap: two icons in one space. .is-swapped shows the second. */
+.icon-swap { display: inline-grid; place-items: center; }
+.icon-swap > * { grid-area: 1 / 1; transition: opacity var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease); }
+.icon-swap:not(.is-swapped) > :last-child,
+.icon-swap.is-swapped > :first-child { opacity: 0; transform: scale(0.6); }
+
+/* Progress ring: fills with real progress, then closes and draws a check. */
+.progress-ring { display: inline-block; width: 20px; height: 20px; vertical-align: middle; }
+.progress-ring > svg { display: block; width: 100%; height: 100%; fill: none; stroke-width: 2; }
+.progress-ring__track { stroke: var(--border); }
+.progress-ring__arc, .progress-ring__tick { stroke: var(--accent); stroke-dasharray: 1 2; transition: stroke-dashoffset var(--dur-fast) var(--ease), stroke var(--dur-fast) var(--ease); }
+.progress-ring__arc  { stroke-dashoffset: calc(1 - var(--progress, 0)); transform: rotate(-90deg); transform-origin: 50% 50%; }
+.progress-ring__tick { stroke-dashoffset: 1.5; }
+.progress-ring.is-done > svg > * { stroke: var(--success); stroke-dashoffset: 0; }
+.progress-ring.is-done .progress-ring__tick { transition-delay: var(--dur-instant); }
+@media (forced-colors: active) { .progress-ring > svg > * { stroke: CanvasText; } .progress-ring__track { stroke: GrayText; } }
+
+/* Avatar group: overlapped, and spread out on hover or focus. The room it
+   spreads into is reserved, so nothing beside it moves. Five at most. */
+.avatar-group { --_lap: 10px; display: inline-flex; padding-inline-end: calc(var(--_lap) * 4); }
+.avatar-group > * { --_n: 0; border-radius: 50%; box-shadow: 0 0 0 2px var(--bg); transition: transform var(--dur-fast) var(--ease); }
+.avatar-group > * + * { margin-inline-start: calc(var(--_lap) * -1); }
+.avatar-group > :nth-child(2) { --_n: 1; }
+.avatar-group > :nth-child(3) { --_n: 2; }
+.avatar-group > :nth-child(4) { --_n: 3; }
+.avatar-group > :nth-child(5) { --_n: 4; }
+.avatar-group:is(:hover, :focus-within) > * { transform: translateX(calc(var(--_lap) * var(--_n))); }
+
+/* Drag lift: a picked-up row floats. Reordering also needs Move up and Move
+   down buttons, for anyone who cannot drag. */
+.drag-row { position: relative; display: flex; align-items: center; gap: var(--s-sm); padding: var(--s-xs) var(--s-sm); border-bottom: 1px solid var(--border); cursor: grab; transition: transform var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease); }
+.drag-row__grip { flex: none; display: flex; line-height: 0; color: var(--fg-secondary); touch-action: none; }
+.drag-row__name { flex: 1; min-width: 0; }
+.drag-row.is-lifted { z-index: var(--z-raised); border-color: transparent; border-radius: var(--radius-md); cursor: grabbing; background: var(--bg-sheet); box-shadow: var(--shadow-overlay); transform: scale(1.02); }
+/* A mouse can hit less than a finger: icon buttons inside a row stay compact. */
+@media (hover: hover) and (pointer: fine) { .drag-row .btn--icon, .table--inset .btn--icon { width: var(--s-xl); height: var(--s-xl); min-width: var(--s-xl); } }
+
+/* Swipe row (JS: data-swipe-more). The actions wait past the row's edge; the
+   swipe is the browser's own scroll, and a visible button does the same. */
+.swipe-row { display: flex; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scrollbar-width: none; }
+.swipe-row::-webkit-scrollbar { display: none; }
+.swipe-row__main    { flex: 0 0 100%; min-width: 0; scroll-snap-align: start; display: flex; align-items: center; gap: var(--s-sm); }
+.swipe-row__actions { flex: none; scroll-snap-align: end; display: flex; align-items: center; gap: var(--s-xs); padding-inline: var(--s-sm); }
+
+/* Carousel: a card in full view is full size. The one still coming in is
+   smaller and dimmer, and grows as it arrives. The first card starts on the
+   left edge and the last ends on the right, so neither end has a hole. */
+.carousel { display: flex; gap: var(--s-md); overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scrollbar-width: none; }
+.carousel::-webkit-scrollbar { display: none; }
+.carousel__item { flex: 0 0 var(--carousel-item, 70%); box-sizing: border-box; scroll-snap-align: start; }
+.carousel__item:last-child { scroll-snap-align: end; }
+@supports (animation-timeline: view(inline)) {
+  @media (prefers-reduced-motion: no-preference) {
+    .carousel__item {
+      animation: carousel-in linear both, carousel-out linear forwards;
+      animation-timeline: view(inline); animation-range: entry, exit;
+    }
+  }
+}
+/* At an end the button goes quiet but keeps focus. */
+[data-carousel-step][aria-disabled="true"] { color: var(--fg-disabled); border-color: var(--border); cursor: default; }
+/* A snap point follows the scaled box, so scaling must hold the edge that snaps:
+   the left one, or the right one for the last card. A card on its way out keeps
+   its size and only dims. */
+.carousel__item { transform-origin: 0 50%; }
+.carousel__item:last-child { transform-origin: 100% 50%; }
+@keyframes carousel-in  { from { opacity: 0.4; transform: scale(0.88) } to { opacity: 1; transform: none } }
+@keyframes carousel-out { from { opacity: 1 } to { opacity: 0.4 } }
+
+/* Stagger: items that arrive because someone asked for them. Never on page
+   load. The last one lands within --dur-max however many there are. */
+.stagger > * { animation: stagger-in var(--dur-fast) var(--ease) backwards; }
+.stagger > :nth-child(2)   { animation-delay: 35ms; }
+.stagger > :nth-child(3)   { animation-delay: 70ms; }
+.stagger > :nth-child(4)   { animation-delay: 105ms; }
+.stagger > :nth-child(n+5) { animation-delay: 140ms; }
+@media (prefers-reduced-motion: reduce) { .stagger > * { animation: none; } }
+@keyframes stagger-in { from { opacity: 0; transform: translateY(8px) } to { opacity: 1; transform: none } }
+
+/* Expand (JS: ArtificerMotion.expand): the card becomes the page. */
+::view-transition-group(artificer-expand),
+::view-transition-old(artificer-expand),
+::view-transition-new(artificer-expand) { animation-duration: var(--dur-max); animation-timing-function: var(--ease); }
+::view-transition-old(artificer-expand),
+::view-transition-new(artificer-expand) { height: 100%; object-fit: cover; object-position: 0 0; }
+
+/* Theme wipe: artificer-theme.js grows the new theme from the pressed control. */
+[data-theme-wipe]::view-transition-old(root),
+[data-theme-wipe]::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+/* The incoming page is live: its own color fades would show it half-changed. */
+[data-theme-wipe], [data-theme-wipe] *, [data-theme-wipe] ::before, [data-theme-wipe] ::after { transition: none !important; }
+
+} /* end @layer components */

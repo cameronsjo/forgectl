@@ -52,7 +52,7 @@ feedback issue filed upstream.
 - **Why necessary:** `.surface-document *` set the prose face on chroma's token `<span>`s, so code-block columns drifted; and `.search` drew two nested accent rings on keyboard focus.
 - **Upstream fix:** `cameronsjo/artificer-design-system` branch `claude/forgectl-docs-serve-ux-7kcvjz`, commit `ba42053`, with a Playwright regression guard. Unreleased as of 0.26.0.
 - **Retire when:** the vendored Artificer version includes that commit. Delete the two template rules marked "A6" and the `.doc-body pre` font rule.
-- **Status, 2026-12-26:** Artificer 2.0.0 includes both fixes. The template rules go out in the commit that brings the 2.0.0 files in, because 0.25.0 still needs them.
+- **Retired, 2026-12-29:** Artificer 2.0.0 includes both fixes, so both template rules are gone. Code tokens stay in the code face and the search field shows one ring without them.
 
 ## A7 — `mark` and `.tag` styles for Obsidian vault flavour
 

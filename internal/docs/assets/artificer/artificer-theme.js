@@ -2,17 +2,22 @@
 //
 // Three modes, one key: 'dark' | 'light' | 'auto'. Explicit modes pin the
 // theme; 'auto' (or nothing stored) follows prefers-color-scheme live. The
-// toggle cycles dark → light → auto. The canonical control is an EMPTY
-// <button class="theme-toggle" data-theme-toggle aria-label="Toggle theme">
-// — bind() injects the half-circle `theme` glyph itself (no dependency on
-// artificer-icons.js) and keeps aria-label/title narrating state + next
-// action. Legacy markup (.dot + [data-theme-label]) keeps working; the
-// label reads Dark / Light / Auto.
+// canonical control is an EMPTY
+// <div class="theme-switch" data-theme-switch></div>
+// — bind() fills it with three buttons, Dark / Light / Auto, and marks the
+// one in use with aria-pressed. It goes last: the foot of the side menu, or
+// the foot of the page.
+//
+// The older one-button control, <button data-theme-toggle>, still works. It
+// cycles dark → light → auto. An empty one gets a [data-theme-label] span
+// that names the current mode; markup that ships its own children is kept.
+//
+// artificer.css hides [data-theme-toggle] until reflect() sets
+// data-theme-mode, so a page without JavaScript shows no dead button (#531).
 (function () {
   var KEY = 'artificer.theme';
   var MODES = ['dark', 'light', 'auto'];
-  var SVG_NS = 'http://www.w3.org/2000/svg';
-  var GLYPH = 'M8 1a7 7 0 100 14V1z'; // the Artificer-custom `theme` mark
+  var LABELS = { dark: 'Dark', light: 'Light', auto: 'Auto' };
 
   function systemTheme() {
     return window.matchMedia &&
@@ -29,12 +34,18 @@
     return mode === 'auto' ? systemTheme() : mode;
   }
 
-  // Paint the mode everywhere: the html attribute, plus state narration on
-  // every toggle (data-theme-mode for styling hooks, aria-label/title for
-  // people, the legacy label span if present).
+  function syncColorSchemeMeta(mode, theme) {
+    var meta = document.querySelector && document.querySelector('meta[name="color-scheme"]');
+    if (meta) meta.setAttribute('content', mode === 'auto' ? 'light dark' : theme);
+  }
+
+  // Paint the mode everywhere: the html attribute, <meta name="color-scheme">,
+  // plus state narration on every toggle (data-theme-mode for styling hooks,
+  // aria-label/title for people, the legacy label span if present).
   function reflect(mode) {
     var theme = resolvedTheme(mode);
     document.documentElement.setAttribute('data-theme', theme);
+    syncColorSchemeMeta(mode, theme);
     var next = MODES[(MODES.indexOf(mode) + 1) % MODES.length];
     var state = mode === 'auto' ? 'auto (' + theme + ')' : mode;
     document.querySelectorAll('[data-theme-toggle]').forEach(function (b) {
@@ -42,10 +53,10 @@
       b.setAttribute('aria-label', 'Theme: ' + state + '. Switch to ' + next + '.');
       b.setAttribute('title', 'Theme: ' + state);
       var label = b.querySelector('[data-theme-label]');
-      if (label) {
-        label.textContent = mode === 'auto' ? 'Auto'
-          : theme === 'light' ? 'Light' : 'Dark';
-      }
+      if (label) label.textContent = LABELS[mode];
+    });
+    document.querySelectorAll('[data-theme-switch] [data-theme-set]').forEach(function (b) {
+      b.setAttribute('aria-pressed', String(b.getAttribute('data-theme-set') === mode));
     });
   }
 
@@ -58,32 +69,77 @@
     reflect(next);
   }
 
-  function toggle() {
-    apply(MODES[(MODES.indexOf(storedMode()) + 1) % MODES.length]);
+  // --dur-max in ms: 0 under reduced motion, or without artificer.css.
+  function wipeMs() {
+    var v = getComputedStyle(document.documentElement).getPropertyValue('--dur-max').trim();
+    var n = parseFloat(v);
+    if (!(n > 0)) return 0;
+    return /[^m]s$/.test(v) ? n * 1000 : n;
   }
 
-  // The canonical empty button gets the glyph injected; buttons that ship
-  // their own children (legacy dot + label, or a consumer's custom icon)
-  // are left untouched.
-  function ensureIcon(b) {
+  // A press on a theme control: the new theme spreads out from that control.
+  // Only a press does this. apply() and an OS change switch at once.
+  var wiping = null;
+  function press(control, next) {
+    var html = document.documentElement;
+    var time = document.startViewTransition ? wipeMs() : 0;
+    if (!time || resolvedTheme(next) === html.getAttribute('data-theme')) {
+      apply(next);
+      return;
+    }
+    var r = control.getBoundingClientRect();
+    var x = r.left + r.width / 2;
+    var y = r.top + r.height / 2;
+    var far = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+    var at = 'px at ' + x + 'px ' + y + 'px)';
+    html.setAttribute('data-theme-wipe', '');
+    var vt = document.startViewTransition(function () { apply(next); });
+    vt.ready.then(function () {
+      html.animate(
+        { clipPath: ['circle(0' + at, 'circle(' + far + at] },
+        {
+          duration: time,
+          easing: getComputedStyle(html).getPropertyValue('--ease').trim() || 'ease',
+          pseudoElement: '::view-transition-new(root)',
+        }
+      );
+    }, function () {}); // skipped (hidden tab, or a second press): the theme still changed
+    wiping = vt;
+    vt.finished.then(function () {
+      if (wiping === vt) html.removeAttribute('data-theme-wipe'); // not a newer press's
+    });
+  }
+
+  function nextMode() {
+    return MODES[(MODES.indexOf(storedMode()) + 1) % MODES.length];
+  }
+
+  function toggle() {
+    apply(nextMode());
+  }
+
+  // An empty button gets the mode's name; buttons that ship their own children
+  // (dot + label, or a consumer's custom icon) are left untouched.
+  function ensureLabel(b) {
     if (b.firstElementChild) return;
-    var svg = document.createElementNS(SVG_NS, 'svg');
-    svg.setAttribute('viewBox', '0 0 16 16');
-    svg.setAttribute('width', 16);
-    svg.setAttribute('height', 16);
-    svg.setAttribute('fill', 'none');
-    svg.setAttribute('stroke', 'currentColor');
-    svg.setAttribute('stroke-width', 1.5);
-    svg.setAttribute('stroke-linecap', 'round');
-    svg.setAttribute('stroke-linejoin', 'round');
-    svg.setAttribute('aria-hidden', 'true');
-    svg.setAttribute('focusable', 'false');
-    svg.classList.add('icon');
-    var path = document.createElementNS(SVG_NS, 'path');
-    path.setAttribute('d', GLYPH);
-    svg.appendChild(path);
-    b.appendChild(svg);
-    b.classList.add('theme-toggle--icon');
+    var label = document.createElement('span');
+    label.setAttribute('data-theme-label', '');
+    b.appendChild(label);
+  }
+
+  // Fill an empty switch host with one button per mode.
+  function fillSwitch(host) {
+    host.setAttribute('role', 'group');
+    if (!host.getAttribute('aria-label')) host.setAttribute('aria-label', 'Theme');
+    MODES.forEach(function (mode) {
+      var b = document.createElement('button');
+      b.setAttribute('type', 'button');
+      b.setAttribute('class', 'theme-switch__mode');
+      b.setAttribute('data-theme-set', mode);
+      b.textContent = LABELS[mode];
+      b.addEventListener('click', function () { press(b, mode); });
+      host.appendChild(b);
+    });
   }
 
   function bind() {
@@ -92,8 +148,13 @@
       if (b.dataset.themeBound === '1') return;
       b.dataset.themeBound = '1';
       fresh = true;
-      ensureIcon(b);
-      b.addEventListener('click', toggle);
+      ensureLabel(b);
+      b.addEventListener('click', function () { press(b, nextMode()); });
+    });
+    document.querySelectorAll('[data-theme-switch]').forEach(function (host) {
+      if (host.firstElementChild) return;
+      fresh = true;
+      fillSwitch(host);
     });
     if (fresh) reflect(storedMode());
   }
@@ -140,10 +201,15 @@
   // Auto-bind on DOM ready, then arm the MutationObserver for SPA use —
   // the same autoInit shape as artificer-icons.js. observe() calls bind()
   // internally, so static pages see no double-scan; SPA-mounted
-  // [data-theme-toggle] buttons now bind without manual observe() arming.
+  // [data-theme-toggle] and [data-theme-switch] nodes now bind without manual observe() arming.
+  var disconnectBodyObserver = null;
   function autoInit() {
+    if (disconnectBodyObserver) {
+      disconnectBodyObserver();
+      disconnectBodyObserver = null;
+    }
     if (typeof MutationObserver !== 'undefined') {
-      observe(document.body);
+      disconnectBodyObserver = observe(document.body);
     } else {
       bind();
     }
@@ -152,5 +218,21 @@
     document.addEventListener('DOMContentLoaded', autoInit);
   } else {
     autoInit();
+  }
+
+  // Astro View Transitions (#530): swaps replace <html> attributes and <body>.
+  // Carry data-theme + <meta name="color-scheme"> onto the incoming document
+  // before swap so there is no flash, then re-bind/re-observe after swap.
+  if (document.addEventListener) {
+    document.addEventListener('astro:before-swap', function (ev) {
+      var doc = ev && ev.newDocument;
+      if (!doc || !doc.documentElement) return;
+      var mode = storedMode();
+      var theme = resolvedTheme(mode);
+      doc.documentElement.setAttribute('data-theme', theme);
+      var meta = doc.querySelector && doc.querySelector('meta[name="color-scheme"]');
+      if (meta) meta.setAttribute('content', mode === 'auto' ? 'light dark' : theme);
+    });
+    document.addEventListener('astro:page-load', autoInit);
   }
 })();

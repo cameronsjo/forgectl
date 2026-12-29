@@ -1,6 +1,6 @@
 {
   "$schemaVersion": "1",
-  "$version": "0.25.0",
+  "$version": "2.0.0",
   "$doc": "Primitive mint ledger (ADR 0037, #199). Provenance + adoption semantics for every shipped primitive. tokens.json owns token VALUES; scripts/css-token-set.baseline.json owns the token SET; this file owns grouping, vintage, recipes, and adoption signals. Gated by scripts/check-primitives.mjs (check:primitives). minted 'pending-backfill' marks an entry awaiting mechanical dating (all dated by #199 PR-3's backfill; the sentinel remains legal for future re-derivations); 'unreleased' marks a mint on a feature branch, swept to the release version by sync:primitives-vintage. The 'js' field names a VANILLA src/ behavior module (data- hook + window API); the 'react' field names the compiled React adapter component(s) for the primitive (@cameronsjo/artificer/react) — distinct fields because they are distinct consumption models.",
   "primitives": {
     "stack": {
@@ -65,6 +65,7 @@
       "kind": "utility",
       "minted": "0.7.0",
       "classes": [
+        "t-display",
         "t-headline-lg",
         "t-headline-md",
         "t-body-lg",
@@ -119,7 +120,9 @@
       "kind": "component",
       "minted": "0.13.0",
       "classes": [
-        "figure"
+        "figure",
+        "figure__bar",
+        "figure__body"
       ],
       "recipe": "Live-spec / doc-page example container"
     },
@@ -148,7 +151,21 @@
       "kind": "utility",
       "minted": "0.7.0",
       "classes": [
-        "divider"
+        "divider",
+        "divider--end",
+        "divider--aside"
+      ],
+      "variants": [
+        {
+          "class": "divider--end",
+          "minted": "2.0.0",
+          "note": "double rule: the end of a sheet"
+        },
+        {
+          "class": "divider--aside",
+          "minted": "2.0.0",
+          "note": "dotted rule: before an aside"
+        }
       ]
     },
     "kbd": {
@@ -231,7 +248,7 @@
         {
           "class": "sidenav__footer",
           "minted": "0.23.0",
-          "note": "bottom-anchored settings row (margin-top:auto in the min-height:100% drawer sidenav) — the theme toggle's drawer seat; pairs a text label with a canonical .theme-toggle--inline [data-theme-toggle] button"
+          "note": "last row of the side menu (margin-top:auto in the min-height:100% drawer sidenav), home of the .theme-switch"
         }
       ],
       "react": "SideNav + SideNavFooter"
@@ -261,7 +278,14 @@
       "classes": [
         "btn"
       ],
-      "recipe": "Button"
+      "recipe": "Button",
+      "variants": [
+        {
+          "class": "btn--hold",
+          "minted": "2.0.0",
+          "note": "acts after a 1-second hold, or two presses; needs data-hold and artificer-motion.js"
+        }
+      ]
     },
     "card": {
       "kind": "component",
@@ -416,7 +440,14 @@
       "classes": [
         "skeleton"
       ],
-      "recipe": "Loading state"
+      "recipe": "Loading state",
+      "variants": [
+        {
+          "class": "skeleton--static",
+          "minted": "2.0.0",
+          "note": "no shimmer, for a surface that animates only state changes"
+        }
+      ]
     },
     "progress": {
       "kind": "component",
@@ -451,7 +482,15 @@
       "minted": "0.7.0",
       "classes": [
         "table",
+        "row-link",
         "group-row"
+      ],
+      "variants": [
+        {
+          "class": "table--inset",
+          "minted": "2.0.0",
+          "note": "room at both ends of a row that holds buttons"
+        }
       ],
       "recipe": "Table"
     },
@@ -471,6 +510,7 @@
         "stat__delta",
         "stat__label",
         "stat__row",
+        "stat__scale",
         "stat__value",
         "down"
       ],
@@ -541,7 +581,8 @@
         "tree__row",
         "tree__twisty",
         "tree__leaf",
-        "tree--static"
+        "tree--static",
+        "tree--dense"
       ],
       "js": {
         "module": "artificer-tree.js",
@@ -554,6 +595,11 @@
         {
           "class": "tree--static",
           "note": "native <details>/<summary> disclosure for no-JS/SSR contexts — deliberately not role=\"tree\"; nested disclosure is the honest a11y model here, so ArtificerTree.enhance() stays inert on it"
+        },
+        {
+          "class": "tree--dense",
+          "minted": "2.0.0",
+          "note": "24px rows on fine pointers, for a long file tree; composes with tree--static and with links inside a .sidenav. Touch rows keep their normal height"
         }
       ],
       "adoption": {
@@ -631,7 +677,14 @@
       "classes": [
         "popover"
       ],
-      "recipe": "Combobox / dropdown / palette"
+      "recipe": "Combobox / dropdown / palette",
+      "variants": [
+        {
+          "class": "popover--grow",
+          "minted": "2.0.0",
+          "note": "grows from the corner named in --grow-from"
+        }
+      ]
     },
     "tooltip": {
       "kind": "component",
@@ -655,7 +708,14 @@
         "api": "ArtificerFocus.trap()"
       },
       "recipe": "Confirmation dialog",
-      "demo": "live-spec/overlay.html"
+      "demo": "live-spec/overlay.html",
+      "variants": [
+        {
+          "class": "modal--side",
+          "minted": "2.0.0",
+          "note": "full-height slide-over on the right edge, in a scrim--flush"
+        }
+      ]
     },
     "scrim": {
       "kind": "component",
@@ -687,7 +747,17 @@
       "recipe": "Text workbench / editor panes",
       "demo": "live-spec/composition.html#workbench",
       "adoption": {
-        "supersedes": "hand-rolled full-height textarea panes"
+        "supersedes": "hand-rolled full-height textarea panes",
+        "signals": [
+          {
+            "grep": "<textarea[^>]*(h-full|h-screen|flex-1|height: *100)",
+            "note": "a textarea stretched to fill its pane"
+          },
+          {
+            "grep": "class(Name)?=\"[^\"]*editor-pane",
+            "note": "a custom editor pane"
+          }
+        ]
       }
     },
     "dash": {
@@ -750,7 +820,20 @@
         "bar__fill"
       ],
       "demo": "live-spec/charts.html",
-      "recipe": "Horizontal bar / meter"
+      "recipe": "Horizontal bar / meter",
+      "adoption": {
+        "supersedes": "hand-rolled percent-width bars",
+        "signals": [
+          {
+            "grep": "class(Name)?=\"([^\"]*[ -])?(bar|meter|gauge|usage)-(fill|inner|track|value)",
+            "note": "a custom track/fill pair"
+          },
+          {
+            "grep": "role=\"meter\"",
+            "note": "an ARIA meter; .bar is the visual for it"
+          }
+        ]
+      }
     },
     "diagrams": {
       "kind": "component",
@@ -783,7 +866,16 @@
         "flow__step"
       ],
       "demo": "live-spec/diagrams.html",
-      "recipe": "HTML diagram node"
+      "recipe": "HTML diagram node",
+      "adoption": {
+        "supersedes": "hand-rolled HTML box-and-arrow diagrams",
+        "signals": [
+          {
+            "grep": "class(Name)?=\"[^\"]*(flow|diagram|pipeline)-(node|step|box|arrow|connector)",
+            "note": "a custom flow node or connector"
+          }
+        ]
+      }
     },
     "spine-phase": {
       "kind": "component",
@@ -796,7 +888,16 @@
         "phase__marker"
       ],
       "demo": "live-spec/diagrams.html",
-      "recipe": "Phased timeline"
+      "recipe": "Phased timeline",
+      "adoption": {
+        "supersedes": "hand-rolled vertical timelines",
+        "signals": [
+          {
+            "grep": "class(Name)?=\"[^\"]*(timeline|roadmap)",
+            "note": "a custom timeline or phase list"
+          }
+        ]
+      }
     },
     "syntax": {
       "kind": "component",
@@ -830,7 +931,20 @@
         "colophon__label",
         "colophon__spine"
       ],
-      "recipe": "Footer / colophon / fine print / attribution"
+      "recipe": "Footer / colophon / fine print / attribution",
+      "adoption": {
+        "supersedes": "hand-rolled footers and copyright rows",
+        "signals": [
+          {
+            "grep": "<footer[ >]",
+            "note": "a document footer; skip it if it is already .colophon, or closes a card or dialog"
+          },
+          {
+            "grep": "(&copy;|©) *(20[0-9][0-9]|\\{)",
+            "note": "a copyright line, usually the fine-print row"
+          }
+        ]
+      }
     },
     "wordmark": {
       "kind": "component",
@@ -839,6 +953,54 @@
         "wordmark"
       ],
       "recipe": "Brand wordmark"
+    },
+    "sploot": {
+      "kind": "component",
+      "minted": "0.28.0",
+      "classes": [
+        "sploot",
+        "sploot-host",
+        "sploot-wake",
+        "sploot__body",
+        "sploot__helmet",
+        "sploot__layer",
+        "sploot__scarf",
+        "sploot__scent",
+        "sploot__zzz"
+      ],
+      "tokens": [
+        "--sploot-pitch",
+        "--sploot-size"
+      ],
+      "js": {
+        "module": "artificer-sploot.js",
+        "api": "ArtificerSploot.hydrate() / observe() / nap() / markup() / toGlyphs()",
+        "hook": "data-sploot"
+      },
+      "recipe": "Brand critter / mascot / Sploot",
+      "demo": "live-spec/sploot.html",
+      "variants": [
+        {
+          "class": "sploot--nap",
+          "minted": "2.0.0",
+          "note": "set by nap() from data-sploot-nap: sleeps until pressed or pointed at"
+        }
+      ]
+    },
+    "theme-switch": {
+      "kind": "component",
+      "minted": "2.0.0",
+      "classes": [
+        "theme-switch",
+        "theme-switch__mode"
+      ],
+      "js": {
+        "module": "artificer-theme.js",
+        "api": "ArtificerTheme.bind() / observe() / apply()",
+        "hook": "data-theme-switch"
+      },
+      "react": "ThemeSwitch",
+      "recipe": "Theme switch"
     },
     "theme-toggle": {
       "kind": "component",
@@ -851,7 +1013,8 @@
         "api": "ArtificerTheme.bind() / observe()",
         "hook": "data-theme-toggle"
       },
-      "recipe": "Theme toggle"
+      "react": "ThemeToggle",
+      "recipe": "Theme switch"
     },
     "icons": {
       "kind": "js-module",
@@ -884,7 +1047,209 @@
         "masthead__meta",
         "masthead__nav"
       ],
-      "recipe": "Blog / editorial / document top nav / masthead"
+      "recipe": "Blog / editorial / document top nav / masthead",
+      "adoption": {
+        "supersedes": "hand-rolled blog and document top navs",
+        "signals": [
+          {
+            "grep": "class(Name)?=\"[^\"]*(site|blog|page|top)-(header|masthead|nav)",
+            "note": "a custom document header"
+          }
+        ]
+      }
+    },
+    "reading-progress": {
+      "kind": "component",
+      "minted": "2.0.0",
+      "classes": [
+        "reading-progress"
+      ],
+      "js": {
+        "module": "artificer-reading.js",
+        "api": "ArtificerReading.enhance()",
+        "hook": "data-reading-progress"
+      },
+      "recipe": "Reading progress bar on an article",
+      "demo": "live-spec/navigation.html#reading-progress",
+      "adoption": {
+        "supersedes": "hand-rolled scroll-progress rules on reading pages"
+      }
+    },
+    "focus-dim": {
+      "kind": "component",
+      "minted": "2.0.0",
+      "classes": [
+        "focus-dim"
+      ],
+      "js": {
+        "module": "artificer-reading.js",
+        "api": "ArtificerReading.follow()",
+        "hook": ".prose.focus-dim"
+      },
+      "recipe": "Dim what you are not on (dark only)",
+      "demo": "live-spec/room-reader.html",
+      "adoption": {
+        "supersedes": "hand-rolled dimming of the rows, paragraphs or groups around the current one"
+      }
+    },
+    "menu-host": {
+      "kind": "component",
+      "minted": "2.0.0",
+      "classes": [
+        "menu-host",
+        "menu__sub"
+      ],
+      "js": {
+        "module": "artificer-motion.js",
+        "api": "ArtificerMotion.submenus()",
+        "hook": "data-submenus"
+      },
+      "recipe": "Submenu",
+      "demo": "live-spec/details.html#triangle"
+    },
+    "swipe-row": {
+      "kind": "component",
+      "minted": "2.0.0",
+      "classes": [
+        "swipe-row",
+        "swipe-row__main",
+        "swipe-row__actions"
+      ],
+      "js": {
+        "module": "artificer-motion.js",
+        "api": "ArtificerMotion.swipeMore()",
+        "hook": "data-swipe-more"
+      },
+      "recipe": "Swipe actions on a row",
+      "demo": "live-spec/details.html#swipe"
+    },
+    "roll": {
+      "kind": "component",
+      "minted": "2.0.0",
+      "classes": [
+        "roll__slot",
+        "roll__digit"
+      ],
+      "js": {
+        "module": "artificer-motion.js",
+        "api": "ArtificerMotion.roll()"
+      },
+      "recipe": "Number that changes / count that confirms",
+      "demo": "live-spec/details.html#roll"
+    },
+    "icon-swap": {
+      "kind": "component",
+      "minted": "2.0.0",
+      "classes": [
+        "icon-swap"
+      ],
+      "recipe": "Icon that confirms (copy to check)",
+      "demo": "live-spec/details.html#swap"
+    },
+    "progress-ring": {
+      "kind": "component",
+      "minted": "2.0.0",
+      "classes": [
+        "progress-ring",
+        "progress-ring__track",
+        "progress-ring__arc",
+        "progress-ring__tick"
+      ],
+      "recipe": "Progress ring with a check",
+      "demo": "live-spec/details.html#ring"
+    },
+    "stagger": {
+      "kind": "component",
+      "minted": "2.0.0",
+      "classes": [
+        "stagger"
+      ],
+      "recipe": "More items on request",
+      "demo": "live-spec/details.html#stagger"
+    },
+    "nest": {
+      "kind": "component",
+      "minted": "2.0.0",
+      "classes": [
+        "nest"
+      ],
+      "recipe": "Rounded box inside a rounded box",
+      "demo": "live-spec/details.html#nest"
+    },
+    "drag-row": {
+      "kind": "component",
+      "minted": "2.0.0",
+      "classes": [
+        "drag-row",
+        "drag-row__grip",
+        "drag-row__name"
+      ],
+      "recipe": "Drag to reorder",
+      "demo": "live-spec/details.html#drag"
+    },
+    "avatar-group": {
+      "kind": "component",
+      "minted": "2.0.0",
+      "classes": [
+        "avatar-group"
+      ],
+      "recipe": "Group of people",
+      "demo": "live-spec/details.html#avatars"
+    },
+    "carousel": {
+      "kind": "component",
+      "minted": "2.0.0",
+      "classes": [
+        "carousel",
+        "carousel__item"
+      ],
+      "recipe": "Carousel",
+      "demo": "live-spec/details.html#carousel"
+    },
+    "whimsy-decode": {
+      "kind": "carve",
+      "minted": "2.0.0",
+      "classes": [
+        "whimsy-decode",
+        "whimsy-decode__text",
+        "whimsy-decode__noise"
+      ],
+      "js": {
+        "module": "artificer-whimsy.js",
+        "api": "Whimsy.decode()"
+      },
+      "recipe": "Scrambled text / decode",
+      "demo": "live-spec/details.html#still"
+    },
+    "whimsy-gild": {
+      "kind": "carve",
+      "minted": "2.0.0",
+      "classes": [
+        "whimsy-gild"
+      ],
+      "js": {
+        "module": "artificer-whimsy.js",
+        "api": "Whimsy.gild()",
+        "hook": "data-whimsy"
+      },
+      "recipe": "A checklist worth finishing / gilded finish",
+      "demo": "live-spec/details.html#gild"
+    },
+    "whimsy-constellation": {
+      "kind": "carve",
+      "minted": "2.0.0",
+      "classes": [
+        "whimsy-constellation",
+        "whimsy-constellation__lines",
+        "whimsy-constellation__star"
+      ],
+      "js": {
+        "module": "artificer-whimsy.js",
+        "api": "Whimsy.constellation()",
+        "hook": "data-whimsy"
+      },
+      "recipe": "Something to play with on an empty page / constellation",
+      "demo": "live-spec/details.html#constellation"
     },
     "editorial": {
       "kind": "carve",
@@ -892,6 +1257,7 @@
       "classes": [
         "surface-editorial",
         "editorial-hero",
+        "editorial-hero--sky",
         "editorial-hero__kicker",
         "editorial-hero__standfirst",
         "editorial-hero__title",
@@ -901,8 +1267,14 @@
         "entry__meta",
         "entry__title",
         "prose",
-        "reveal",
         "grain"
+      ],
+      "variants": [
+        {
+          "class": "editorial-hero--sky",
+          "minted": "2.0.0",
+          "note": "a sunrise in light and a moonrise in dark; no script, never moves"
+        }
       ]
     },
     "whimsy": {
@@ -911,17 +1283,36 @@
       "classes": [
         "whimsy",
         "whimsy-char",
+        "whimsy-counter",
+        "whimsy-counter__line",
         "whimsy-focus",
         "whimsy-rule",
+        "whimsy-sky",
+        "whimsy-sky--aurora",
+        "whimsy-sky__stars",
+        "whimsy-star",
+        "whimsy-star--sparkle",
         "whimsy-underline"
       ],
       "js": {
         "module": "artificer-whimsy.js",
-        "api": "Whimsy.hydrate() / watch() / celebrate() / run()",
+        "api": "Whimsy.hydrate() / watch() / celebrate() / run() / starfield() / hop()",
         "hook": "data-whimsy"
       },
       "recipe": "Make it fun / playful / celebratory / rainbow",
-      "demo": "live-spec/whimsy.html"
+      "demo": "live-spec/whimsy.html",
+      "variants": [
+        {
+          "class": "whimsy-counter",
+          "minted": "2.0.0",
+          "note": "the footer greeting as a button that finishes its sentence once; built by greeting() from data-whimsy-greeting-counter"
+        },
+        {
+          "class": "whimsy-sky--aurora",
+          "minted": "2.0.0",
+          "note": "the sky's field in green, steel and purple; same moment, same rules"
+        }
+      ]
     },
     "texture": {
       "kind": "carve",
@@ -931,10 +1322,22 @@
         "tex-grain",
         "tex-line",
         "tex-paper",
-        "tex-raised"
+        "tex-raised",
+        "tex-grid",
+        "tex-ruled",
+        "tex-perf",
+        "tex-deboss",
+        "tex-off"
       ],
       "recipe": "Make it feel like paper / give it grain / material / texture / depth",
-      "demo": "live-spec/texture.html"
+      "demo": "live-spec/texture.html",
+      "variants": [
+        {
+          "class": "tex-off",
+          "minted": "2.0.0",
+          "note": "the hatch as a second channel for skipped rows and disabled controls; the word still carries the state"
+        }
+      ]
     },
     "print": {
       "kind": "utility",
@@ -988,6 +1391,217 @@
         "--focus-offset-loose",
         "--focus-offset-inset"
       ]
+    },
+    "stroke-weights": {
+      "kind": "token-group",
+      "minted": "2.0.0",
+      "classes": [],
+      "tokens": [
+        "--stroke-hair",
+        "--stroke-fine",
+        "--stroke-bold"
+      ]
+    },
+    "eyebrow": {
+      "kind": "utility",
+      "minted": "0.27.0",
+      "classes": [
+        "eyebrow",
+        "eyebrow--accent"
+      ],
+      "recipe": "Eyebrow / overline label",
+      "demo": "live-spec/typography.html#doc-chrome",
+      "adoption": {
+        "supersedes": "hand-rolled uppercase 11px labels (.label, .demo-label, …) with drifted tracking"
+      }
+    },
+    "subsection-title": {
+      "kind": "utility",
+      "minted": "0.27.0",
+      "classes": [
+        "subsection-title"
+      ],
+      "recipe": "Doc-page subsection header",
+      "demo": "live-spec/typography.html#doc-chrome"
+    },
+    "callout": {
+      "kind": "component",
+      "minted": "0.27.0",
+      "classes": [
+        "callout",
+        "callout__title",
+        "callout--steel",
+        "callout--attention",
+        "callout--urgent"
+      ],
+      "recipe": "Callout / standing note",
+      "demo": "live-spec/typography.html#doc-chrome",
+      "adoption": {
+        "supersedes": "hand-rolled --bg-raised + accent border-left note blocks"
+      }
+    },
+    "alert": {
+      "kind": "component",
+      "minted": "0.29.0",
+      "classes": [
+        "alert",
+        "alert__body",
+        "alert__title",
+        "alert__msg",
+        "alert--urgent",
+        "alert--attention",
+        "alert--info",
+        "alert--success"
+      ],
+      "react": [
+        "Alert"
+      ],
+      "recipe": "Inline static alert inside a card or form"
+    },
+    "btn-group": {
+      "kind": "component",
+      "minted": "0.29.0",
+      "classes": [
+        "btn-group"
+      ],
+      "react": [
+        "ButtonGroup"
+      ],
+      "recipe": "Joined/segmented button row"
+    },
+    "list-group": {
+      "kind": "component",
+      "minted": "0.29.0",
+      "classes": [
+        "list-group",
+        "list-group__item",
+        "list-group__item--active"
+      ],
+      "react": [
+        "ListGroup",
+        "ListGroupItem"
+      ],
+      "recipe": "Bordered vertical stack of rows"
+    },
+    "board": {
+      "kind": "component",
+      "minted": "2.0.0",
+      "classes": [
+        "board",
+        "board__col",
+        "board__head",
+        "board__count",
+        "board__list",
+        "board__item",
+        "board__empty"
+      ],
+      "recipe": "Stage board / kanban",
+      "demo": "live-spec/status.html#board",
+      "adoption": {
+        "supersedes": "hand-rolled kanban / stage-column grids"
+      }
+    },
+    "lifecycle": {
+      "kind": "component",
+      "minted": "2.0.0",
+      "classes": [
+        "pips",
+        "lifecycle",
+        "lifecycle__line",
+        "lifecycle__line--side",
+        "lifecycle__node",
+        "lifecycle__label"
+      ],
+      "recipe": "Lifecycle / where in the process is it",
+      "demo": "live-spec/status.html#lifecycle",
+      "adoption": {
+        "supersedes": "color-only stage dots and hand-drawn progress tracks"
+      }
+    },
+    "cmd-row": {
+      "kind": "component",
+      "minted": "2.0.0",
+      "classes": [
+        "cmd-row",
+        "cmd-row__text",
+        "cmd-row__status"
+      ],
+      "js": {
+        "module": "artificer-copy.js",
+        "api": "ArtificerCopy.enhance()",
+        "hook": "data-copy-row"
+      },
+      "recipe": "Command to copy",
+      "demo": "live-spec/status.html#command",
+      "adoption": {
+        "supersedes": "hand-rolled copy-to-clipboard rows"
+      }
+    },
+    "log": {
+      "kind": "component",
+      "minted": "2.0.0",
+      "classes": [
+        "log",
+        "log__body",
+        "log__line",
+        "log__time",
+        "log__new"
+      ],
+      "js": {
+        "module": "artificer-log.js",
+        "api": "ArtificerLog.enhance()",
+        "hook": "data-log"
+      },
+      "recipe": "Log tail / live output",
+      "demo": "live-spec/status.html#log",
+      "adoption": {
+        "supersedes": "hand-rolled stick-to-bottom log panes"
+      }
+    },
+    "tick-scale": {
+      "kind": "component",
+      "minted": "2.0.0",
+      "classes": [
+        "tick-scale",
+        "tick-scale--threshold",
+        "tick-scale__labels"
+      ],
+      "tokens": [
+        "--tick-at",
+        "--tick-step"
+      ],
+      "recipe": "Scale under a quota bar / tick gauge",
+      "demo": "live-spec/states.html#tick-scale"
+    },
+    "glyph-marks": {
+      "kind": "component",
+      "minted": "2.0.0",
+      "classes": [
+        "glyph-spark",
+        "glyph-meter",
+        "glyph-meter__rest"
+      ],
+      "recipe": "Glyph sparkline / segmented progress",
+      "demo": "live-spec/charts.html#glyph-marks"
+    },
+    "brackets": {
+      "kind": "utility",
+      "minted": "2.0.0",
+      "classes": [
+        "brackets"
+      ],
+      "recipe": "Bracket corners on the selection",
+      "demo": "live-spec/components.html#brackets"
+    },
+    "index-label": {
+      "kind": "component",
+      "minted": "2.0.0",
+      "classes": [
+        "index-label",
+        "index-label__n"
+      ],
+      "recipe": "Numbered section head / index label",
+      "demo": "live-spec/typography.html#doc-chrome"
     }
   },
   "versions": {
@@ -1040,6 +1654,12 @@
         "accordion",
         "avatar"
       ]
+    },
+    "0.10.2": {
+      "title": "palette hygiene: light --accent-bright reaches AA, attention/success fills, the diagram rail",
+      "minted": [],
+      "breaking": [],
+      "adoption": []
     },
     "0.11.0": {
       "title": "nav wave-2: .tabs keyboard behavior + .sidenav hierarchy-at-scale",
@@ -1191,6 +1811,41 @@
         "btn"
       ]
     },
+    "0.23.0": {
+      "title": "the phone check: mobile chrome (appbar truncation, drawer safe area, collapsible sidenav sections and footer), the body/interface font split, and four mints",
+      "minted": [
+        "bar-meter",
+        "diagram-flow",
+        "spine-phase",
+        "workbench"
+      ],
+      "breaking": [
+        {
+          "kind": "asset",
+          "what": "bare 'iA Writer Quattro' font files",
+          "from": "assets/fonts/ia-writer-quattro-{400,400-italic,700,700-italic}.woff2",
+          "to": "the S and V cuts, already in the package: assets/fonts/ia-writer-quattro-{s,v}-*.woff2",
+          "why": "the four files and their @font-face rules are gone; CSS that names the bare 'iA Writer Quattro' family falls back to a system font",
+          "ref": "#341"
+        },
+        {
+          "kind": "rebind",
+          "what": "--font-sans",
+          "from": "the face every component read",
+          "to": "an alias of --font-body that no component reads",
+          "why": "overriding --font-sans no longer changes any text; override --font-body (prose) and --font-interface (chrome) instead",
+          "ref": "#341"
+        }
+      ],
+      "adoption": [
+        "bar-meter",
+        "diagram-flow",
+        "spine-phase",
+        "workbench",
+        "sidenav",
+        "tooltip"
+      ]
+    },
     "0.24.0": {
       "title": "chrome components: the compiled React adapter (@cameronsjo/artificer/react) single-sources the app shell; ambient d.ts for the vanilla modules; app-shell knobs + sticky rail",
       "minted": [],
@@ -1208,6 +1863,296 @@
         "sidenav",
         "nav-drawer",
         "app-shell"
+      ]
+    },
+    "0.24.1": {
+      "title": "the republish: the 0.24.0 npm tarball shipped without dist/react, so its ./react export resolved to nothing; take 0.24.1 or later",
+      "minted": [],
+      "breaking": [],
+      "adoption": []
+    },
+    "0.24.2": {
+      "title": "React adapter hardening: safeHref decides on the URL as the browser parses it; one ArtificerFocus global type",
+      "minted": [],
+      "breaking": [],
+      "adoption": []
+    },
+    "0.25.0": {
+      "title": "Chrome, Edge and Firefox themes, and the comparison-matrix pass: .badge--steel, .scroll-x--fade, sticky row headers and responsive-table card titles",
+      "minted": [],
+      "breaking": [],
+      "adoption": [
+        "badge",
+        "scroll-x",
+        "table"
+      ]
+    },
+    "0.26.0": {
+      "title": "touch-hover guard on crumb, tabs, accordion, tree and masthead, plus editor, terminal, dashboard and browser themes; never published to npm, so npm users get it in 0.27.0",
+      "minted": [],
+      "breaking": [],
+      "adoption": [
+        "crumb",
+        "tabs",
+        "accordion",
+        "tree",
+        "masthead"
+      ]
+    },
+    "0.27.0": {
+      "title": "page and doc-chrome primitives (.eyebrow, .subsection-title, .callout, .container--page, .kv--props, the .figure bar) and the night-sky whimsy",
+      "minted": [
+        "callout",
+        "eyebrow",
+        "subsection-title"
+      ],
+      "breaking": [],
+      "adoption": [
+        "callout",
+        "eyebrow",
+        "subsection-title",
+        "container",
+        "kv",
+        "figure",
+        "whimsy"
+      ]
+    },
+    "0.28.0": {
+      "title": "new body and interface faces (Bricolage Grotesque, Recursive), Sploot the brand critter, and the drafting-set textures",
+      "minted": [
+        "sploot"
+      ],
+      "breaking": [
+        {
+          "kind": "asset",
+          "what": "@font-face files for --font-body and --font-interface",
+          "from": "assets/fonts/ia-writer-quattro-{s,v}-*.woff2 (6 files)",
+          "to": "assets/fonts/bricolage-grotesque-variable.woff2, assets/fonts/recursive-variable.woff2; jetbrains-mono-blocks.woff2 is new alongside them",
+          "why": "a consumer that copies the CSS but not the new files gets 404s and a silent system-font fallback; re-vendor with --fonts, or copy all three",
+          "adr": "0046"
+        },
+        {
+          "kind": "rebind",
+          "what": "--font-body and --font-interface",
+          "from": "iA Writer Quattro V / iA Writer Quattro S",
+          "to": "Bricolage Grotesque / Recursive",
+          "why": "text widths change, so re-check dense layouts; Bricolage Grotesque has no italic, so italic prose is synthesized",
+          "adr": "0046"
+        },
+        {
+          "kind": "rebind",
+          "what": ".callout and .sidenav [aria-current=\"page\"] edge bars",
+          "from": "border-left / inset box-shadow",
+          "to": "a ::before bar",
+          "why": "an override of border-left-color or box-shadow no longer recolors the bar; style ::before"
+        },
+        {
+          "kind": "rebind",
+          "what": ".card--active, .card--attention, .card--urgent, .card--success and .pane--active",
+          "from": "a colored left edge",
+          "to": "a ring on all four sides (.pane--active: an inset outline)",
+          "why": "an override of the left border now changes one side of a full ring, or nothing on .pane--active"
+        },
+        {
+          "kind": "rebind",
+          "what": ".section-title",
+          "from": "uppercase, weight 700",
+          "to": "mixed case, weight 500",
+          "why": "headings typed in lower case now show in lower case"
+        },
+        {
+          "kind": "rebind",
+          "what": ".whimsy--brand gradient stops",
+          "from": "--brand-purple and --success",
+          "to": "--brand-purple-bright; the green stop is gone",
+          "why": "a token subset without --brand-purple-bright gets the dark fallback purple in light mode too"
+        }
+      ],
+      "adoption": [
+        "sploot",
+        "texture",
+        "whimsy"
+      ]
+    },
+    "0.29.0": {
+      "title": "cascade layer and Tailwind v4 export, .alert, .btn-group and .list-group, React interactive wrappers, and the CLI search, lookup and scan commands",
+      "minted": [
+        "alert",
+        "btn-group",
+        "list-group"
+      ],
+      "breaking": [
+        {
+          "kind": "repurpose",
+          "what": "artificer.css's place in the cascade",
+          "from": "unlayered: a consumer rule won only on specificity or source order",
+          "to": "inside @layer artificer: any unlayered consumer rule wins, whatever its specificity (for !important rules the order reverses)",
+          "why": "an unlayered reset or element rule (button { border: 0 }) that used to lose now overrides .btn and friends; put resets in an earlier layer",
+          "ref": "#112"
+        },
+        {
+          "kind": "repurpose",
+          "what": "the hidden attribute",
+          "from": "no system rule: a class that sets display (.btn, .cluster) kept the element visible",
+          "to": "[hidden] { display: none !important }",
+          "why": "an element that carries hidden and still showed now disappears; remove the attribute where it should show, and delete a local [hidden] override",
+          "ref": "#581"
+        }
+      ],
+      "adoption": [
+        "alert",
+        "btn-group",
+        "list-group",
+        "app-shell"
+      ]
+    },
+    "0.29.1": {
+      "title": "Tailwind v4 hotfix: Artificer moves to the standard components layer and the @theme names stop colliding; primary hover and steel badge contrast",
+      "minted": [],
+      "breaking": [
+        {
+          "kind": "rename",
+          "what": "the cascade layer in artificer.css",
+          "from": "@layer artificer",
+          "to": "@layer components",
+          "why": "a custom @layer order that names artificer no longer places the system; 0.29.1 declares @layer theme, base, components, utilities itself",
+          "ref": "#594"
+        },
+        {
+          "kind": "rename",
+          "what": "spacing names in tailwind.css",
+          "from": "--spacing-{xs,sm,md,lg,xl,2xl,3xl} (p-md, gap-lg)",
+          "to": "--spacing-s-* (p-s-md, gap-s-lg)",
+          "why": "the old names replaced Tailwind's container widths, so max-w-md became 16px; old utilities now use Tailwind's own scale or emit nothing",
+          "ref": "#594"
+        },
+        {
+          "kind": "rename",
+          "what": "shadow names in tailwind.css",
+          "from": "--shadow-overlay, --shadow-popover (shadow-overlay)",
+          "to": "--shadow-art-overlay, --shadow-art-popover (shadow-art-overlay)",
+          "why": "the old names referred to themselves; the CSS custom properties in artificer.css keep their names",
+          "ref": "#594"
+        }
+      ],
+      "adoption": []
+    },
+    "2.0.0": {
+      "title": "thin lines, no boxes and a little depth: a new look for every surface, the three-word theme switch, and status patterns for consoles",
+      "minted": [
+        "avatar-group",
+        "board",
+        "brackets",
+        "carousel",
+        "cmd-row",
+        "drag-row",
+        "focus-dim",
+        "glyph-marks",
+        "icon-swap",
+        "index-label",
+        "lifecycle",
+        "log",
+        "menu-host",
+        "nest",
+        "progress-ring",
+        "reading-progress",
+        "roll",
+        "stagger",
+        "stroke-weights",
+        "swipe-row",
+        "theme-switch",
+        "tick-scale",
+        "whimsy-constellation",
+        "whimsy-decode",
+        "whimsy-gild"
+      ],
+      "breaking": [
+        {
+          "kind": "remove",
+          "what": ".theme-toggle--icon",
+          "from": "added to every [data-theme-toggle] button by artificer-theme.js",
+          "to": "gone",
+          "why": "a rule or a test that selects it no longer matches; style .theme-toggle, or move to .theme-switch"
+        },
+        {
+          "kind": "remove",
+          "what": ".reveal",
+          "from": "a 300ms fade when an editorial page opened",
+          "to": "gone",
+          "why": "pages show at once; a leftover class does nothing, so remove it when convenient"
+        },
+        {
+          "kind": "repurpose",
+          "what": "[data-theme-toggle]",
+          "from": "an icon, visible as soon as the page loads",
+          "to": "a word (Dark, Light or Auto), visibility: hidden until artificer-theme.js sets data-theme-mode",
+          "why": "a page that drives the button with its own script must set data-theme-mode or the button stays hidden",
+          "ref": "#531"
+        },
+        {
+          "kind": "rebind",
+          "what": ".stat, .chart, .filter-bar, .callout, .list-group and fieldset.card",
+          "from": "a raised box with a border on every side",
+          "to": "hairlines, no fill, and little or no side padding",
+          "why": "content now lines up with the page edge, so padding or a background you added to match the old box looks wrong",
+          "ref": "#608"
+        },
+        {
+          "kind": "rebind",
+          "what": ".section-title, .subsection-title, .dash__title, .modal__title and labels",
+          "from": "--font-mono titles; labels in capitals",
+          "to": "--font-body titles; --font-interface labels in sentence case",
+          "why": "text widths change, so re-check dense layouts",
+          "ref": "#608"
+        },
+        {
+          "kind": "rebind",
+          "what": "--radius-sm, --radius-md and --radius-lg",
+          "from": "4px, 8px and 12px",
+          "to": "3px, 4px and 6px",
+          "why": "anything of yours that uses the tokens gets tighter corners",
+          "ref": "#608"
+        },
+        {
+          "kind": "rebind",
+          "what": "--shadow-overlay and --shadow-popover",
+          "from": "one soft shadow",
+          "to": "an inset top edge plus a deeper shadow",
+          "why": "a surface of yours that uses them gains a light line along its top",
+          "ref": "#608"
+        },
+        {
+          "kind": "rebind",
+          "what": ".sidenav [aria-current=\"page\"] and .dia-box--tab",
+          "from": "a colored mark on the left edge",
+          "to": "a gold line under the label; a colored top edge",
+          "why": "an override of the left mark no longer does anything",
+          "ref": "#608"
+        },
+        {
+          "kind": "rebind",
+          "what": ".badge inside .table",
+          "from": "a filled pill",
+          "to": "a dot and a word with no fill",
+          "why": "a background override on a badge in a table shows again as a pill",
+          "ref": "#608"
+        },
+        {
+          "kind": "repurpose",
+          "what": ".whimsy-sky with no data-whimsy-seed",
+          "from": "seed 1",
+          "to": "Whimsy.SKY_SEED (20260925)",
+          "why": "the stars move; set data-whimsy-seed=\"1\" to keep the old sky",
+          "ref": "#539"
+        }
+      ],
+      "adoption": [
+        "theme-switch",
+        "board",
+        "lifecycle",
+        "cmd-row",
+        "log",
+        "reading-progress"
       ]
     }
   },

@@ -37,7 +37,7 @@ EMBED="internal/artificerassets"
 PKG="@cameronsjo/artificer"
 
 PALETTE_REPO="cameronsjo/artificer-design-system"
-PALETTE_REF="e24a18fe6faa1454a0624bc11475cd98d6c0881b"
+PALETTE_REF="48847201c34ceb6fca0ef16d773cd0ea6c6e8065"
 PALETTE_PATH="themes/_palette.json"
 PALETTE_DEST="internal/theme/artificer/_palette.json"
 
