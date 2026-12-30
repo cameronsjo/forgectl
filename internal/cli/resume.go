@@ -49,7 +49,7 @@ func newResumeCmd(deps module.Deps) *cobra.Command {
 		Short:       "Resume a recent Claude Code session in any repo",
 		Long: `resume lists every recent Claude Code session across every repo — name,
 repo, branch, last activity — and lands you back inside the one you pick, in
-the right directory, with its task list restored.
+the right directory.
 
 It exists because a terminal restart costs three steps otherwise: find the
 folder, run claude --resume, then recognize the session in a picker that shows
@@ -62,7 +62,6 @@ neither repo nor branch.
   forgectl resume --dry-run f  resolve and print, exec nothing
   forgectl resume f --fork -- "check the pin drift"  fork, with a first prompt
   forgectl resume ls --json    list without acting
-  forgectl resume snapshot     capture what a session's exit would destroy
   forgectl resume outdated     list live sessions older than the installed claude
   forgectl resume restart --outdated  restart those sessions in their herdr panes
   forgectl resume park --idle 2h  stop idle sessions to free their memory
@@ -100,28 +99,15 @@ directory and prompts for the posture. ` + "`resume`" + ` is the cross-repo one 
 finds a session anywhere on the machine and moves you to it.
 
 Session identity is read from Claude Code's own durable files — the prompt
-history and per-project transcripts hold the id, cwd, branch, and title
-indefinitely. Only two things need capturing, and ` + "`resume snapshot`" + ` is what
-captures them: the /rename name, which lives only in the live-process registry,
-and the task bodies, which Claude Code deletes when a session ends. Wire it to a
-Stop hook — MERGE this entry into the "hooks" object of
-~/.claude/settings.json (user scope, so it covers every repo). Do not replace
-that file; it holds unrelated settings:
-
-  "Stop": [{"hooks":[
-    {"type":"command","command":"forgectl resume snapshot --quiet"}]}]
-
-Without a prior snapshot there is nothing to restore, so an unwired hook fails
-silently at exactly the wrong moment. ` + "`forgectl doctor`" + ` warns when live
-sessions exist and the store is empty.
+history, live registry, and per-project transcripts hold the id, cwd, branch,
+and title across every repository, including sessions created via /clear.
 
 A session whose process is still running cannot be CONTINUED — two processes on
 one transcript corrupts it — so resume refuses and names the live pid. --fork
 gets you in anyway: it branches a new session off the transcript, which only
 reads it. Note that --fork applies to DEAD sessions too and always forks: it
-starts a new session rather than continuing the old one, and a new session
-reads its own (empty) task list, so snapshotted tasks are reported rather than
-restored. Pass it in response to the live-session error, not defensively.
+starts a new session rather than continuing the old one. Pass it in response to
+the live-session error, not defensively.
 
 The resumed session starts in the launch posture's permission mode (plan by
 default), whatever mode it was in before. --keep-permission-mode resumes it in
@@ -229,7 +215,7 @@ var resumePaths = resume.DefaultPaths
 // resumePaths: internal/resume's fixture builder is unexported, so without a
 // seam here no cli-layer test can produce the two-or-more sessions the
 // ambiguous path exists to handle.
-var scanSessions = scanFor
+var scanSessions = scanForMatch
 
 // scanFor loads the resumable sessions matching filter. Live sessions are
 // included deliberately: hiding one would turn "you cannot resume this, it is
@@ -241,6 +227,17 @@ func scanFor(filter string, limit int) ([]resume.Session, error) {
 		return nil, fmt.Errorf("locate session records: %w", err)
 	}
 	return resume.Scan(paths, resume.Opts{Filter: filter, Limit: limit, IncludeLive: true})
+}
+
+// scanForMatch is scanFor with ExactID enabled, matching matchSessions's rule
+// that a filter naming a session's whole ID resolves to that session alone
+// without scanning every other transcript on disk.
+func scanForMatch(filter string, limit int) ([]resume.Session, error) {
+	paths, err := resumePaths()
+	if err != nil {
+		return nil, fmt.Errorf("locate session records: %w", err)
+	}
+	return resume.Scan(paths, resume.Opts{Filter: filter, Limit: limit, IncludeLive: true, ExactID: true})
 }
 
 // resumeMatches is what the filters found.
@@ -729,7 +726,7 @@ func resumeSessionWith(cmd *cobra.Command, cfg config.Config, boundary *config.L
 	}
 	// One pass over the transcript serves both --keep-permission-mode and
 	// Code Mode.
-	modes := transcriptModes(s)
+	modes := transcriptModes(s, flags.keepMode)
 	// After the AllowDanger clear, so an unattended resume can never carry
 	// bypassPermissions in through the transcript either.
 	if flags.keepMode {
@@ -780,7 +777,6 @@ func resumeSessionWith(cmd *cobra.Command, cfg config.Config, boundary *config.L
 		if codeMode {
 			_, _ = fmt.Fprintf(out, "env     %s=1 (the session was started in Code Mode)\n", resume.CodeModeEnv)
 		}
-		_, _ = fmt.Fprintf(out, "tasks   %d held%s\n", len(s.Tasks), forkTaskNote(fork))
 		if blocked != nil {
 			_, _ = fmt.Fprintf(out, "blocked live — pid %d; add --fork to branch instead\n", s.Pid)
 		}
@@ -789,38 +785,13 @@ func resumeSessionWith(cmd *cobra.Command, cfg config.Config, boundary *config.L
 		return blocked
 	}
 
-	// Tasks go back BEFORE the exec: once syscall.Exec replaces this
-	// process there is no "after".
-	//
-	// Not on a fork, though, and the reason is structural rather than
-	// cautious: a fork starts a NEW session id, so it reads a task directory
-	// whose name cannot be known until after the exec that creates it.
-	// Restoring into the original session's directory would write where the
-	// forked session never looks — and when the original is still live, that
-	// write lands in a directory it is actively using.
-	//
-	// The fork notice prints UNCONDITIONALLY, including at zero tasks. It
-	// used to be suppressed when there was nothing to restore — which is the
-	// state of every machine without the Stop hook wired, so the warning went
-	// quiet exactly where the operator was least protected.
-	switch {
-	case fork:
-		_, _ = fmt.Fprintf(errOut, "forgectl: forking — %d snapshotted task(s) not restored; a fork starts a new session, which reads its own task list\n", len(s.Tasks))
-	default:
-		if paths, err := resumePaths(); err == nil {
-			switch res, err := resume.RestoreFor(paths, s.ID); {
-			case err != nil:
-				// A failed rescue must not block the resume — the
-				// session itself is the thing being recovered.
-				_, _ = fmt.Fprintf(errOut, "forgectl: could not restore tasks: %s\n", safeText(termsafe.Error(err).Error()))
-			case res.Written > 0:
-				_, _ = fmt.Fprintf(errOut, "forgectl: restored %d task(s)\n", res.Written)
-			}
-		}
-	}
-
 	if err := os.Chdir(s.Cwd); err != nil {
 		return WithExitCode(fmt.Errorf("enter %s: %w", termsafe.QuotePath(s.Cwd), termsafe.Error(err)), exitFailed)
+	}
+	if !fork {
+		if paths, err := resumePaths(); err == nil {
+			_ = resume.Unmark(paths.StoreDir, s.ID)
+		}
 	}
 
 	// Same layering BuildInvocation does: removals hit the inherited snapshot
@@ -870,24 +841,15 @@ func refuseReadOnlySession(id string) error {
 }
 
 // transcriptModes reads s's transcript once for the modes a resume carries:
-// the last permission mode (for --keep-permission-mode, checked by
-// launch.CarryPermissionMode) and whether Code Mode was last on. Both are
-// zero when the transcript cannot be read.
-func transcriptModes(s resume.Session) resume.Modes {
+// the last permission mode (when wantPerm is set for --keep-permission-mode,
+// checked by launch.CarryPermissionMode) and whether Code Mode was last on.
+// Both are zero when the transcript cannot be read.
+func transcriptModes(s resume.Session, wantPerm bool) resume.Modes {
 	paths, err := resumePaths()
 	if err != nil {
 		return resume.Modes{}
 	}
-	return resume.ReadModes(paths, s.ID, s.Cwd)
-}
-
-// forkTaskNote annotates the dry-run task line so a fork's task behavior is
-// visible without running it.
-func forkTaskNote(fork bool) string {
-	if fork {
-		return " (not restored — forking starts a new session)"
-	}
-	return ""
+	return resume.ReadModesFor(paths, s.ID, s.Cwd, wantPerm)
 }
 
 // newResumeLsCmd builds `forgectl resume ls` — the inspection surface.
@@ -899,15 +861,15 @@ func newResumeLsCmd() *cobra.Command {
 		Use:   "ls [filter]",
 		Short: "List recent Claude Code sessions without resuming one",
 		Long: `ls prints the same rows the picker shows, without acting on them: name,
-repo, branch, last activity, liveness, and how many tasks are held for rescue.
-Unlike the parent command it never execs anything.
+repo, branch, last activity, and liveness. Unlike the parent command it never
+execs anything.
 
 --json emits one record per session on stdout; the "N session(s)" count goes to
 stderr, so stdout stays pipeable. Fields:
 
   id           session uuid; always present
   name         display name; ABSENT when unknown
-  name_source  where name came from: rename | store | ai-title | lane
+  name_source  where name came from: rename | custom-title | ai-title | lane
   repo         basename of cwd; absent when no cwd is recorded
   branch       git branch from the transcript; absent when unknown
   cwd          always present
@@ -917,7 +879,7 @@ stderr, so stdout stays pipeable. Fields:
   version      Claude Code version that wrote the session; absent when unknown
   live         bool; true when the session's process is still running
   pid          absent unless live
-  tasks        COUNT of snapshotted task bodies held, not the bodies
+  tasks        0 (retained for JSON schema compatibility)
   parked_at    RFC3339 UTC time ` + "`resume park`" + ` stopped it; absent unless parked
 
 --parked lists every parked session and nothing else; --limit does not apply.
@@ -1026,75 +988,22 @@ func printSessions(out, errOut io.Writer, sessions []resume.Session, asJSON bool
 	return nil
 }
 
-// newResumeSnapshotCmd builds `forgectl resume snapshot` — the capture verb.
+// newResumeSnapshotCmd keeps `forgectl resume snapshot [--quiet]` registered as
+// a hidden silent exit-0 no-op so already-open Claude Code processes with the
+// legacy Stop hook in memory never error out before restart.
 func newResumeSnapshotCmd() *cobra.Command {
 	var quiet bool
-
 	cmd := &cobra.Command{
-		Use:   "snapshot",
-		Short: "Capture what a live session's exit would destroy",
-		Long: `snapshot records, for every currently-running Claude Code session, the
-things that do not survive its exit: the /rename name (which lives only in the
-live-process registry) and the task bodies (which Claude Code deletes). It also
-records which task directory belongs to which session — an association nothing
-on disk keeps.
-
-It is built to run from a Stop hook at every turn end, so it is cheap,
-idempotent, and ALWAYS EXITS 0. A capture failure is reported on stderr and
-never becomes a failed turn.
-
-The store self-prunes, at most once a day. What retires a record is TRANSCRIPT
-EXISTENCE, not a fixed age: a snapshot is worth keeping exactly as long as
-'claude --resume' can still open that session, and how long that is depends on
-Claude Code's own transcript retention, which is operator-configurable. A record
-whose transcript survives is KEPT, however old it is — age never overrides a
-session you can still open. A 180-day ceiling applies only to records whose
-transcript is already gone, and exists to retire those even on a machine where
-the transcript lookup itself is failing.
-
-Pruning refuses to run away: a pass that would retire most of the store deletes
-nothing and says so on stderr, because that is what a broken transcript lookup
-looks like. Set FORGECTL_RESUME_NO_PRUNE to any non-empty value to disable
-pruning entirely.`,
+		Use:           "snapshot",
+		Hidden:        true,
+		Short:         "No-op compatibility stub for legacy Stop hooks",
 		Args:          cobra.NoArgs,
 		SilenceUsage:  true,
 		SilenceErrors: true,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			runResumeSnapshot(cmd, quiet)
-			return nil
-		},
+		RunE:          func(*cobra.Command, []string) error { return nil },
 	}
 	cmd.Flags().BoolVar(&quiet, "quiet", false, "write nothing to stdout (for hook use)")
 	return cmd
-}
-
-// runResumeSnapshot has no error return by design: it is wired to a hook, and
-// nothing it can encounter is worth breaking a turn over.
-func runResumeSnapshot(cmd *cobra.Command, quiet bool) {
-	errOut := cmd.ErrOrStderr()
-	paths, err := resumePaths()
-	if err != nil {
-		_, _ = fmt.Fprintf(errOut, "forgectl: snapshot skipped: %s\n", safeText(termsafe.Error(err).Error()))
-		return
-	}
-	res := resume.Snapshot(paths, time.Now())
-	for _, e := range res.Errs {
-		_, _ = fmt.Fprintf(errOut, "forgectl: snapshot: %s\n", safeText(termsafe.Error(e).Error()))
-	}
-	slog.Debug("Successfully completed resume snapshot.",
-		"sessions", res.Sessions, "tasks", res.Tasks, "learned", res.Learned,
-		"pruned", res.Pruned, "swept", res.Swept, "errors", len(res.Errs))
-	if quiet {
-		return
-	}
-	line := fmt.Sprintf("snapshotted %d live session(s), %d task(s) held", res.Sessions, res.Tasks)
-	if res.Pruned > 0 {
-		line += fmt.Sprintf(", %d stale record(s) pruned", res.Pruned)
-	}
-	if res.Swept > 0 {
-		line += fmt.Sprintf(", %d orphan file(s) deleted", res.Swept)
-	}
-	_, _ = fmt.Fprintln(cmd.OutOrStdout(), line)
 }
 
 // sessionNameMaxRunes caps a session label rendered in a line of prose. The

@@ -51,7 +51,7 @@ import (
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
-	"github.com/cameronsjo/forgectl/internal/herdr"
+	"github.com/cameronsjo/forgectl/internal/herdrapp"
 	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
@@ -67,8 +67,8 @@ const (
 const herdrAppBundle = "dev.herdr.app"
 
 // herdrAppBinary is the herdr-app CLI: the first sender, and what the click
-// command drives. Its name is set in one place, internal/herdr.
-const herdrAppBinary = herdr.AppBinary
+// command drives. Its name is set in one place, internal/herdrapp.
+const herdrAppBinary = herdrapp.AppBinary
 
 // notifyScript shows argv[1] as the notification body under argv[0] as its
 // title. Both arrive as positional arguments; see the package doc.

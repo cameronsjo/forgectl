@@ -314,6 +314,12 @@ func TestBuildInvocation_Yolo(t *testing.T) {
 			want: ErrNoDanger,
 		},
 		{
+			name: "agy stream-json input-format print mode",
+			cfg:  config.LaunchConfig{Defaults: config.LaunchDefaults{Harness: "agy", AllowDanger: new(true)}},
+			req:  func(r *InvocationRequest) { r.Args = []string{"--input-format", "stream-json"} },
+			want: ErrNoDanger,
+		},
+		{
 			name: "codex exec",
 			cfg:  config.LaunchConfig{Defaults: config.LaunchDefaults{Harness: "codex", AllowDanger: new(true)}},
 			req:  func(r *InvocationRequest) { r.Args = []string{"exec", "hi"} },
@@ -363,5 +369,262 @@ func TestBuildInvocation_Yolo(t *testing.T) {
 				t.Error("binary resolved before refusal")
 			}
 		})
+	}
+}
+
+func TestBuildInvocation_AgySkipPermissions(t *testing.T) {
+	target := projectDir(t)
+	resolve := fixedResolver(ResolvedBinary{Path: "/stub/agy", Source: BinaryAgyConfig})
+
+	cases := []struct {
+		name string
+		cfg  config.LaunchConfig
+		req  func(*InvocationRequest)
+		want string
+	}{
+		{
+			name: "config agy_skip_permissions auto keeps mode",
+			cfg: config.LaunchConfig{Defaults: config.LaunchDefaults{
+				Harness:            "claude",
+				Model:              "opus",
+				PermissionMode:     "auto",
+				AllowDanger:        new(true),
+				AgySkipPermissions: new(true),
+			}},
+			want: "--dangerously-skip-permissions --mode auto",
+		},
+		{
+			name: "config agy_skip_permissions plan keeps mode",
+			cfg: config.LaunchConfig{Defaults: config.LaunchDefaults{
+				Harness:            "agy",
+				PermissionMode:     "plan",
+				AllowDanger:        new(true),
+				AgySkipPermissions: new(true),
+			}},
+			want: "--dangerously-skip-permissions --mode plan",
+		},
+		{
+			name: "config agy_skip_permissions acceptEdits keeps mode",
+			cfg: config.LaunchConfig{Defaults: config.LaunchDefaults{
+				Harness:            "agy",
+				PermissionMode:     "acceptEdits",
+				AllowDanger:        new(true),
+				AgySkipPermissions: new(true),
+			}},
+			want: "--dangerously-skip-permissions --mode accept-edits",
+		},
+		{
+			name: "config agy_skip_permissions default",
+			cfg: config.LaunchConfig{Defaults: config.LaunchDefaults{
+				Harness:            "agy",
+				PermissionMode:     "default",
+				AllowDanger:        new(true),
+				AgySkipPermissions: new(true),
+			}},
+			want: "--dangerously-skip-permissions",
+		},
+		{
+			name: "cli flag enables skip when config unset",
+			cfg: config.LaunchConfig{Defaults: config.LaunchDefaults{
+				Harness:        "claude",
+				Model:          "opus",
+				PermissionMode: "auto",
+				AllowDanger:    new(true),
+			}},
+			req:  func(r *InvocationRequest) { r.AgySkipPermissions = true },
+			want: "--dangerously-skip-permissions --mode auto",
+		},
+		{
+			name: "explicit defaults agy_skip_permissions false beats cli flag",
+			cfg: config.LaunchConfig{Defaults: config.LaunchDefaults{
+				Harness:            "agy",
+				PermissionMode:     "auto",
+				AllowDanger:        new(true),
+				AgySkipPermissions: new(false),
+			}},
+			req:  func(r *InvocationRequest) { r.AgySkipPermissions = true },
+			want: "--sandbox --mode auto",
+		},
+		{
+			name: "project agy_skip_permissions true beats defaults false",
+			cfg: config.LaunchConfig{
+				Defaults: config.LaunchDefaults{
+					Harness:            "agy",
+					PermissionMode:     "auto",
+					AllowDanger:        new(true),
+					AgySkipPermissions: new(false),
+				},
+				Projects: []config.LaunchProject{{
+					Match:              target,
+					AgySkipPermissions: new(true),
+				}},
+			},
+			want: "--dangerously-skip-permissions --mode auto",
+		},
+		{
+			name: "project agy_skip_permissions false beats defaults true and cli flag",
+			cfg: config.LaunchConfig{
+				Defaults: config.LaunchDefaults{
+					Harness:            "agy",
+					PermissionMode:     "auto",
+					AllowDanger:        new(true),
+					AgySkipPermissions: new(true),
+				},
+				Projects: []config.LaunchProject{{
+					Match:              target,
+					AgySkipPermissions: new(false),
+				}},
+			},
+			req:  func(r *InvocationRequest) { r.AgySkipPermissions = true },
+			want: "--sandbox --mode auto",
+		},
+		{
+			name: "allow_danger false withholds skip permissions",
+			cfg: config.LaunchConfig{Defaults: config.LaunchDefaults{
+				Harness:            "agy",
+				PermissionMode:     "auto",
+				AllowDanger:        new(false),
+				AgySkipPermissions: new(true),
+			}},
+			req:  func(r *InvocationRequest) { r.AgySkipPermissions = true },
+			want: "--sandbox --mode auto",
+		},
+		{
+			name: "no-danger drops skip permissions instead of refusing",
+			cfg: config.LaunchConfig{Defaults: config.LaunchDefaults{
+				Harness:            "agy",
+				PermissionMode:     "auto",
+				AllowDanger:        new(true),
+				AgySkipPermissions: new(true),
+			}},
+			req:  func(r *InvocationRequest) { r.NoDanger, r.AgySkipPermissions = true, true },
+			want: "--sandbox --mode auto",
+		},
+		{
+			name: "non-terminal stdout withholds skip permissions",
+			cfg: config.LaunchConfig{Defaults: config.LaunchDefaults{
+				Harness:            "agy",
+				PermissionMode:     "auto",
+				AllowDanger:        new(true),
+				AgySkipPermissions: new(true),
+			}},
+			req:  func(r *InvocationRequest) { r.StdoutTerminal, r.AgySkipPermissions = false, true },
+			want: "--sandbox --mode auto",
+		},
+		{
+			name: "print mode withholds skip permissions",
+			cfg: config.LaunchConfig{Defaults: config.LaunchDefaults{
+				Harness:            "agy",
+				PermissionMode:     "auto",
+				AllowDanger:        new(true),
+				AgySkipPermissions: new(true),
+			}},
+			req: func(r *InvocationRequest) {
+				r.Args = []string{"-p", "hi"}
+				r.AgySkipPermissions = true
+			},
+			want: "--sandbox --mode auto -p hi",
+		},
+		{
+			name: "stream-json input-format print mode withholds skip permissions",
+			cfg: config.LaunchConfig{Defaults: config.LaunchDefaults{
+				Harness:            "agy",
+				PermissionMode:     "auto",
+				AllowDanger:        new(true),
+				AgySkipPermissions: new(true),
+			}},
+			req: func(r *InvocationRequest) {
+				r.Args = []string{"--input-format", "stream-json"}
+				r.AgySkipPermissions = true
+			},
+			want: "--sandbox --mode auto --input-format stream-json",
+		},
+		{
+			name: "subcommand remains byte-clean",
+			cfg: config.LaunchConfig{Defaults: config.LaunchDefaults{
+				Harness:            "agy",
+				PermissionMode:     "auto",
+				AllowDanger:        new(true),
+				AgySkipPermissions: new(true),
+			}},
+			req: func(r *InvocationRequest) {
+				r.Args = []string{"mcp", "list"}
+				r.AgySkipPermissions = true
+			},
+			want: "mcp list",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := InvocationRequest{
+				Config:         tc.cfg,
+				CWD:            target,
+				Harness:        "agy",
+				Resolve:        resolve,
+				StdoutTerminal: true,
+			}
+			if tc.req != nil {
+				tc.req(&req)
+			}
+			built, err := BuildInvocation(req)
+			if err != nil {
+				t.Fatalf("err = %v", err)
+			}
+			if got := strings.Join(built.Invocation.Args, " "); got != tc.want {
+				t.Errorf("argv = %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	// Worker and handoff refuse --agy-skip-permissions before binary resolution.
+	for _, tc := range []struct {
+		name string
+		req  func(*InvocationRequest)
+		want error
+	}{
+		{"worker", func(r *InvocationRequest) { r.Worker = true }, ErrWorkerPosture},
+		{"handoff", func(r *InvocationRequest) { r.Handoff, r.Prompt = true, "hi" }, ErrHandoffPosture},
+	} {
+		t.Run("refusal/"+tc.name, func(t *testing.T) {
+			resolved := false
+			req := InvocationRequest{
+				Config:             config.LaunchConfig{Defaults: config.LaunchDefaults{Harness: "claude", AllowDanger: new(true)}},
+				CWD:                target,
+				AgySkipPermissions: true,
+				Resolve: func(string, config.LaunchDefaults) (ResolvedBinary, error) {
+					resolved = true
+					return ResolvedBinary{Path: "/stub/bin"}, nil
+				},
+				StdoutTerminal: true,
+			}
+			tc.req(&req)
+			if _, err := BuildInvocation(req); !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+			if resolved {
+				t.Error("binary resolved before refusal")
+			}
+		})
+	}
+
+	// NoDanger emits no allow_danger note when allow_danger is already false in config.
+	noNoteBuilt, err := BuildInvocation(InvocationRequest{
+		Config: config.LaunchConfig{Defaults: config.LaunchDefaults{
+			Harness:            "agy",
+			PermissionMode:     "auto",
+			AllowDanger:        new(false),
+			AgySkipPermissions: new(true),
+		}},
+		CWD:                target,
+		NoDanger:           true,
+		AgySkipPermissions: true,
+		Resolve:            resolve,
+		StdoutTerminal:     true,
+	})
+	if err != nil {
+		t.Fatalf("no-danger with allow_danger=false: %v", err)
+	}
+	if len(noNoteBuilt.Notes) != 0 {
+		t.Errorf("unexpected notes when allow_danger=false: %v", noNoteBuilt.Notes)
 	}
 }

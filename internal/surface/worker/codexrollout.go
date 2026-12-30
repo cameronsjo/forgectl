@@ -1,17 +1,17 @@
 package worker
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/cameronsjo/forgectl/internal/jsonl"
 )
 
 // Codex records each session in a rollout file,
@@ -178,13 +178,13 @@ func readRolloutMeta(path string) (rolloutMeta, bool) {
 		return rolloutMeta{}, false
 	}
 	defer func() { _ = f.Close() }()
-	line, err := readRolloutLine(bufio.NewReader(f))
-	if err != nil && !errors.Is(err, io.EOF) {
+	sc := jsonl.NewRawScanner(f, maxRolloutLine)
+	if !sc.Scan() || sc.TooLong() {
 		return rolloutMeta{}, false
 	}
 	var l rolloutLine
 	var m rolloutMeta
-	if json.Unmarshal(line, &l) != nil || l.Type != "session_meta" || json.Unmarshal(l.Payload, &m) != nil {
+	if json.Unmarshal(sc.Bytes(), &l) != nil || l.Type != "session_meta" || json.Unmarshal(l.Payload, &m) != nil {
 		return rolloutMeta{}, false
 	}
 	return m, true
@@ -219,22 +219,23 @@ func ReadCodexRollout(path string) (CodexSession, error) {
 	defer func() { _ = f.Close() }()
 
 	var s CodexSession
-	r := bufio.NewReader(f)
-	for {
-		line, err := readRolloutLine(r)
+	sc := jsonl.NewRawScanner(f, maxRolloutLine)
+	for sc.Scan() {
+		if sc.TooLong() {
+			continue
+		}
+		line := sc.Bytes()
 		if bytes.Contains(line, []byte(`"event_msg"`)) || bytes.Contains(line, []byte(`"turn_context"`)) || bytes.Contains(line, []byte(`"token_usage_record"`)) {
 			var l rolloutLine
 			if json.Unmarshal(line, &l) == nil {
 				s.apply(l)
 			}
 		}
-		if errors.Is(err, io.EOF) {
-			return s, nil
-		}
-		if err != nil {
-			return CodexSession{}, fmt.Errorf("read codex session: %w", err)
-		}
 	}
+	if err := sc.Err(); err != nil {
+		return CodexSession{}, fmt.Errorf("read codex session: %w", err)
+	}
+	return s, nil
 }
 
 // apply folds one line into s.
@@ -298,25 +299,5 @@ func (s *CodexSession) apply(l rolloutLine) {
 		default:
 			open.State = CodexTurnDone
 		}
-	}
-}
-
-// readRolloutLine returns the next line without its newline, or nil for one
-// over maxRolloutLine. The error is io.EOF with the last line.
-func readRolloutLine(r *bufio.Reader) ([]byte, error) {
-	var line []byte
-	over := false
-	for {
-		part, err := r.ReadSlice('\n')
-		if !over {
-			line = append(line, part...)
-			if len(line) > maxRolloutLine {
-				line, over = nil, true
-			}
-		}
-		if errors.Is(err, bufio.ErrBufferFull) {
-			continue
-		}
-		return bytes.TrimSuffix(line, []byte("\n")), err
 	}
 }

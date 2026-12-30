@@ -20,8 +20,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
-// `surface prune` removes old closed ledger rows and leftover status cache
-// entries.
+// `surface prune` removes old closed ledger rows.
 
 // maxPruneReasonLen bounds a kept row's printed reason, which may hold a
 // worktree path, an hc error and a command to run.
@@ -52,8 +51,6 @@ type pruneLedger interface {
 type pruneDeps struct {
 	ledgers func() ([]worker.LedgerID, []string, error)
 	ledger  func(worker.LedgerID) (pruneLedger, error)
-	// cache is the status cache; nil prunes none.
-	cache pruneCache
 	// worktreeHeld says what still holds a closed row's worktree
 	// (worker.PruneInput.WorktreeHeld).
 	worktreeHeld func(ctx context.Context, id worker.LedgerID, name, path string) (string, error)
@@ -70,12 +67,6 @@ type pruneHc interface {
 	Probe(ctx context.Context, ref backend.Ref) backend.ProbeResult
 }
 
-// pruneCache is the slice of worker.StatusCache prune uses.
-type pruneCache interface {
-	Entries() ([]worker.StatusCacheEntry, error)
-	Remove(worker.StatusCacheEntry) error
-}
-
 func newSurfacePruneCmd(deps module.Deps) *cobra.Command {
 	var (
 		olderThan string
@@ -84,13 +75,12 @@ func newSurfacePruneCmd(deps module.Deps) *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "prune",
-		Short: "Remove old closed ledger rows and status cache entries",
+		Short: "Remove old closed ledger rows",
 		Long: `prune removes ledger rows at stage closed whose closed_at is older than
 --older-than (default 30d), whose worktree is proven gone and whose terminal
-is gone too, from every ledger in the state directory. It also removes surface
-status cache entries that older builds left there, last written before the
-cutoff. A closed ledger row from before closed_at existed ages by its
-started_at. prune never removes a worktree.
+is gone too, from every ledger in the state directory. A closed ledger row from
+before closed_at existed ages by its started_at. prune never removes a
+worktree.
 
 A worktree is proven gone when the ledger's repository directory exists,
 nothing is at the worktree's path and git no longer lists it. A row that
@@ -110,12 +100,11 @@ closed row by hand.
 
 --dry-run reads everything and writes nothing. --json prints {"dry_run",
 "older_than","cutoff","removed":[...],"kept":[...],"notes"}, each row
-{"kind","name","repo","session","state","at","reason"}; kind is ledger or
-status-cache (named by head), and with --dry-run removed is what would be
-removed.
+{"kind","name","repo","session","state","at","reason"}; kind is ledger, and
+with --dry-run removed is what would be removed.
 
 Exit 0: pruned (or previewed). Exit 1: the state could not be read or
-written (the status cache or the ledger directory). Exit 2: a usage error
+written. Exit 2: a usage error
 only, such as --older-than under 1h.
 
   forgectl surface prune --dry-run
@@ -148,18 +137,13 @@ only, such as --older-than under 1h.
 	return cmd
 }
 
-// realPruneDeps wires prune to the machine's ledgers and status cache.
+// realPruneDeps wires prune to the machine's ledgers.
 func realPruneDeps(run worker.GitRunner) (pruneDeps, error) {
-	cache, err := worker.OpenStatusCache()
-	if err != nil {
-		return pruneDeps{}, err
-	}
 	return pruneDeps{
 		ledgers: worker.ListLedgers,
 		ledger: func(id worker.LedgerID) (pruneLedger, error) {
 			return worker.Open(id.Repo, id.Session)
 		},
-		cache:        cache,
 		worktreeHeld: worktreeHeld(run, hcadapter.LedgerSession(os.Getenv)),
 		session:      hcadapter.LedgerSession(os.Getenv),
 		hc:           openPruneHc,
@@ -172,27 +156,59 @@ func realPruneDeps(run worker.GitRunner) (pruneDeps, error) {
 // about a worktree under or beside it. session is the ledger session this
 // environment's surface verbs open.
 func worktreeHeld(run worker.GitRunner, session string) func(context.Context, worker.LedgerID, string, string) (string, error) {
-	return func(ctx context.Context, id worker.LedgerID, name, path string) (string, error) {
-		if _, err := os.Stat(id.Repo); errors.Is(err, os.ErrNotExist) {
-			return "", fmt.Errorf("the ledger's repository directory is missing, so the row stays until the repository is back at that path: %w", err)
-		} else if err != nil {
-			return "", fmt.Errorf("the ledger's repository directory: %w", err)
+	type repoWorktrees struct {
+		listed map[string]bool
+		err    error
+	}
+	var mu sync.Mutex
+	byRepo := make(map[string]repoWorktrees)
+	listedFor := func(ctx context.Context, repo string) (map[string]bool, error) {
+		mu.Lock()
+		if cached, ok := byRepo[repo]; ok {
+			mu.Unlock()
+			return cached.listed, cached.err
 		}
-		wt, err := readWorktreePresence(ctx, run, path, id.Repo)
+		mu.Unlock()
+
+		var entry repoWorktrees
+		if _, err := os.Stat(repo); errors.Is(err, os.ErrNotExist) {
+			entry.err = fmt.Errorf("the ledger's repository directory is missing, so the row stays until the repository is back at that path: %w", err)
+		} else if err != nil {
+			entry.err = fmt.Errorf("the ledger's repository directory: %w", err)
+		} else {
+			entry.listed, entry.err = worker.ListedWorktrees(ctx, run, repo)
+		}
+
+		mu.Lock()
+		byRepo[repo] = entry
+		mu.Unlock()
+		return entry.listed, entry.err
+	}
+
+	return func(ctx context.Context, id worker.LedgerID, name, path string) (string, error) {
+		listedMap, err := listedFor(ctx, id.Repo)
+		if err != nil {
+			return "", err
+		}
+		var onDisk bool
+		if _, lerr := os.Lstat(path); lerr == nil {
+			onDisk = true
+		} else if !errors.Is(lerr, os.ErrNotExist) {
+			return "", fmt.Errorf("check %s: %w", path, lerr)
+		}
+		listed := listedMap[path]
 		git := "git -C " + termsafe.QuotePath(id.Repo) + " worktree "
 		const again = ", then forgectl surface prune again"
 		switch {
-		case err != nil:
-			return "", err
-		case wt.onDisk && !wt.listed:
+		case onDisk && !listed:
 			return "exists but git does not list it as a worktree; look in " + termsafe.QuotePath(path) + " and remove it by hand", nil
-		case wt.onDisk:
+		case onDisk:
 			command, note, ok := surfaceCommand(id, "close", name, session)
 			if !ok {
 				return "still exists; " + note + "; save its work, ignored files included, then run " + git + "remove " + termsafe.QuotePath(path) + again, nil
 			}
 			return "still exists; run " + command + " once its work is saved" + note, nil
-		case wt.listed:
+		case listed:
 			return "is gone from disk but git still lists it; run " + git + "remove " + termsafe.QuotePath(path) + again, nil
 		}
 		return "", nil
@@ -337,11 +353,6 @@ func runPrune(ctx context.Context, d pruneDeps, now time.Time, olderThan time.Du
 		}
 		in.Ledgers = append(in.Ledgers, pl)
 	}
-	if d.cache != nil {
-		if in.Cache, err = d.cache.Entries(); err != nil {
-			res.Notes = append(res.Notes, "the status cache could not be listed: "+termsafe.SafeLineMax(err.Error(), maxLedgerFailureLen))
-		}
-	}
 	plan := worker.PlanPrune(in)
 	res.Kept = append(res.Kept, plan.Keep...)
 	res.Notes = append(res.Notes, plan.Notes...)
@@ -350,15 +361,7 @@ func runPrune(ctx context.Context, d pruneDeps, now time.Time, olderThan time.Du
 		res.Removed = append(res.Removed, plan.Remove...)
 		return res, nil
 	}
-	var ledgerItems, cacheItems []worker.PruneItem
 	for _, it := range plan.Remove {
-		if it.Kind == worker.PruneKindLedger {
-			ledgerItems = append(ledgerItems, it)
-		} else {
-			cacheItems = append(cacheItems, it)
-		}
-	}
-	for _, it := range ledgerItems {
 		id, row := it.LedgerRow()
 		err := stores[id].RemoveIf(row.Name, worker.SameRow(row))
 		switch {
@@ -371,14 +374,6 @@ func runPrune(ctx context.Context, d pruneDeps, now time.Time, olderThan time.Du
 			it.Reason = "the ledger could not be written: " + termsafe.SafeLineMax(err.Error(), maxLedgerFailureLen)
 			res.Kept = append(res.Kept, it)
 		}
-	}
-	for _, it := range cacheItems {
-		if err := d.cache.Remove(it.CacheEntry()); err != nil {
-			it.Reason = "not removed: " + termsafe.SafeLineMax(err.Error(), maxLedgerFailureLen)
-			res.Kept = append(res.Kept, it)
-			continue
-		}
-		res.Removed = append(res.Removed, it)
 	}
 	return res, nil
 }
@@ -396,13 +391,13 @@ func reportPrune(out io.Writer, r pruneResult, asJSON bool) error {
 	for _, it := range r.Removed {
 		count[it.Kind]++
 	}
-	fmt.Fprintf(&b, "%s %d ledger rows and %d status cache entries older than %s\n", verb,
-		count[worker.PruneKindLedger], count[worker.PruneKindCache], r.Cutoff.Format(time.RFC3339))
+	fmt.Fprintf(&b, "%s %d ledger rows older than %s\n", verb,
+		count[worker.PruneKindLedger], r.Cutoff.Format(time.RFC3339))
 	for _, it := range r.Removed {
 		fmt.Fprintf(&b, "  %s %s %s (%s)\n", it.Kind, termsafe.SafeLineMax(it.Name, 64), termsafe.SafeLineMax(it.State, 16), safeColumnPath(it.Repo))
 	}
 	for _, it := range r.Kept {
-		if it.Kind == worker.PruneKindCache || it.State == string(worker.StageClosed) {
+		if it.State == string(worker.StageClosed) {
 			fmt.Fprintf(&b, "  kept %s: %s\n", termsafe.SafeLineMax(it.Name, 64), termsafe.SafeLineMax(it.Reason, maxPruneReasonLen))
 		}
 	}

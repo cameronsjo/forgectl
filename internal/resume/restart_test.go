@@ -98,12 +98,15 @@ func TestIsClaudeExec(t *testing.T) {
 	for path, want := range map[string]bool{
 		"/Users/u/.local/bin/claude":                    true,
 		"/Users/u/.local/share/claude/versions/2.1.283": true,
-		"/opt/homebrew/bin/claude":                      true,
-		"/usr/local/bin/node":                           false,
-		"/Users/u/.local/share/claude/versions/latest":  false,
-		"/tmp/2.1.283":                                  false,
-		"/usr/bin/claude-code":                          false,
-		"":                                              false,
+		"/Users/u/.local/share/claude/versions/bundles/2.1.358@9f8e7d/claude.app/Contents/MacOS/claude": true,
+		"/Users/u/.local/share/claude/versions/bundles/2.1.358@9f8e7d/Claude.app/Contents/MacOS/Claude": true,
+		"/opt/homebrew/bin/claude":                     true,
+		"/usr/local/bin/node":                          false,
+		"/Users/u/.local/share/claude/versions/latest": false,
+		"/Users/u/.local/share/claude/versions/bundles/latest@9f8e7d/Claude.app/Contents/MacOS/Claude": false,
+		"/tmp/2.1.283":         false,
+		"/usr/bin/claude-code": false,
+		"":                     false,
 	} {
 		if got := IsClaudeExec(path); got != want {
 			t.Errorf("IsClaudeExec(%q) = %v, want %v", path, got, want)

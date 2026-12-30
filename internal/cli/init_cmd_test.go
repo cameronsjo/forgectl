@@ -165,55 +165,29 @@ func TestIntegration_Init_OwnerScaffoldsAreCommentedExamples(t *testing.T) {
 	}
 }
 
-// TestIntegration_Init_NetScaffoldNamesDefaultPublic covers issue #186: the
-// [net] scaffold's baked probe_host is a public host, and the template must
-// say so — an untouched scaffold is a no-op posture, but that posture should
-// not read as an internal-network default when it isn't one.
-func TestIntegration_Init_NetScaffoldNamesDefaultPublic(t *testing.T) {
-	h := newInitHarness(t)
-	h.run(t)
-
-	data, err := os.ReadFile(h.configPath())
-	if err != nil {
-		t.Fatalf("read config.toml: %v", err)
-	}
-	body := string(data)
-	netIdx := strings.Index(body, "[net]")
-	if netIdx == -1 {
-		t.Fatalf("config.toml missing [net] section; got:\n%s", body)
-	}
-	probeHostLine := body[netIdx:]
-	if end := strings.Index(probeHostLine, "\n\n"); end != -1 {
-		probeHostLine = probeHostLine[:end]
-	}
-	if !strings.Contains(probeHostLine, "public") {
-		t.Errorf("[net] scaffold does not name the baked probe_host default as public; got:\n%s", probeHostLine)
-	}
-}
-
 // TestIntegration_Init_PreservesExistingSection covers the append-if-absent
-// contract's core case: a hand-written [net] section (with its own comment)
+// contract's core case: a hand-written [clean] section (with its own comment)
 // must survive byte-for-byte, while every missing section — including the
 // host-scalar preamble, which must still land ahead of the hand-written
-// [net] table — gets added around it.
+// [clean] table — gets added around it.
 func TestIntegration_Init_PreservesExistingSection(t *testing.T) {
 	h := newInitHarness(t)
 	cfgPath := h.configPath()
 	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
 		t.Fatalf("mkdir config dir: %v", err)
 	}
-	handWritten := "# my hand-written net override, do not touch\n[net]\nprobe_host = \"10.0.0.1\"\nprobe_port = 8080\n"
+	handWritten := "# my hand-written clean override, do not touch\n[clean]\ndefault_root = \"~/Work\"\ndefault_type = \"go\"\n"
 	if err := os.WriteFile(cfgPath, []byte(handWritten), 0o644); err != nil {
 		t.Fatalf("write config.toml: %v", err)
 	}
 
 	stdout, _ := h.run(t)
 
-	if !strings.Contains(stdout, "already present: net") {
-		t.Errorf("stdout missing \"already present: net\"; got:\n%s", stdout)
+	if !strings.Contains(stdout, "already present: clean") {
+		t.Errorf("stdout missing \"already present: clean\"; got:\n%s", stdout)
 	}
-	if strings.Contains(stdout, "added:            net") {
-		t.Errorf("stdout claims [net] was added; it was already present; got:\n%s", stdout)
+	if strings.Contains(stdout, "added:            clean") {
+		t.Errorf("stdout claims [clean] was added; it was already present; got:\n%s", stdout)
 	}
 
 	data, err := os.ReadFile(cfgPath)
@@ -222,18 +196,18 @@ func TestIntegration_Init_PreservesExistingSection(t *testing.T) {
 	}
 	body := string(data)
 	if !strings.Contains(body, handWritten) {
-		t.Errorf("config.toml does not contain the hand-written [net] block verbatim after init; got:\n%s", body)
+		t.Errorf("config.toml does not contain the hand-written [clean] block verbatim after init; got:\n%s", body)
 	}
-	if strings.Count(body, "[net]") != 1 {
-		t.Errorf("config.toml has %d [net] headers after init, want exactly 1 (no duplicate); got:\n%s", strings.Count(body, "[net]"), body)
+	if strings.Count(body, "[clean]") != 1 {
+		t.Errorf("config.toml has %d [clean] headers after init, want exactly 1 (no duplicate); got:\n%s", strings.Count(body, "[clean]"), body)
 	}
 	// The host-scalar preamble is missing from the hand-written file, so init
-	// must prepend it — ahead of the hand-written [net] block, not folded
+	// must prepend it — ahead of the hand-written [clean] block, not folded
 	// into it.
-	netIdx := strings.Index(body, "[net]")
+	cleanIdx := strings.Index(body, "[clean]")
 	scalarIdx := strings.Index(body, "no_icons")
-	if scalarIdx == -1 || netIdx == -1 || scalarIdx > netIdx {
-		t.Errorf("host-scalar preamble must precede the pre-existing [net] block; scalarIdx=%d netIdx=%d, body:\n%s", scalarIdx, netIdx, body)
+	if scalarIdx == -1 || cleanIdx == -1 || scalarIdx > cleanIdx {
+		t.Errorf("host-scalar preamble must precede the pre-existing [clean] block; scalarIdx=%d cleanIdx=%d, body:\n%s", scalarIdx, cleanIdx, body)
 	}
 }
 

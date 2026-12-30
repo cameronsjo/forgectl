@@ -16,19 +16,15 @@ import (
 // $XDG_CONFIG_HOME or an unset $HOME does, replaces the logger with a no-op,
 // and hands Execute a root whose `resume snapshot` records that it ran. It
 // returns a pointer to that record and to whether the boundary was prepared.
-func stubEnvFailure(t *testing.T) (ran, boundary *bool) {
+func stubEnvFailure(t *testing.T) (ran *bool) {
 	t.Helper()
-	ran, boundary = new(bool), new(bool)
-	prevEnv, prevBoundary, prevLogger, prevRoot := captureEnvSnapshot, prepareLegacyBoundary, setupLogger, buildRoot
+	ran = new(bool)
+	prevEnv, prevLogger, prevRoot := captureEnvSnapshot, setupLogger, buildRoot
 	t.Cleanup(func() {
-		captureEnvSnapshot, prepareLegacyBoundary, setupLogger, buildRoot = prevEnv, prevBoundary, prevLogger, prevRoot
+		captureEnvSnapshot, setupLogger, buildRoot = prevEnv, prevLogger, prevRoot
 	})
 	captureEnvSnapshot = func() (config.EnvSnapshot, error) {
 		return config.EnvSnapshot{}, errors.New("resolve user config directory: path in $XDG_CONFIG_HOME is relative")
-	}
-	prepareLegacyBoundary = func(config.EnvSnapshot, config.MigrationFS) (*config.LegacyMigrationBoundary, error) {
-		*boundary = true
-		return nil, errors.New("sentinel")
 	}
 	setupLogger = func(config.Config) io.Closer { return io.NopCloser(nil) }
 	buildRoot = func(module.Deps) *cobra.Command {
@@ -43,7 +39,7 @@ func stubEnvFailure(t *testing.T) (ran, boundary *bool) {
 		root.AddCommand(resume)
 		return root
 	}
-	return ran, boundary
+	return ran
 }
 
 // TestExecute_EnvFailureStillRunsHookVerb pins #738 item 7: `resume
@@ -51,7 +47,7 @@ func stubEnvFailure(t *testing.T) (ran, boundary *bool) {
 // exit 0, but a CaptureEnvSnapshot failure returned before the config gate's
 // hook exemption could apply, so the hook exited 1 with nothing on stderr.
 func TestExecute_EnvFailureStillRunsHookVerb(t *testing.T) {
-	ran, boundary := stubEnvFailure(t)
+	ran := stubEnvFailure(t)
 	withArgs(t, "resume", "snapshot", "--quiet")
 
 	if err := Execute(context.Background()); err != nil {
@@ -60,16 +56,13 @@ func TestExecute_EnvFailureStillRunsHookVerb(t *testing.T) {
 	if !*ran {
 		t.Error("resume snapshot did not run")
 	}
-	if *boundary {
-		t.Error("the legacy boundary was prepared from an environment that failed to capture")
-	}
 }
 
 // TestExecute_EnvFailureStopsOtherVerbs is the control: every other verb
 // still stops at the failure, before the command tree is built.
 func TestExecute_EnvFailureStopsOtherVerbs(t *testing.T) {
 	for _, argv := range [][]string{{"resume"}, {"resume", "list"}, {"snapshot"}, {"config"}} {
-		ran, _ := stubEnvFailure(t)
+		ran := stubEnvFailure(t)
 		rootBuilt := false
 		inner := buildRoot
 		buildRoot = func(d module.Deps) *cobra.Command { rootBuilt = true; return inner(d) }

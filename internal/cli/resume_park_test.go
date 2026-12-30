@@ -60,7 +60,6 @@ func (f *cliParkEnv) ReadEntry(pid int) (resume.RegistryEntry, bool) {
 	e.SessionID = parkSID
 	return e, ok
 }
-func (f *cliParkEnv) Capture(string) error       { return nil }
 func (f *cliParkEnv) IsWorker(int) (bool, error) { return false, nil }
 func (f *cliParkEnv) Locate(context.Context, resume.OutdatedSession) (resume.ParkHost, string, error) {
 	return cliParkHost{f}, "t7", nil

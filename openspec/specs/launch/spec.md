@@ -125,16 +125,12 @@ forgectl SHALL choose the harness binary from the environment override (`FORGECT
 - **AND** no proxy value appears in the output
 
 ### Requirement: Unknown launch keys are named
-A key under `[launch]` that forgectl does not read MUST NOT pass silently. `forgectl launch` and `forgectl launch which` (with or without `--json`) SHALL name each such key on stderr and still run, and `forgectl launch doctor` MUST report a failing `config` check naming the keys and exit non-zero. When a legacy merge on the same run removed the keys from `config.toml`, the message MUST name the backup file that still holds them instead of pointing at `config.toml`.
+A key under `[launch]` that forgectl does not read MUST NOT pass silently. `forgectl launch` and `forgectl launch which` (with or without `--json`) SHALL name each such key on stderr and still run, and `forgectl launch doctor` MUST report a failing `config` check naming the keys and exit non-zero.
 
 #### Scenario: Misspelled allow_danger
 - **WHEN** `[launch.defaults]` sets `allow_dangr = false` and the operator runs `forgectl launch doctor`
 - **THEN** a failing check names `launch.defaults.allow_dangr`
 - **AND** doctor exits non-zero
-
-#### Scenario: Merge removes a misspelled key
-- **WHEN** `[launch.defaults]` sets `allow_dangr = false`, `claunch.conf` adds a key `config.toml` lacks, and the operator runs `forgectl launch which`
-- **THEN** stderr names `launch.defaults.allow_dangr` and the `config.toml.bak` file that still holds the line
 
 ### Requirement: Claude workers classify every shell command
 Every claude worker's `--settings` MUST carry `autoMode.classifyAllShell: true`, so an `auto` worker sends every shell command to Claude Code's classifier, including one an allow rule matches.
@@ -173,22 +169,6 @@ forgectl MUST record launches only when `[launch] usage_stats = true`. When on, 
 #### Scenario: Recorded row carries no context
 - **WHEN** collection is on and a launch execs claude
 - **THEN** the appended row holds only the seven named fields, with no directory, prompt, or argument
-
-### Requirement: Legacy claunch.conf migration is non-destructive
-On Unix, an automatic migration MUST refuse a `claunch.conf` that carries keys the launch schema does not model, leaving the source in place. Backups MUST never overwrite an existing `claunch.conf.bak`, and new config and backup files MUST be no broader than `0600`. `FORGECTL_SKIP_LEGACY_MIGRATE=1` SHALL select read-only fallback with no writes.
-
-#### Scenario: Unknown legacy key
-- **WHEN** `claunch.conf` holds a key with no `[launch]` field and the operator runs `forgectl launch migrate`
-- **THEN** the command names the key and exits non-zero
-- **AND** `claunch.conf` is left unchanged
-
-### Requirement: Legacy merge backs up config.toml before rewriting it
-A migration that merges into an existing `[launch]` table MUST first keep the previous `config.toml` bytes as `config.toml.bak`, never overwriting an existing one, and MUST leave `config.toml` and `claunch.conf` unchanged when it cannot.
-
-#### Scenario: Merge into an existing launch table
-- **WHEN** `config.toml` has a commented `[launch.defaults]` table and `claunch.conf` adds a key it lacks
-- **THEN** the previous `config.toml` is kept as `config.toml.bak` before the rewrite
-- **AND** the notice names that backup
 
 ### Requirement: Worker settings file merges into a claude worker's settings
 When `[launch.worker] settings` names a file (absolute, or `~/`-relative), a claude worker launch MUST read it as JSON and merge it into the worker's `--settings` document. A key forgectl already sets SHALL keep forgectl's value, and deny rules SHALL be the union of both lists. Codex and pi workers MUST NOT read the file.
@@ -379,7 +359,7 @@ When the first argument is listed in `passthrough_subcommands`, or is `--help`, 
 - **THEN** the argv is the `plan` arguments, then `-p hi`
 
 ### Requirement: Declared harness binary and file trust
-The binary SHALL be `bin` (absolute, or starting with `~/`), else the harness name on `PATH`. A launch MUST be refused when the config file that declares the harness is owned by someone other than the operator or root, or is writable by group or other, whether or not `bin` is set, and forgectl MUST NOT rewrite such a file. A legacy `claunch.conf` MUST NOT declare a harness.
+The binary SHALL be `bin` (absolute, or starting with `~/`), else the harness name on `PATH`. A launch MUST be refused when the config file that declares the harness is owned by someone other than the operator or root, or is writable by group or other, whether or not `bin` is set, and forgectl MUST NOT rewrite such a file.
 
 #### Scenario: Group-writable config
 - **WHEN** config.toml is group-writable and the profile's harness is a declared one with no `bin`
@@ -417,6 +397,21 @@ A launch of a declared harness SHALL be recorded with `harness` set to `custom`,
 - **WHEN** `permission_mode = "bypassPermissions"` on an `agy` launch
 - **THEN** the argv carries `--dangerously-skip-permissions` and omits `--sandbox`
 
+### Requirement: Antigravity skip-permissions posture
+`[launch.defaults]` and `[[launch.project]]` SHALL accept `agy_skip_permissions` (boolean, default `false`), and `forgectl launch` SHALL accept leading `--agy-skip-permissions` unless config sets `agy_skip_permissions = false` (refused on workers and handoffs). When active with `allow_danger` on a terminal, interactive `agy` postures SHALL emit `--dangerously-skip-permissions` instead of `--sandbox` while keeping `--mode`, and withhold it under `--no-danger`, non-TTY stdout, or print mode.
+
+#### Scenario: agy_skip_permissions preserves mode for Shift+Tab cycling
+- **WHEN** `permission_mode = "auto"`, `allow_danger = true`, and `agy_skip_permissions = true` (or `--agy-skip-permissions` is passed with no explicit `agy_skip_permissions = false` in config) on a terminal
+- **THEN** the argv carries `--dangerously-skip-permissions --mode auto` and omits `--sandbox`
+
+#### Scenario: Explicit agy_skip_permissions false in config wins over CLI flag
+- **WHEN** a profile sets `agy_skip_permissions = false` and the operator runs `forgectl launch --harness agy --agy-skip-permissions` on a terminal
+- **THEN** the argv carries `--sandbox` instead of `--dangerously-skip-permissions`
+
+#### Scenario: agy_skip_permissions withheld under no-danger, non-TTY, and print mode
+- **WHEN** `agy_skip_permissions = true` (or `--agy-skip-permissions` is passed) and the launch runs with `--no-danger`, `FORGECTL_LAUNCH_NO_DANGER=1`, `allow_danger = false`, non-terminal stdout, or `-p`
+- **THEN** the argv carries `--sandbox` and omits `--dangerously-skip-permissions`
+
 ### Requirement: Antigravity print and passthrough postures
 Print mode (`-p`, `--print`, `--prompt` in flag position before `--`) SHALL emit only mode flags and operator arguments with no banner. Administrative subcommands and `-h`/`--help`/`-v`/`--version` at `args[0]` (when not print mode) SHALL pass through byte-clean with no banner.
 
@@ -452,3 +447,50 @@ Print mode (`-p`, `--print`, `--prompt` in flag position before `--`) SHALL emit
 #### Scenario: Yolo refused under no-danger or allow_danger false
 - **WHEN** the operator runs `forgectl launch --no-danger --harness agy --yolo`, or the profile sets `allow_danger = false`
 - **THEN** the launch is refused with `ErrNoDanger` before binary resolution
+
+### Requirement: Launch profile injection
+When `[proxy] launch_profile` names a profile, `launch`, `resume`, `surface launch`, and the `pr` reviewer MUST inject that profile into the harness environment: set fields in both spellings, omitted fields removed. A launch profile's own `env` SHALL override the injected values, and a proxy variable it sets in only one spelling SHALL replace both injected spellings.
+
+#### Scenario: Stale shell value
+- **WHEN** the shell exports `ALL_PROXY` and the launch profile omits `all_proxy`
+- **THEN** the harness starts without `ALL_PROXY` or `all_proxy`
+
+#### Scenario: Profile env overrides one spelling
+- **WHEN** the launch profile injects `https_proxy` and `[launch.defaults] env` sets `HTTPS_PROXY`
+- **THEN** the harness starts with both `HTTPS_PROXY` and `https_proxy` set to the `env` value
+
+### Requirement: Launch profile refusals exit 2
+A launch MUST refuse with exit 2, before anything is written to disk, when `launch_profile` names no configured profile, names one that sets no values, sets a proxy with no `no_proxy`, or carries `user:pass@` credentials in a proxy URL. The error MUST NOT print the value.
+
+#### Scenario: Missing no_proxy
+- **WHEN** the launch profile sets `https_proxy` but no `no_proxy`
+- **THEN** `forgectl launch` exits 2 and tells the operator to add `no_proxy` with `localhost` and `127.0.0.1`
+
+#### Scenario: Credentials in URL
+- **WHEN** the launch profile sets `http_proxy = "http://u:p@proxy:8080"`
+- **THEN** the launch exits 2 without showing the URL
+
+### Requirement: Proxy values stay off display surfaces
+Proxy values MUST NOT be logged or rendered by any forgectl display surface: `forgectl config` redacts them, and `launch which` shows only variable names.
+
+#### Scenario: Inspect a launch
+- **WHEN** a launch profile is in effect and the operator runs `forgectl launch which`
+- **THEN** the injected proxy variable names appear and none of their values do
+
+### Requirement: Opt-in session telemetry
+When `[bench] telemetry = true`, sessions started by `launch`, `resume`, `surface launch` and the `pr` reviewer SHALL receive `CLAUDE_CODE_ENABLE_TELEMETRY=1`, `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_PROTOCOL` (defaults `http://localhost:16317` and `grpc`, overridable in `[bench]`), `OTEL_METRICS_EXPORTER=otlp`, `OTEL_LOGS_EXPORTER=otlp` and `OTEL_METRICS_INCLUDE_SESSION_ID=true`. With telemetry off (the default) none of them MUST be injected.
+
+#### Scenario: Telemetry off
+- **WHEN** `[bench] telemetry` is unset and a session is launched
+- **THEN** no OTLP variable is injected into its environment
+
+#### Scenario: Telemetry on
+- **WHEN** `[bench] telemetry = true` and `forgectl launch` starts a session
+- **THEN** the session's environment holds the six telemetry variables
+
+### Requirement: Launch profile overrides injected telemetry
+A launch profile's own `env` value SHALL take precedence over an injected telemetry default for the same variable, and `forgectl launch which` MUST name the injected variables without showing their values.
+
+#### Scenario: Profile sets the endpoint
+- **WHEN** telemetry is on and the launch profile sets `OTEL_EXPORTER_OTLP_ENDPOINT`
+- **THEN** the launched session uses the profile's value

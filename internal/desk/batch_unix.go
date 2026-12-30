@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/cameronsjo/forgectl/internal/privdir"
 )
 
 // Batch timing.
@@ -768,19 +770,8 @@ func (b *Batch) internalError(cause error) BatchResult {
 	return BatchResult{RC: 2, Reason: "internal", OK: ok, Failed: failed, Skipped: skipped}
 }
 
-// writeAtomic replaces p with data through a temp file and a rename.
+// writeAtomic replaces p with data through an O_EXCL temp file, fsync, rename,
+// and parent-directory fsync.
 func writeAtomic(p string, data []byte) error {
-	tmp := p + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, fileMode) //nolint:gosec // G304: a fixed name under the run's private dir
-	if err != nil {
-		return err
-	}
-	_, werr := f.Write(data)
-	if cerr := f.Close(); werr == nil {
-		werr = cerr
-	}
-	if werr != nil {
-		return werr
-	}
-	return os.Rename(tmp, p) //nolint:gosec // G703: p is a fixed name under the run's private dir, built by this package
+	return privdir.WriteFileAtomic(p, data, privdir.AtomicOpts{Perm: fileMode})
 }

@@ -3,11 +3,12 @@
 package launch
 
 import (
-	"errors"
 	"io"
 	"os"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/cameronsjo/forgectl/internal/privdir"
 )
 
 func init() {
@@ -38,13 +39,12 @@ func appendUsageRowUnix(base string, row []byte) error {
 		return err
 	}
 	defer lock.Close() //nolint:errcheck // lock file carries no buffered data
-	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		if errors.Is(err, unix.EWOULDBLOCK) {
-			return ErrUsageBusy
-		}
+	if ok, err := privdir.TryFlockFile(lock, true); err != nil {
 		return unsafeStore("lock the usage store: %s", err)
+	} else if !ok {
+		return ErrUsageBusy
 	}
-	defer unix.Flock(int(lock.Fd()), unix.LOCK_UN) //nolint:errcheck // closing releases it anyway
+	defer func() { _ = privdir.UnlockFile(lock) }()
 
 	data, err := openUsageFileAt(stateFD, usageDataName, unix.O_RDWR|unix.O_APPEND, true)
 	if err != nil {

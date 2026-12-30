@@ -470,26 +470,38 @@ const maxGitmodulesBytes = 1 << 20
 // declares dir (by its base name) as a submodule path. A missing, unreadable,
 // or oversized .gitmodules declares nothing.
 func isDeclaredSubmodule(dir string) bool {
-	parent, name := filepath.Dir(dir), filepath.Base(dir)
+	return declaredSubmodules(filepath.Dir(dir))[filepath.Base(dir)]
+}
+
+// declaredSubmodules parses parent's .gitmodules once and returns the set of
+// cleaned submodule path entries. A missing, unreadable, or oversized
+// .gitmodules returns nil.
+func declaredSubmodules(parent string) map[string]bool {
 	f, err := os.Open(filepath.Join(parent, ".gitmodules")) //nolint:gosec // G304: a file beside a directory under the operator's projects root
 	if err != nil {
-		return false
+		return nil
 	}
 	defer func() { _ = f.Close() }()
 	data, err := io.ReadAll(io.LimitReader(f, maxGitmodulesBytes+1))
 	if err != nil || len(data) > maxGitmodulesBytes {
-		return false
+		return nil
 	}
+	var subs map[string]bool
 	for _, line := range strings.Split(string(data), "\n") {
 		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
 		if !ok || strings.TrimSpace(key) != "path" {
 			continue
 		}
-		if filepath.Clean(strings.Trim(strings.TrimSpace(value), `"`)) == name {
-			return true
+		cleaned := filepath.Clean(strings.Trim(strings.TrimSpace(value), `"`))
+		if cleaned == "" || cleaned == "." {
+			continue
 		}
+		if subs == nil {
+			subs = make(map[string]bool)
+		}
+		subs[cleaned] = true
 	}
-	return false
+	return subs
 }
 
 // discoverWingCandidates walks a potential wing directory (Dir/<wing>) ONE
@@ -514,13 +526,24 @@ func discoverWingCandidates(wingDir string) []discoverCandidate {
 	if err != nil {
 		return nil
 	}
-	var out []discoverCandidate
+	var (
+		submodules     map[string]bool
+		submodulesRead bool
+		out            []discoverCandidate
+	)
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
 		}
 		child := filepath.Join(wingDir, e.Name())
-		if !isWingMember(child) {
+		if !isGitRepo(child) {
+			continue
+		}
+		if !submodulesRead {
+			submodules = declaredSubmodules(wingDir)
+			submodulesRead = true
+		}
+		if submodules[e.Name()] {
 			continue
 		}
 		out = append(out, discoverCandidate{e.Name(), child})

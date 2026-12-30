@@ -1,7 +1,6 @@
 package workerwatch
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cameronsjo/forgectl/internal/jsonl"
 	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
 )
@@ -345,14 +345,17 @@ func (c CLI) Events(ctx context.Context) EventStream {
 
 // ScanEvents reads an hc events stream from r and signals wake (never
 // blocking) for each event whose type is in wakeEvents. The first line, a
-// snapshot, is skipped. It returns when r ends or a line is unusable.
+// snapshot, is skipped even if it exceeds maxEventLine, and an oversized event
+// line is drained and skipped rather than killing the stream.
 func ScanEvents(r io.Reader, wake chan<- struct{}) {
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64<<10), maxEventLine)
+	sc := jsonl.NewScanner(r, maxEventLine)
 	first := true
 	for sc.Scan() {
 		if first {
 			first = false
+			continue
+		}
+		if sc.TooLong() {
 			continue
 		}
 		var ev struct {

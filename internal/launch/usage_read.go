@@ -1,11 +1,11 @@
 package launch
 
 import (
-	"bufio"
 	"encoding/json"
-	"errors"
 	"io"
 	"time"
+
+	"github.com/cameronsjo/forgectl/internal/jsonl"
 )
 
 // AggregateUsage streams a JSONL usage store and reduces it to the pinned v1
@@ -42,50 +42,20 @@ func AggregateUsage(r io.Reader, days *int64, now time.Time) (UsageAggregateV1, 
 		agg.Window = UsageWindow{Days: &windowDays, Cutoff: &cutoffText}
 	}
 
-	// One extra kilobyte over the row bound so a row of exactly
-	// MaxUsageRowBytes is readable in one slice rather than tripping the
-	// oversize path it is legitimately inside.
-	br := bufio.NewReaderSize(r, MaxUsageRowBytes+1024)
-	for {
-		line, err := br.ReadSlice('\n')
-		switch {
-		case errors.Is(err, bufio.ErrBufferFull):
-			agg.SkippedRows++
-			if discardErr := discardUsageRow(br); discardErr != nil {
-				return agg, nil
-			}
-			continue
-		case errors.Is(err, io.EOF):
-			if len(line) > 0 {
-				// An unterminated final row is a crash-partial write: the
-				// writer emits the newline as part of the same single write,
-				// so its absence proves the row never completed.
-				agg.SkippedRows++
-			}
-			return agg, nil
-		case err != nil:
-			// A read failure mid-scan leaves the aggregate provably partial,
-			// so the caller must not print it as a complete report.
-			return UsageAggregateV1{}, err
-		}
-
-		row := line[:len(line)-1]
-		if len(line) > MaxUsageRowBytes || !accumulateUsageRow(&agg, row, windowed, cutoff) {
+	// MaxUsageRowBytes includes the trailing newline, and an unterminated final
+	// row is a crash-partial write.
+	sc := jsonl.NewRawScanner(r, MaxUsageRowBytes-1)
+	for sc.Scan() {
+		if sc.TooLong() || !sc.Terminated() || !accumulateUsageRow(&agg, sc.Bytes(), windowed, cutoff) {
 			agg.SkippedRows++
 		}
 	}
-}
-
-// discardUsageRow drops the remainder of an oversized row without retaining
-// it, so the next row starts on a real boundary.
-func discardUsageRow(br *bufio.Reader) error {
-	for {
-		_, err := br.ReadSlice('\n')
-		if errors.Is(err, bufio.ErrBufferFull) {
-			continue
-		}
-		return err
+	if err := sc.Err(); err != nil {
+		// A read failure mid-scan leaves the aggregate provably partial, so
+		// the caller must not print it as a complete report.
+		return UsageAggregateV1{}, err
 	}
+	return agg, nil
 }
 
 // accumulateUsageRow folds one complete row into the aggregate. It reports

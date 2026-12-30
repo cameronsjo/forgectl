@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -556,19 +557,21 @@ func (p prepareThroughSystem) Prepare(id string) error {
 }
 
 func TestRunRestart_UnrenderableRelaunchRefusesBeforeTheSignal(t *testing.T) {
-	// The store already holds the session, so the relaunch line is the only
-	// thing Prepare can refuse on — the test reaches that guard and no other.
-	p := Paths{ClaudeHome: t.TempDir(), StoreDir: t.TempDir()}
-	if err := Save(p.StoreDir, &Record{ID: testSID, Cwd: "/w", LastSeen: time.Now()}); err != nil {
-		t.Fatal(err)
+	// A transcript exists on disk, so the relaunch line is the only thing
+	// Prepare can refuse on — the test reaches that guard and no other.
+	f := newFixture(t)
+	f.transcript(testSID, "/w", "main", "title")
+	if err := (SystemRestartEnv{paths: f.Paths, runner: &exec.FakeRunner{}, forgectl: "/x/forgectl"}).Prepare(testSID); err != nil {
+		t.Fatalf("control: a renderable line with a transcript on disk must prepare: %v", err)
 	}
-	if err := (SystemRestartEnv{paths: p, runner: &exec.FakeRunner{}, forgectl: "/x/forgectl"}).Prepare(testSID); err != nil {
-		t.Fatalf("control: a renderable line with a stored session must prepare: %v", err)
+	// And a session with neither transcript nor history refuses Prepare.
+	if err := (SystemRestartEnv{paths: f.Paths, runner: &exec.FakeRunner{}, forgectl: "/x/forgectl"}).Prepare("99999999-0000-0000-0000-000000000009"); err == nil {
+		t.Fatal("Prepare accepted a session with neither transcript nor history")
 	}
 	env := newFakeEnv()
 	var events []RestartEvent
 	var clock fakeClock
-	finals := RunRestart(context.Background(), prepareThroughSystem{env, SystemRestartEnv{paths: p, runner: &exec.FakeRunner{}}},
+	finals := RunRestart(context.Background(), prepareThroughSystem{env, SystemRestartEnv{paths: f.Paths, runner: &exec.FakeRunner{}}},
 		PlanRestart([]OutdatedSession{testSession()}, nil), clock.opts(&events))
 	if env.terminated != 0 || finals[0].State != StateSkipped || !strings.Contains(finals[0].Detail, "not stopped") {
 		t.Fatalf("terminated=%d final=%+v", env.terminated, finals[0])
@@ -629,4 +632,42 @@ func TestRestartHerdrBin(t *testing.T) {
 	if _, err := RestartOutdated(context.Background(), RestartRequest{HerdrBin: "herdr"}); err == nil {
 		t.Fatal("a relative herdr path was accepted")
 	}
+}
+
+// TestRestartOutdated_FailsHonestlyWhenHerdr09Absent verifies Rank 7: when
+// herdr 0.9 is absent (`ENOENT`) or its pane list fails with zero HERDR_PANE_ID
+// sessions (such as an Astrolabe/hc host), RestartOutdated returns an error
+// instead of silently reporting 0 panes as OutcomeOK / StateSkipped.
+func TestRestartOutdated_FailsHonestlyWhenHerdr09Absent(t *testing.T) {
+	f := newFixture(t)
+	pinPids(t, map[int]bool{4242: true})
+	cwd := t.TempDir()
+	f.registryFile(4242, testSID, cwd, "astrolabe-session")
+
+	t.Run("missing herdr binary fails immediately without subprocess", func(t *testing.T) {
+		missingHerdr := filepath.Join(t.TempDir(), "no-such-herdr")
+		_, err := RestartOutdated(context.Background(), RestartRequest{
+			Paths:     f.Paths,
+			Installed: "2.1.300",
+			Runner:    exec.OSRunner{},
+			HerdrBin:  missingHerdr,
+			Lookup:    func() PaneLookup { return func(int) string { return "" } },
+		})
+		if err == nil || !strings.Contains(err.Error(), "herdr 0.9 is not installed") {
+			t.Fatalf("err = %v, want missing herdr 0.9 error", err)
+		}
+	})
+
+	t.Run("failed herdr pane list with no HERDR_PANE_ID sessions fails honestly", func(t *testing.T) {
+		_, err := RestartOutdated(context.Background(), RestartRequest{
+			Paths:     f.Paths,
+			Installed: "2.1.300",
+			Runner:    &exec.FakeRunner{},
+			Lookup:    func() PaneLookup { return func(int) string { return "" } },
+			Panes:     func(context.Context) ([]HerdrPane, error) { return nil, errors.New("server_not_running") },
+		})
+		if err == nil || !strings.Contains(err.Error(), "none of 1 outdated session(s) carry HERDR_PANE_ID") {
+			t.Fatalf("err = %v, want failure naming absent HERDR_PANE_ID", err)
+		}
+	})
 }

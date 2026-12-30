@@ -2,10 +2,11 @@ package desk
 
 import (
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
-	"unicode/utf8"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
+	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
 // Output normalization and the private-step redaction table of the batch
@@ -14,24 +15,13 @@ import (
 // step wrote to STEP_OUT. Redaction reduces exposure; it is not a guarantee —
 // a value printed split across lines, encoded, or transformed gets through.
 
-var (
-	oscRe = regexp.MustCompile(`(?:\x1b\]|\x{9d})[^\x07\x1b\x{9c}]*(?:\x07|\x1b\\|\x{9c})?`)
-	csiRe = regexp.MustCompile(`(?:\x1b\[|\x{9b})[0-?]*[ -/]*[@-~]`)
-	escRe = regexp.MustCompile(`\x1b[@-Z\\\]^_]?`)
-	// C0 and C1 controls (keeping tab; lines arrive without "\n"), plus the
-	// invisible format characters that split a printed value without changing
-	// how it looks.
-	ctrlRe = regexp.MustCompile(`[\x00-\x08\x0b-\x1f\x7f-\x{9f}\x{ad}\x{34f}\x{180e}\x{200b}-\x{200f}\x{2028}-\x{202e}` +
-		`\x{2060}-\x{2064}\x{2066}-\x{2069}\x{3164}\x{fe00}-\x{fe0f}\x{feff}\x{e0000}-\x{e007f}]`)
-	markRe = regexp.MustCompile(`<redacted:OUT_[a-z][a-z0-9]*_[A-Za-z][A-Za-z0-9_]*>`)
-)
+var markRe = lazyregexp.New(`<redacted:OUT_[a-z][a-z0-9]*_[A-Za-z][A-Za-z0-9_]*>`)
 
-// isEscapeStart reports the characters the first stage of Clean keeps (ESC,
-// CSI, OSC), so the later stages can still recognize the sequence they begin.
-func isEscapeStart(s string) bool {
-	const esc, csi, osc = 0x1b, 0x9b, 0x9d
-	r, size := utf8.DecodeRuneInString(s)
-	return size == len(s) && (r == esc || r == csi || r == osc)
+// keepTabAndEscapeStarts preserves tab and the characters the first stage of
+// Clean leaves intact (ESC, CSI, OSC) so later stages recognize their escape
+// sequences.
+func keepTabAndEscapeStarts(r rune) bool {
+	return r == '\t' || r == '\n' || r == 0x1b || r == 0x9b || r == 0x9d
 }
 
 // redactMin is the shortest value the table replaces. Shorter values (a "1",
@@ -42,10 +32,7 @@ const redactMin = 6
 // characters. It runs before redaction, so a value split by color codes is
 // rejoined and still caught.
 func Normalize(text string) string {
-	text = oscRe.ReplaceAllString(text, "")
-	text = csiRe.ReplaceAllString(text, "")
-	text = escRe.ReplaceAllString(text, "")
-	return ctrlRe.ReplaceAllString(text, "")
+	return termsafe.StripControlsAndInvisibles(termsafe.StripANSI(text), true, true)
 }
 
 // Redactor replaces private-step output values of six or more characters
@@ -93,15 +80,8 @@ func (r *Redactor) Apply(text string) string {
 // by a later one.
 func Clean(r *Redactor, text string) string {
 	stages := []func(string) string{
-		func(t string) string {
-			return ctrlRe.ReplaceAllStringFunc(t, func(m string) string {
-				if isEscapeStart(m) {
-					return m
-				}
-				return ""
-			})
-		},
-		func(t string) string { return csiRe.ReplaceAllString(oscRe.ReplaceAllString(t, ""), "") },
+		func(t string) string { return termsafe.StripControlsExcept(t, keepTabAndEscapeStarts) },
+		termsafe.StripOSCAndCSI,
 		Normalize,
 	}
 	parts := []string{text} // odd indexes are marks

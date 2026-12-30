@@ -11,48 +11,38 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/cameronsjo/forgectl/internal/privdir"
 )
 
-// pathError renders a failed open of p. ELOOP (EMLINK on FreeBSD) is what
-// O_NOFOLLOW returns for a symlink: a refusal, not a missing file.
+// pathError renders a failed open of p.
 func pathError(p string, err error) error {
 	switch {
-	case errors.Is(err, unix.ELOOP), errors.Is(err, unix.EMLINK):
+	case errors.Is(err, privdir.ErrSymlink), errors.Is(err, unix.ELOOP), errors.Is(err, unix.EMLINK):
 		return fmt.Errorf("%s: %w: a symlink", clean(p), ErrRefused)
-	case errors.Is(err, unix.ENOENT):
+	case errors.Is(err, privdir.ErrNotRegular):
+		return fmt.Errorf("%s: %w: not a regular file", clean(p), ErrRefused)
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, unix.ENOENT):
 		return fmt.Errorf("%s: %w", clean(p), fs.ErrNotExist)
 	}
 	return fmt.Errorf("%s: %w", clean(p), err)
 }
 
-// openLog opens the regular file at p. The directory holding it is the
-// person's own choice and is followed as given; the file itself is opened
-// with O_NOFOLLOW (a symlink is refused) and O_NONBLOCK (a FIFO cannot hang
-// the open), then fstat'd so only a regular file is read.
+// openLog opens the regular file at p via privdir.OpenRegular.
 func openLog(p string) (*os.File, unix.Stat_t, error) {
 	var st unix.Stat_t
-	dir, err := unix.Open(filepath.Dir(p), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return nil, st, pathError(filepath.Dir(p), err)
-	}
-	fd, err := unix.Openat(dir, filepath.Base(p), unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-	_ = unix.Close(dir)
+	f, err := privdir.OpenRegular(p, privdir.RegularOpts{})
 	if err != nil {
 		return nil, st, pathError(p, err)
 	}
-	if err := unix.Fstat(fd, &st); err != nil {
-		_ = unix.Close(fd)
+	if err := unix.Fstat(int(f.Fd()), &st); err != nil { //nolint:gosec // G115: descriptor fits int
+		_ = f.Close()
 		return nil, st, pathError(p, err)
 	}
-	if st.Mode&unix.S_IFMT != unix.S_IFREG {
-		_ = unix.Close(fd)
-		return nil, st, fmt.Errorf("%s: %w: not a regular file", clean(p), ErrRefused)
-	}
-	return os.NewFile(uintptr(fd), p), st, nil //nolint:gosec // G115: fd >= 0 here
+	return f, st, nil
 }
 
 func mtimeOf(st *unix.Stat_t) time.Time {

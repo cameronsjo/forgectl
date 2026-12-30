@@ -9,41 +9,52 @@ import (
 	"os"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/cameronsjo/forgectl/internal/privdir"
 )
 
-// openPrivateFile opens path for reading when it is a regular file, owned by
-// this user, that group and others have no access to. The checks run on the
-// open descriptor, so the file cannot be swapped after them. O_NONBLOCK keeps
-// a FIFO from hanging the open; it is refused as not regular.
+var privateEnvFileOpts = privdir.RegularOpts{
+	RequireOwnUID:     true,
+	RequireSingleLink: true,
+	ForbidPermMask:    0o077,
+}
+
+// openPrivateFile opens path for reading when it is a single-link regular file,
+// owned by this user, that group and others have no access to.
 func openPrivateFile(path string) (*os.File, error) {
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-	if errors.Is(err, unix.ELOOP) {
-		return nil, errors.New("is a symlink; name the file itself")
-	}
+	f, err := privdir.OpenRegular(path, privateEnvFileOpts)
 	if err != nil {
-		return nil, err
-	}
-	f := os.NewFile(uintptr(fd), path)
-	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
-		_ = f.Close()
-		return nil, err
-	}
-	if err := checkPrivateStat(&st, os.Geteuid()); err != nil {
-		_ = f.Close()
-		return nil, err
+		return nil, mapPrivateFileErr(err)
 	}
 	return f, nil
 }
 
 func checkPrivateStat(st *unix.Stat_t, euid int) error {
-	switch {
-	case st.Mode&unix.S_IFMT != unix.S_IFREG:
-		return errors.New("is not a regular file")
-	case int64(st.Uid) != int64(euid):
-		return errors.New("belongs to another user")
-	case st.Mode&0o077 != 0:
-		return fmt.Errorf("group or others can access it (mode %s); run chmod 600 on it", fs.FileMode(st.Mode&0o777))
+	if st.Nlink == 0 {
+		cp := *st
+		cp.Nlink = 1
+		st = &cp
+	}
+	if err := privdir.CheckRegularStat(st, euid, privateEnvFileOpts); err != nil {
+		return mapPrivateFileErr(err)
 	}
 	return nil
+}
+
+func mapPrivateFileErr(err error) error {
+	var pe *privdir.PermError
+	switch {
+	case errors.Is(err, privdir.ErrSymlink):
+		return errors.New("is a symlink; name the file itself")
+	case errors.Is(err, privdir.ErrNotRegular):
+		return errors.New("is not a regular file")
+	case errors.Is(err, privdir.ErrWrongOwner):
+		return errors.New("belongs to another user")
+	case errors.Is(err, privdir.ErrHardlinked):
+		return errors.New("has multiple hard links; copy it to a single private file")
+	case errors.As(err, &pe):
+		return fmt.Errorf("group or others can access it (mode %s); run chmod 600 on it", fs.FileMode(pe.Mode&0o777))
+	default:
+		return err
+	}
 }

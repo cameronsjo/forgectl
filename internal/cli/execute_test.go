@@ -16,6 +16,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 	"github.com/cameronsjo/forgectl/internal/theme"
+	"github.com/cameronsjo/forgectl/internal/tui"
 )
 
 func TestInteractiveTTY_RequiresBothDescriptors(t *testing.T) {
@@ -98,8 +99,6 @@ func TestUnknownVerbReturnsCobraError(t *testing.T) {
 // hands the same argv to the same execCommand a typed invocation uses —
 // launchIntercept and the extension rungs apply either way.
 func TestRunHubVerb_MatchesTypedDispatch(t *testing.T) {
-	t.Setenv(skipLegacyMigrateEnv, "1") // skip the migration side-effects; not what this test is about
-
 	deps := module.Deps{Runner: &exec.FakeRunner{}, Theme: theme.Default()}
 	argv := []string{"launch", "which"}
 
@@ -332,5 +331,85 @@ func TestTermsafeErrorHandler_CapsAWrappedPathError(t *testing.T) {
 	termsafeErrorHandler(&again, fang.Styles{}, termsafe.Error(wrapped))
 	if again.String() != got {
 		t.Errorf("root handler is not idempotent:\n%q\nthen\n%q", got, again.String())
+	}
+}
+
+func TestExecCommand_GuardsCompletionInit(t *testing.T) {
+	deps := module.Deps{Runner: &exec.FakeRunner{}, Theme: theme.Default()}
+	hasCompletion := func(root *cobra.Command) bool {
+		for _, c := range root.Commands() {
+			if c.Name() == "completion" {
+				return true
+			}
+		}
+		return false
+	}
+
+	for _, argv := range [][]string{{"version"}, {"--version"}} {
+		root := newRootForArgs(deps, argv)
+		root.SetOut(new(bytes.Buffer))
+		root.SetErr(new(bytes.Buffer))
+		if err := execCommand(context.Background(), root, argv, deps.Theme); err != nil {
+			t.Fatalf("execCommand(%q): %v", argv, err)
+		}
+		if hasCompletion(root) {
+			t.Errorf("execCommand(%q) initialized completion commands unnecessarily", argv)
+		}
+	}
+
+	for _, argv := range [][]string{{"completion", "zsh"}, {"--help"}} {
+		root := newRootForArgs(deps, argv)
+		root.SetOut(new(bytes.Buffer))
+		root.SetErr(new(bytes.Buffer))
+		if err := execCommand(context.Background(), root, argv, deps.Theme); err != nil {
+			t.Fatalf("execCommand(%q): %v", argv, err)
+		}
+		if !hasCompletion(root) {
+			t.Errorf("execCommand(%q) did not initialize completion command", argv)
+		}
+	}
+
+	// An unknown top-level typo of "completion" still suggests "completion".
+	typoRoot := newRootForArgs(deps, []string{"completio"})
+	var stderr bytes.Buffer
+	typoRoot.SetOut(new(bytes.Buffer))
+	typoRoot.SetErr(&stderr)
+	if err := execCommand(context.Background(), typoRoot, []string{"completio"}, deps.Theme); err == nil {
+		t.Fatal("completio unexpectedly succeeded")
+	}
+	if !strings.Contains(stderr.String(), "completion") {
+		t.Errorf("typo stderr %q lacks suggestion for completion", stderr.String())
+	}
+}
+
+func TestExecute_RouteTUIBuildsRootOnce(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", "")
+
+	prevTTY, prevDumb, prevRoot, prevHub := isInteractiveTTY, termIsDumb, buildRoot, runHubTUI
+	t.Cleanup(func() {
+		isInteractiveTTY, termIsDumb, buildRoot, runHubTUI = prevTTY, prevDumb, prevRoot, prevHub
+	})
+
+	builds := 0
+	isInteractiveTTY = func() bool { return true }
+	termIsDumb = func() bool { return false }
+	buildRoot = func(deps module.Deps) *cobra.Command {
+		builds++
+		return prevRoot(deps)
+	}
+	runHubTUI = func(_ context.Context, opts tui.RunOptions) (tui.Action, error) {
+		if len(opts.Hub) == 0 {
+			t.Error("routeTUI received an incomplete hub with no entries")
+		}
+		return tui.Action{Kind: tui.ActionNone}, nil
+	}
+
+	withArgs(t)
+	if err := Execute(context.Background()); err != nil {
+		t.Fatalf("Execute() on bare TUI route = %v", err)
+	}
+	if builds != 1 {
+		t.Errorf("routeTUI called buildRoot %d times, want 1", builds)
 	}
 }

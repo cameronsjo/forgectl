@@ -5,10 +5,9 @@ import (
 	"time"
 )
 
-// This file decides which old ledger rows and status cache entries `surface
-// prune` removes: closed rows whose worktree and terminal are gone, and cache
-// entries, older than a cutoff. A row stays when either cannot be checked.
-// Prune never removes a worktree.
+// This file decides which old ledger rows `surface prune` removes: closed rows
+// whose worktree and terminal are gone, older than a cutoff. A row stays when
+// either cannot be checked. Prune never removes a worktree.
 
 // PruneLedger is one ledger as prune read it.
 type PruneLedger struct {
@@ -23,9 +22,6 @@ type PruneInput struct {
 	Now       time.Time
 	OlderThan time.Duration
 	Ledgers   []PruneLedger
-	// Cache is the status cache's entries. One older than the cutoff goes:
-	// an entry serves only the head it names, and rows do not record heads.
-	Cache []StatusCacheEntry
 	// WorktreeHeld says what still holds the worktree at path for the row
 	// name of the ledger id, and what to do about it; "" means it is proven
 	// gone, and an error means it cannot say. It is asked only for a closed
@@ -40,7 +36,6 @@ type PruneInput struct {
 // Prune item kinds.
 const (
 	PruneKindLedger = "ledger"
-	PruneKindCache  = "status-cache"
 )
 
 // PruneItem is one row prune removes or keeps, with the reason.
@@ -49,23 +44,19 @@ type PruneItem struct {
 	Name    string `json:"name"`
 	Repo    string `json:"repo"`
 	Session string `json:"session,omitempty"`
-	// State is the ledger stage, or "cached".
+	// State is the ledger stage.
 	State string `json:"state"`
 	// At is the ledger row's closed_at (started_at for a row closed before
-	// closed_at was recorded), or when the cache entry was written.
+	// closed_at was recorded).
 	At     time.Time `json:"at"`
 	Reason string    `json:"reason"`
 
 	ledgerRow Row
 	ledgerID  LedgerID
-	cache     StatusCacheEntry
 }
 
 // LedgerRow is the ledger row a ledger item names, and its ledger.
 func (it PruneItem) LedgerRow() (LedgerID, Row) { return it.ledgerID, it.ledgerRow }
-
-// CacheEntry is the status cache entry a cache item names.
-func (it PruneItem) CacheEntry() StatusCacheEntry { return it.cache }
 
 // PrunePlan is what a prune removes and keeps.
 type PrunePlan struct {
@@ -98,13 +89,6 @@ func PlanPrune(in PruneInput) PrunePlan {
 			} else {
 				p.Keep = append(p.Keep, it)
 			}
-		}
-	}
-
-	for _, e := range in.Cache {
-		if e.ModTime.Before(cutoff) {
-			p.Remove = append(p.Remove, PruneItem{Kind: PruneKindCache, Name: e.Head, State: "cached", At: e.ModTime,
-				Reason: "written " + e.ModTime.UTC().Format(time.RFC3339) + ", older than the cutoff", cache: e})
 		}
 	}
 	return p

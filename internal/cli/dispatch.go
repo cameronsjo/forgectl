@@ -15,12 +15,17 @@ type argvForgiveness struct {
 	resolver *forgive.Resolver
 }
 
+// hasArgvTokens reports whether any manifest in allModules() declares
+// ArgvTokens. None does today (ADR-0005), so normalizeArgs short-circuits
+// without allocating the module registry on every startup; TestHasArgvTokens
+// pins this flag to allModules() so adding the first ArgvTokens module forces
+// flipping it in the same diff.
+var hasArgvTokens = false
+
 // argvModules derives the forgiveness table from the module registry: only
 // manifests declaring ArgvTokens participate. None does today;
 // extending argv forgiveness to every module is a flagged opt-in follow-on
-// (ADR-0005), so the table is empty. NOTE for the first ArgvTokens module: the loop
-// below and a resolver over a nil SubAliases map are currently unexercised —
-// add dedicated argvModules() tests alongside that module.
+// (ADR-0005), so the table is empty.
 func argvModules() []argvForgiveness {
 	var out []argvForgiveness
 	for _, m := range allModules() {
@@ -49,8 +54,13 @@ func argvModules() []argvForgiveness {
 func normalizeArgs(args []string) []string {
 	out := make([]string, len(args))
 	copy(out, args)
+	if !hasArgvTokens || len(out) == 0 {
+		return out
+	}
+	return normalizeArgsWith(out, argvModules())
+}
 
-	mods := argvModules()
+func normalizeArgsWith(out []string, mods []argvForgiveness) []string {
 	for i, tok := range out {
 		if tok == "--" {
 			break // POSIX end-of-flags: everything after is positional, leave it

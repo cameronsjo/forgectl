@@ -24,8 +24,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 func TestDirPin_OpenRegular_RefusesSwappedEntries(t *testing.T) {
@@ -277,14 +275,14 @@ func TestOpenatCreate_ConcurrentSameName(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-start
-				fd, err := openatCreate(pin.fd, name, unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+				f, err := pin.openLock(name)
 				if err != nil {
 					mu.Lock()
 					failures = append(failures, err)
 					mu.Unlock()
 					return
 				}
-				_ = unix.Close(fd)
+				_ = f.Close()
 			}()
 		}
 		close(start)

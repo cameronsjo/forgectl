@@ -4,15 +4,16 @@ package desk
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 const ttyDevice = "/dev/tty"
 
 // assignmentRe matches a "NAME=value" word, which may come before a command.
-var assignmentRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\+?=`)
+var assignmentRe = lazyregexp.New(`^[A-Za-z_][A-Za-z0-9_]*\+?=`)
 
 // ttyStdinWarnings are the warnings for a TTY item's script: one per line that
 // redirects a command's stdin from /dev/tty. The item already runs on its own

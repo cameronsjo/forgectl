@@ -52,7 +52,7 @@ func launchExecProbe(t *testing.T, dir, harness string, args []string) launchRun
 	t.Cleanup(func() { execHarness = prevExec })
 
 	run.out = captureStdio(t, func() {
-		if err := launchExec(nil, usageConfig(t, harness, false), args); err != nil {
+		if err := launchExec(usageConfig(t, harness, false), args); err != nil {
 			t.Errorf("launchExec: %v", err)
 		}
 	})
