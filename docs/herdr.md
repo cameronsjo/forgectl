@@ -1,47 +1,34 @@
 # herdr
 
-`internal/herdr` is forgectl's client for the herdr session the process runs in. It shells to the `herdr` CLI through `exec.Runner`. It backs the herdr 0.9 reads and desk layout helpers; `herdr.AppClient` drives `herdr-app` for review space lookup and session resume/park. Workers and reviews run on herdr-core instead, through `internal/surface/hcadapter` ([below](#herdr-core-hc-workers)).
+`internal/herdr` is forgectl's client for the herdr 0.9 session the process runs in. It shells to the `herdr` CLI through `exec.Runner` and backs the herdr 0.9 reads and desk layout helpers. `internal/herdrapp` drives `herdr-app` for review space lookup, notifications, and session resume/park. Workers and reviews run on herdr-core instead, through `internal/surface/hcadapter` ([below](#herdr-core-hc-workers)).
 
 ## Requirements
 
 - **A herdr pane.** `CheckSession` requires `HERDR_ENV=1` and a `HERDR_SOCKET_PATH` that names an existing socket. herdr exports both into every pane it hosts. It runs no herdr command, so a read-only caller needs nothing else.
-- **Or a herdr-app terminal.** `herdr.DetectHost` reads `HC_TERMINAL_ID` (and none of the `HERDR_*` variables) as herdr-app, and `herdr.AppClient` then reads `herdr-app ls` and drives `herdr-app do` (`tab.new`, `pane.close`). The worker launch path never calls herdr-app.
-- **The `cameronsjo/herdr` fork for `tab move`.** Upstream herdr has no `tab move`, and the fork hides it from `herdr tab --help`. `CheckFork` runs `herdr tab move --help` and accepts only a usage line at the start of a line (`usage: herdr tab move ...`, matched case-insensitively so a clap-style `Usage:` also passes). Anything else returns `ErrForkRequired`. Run it after `CheckSession`, before a mutation.
-- **`CheckFork` checks the CLI, not the server.** A fork CLI talking to a server still running an older binary passes the check and fails at `MoveTab` with a typed `*herdr.Error`. Restart the herdr server after upgrading the binary. The client does not translate that server error into `ErrForkRequired`: herdr's code for a missing verb could not be measured without a stock binary.
+- **Or a herdr-app terminal.** `herdrapp.DetectHost` reads `HC_TERMINAL_ID` (and none of the `HERDR_*` variables) as herdr-app, and `herdrapp.AppClient` then reads `herdr-app ls` and drives `herdr-app do` (`tab.new`, `pane.close`). The worker launch path never calls herdr-app.
 - **`CheckSession` reads the environment you give it.** Pass a lookup that matches the environment of the `Runner` you will use. If the `Runner` pins a different `HERDR_SOCKET_PATH`, the lookup must reflect that pin, or the gate checks the wrong socket.
-- **Call `CheckFork` once.** It spawns `herdr` each time, and the answer does not change within a process.
 
 ## Failure shapes
 
 | What happens | What the client returns |
 |---|---|
 | herdr fails (exit 1, JSON on stderr) | `*herdr.Error{Code, Message}`; match on `Code` (`workspace_not_found`, `pane_not_found`, `server_not_running`, ...). It unwraps to the `*exec.CommandError` |
-| herdr exits 0 but its reply is the error envelope | the same `*herdr.Error`, unwrapping to nil because no command failed. This holds for every call that reads its reply, including `MoveWorkspace`, `FocusWorkspace`, and `FocusTab` |
+| herdr exits 0 but its reply is the error envelope | the same `*herdr.Error`, unwrapping to nil because no command failed |
 | stderr is truncated, has log lines before the JSON, or is not JSON | the wrapped `*exec.CommandError` (never an `*Error` with an empty code) |
 | the child was killed or timed out (exit -1), even with an error object on stderr | the wrapped `*exec.CommandError`, never an `*Error`. The runner reports a kill as `signal: killed`, not as `context.DeadlineExceeded`, so tell a timeout by checking `ctx.Err()` |
-| `tab move` exits 0 with `move_result.changed=false` | `*herdr.Declined{Reason}`, for example `last_tab_in_workspace` |
-| a move reply that lacks `move_result` (except an index move), lacks `changed`, or names no tab or workspace | an error; `MoveTab` fails closed |
-| the response has no `result`, or a list reply lacks its list (`panes`, `tabs`, ...) | an error. A renamed key must not read as an empty session; an empty `[]` is fine |
-
-`pane read` is the one call that prints raw text on success, so `ReadPane` returns stdout without decoding it. `exec.Runner` trims trailing newlines, so trailing blank terminal rows are not preserved. The text is whatever another pane displays: it can hold secrets typed or printed there, and terminal control sequences, so do not log it or render it to a terminal unfiltered.
+| the response has no `result`, or a list reply lacks its list (`panes`, `agents`, ...) | an error. A renamed key must not read as an empty session; an empty `[]` is fine |
 
 `Error.Error()` and `Declined.Error()` escape control characters in herdr's text, because herdr can echo pane-controlled values (labels, titles) in a message. `Code` stays as herdr sent it; `Message` and `Reason` are stored redacted.
 
-`MoveWorkspace`, `FocusWorkspace`, and `FocusTab` read only herdr's error envelope from a successful exit: no success reply for them has been captured. If herdr declines one quietly the way `tab move` does (`changed:false`), the client cannot report it yet.
-
 ## Shared wire decoding
 
-`internal/herdr/wire` is the one reader of herdr's reply envelopes, used by this client: the error envelope (`DecodeError`), the `result` envelope (`DecodeResult`, where a missing or null `result` fails closed), and the operand floor (`CheckOperand`: non-empty, no leading `-`, at most 64 bytes, valid UTF-8, and none of the control, bidi, or invisible characters the hub picker refuses, except ZWJ, ZWNJ, and the VS15/VS16 presentation selectors, which real labels carry in emoji and Indic or Persian text). Envelope keys (`error`, `code`, `message`, `result`) match by exact name, and so do the result's own top-level members: a case-folded `ERROR` or `Workspaces` fails closed rather than reading as herdr's key. `CheckOperand` checks the client's ids and labels and the `[herdr.organize]` labels in config, so a dry run cannot promise a move the client then refuses. The tests run against the captured fixtures in `internal/herdr/testdata`, including the `changed_*_envelope.json` pair, so a change to herdr's envelope shows up there.
+`internal/herdr/wire` is the one reader of herdr's reply envelopes, used by this client: the error envelope (`DecodeError`), the `result` envelope (`DecodeResult`, where a missing or null `result` fails closed), and the operand floor (`CheckOperand`: non-empty, no leading `-`, at most 64 bytes, valid UTF-8, and none of the control, bidi, or invisible characters the hub picker refuses, except ZWJ, ZWNJ, and the VS15/VS16 presentation selectors, which real labels carry in emoji and Indic or Persian text). Envelope keys (`error`, `code`, `message`, `result`) match by exact name, and so do the result's own top-level members: a case-folded `ERROR` or `Workspaces` fails closed rather than reading as herdr's key. `CheckOperand` checks the client's ids and labels before calling herdr. The tests run against the captured fixtures in `internal/herdr/testdata`, including the `changed_*_envelope.json` pair, so a change to herdr's envelope shows up there.
 
-## Ids move
+## Ids and focus
 
-Moving a tab between workspaces renumbers the tab and its panes. `MoveResult.TabID` is the id after the move; the id you passed in is stale. It is not known whether herdr reuses a freed id, so re-list after every mutation and resolve a target by `terminal_id` immediately before acting on it. The one measured exception is an index move (`tab move --index`): it keeps every tab id, and its reply carries the workspace's tab list in the new order, so that list can stand in for a re-list as long as it holds the moved tab (`testdata/move_index.json`). `terminal_id` is stable across moves. Only `Panes()` and `Agents()` carry it (with the pane's `tab_id`); `Tabs()` and `TabGet()` do not, so join through `Panes()`.
+`terminal_id` is stable across workspace moves, and both `Panes()` and `Agents()` carry it (with the pane's `tab_id`).
 
-There is no `FocusPane`. herdr's `pane focus` is directional only, so `FocusTab` is the finest focus grain available by id.
-
-## Logging
-
-`exec.OSRunner` logs any non-zero exit at `ERROR`, including the probe's expected exit 2. A caller that runs `CheckFork` will see one `ERROR` line per call even on success.
+There is no `FocusPane`. herdr's `pane focus` is directional only.
 
 ## Testing
 
@@ -55,9 +42,9 @@ That test is read-only.
 
 ## Worker readiness
 
-`internal/herdr/ready` decides whether a coordinator worker's harness is at its input prompt, for `forgectl surface ready`. It is a pure function of the terminal's visible text and the status its host reports. For an hc worker that is hc's own status and the harness's prompt pattern ([Status](#herdr-core-hc-workers)): hc must report `idle` or `done`, no dialog may be on screen, and the harness's own prompt must be.
+`internal/surface/ready` decides whether a coordinator worker's harness is at its input prompt, for `forgectl surface ready`. It is a pure function of the terminal's visible text and the status its host reports. For an hc worker that is hc's own status and the harness's prompt pattern ([Status](#herdr-core-hc-workers)): hc must report `idle` or `done`, no dialog may be on screen, and the harness's own prompt must be.
 
-The predicates are TOML (`internal/herdr/ready/predicates.toml`), compiled into the binary and replaceable by `<config dir>/surface-ready.toml` (see [configuration.md](configuration.md)). Blocking patterns are broad, because a false match only makes the worker wait. Prompt patterns are strict, because a false match lets forgectl type into a dialog. The fixtures in `internal/herdr/ready/testdata` are live captures from Claude Code 2.1.289, Codex 0.160.0 and npm on herdr 0.9.1, Codex 0.162.1 and Pi 1.0.4 on herdr 0.9.3, plus the folder-trust dialog from Claude Code 2.1.346. Claude Code 2.1.341 lower-cased the key hints in dialog footers, and the table matches both spellings; the lower-case permission prompt fixture is inferred from that changelog entry, not captured. Rows the TOML marks `uncaptured` have no fixture yet.
+The predicates are TOML (`internal/surface/ready/predicates.toml`), compiled into the binary and replaceable by `<config dir>/surface-ready.toml` (see [configuration.md](configuration.md)). Blocking patterns are broad, because a false match only makes the worker wait. Prompt patterns are strict, because a false match lets forgectl type into a dialog. The fixtures in `internal/surface/ready/testdata` are live captures from Claude Code 2.1.289, Codex 0.160.0 and npm on herdr 0.9.1, Codex 0.162.1 and Pi 1.0.4 on herdr 0.9.3, plus the folder-trust dialog from Claude Code 2.1.346. Claude Code 2.1.341 lower-cased the key hints in dialog footers, and the table matches both spellings; the lower-case permission prompt fixture is inferred from that changelog entry, not captured. Rows the TOML marks `uncaptured` have no fixture yet.
 
 Two Claude Code screens trip a worker that looks idle. After a turn in auto mode, Claude Code can draw a "Teach auto mode about your environment?" dialog above the input box; it takes every keystroke, so the verdict is `blocked` (`auto-mode setup dialog`). A worker repo can turn it off with `"skillOverrides": {"auto-mode-setup": "off"}` in its `.claude/settings.json`. An empty box can also show a dim example prompt (`Try "…"`); screen text cannot tell it from typed input, so the table matches it by shape and reports no input. The example prompt does not show every time. After a turn Claude Code can also draw a predicted next prompt there, dim and free-form ("yes, make the fix and add the test"), which no shape tells from a typed draft, and one Escape clears neither (measured on Claude Code 2.1.357). So every claude worker starts with `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false` in its environment, over the profile's env (forgectl#1471). A worker launched before that has the suggestions on until it is relaunched, and `brief` refuses it while one shows.
 

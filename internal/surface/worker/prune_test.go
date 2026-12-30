@@ -129,9 +129,9 @@ func TestPlanPruneKeepsRowsNotClosed(t *testing.T) {
 	}
 }
 
-// A ledger row or cache entry exactly at the cutoff stays; one second past
-// it goes, and the item carries the row or entry the caller removes.
-func TestPlanPruneLedgerAndCacheCutoffBoundary(t *testing.T) {
+// A ledger row exactly at the cutoff stays; one second past it goes, and the
+// item carries the row the caller removes.
+func TestPlanPruneLedgerCutoffBoundary(t *testing.T) {
 	now := pruneT0.Add(60 * 24 * time.Hour)
 	at := now.Add(-pruneAge)
 	p := PlanPrune(PruneInput{Now: now, OlderThan: pruneAge, TerminalGone: terminalGone,
@@ -140,16 +140,12 @@ func TestPlanPruneLedgerAndCacheCutoffBoundary(t *testing.T) {
 			closedRow(ledgerRow("at", "", StageClosed, at, false), at),
 			closedRow(ledgerRow("past", "", StageClosed, at, false), at.Add(-time.Second)),
 		}}},
-		Cache: []StatusCacheEntry{{Head: "head-at", ModTime: at}, {Head: "head-past", ModTime: at.Add(-time.Second)}},
 	})
-	if got := pruneNames(p.Remove); got != "ledger:past,status-cache:head-past" {
+	if got := pruneNames(p.Remove); got != "ledger:past" {
 		t.Fatalf("remove %s", got)
 	}
 	if id, row := p.Remove[0].LedgerRow(); id != pruneID || row.Name != "past" {
 		t.Fatalf("ledger item names %v %q", id, row.Name)
-	}
-	if e := p.Remove[1].CacheEntry(); e.Head != "head-past" {
-		t.Fatalf("cache item names %q", e.Head)
 	}
 }
 
@@ -170,7 +166,6 @@ func TestPlanPruneAsksAboutTheTerminal(t *testing.T) {
 			ledgerRow("running", "", StageLaunched, old, true),
 			withWT(closedRow(ledgerRow("kept-worktree", "", StageClosed, old, true), old), "/wt/present"),
 		}}},
-		Cache: []StatusCacheEntry{{Head: "h", ModTime: old}},
 		WorktreeHeld: func(_ LedgerID, _, path string) (string, error) {
 			if path == "/wt/present" {
 				return "still exists", nil
@@ -186,7 +181,7 @@ func TestPlanPruneAsksAboutTheTerminal(t *testing.T) {
 		},
 	}
 	p := PlanPrune(in)
-	if got := pruneNames(p.Remove); got != "ledger:gone,ledger:untimed,status-cache:h" {
+	if got := pruneNames(p.Remove); got != "ledger:gone,ledger:untimed" {
 		t.Fatalf("remove %s", got)
 	}
 	if got := pruneReason(t, p.Remove, PruneKindLedger, "gone"); !strings.HasSuffix(got, "; terminal gone") {
@@ -201,7 +196,7 @@ func TestPlanPruneAsksAboutTheTerminal(t *testing.T) {
 
 	in.TerminalGone = nil
 	p = PlanPrune(in)
-	if got := pruneNames(p.Remove); got != "status-cache:h" {
+	if got := pruneNames(p.Remove); got != "" {
 		t.Fatalf("with no way to ask: remove %s", got)
 	}
 	if got := pruneReason(t, p.Keep, PruneKindLedger, "gone"); !strings.Contains(got, "terminal cannot be checked") {

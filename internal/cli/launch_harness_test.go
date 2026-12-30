@@ -114,21 +114,6 @@ func TestDeclaredHarness_CLI(t *testing.T) {
 	if out, stderr, err = run("launch", "--", "task"); err == nil || !strings.Contains(stderr, "not trusted") {
 		t.Errorf("a config others can write chose a harness: %v\n%s%s", err, out, stderr)
 	}
-
-	// Merging a legacy file rewrites config.toml as a private file, which must
-	// not turn that harness into a trusted one.
-	legacy := filepath.Join(tmp, ".config", "claunch", "claunch.conf")
-	if err := os.MkdirAll(filepath.Dir(legacy), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(legacy, []byte("[[project]]\nmatch = \"/elsewhere\"\nmodel = \"opus\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for i := range 2 {
-		if out, stderr, err = run("launch", "--", "task"); err == nil || !strings.Contains(stderr, "not trusted") {
-			t.Errorf("launch %d with a legacy file to merge: %v\n%s%s", i+1, err, out, stderr)
-		}
-	}
 }
 
 func TestAgentKind(t *testing.T) {

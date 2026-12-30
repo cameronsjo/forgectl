@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/sandbox"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
@@ -31,7 +30,7 @@ var (
 // bridge between `forgectl pr <ref>` and the later list/attach/teardown verbs
 // — and it is HOSTILE INPUT on the way back in: a malicious breadcrumb must
 // not be able to steer a `git -C <workspace>` at an arbitrary path, so
-// LoadBreadcrumb validates both its LOCATION and its CONTENT before any caller
+// loadBreadcrumb validates both its LOCATION and its CONTENT before any caller
 // touches Workspace.
 type Breadcrumb struct {
 	Workspace string `json:"workspace"`
@@ -205,22 +204,6 @@ func writeBreadcrumbFS(rfs recordFS, sessionsDir string, ref Ref, bc Breadcrumb)
 	path := filepath.Join(sessionsDir, name)
 	slog.Debug("Wrote pr session breadcrumb.", "path", path, "ref", bc.Ref, "phase", string(bc.Phase))
 	return path, nil
-}
-
-// LoadBreadcrumb validates and loads the breadcrumb at path. It resolves the
-// canonical session-state dir (config.PrSessionsDir) itself; see loadBreadcrumb
-// for the injected-dir core used by the Client and tests.
-//
-// This is the LIVE/ACTIONABLE loader and keeps its full historical contract: a
-// breadcrumb whose workspace is not a live sandbox directory is an error here.
-// Callers that only need the RECORD (list rows, stale teardown) use
-// loadBreadcrumbRecord instead.
-func LoadBreadcrumb(path string) (Breadcrumb, error) {
-	dir, err := config.PrSessionsDir()
-	if err != nil {
-		return Breadcrumb{}, fmt.Errorf("resolve pr sessions dir: %w", err)
-	}
-	return loadBreadcrumb(path, dir)
 }
 
 // decodeBreadcrumb is the ONE decoder. Every consumer — strict live loader,

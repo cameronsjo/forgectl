@@ -4,16 +4,15 @@ package cli
 
 import (
 	"os"
-	"path/filepath"
 	"syscall"
+
+	"github.com/cameronsjo/forgectl/internal/privdir"
 )
 
 // openGitMeta opens a .git pointer or HEAD read-only without following a
-// symlink and without blocking: a path swapped to a FIFO after readSmallFile's
-// Lstat returns here instead of waiting for a writer, and the handle re-check
-// then refuses it.
+// symlink and without blocking via privdir.OpenNoBlock.
 func openGitMeta(path string) (*os.File, error) {
-	return os.OpenFile(filepath.Clean(path), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	return privdir.OpenNoBlock(path, true)
 }
 
 // ownedByMe reports whether info names a file this process's user owns —

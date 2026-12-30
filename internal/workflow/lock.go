@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/privdir"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -67,7 +68,7 @@ func AcquireRunLock(name string) (*RunLock, error) {
 	// Both failure paths below Close f best-effort: we are already returning the
 	// causal error, so surfacing a Close error would only mask it — the fd is
 	// released regardless, and on failure no lock is held to leak.
-	locked, err := flockTryExclusive(f)
+	locked, err := privdir.TryFlockFile(f, true)
 	if err != nil {
 		f.Close() //nolint:errcheck
 		return nil, fmt.Errorf("lock workflow %q: %w", name, err)
@@ -86,7 +87,7 @@ func (l *RunLock) Release() {
 	if l == nil || l.f == nil {
 		return
 	}
-	_ = flockUnlock(l.f)
+	_ = privdir.UnlockFile(l.f)
 	_ = l.f.Close()
 	l.f = nil
 }

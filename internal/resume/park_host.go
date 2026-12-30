@@ -89,6 +89,9 @@ func (e SystemParkEnv) Locate(ctx context.Context, s OutdatedSession) (ParkHost,
 		return nil, "", errors.New(hcProblem)
 	}
 	list, listErr := e.ListPanes(ctx)
+	if envPane == "" && isHerdrMissing(listErr) {
+		return nil, "", errors.New("it is in no herdr pane or hc terminal, so an unsent draft cannot be ruled out")
+	}
 	r := ResolvePane(s.SessionID, envPane, list, listErr)
 	switch {
 	case len(r.Ambiguous) > 0:

@@ -35,9 +35,9 @@ A `config.toml` that exists but does not parse, cannot be read (permission denie
 `forgectl config` SHALL print every config key as a dotted key, each marked `(set)` when the file supplied it or `(default)` when a built-in fallback applies, and SHALL list unrecognized keys that bound to no field. It MUST NOT accept positional arguments and MUST exit 0 even when it reports a decode error.
 
 #### Scenario: Misspelled key
-- **WHEN** the file sets `[net] probe_hostt = "x"`
-- **THEN** `forgectl config` lists `net.probe_hostt` as unrecognized
-- **AND** `net.probe_host` is marked `(default)`
+- **WHEN** the file sets `[clean] default_roott = "x"`
+- **THEN** `forgectl config` lists `clean.default_roott` as unrecognized
+- **AND** `clean.default_root` is marked `(default)`
 
 ### Requirement: config --json shape
 `forgectl config --json` SHALL write one JSON document to stdout with keys `path`, `found`, `unrecognized` (an array, never null), `entries` (each `{key, group, value, set}`), `host_resolved`, `launch_resolved`, and `env_resolved` (each `{key, value, source}`), plus `path_error`, `decode_error` or `validation_error` when set. The shape MUST only change additively.
@@ -68,8 +68,8 @@ A `config.toml` that exists but does not parse, cannot be read (permission denie
 `forgectl init` SHALL create `config.toml` with every section as a commented template, and on an existing file SHALL add only the missing sections, never editing, reordering or removing a section already present. Rerunning it MUST be a no-op once every section exists. `--dry-run` MUST list what would be added and write nothing.
 
 #### Scenario: Rerun after an edit
-- **WHEN** `config.toml` already has a hand-edited `[net]` section and `forgectl init` is run
-- **THEN** `[net]` is reported as already present and its bytes are unchanged
+- **WHEN** `config.toml` already has a hand-edited `[clean]` section and `forgectl init` is run
+- **THEN** `[clean]` is reported as already present and its bytes are unchanged
 
 #### Scenario: Dry run
 - **WHEN** `forgectl init --dry-run` is run
@@ -90,22 +90,12 @@ Logging SHALL be off unless `log_level` names a level (`debug`, `info`, `warn`, 
 - **THEN** no log file is written
 
 ### Requirement: Resolved launch block shows the profile launch would use
-The resolved `[launch]` block of `forgectl config` (`launch_resolved` under `--json`) SHALL show the defaults profile from the source `forgectl launch` reads: `config.toml`'s `[launch]` section with any pending `claunch.conf` merge applied, else a legacy `claunch.conf`, else built-in defaults. `launch_resolved` SHALL carry that source as `config_path` and `config_note`. `forgectl config` MUST NOT migrate or change either file.
+The resolved `[launch]` block of `forgectl config` (`launch_resolved` under `--json`) SHALL show the defaults profile from `config.toml`'s `[launch]` section, or built-in defaults when absent or when `config.toml` does not parse. `launch_resolved` SHALL carry that source as `config_path` and `config_note`.
 
-#### Scenario: Legacy profile in effect
-- **WHEN** `config.toml` has no `[launch]` section, `claunch.conf` sets `model = "sonnet"` under `[defaults]`, and the operator runs `forgectl config --json`
-- **THEN** `launch_resolved.model` is `sonnet`, `config_note` is `legacy` and `config_path` names `claunch.conf`
-- **AND** both files are unchanged
-
-#### Scenario: Empty launch table
-- **WHEN** `config.toml` holds an empty `[launch]` table beside a `claunch.conf` and `FORGECTL_SKIP_LEGACY_MIGRATE=1` is set
-- **THEN** `launch_resolved` shows the built-in defaults with an empty `config_note`
-
-#### Scenario: Merge pending
-- **WHEN** `config.toml` has a `[launch]` section with no `permission_mode` and an unmigrated `claunch.conf` sets one
-- **THEN** `launch_resolved` shows the value from `claunch.conf` and `config_note` says a merge is pending
-- **AND** both files are unchanged
+#### Scenario: Configured launch defaults
+- **WHEN** `config.toml` sets `model = "sonnet"` under `[launch.defaults]` and the operator runs `forgectl config --json`
+- **THEN** `launch_resolved.model` is `sonnet` and `config_path` names `config.toml`
 
 #### Scenario: Config that does not parse
-- **WHEN** `config.toml` does not parse and a `claunch.conf` exists
-- **THEN** `launch_resolved` does not present the legacy profile
+- **WHEN** `config.toml` does not parse and the operator runs `forgectl config --json`
+- **THEN** `launch_resolved` shows the built-in defaults

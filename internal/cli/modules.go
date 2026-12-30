@@ -18,7 +18,6 @@ func allModules() []module.Manifest {
 		launchModule,
 		workflowModule(),
 		prModule,
-		branchModule,
 		cleanModule,
 		reviewModule,
 		envModule,

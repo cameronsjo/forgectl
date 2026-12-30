@@ -7,6 +7,8 @@ import (
 	"io"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/cameronsjo/forgectl/internal/privdir"
 )
 
 // openUsageReaderUnix opens the store for reading under the same safety policy
@@ -44,11 +46,11 @@ func openUsageReaderUnix(base string) (io.ReadCloser, func(), error) {
 		unix.Close(stateFD) //nolint:errcheck
 		return nil, nil, err
 	}
-	if err := unix.Flock(int(lock.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != nil {
+	if ok, err := privdir.TryFlockFile(lock, false); err != nil || !ok {
 		lock.Close()        //nolint:errcheck
 		data.Close()        //nolint:errcheck
 		unix.Close(stateFD) //nolint:errcheck
-		if errors.Is(err, unix.EWOULDBLOCK) {
+		if err == nil {
 			return nil, nil, ErrUsageBusy
 		}
 		return nil, nil, unsafeStore("lock the usage store: %s", err)
@@ -58,10 +60,10 @@ func openUsageReaderUnix(base string) (io.ReadCloser, func(), error) {
 	// close error on a read-only descriptor cannot have lost data, and the
 	// caller has already consumed whatever it read.
 	release := func() {
-		unix.Flock(int(lock.Fd()), unix.LOCK_UN) //nolint:errcheck // closing releases it anyway
-		lock.Close()                             //nolint:errcheck // read-only, see above
-		data.Close()                             //nolint:errcheck // read-only, see above
-		unix.Close(stateFD)                      //nolint:errcheck // read-only, see above
+		_ = privdir.UnlockFile(lock)
+		_ = lock.Close()
+		_ = data.Close()
+		_ = unix.Close(stateFD)
 	}
 	return data, release, nil
 }

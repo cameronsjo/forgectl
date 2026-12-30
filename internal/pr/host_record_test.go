@@ -41,17 +41,16 @@ func TestRecordHost_PersistsConcreteHostAcrossAConfigChange(t *testing.T) {
 		t.Fatalf("record host = %q, want the concrete host it was prepared on", bc.Host)
 	}
 
-	after := New(fake, withRunnerHost(), WithSessionsDir(dir), WithGitHubHost("github.com", identityPin(fake)),
-		WithApprover(func(string) (bool, error) { return true, nil }), WithTTYCheck(func() bool { return true }))
+	after := New(fake, withRunnerHost(), WithSessionsDir(dir), WithGitHubHost("github.com", identityPin(fake)))
 	loaded, err := after.loadSession(sess.Path)
 	if err != nil {
 		t.Fatalf("loadSession: %v", err)
 	}
-	if _, err := after.PostReview(context.Background(), loaded, "body", false); err != nil {
-		t.Fatalf("PostReview: %v", err)
+	if _, err := after.viewPR(context.Background(), loaded.Ref); err != nil {
+		t.Fatalf("viewPR: %v", err)
 	}
 	if got := strings.Join(fake.Last().Args, " "); !strings.Contains(got, "--repo ghe.example.test/cameronsjo/forgectl ") {
-		t.Fatalf("post argv = %q, want the recorded host, not the new configured one", got)
+		t.Fatalf("view argv = %q, want the recorded host, not the new configured one", got)
 	}
 }
 

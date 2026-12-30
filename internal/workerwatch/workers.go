@@ -9,13 +9,13 @@
 package workerwatch
 
 import (
-	"bufio"
 	"fmt"
 	"io"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/cameronsjo/forgectl/internal/jsonl"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -41,68 +41,36 @@ type Entry struct {
 // cannot be used is reported in problems and skipped, so one bad line does
 // not hide the others. A name seen twice keeps its first line.
 func ParseWorkers(r io.Reader) (entries []Entry, problems []string, err error) {
-	br := bufio.NewReader(r)
+	sc := jsonl.NewScanner(r, maxWorkersLineBytes)
 	seen := map[string]bool{}
-	for n := 1; ; n++ {
-		raw, tooLong, rerr := readLine(br)
-		if rerr != nil && rerr != io.EOF {
-			return entries, problems, fmt.Errorf("read the workers file: %w", rerr)
-		}
-		if rerr == io.EOF && raw == "" && !tooLong {
-			return entries, problems, nil
-		}
+	for n := 1; sc.Scan(); n++ {
 		if n > maxWorkersLines {
 			problems = append(problems, fmt.Sprintf("only the first %d lines were read", maxWorkersLines))
 			return entries, problems, nil
 		}
-		line := strings.TrimSpace(raw)
-		switch {
-		case tooLong:
+		if sc.TooLong() {
 			problems = append(problems, fmt.Sprintf("line %d: longer than %d bytes", n, maxWorkersLineBytes))
-		case line == "" || strings.HasPrefix(line, "#"):
+			continue
+		}
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		e, why := parseWorkersLine(line)
+		switch {
+		case why != "":
+			problems = append(problems, fmt.Sprintf("line %d: %s", n, why))
+		case seen[e.Name]:
+			problems = append(problems, fmt.Sprintf("line %d: %s is listed twice; the first line is used", n, e.Name))
 		default:
-			e, why := parseWorkersLine(line)
-			switch {
-			case why != "":
-				problems = append(problems, fmt.Sprintf("line %d: %s", n, why))
-			case seen[e.Name]:
-				problems = append(problems, fmt.Sprintf("line %d: %s is listed twice; the first line is used", n, e.Name))
-			default:
-				seen[e.Name] = true
-				entries = append(entries, e)
-			}
-		}
-		if rerr == io.EOF {
-			return entries, problems, nil
+			seen[e.Name] = true
+			entries = append(entries, e)
 		}
 	}
-}
-
-// readLine reads one line without its newline. A line longer than
-// maxWorkersLineBytes is consumed to its end and reported as tooLong, so one
-// bad line costs only itself.
-func readLine(br *bufio.Reader) (line string, tooLong bool, err error) {
-	var b strings.Builder
-	for {
-		chunk, isPrefix, rerr := br.ReadLine()
-		if rerr != nil {
-			return b.String(), tooLong, rerr
-		}
-		if !tooLong {
-			if b.Len()+len(chunk) > maxWorkersLineBytes {
-				tooLong = true
-				b.Reset()
-			} else {
-				b.Write(chunk)
-			}
-		}
-		if !isPrefix {
-			if tooLong {
-				return "", true, nil
-			}
-			return b.String(), false, nil
-		}
+	if rerr := sc.Err(); rerr != nil {
+		return entries, problems, fmt.Errorf("read the workers file: %w", rerr)
 	}
+	return entries, problems, nil
 }
 
 func parseWorkersLine(line string) (Entry, string) {

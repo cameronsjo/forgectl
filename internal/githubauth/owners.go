@@ -2,6 +2,7 @@ package githubauth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -38,6 +39,58 @@ var errUnusableLogin = errors.New("gh returned an unusable login value")
 // rather than growing a second regex that could drift from it at an argv
 // boundary.
 func ValidOwner(owner string) bool { return pr.ValidOwnerRepoPart(owner) }
+
+// ErrViewerLoginInvalid reports a GraphQL viewer response that succeeded at the
+// subprocess layer but did not return a valid GitHub account login.
+var ErrViewerLoginInvalid = errors.New("gh returned an unusable viewer login")
+
+const (
+	viewerLoginQuery    = "query { viewer { login } }"
+	maxViewerLoginBytes = 64
+	maxViewerRespBytes  = 64 << 10
+)
+
+// ValidViewerLogin reports whether login is a valid GitHub or Enterprise
+// Managed User login (1–64 ASCII letters, digits, hyphens, or underscores, not
+// starting with '-').
+func ValidViewerLogin(login string) bool {
+	if login == "" || len(login) > maxViewerLoginBytes || login[0] == '-' {
+		return false
+	}
+	for i := 0; i < len(login); i++ {
+		c := login[i]
+		switch {
+		case c >= 'A' && c <= 'Z', c >= 'a' && c <= 'z', c >= '0' && c <= '9', c == '-', c == '_':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// ViewerLogin resolves the authenticated `viewer { login }` over GraphQL using
+// a host-pinned, token-scrubbed `gh api graphql --hostname <host>` call.
+func ViewerLogin(ctx context.Context, run exec.Runner, host string) (string, error) {
+	gh, pinnedHost := EnsurePinned(run, host)
+	out, err := gh.Run(ctx, "gh", GraphQLArgs(pinnedHost, "-f", "query="+viewerLoginQuery)...)
+	if err != nil {
+		if SafeContextSentinel(err) {
+			return "", errors.Join(ErrLoginUnavailable, err)
+		}
+		return "", fmt.Errorf("%w: gh api graphql (viewer): %w", ErrLoginUnavailable, ghfail.Categorize(err))
+	}
+	var resp struct {
+		Data struct {
+			Viewer struct {
+				Login string `json:"login"`
+			} `json:"viewer"`
+		} `json:"data"`
+	}
+	if len(out) > maxViewerRespBytes || json.Unmarshal([]byte(out), &resp) != nil || !ValidViewerLogin(resp.Data.Viewer.Login) {
+		return "", fmt.Errorf("%w: %w", ErrLoginUnavailable, ErrViewerLoginInvalid)
+	}
+	return resp.Data.Viewer.Login, nil
+}
 
 // ResolveOwners returns the owner set an operation should enumerate.
 //

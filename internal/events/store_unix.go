@@ -5,8 +5,8 @@
 package events
 
 import (
-	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/cameronsjo/forgectl/internal/jsonl"
 	"github.com/cameronsjo/forgectl/internal/privdir"
 )
 
@@ -62,11 +63,10 @@ func (s *Store) lockedFor(wait time.Duration, write bool, fn func(dir int) error
 		return fmt.Errorf("events store: %w", err)
 	}
 	defer lock.Close() //nolint:errcheck // the lock file holds no data
-	how := unix.LOCK_SH
-	if write {
-		how = unix.LOCK_EX
-	}
-	if err := flock(int(lock.Fd()), how, wait); err != nil {
+	if err := privdir.FlockFile(context.Background(), lock, write, wait, 20*time.Millisecond); err != nil {
+		if errors.Is(err, privdir.ErrLockBusy) {
+			err = errLockBusy
+		}
 		return fmt.Errorf("events store: lock: %w", err)
 	}
 	return fn(dir)
@@ -79,28 +79,6 @@ var workerLockWait = 3 * time.Second
 
 // errLockBusy is a bounded wait that ended with the lock still held.
 var errLockBusy = errors.New("another process holds it")
-
-// flock takes the lock, waiting at most wait, or for as long as it takes when
-// wait is 0.
-func flock(fd, how int, wait time.Duration) error {
-	if wait == 0 {
-		return unix.Flock(fd, how)
-	}
-	deadline := time.Now().Add(wait)
-	for {
-		err := unix.Flock(fd, how|unix.LOCK_NB)
-		switch {
-		case err == nil:
-			return nil
-		case errors.Is(err, unix.EINTR):
-		case !errors.Is(err, unix.EWOULDBLOCK):
-			return err
-		case time.Now().After(deadline):
-			return errLockBusy
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-}
 
 // serialPoll runs fn holding the poll lock, so two polls never overlap:
 // one that fetched an older head cannot record after one that fetched a
@@ -117,7 +95,7 @@ func (s *Store) serialPoll(fn func() error) error {
 		return fmt.Errorf("events store: %w", err)
 	}
 	defer lock.Close() //nolint:errcheck // the lock file holds no data
-	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
+	if err := privdir.FlockFile(context.Background(), lock, true, 0, 0); err != nil {
 		return fmt.Errorf("events store: poll lock: %w", err)
 	}
 	return fn()
@@ -146,28 +124,9 @@ func readJSON(dir int, name string, v any) error {
 	return nil
 }
 
-// writeAtomic replaces name with b: written to name.tmp, synced, renamed.
+// writeAtomic replaces name with b via privdir.WriteAtomicAt.
 func writeAtomic(dir int, name string, b []byte) error {
-	tmp := name + ".tmp"
-	if err := unix.Unlinkat(dir, tmp, 0); err != nil && !errors.Is(err, unix.ENOENT) {
-		return err
-	}
-	f, err := privdir.OpenFile(dir, tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(b); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return unix.Renameat(dir, tmp, dir, name)
+	return privdir.WriteAtomicAt(dir, name, b, privdir.AtomicOpts{Perm: 0o600})
 }
 
 func writeJSON(dir int, name string, v any) error {
@@ -239,9 +198,11 @@ func readLines(dir int, name string) ([][]byte, error) {
 		return nil, nil
 	}
 	var out [][]byte
-	sc := bufio.NewScanner(io.LimitReader(f, 2*maxLogBytes))
-	sc.Buffer(make([]byte, 0, 4096), 64<<10)
+	sc := jsonl.NewScanner(io.LimitReader(f, 2*maxLogBytes), 64<<10)
 	for sc.Scan() {
+		if sc.TooLong() {
+			continue
+		}
 		if line := bytes.TrimSpace(sc.Bytes()); len(line) > 0 {
 			out = append(out, append([]byte(nil), line...))
 		}

@@ -33,6 +33,7 @@ dry_run = ["prune-notes", "/abs/notes", "--older-than", "14d", "--dry-run"]
 | `every` | `30m`, `12h`, `7d`, `2w`: from 5 minutes to 366 days, counted from the last start. |
 | `at` | `03:00`, or weekdays and a time: `sun 03:00`, `mon,thu 09:30`. Local time. If the clocks skip that time in spring, the job runs at the first time after the gap: `02:30` becomes 03:00 that day. Set exactly one of `every` and `at`. |
 | `dir` | Working directory, absolute or starting with `~/`. Default: your home directory. |
+| `env` | Optional table of environment variables (`env = { KEY = "VAL" }`) merged over the schedule agent's environment. Values are never displayed by `forgectl config`, and `[redacted-arg]` is refused. |
 | `timeout_seconds` | How long one run may take. Default 3600, at most a day. |
 | `destructive` | The job deletes things. Until `enabled = true`, its runs execute `dry_run` instead of `command`. |
 | `dry_run` | The whole command to run while a destructive job is not enabled, under the same rules as `command`. It cannot equal `command`. forgectl runs it as written and cannot tell whether it deletes, so read a dry run's log before enabling the job. |
@@ -40,7 +41,7 @@ dry_run = ["prune-notes", "/abs/notes", "--older-than", "14d", "--dry-run"]
 
 A job with an unknown key or a bad value stops every job, not only that one, and `forgectl doctor` fails on it: a misspelled `destructive` must not turn a dry run into a real one.
 
-`tick` and `run` refuse, with exit 2, to run jobs from a `config.toml` that someone else could have written: one that is not owned by you or root, or is writable by group or other. `doctor` fails on it. `forgectl init`, `launch init` and the `claunch.conf` migration will not rewrite such a file while it declares a job, because the rewrite makes it private and so trusted. Check that the jobs are yours, then run `chmod go-w` on the file.
+`tick` and `run` refuse, with exit 2, to run jobs from a `config.toml` that someone else could have written: one that is not owned by you or root, or is writable by group or other. `doctor` fails on it. `forgectl init` and `launch init` will not rewrite such a file while it declares a job, because the rewrite makes it private and so trusted. Check that the jobs are yours, then run `chmod go-w` on the file.
 
 Do not put a secret in `command` or `dry_run`: other processes can read an argv. `list` and `import` print an argument that looks like a credential as `[redacted-arg]`, but this is best effort: a password in a form forgectl does not know is printed as it is.
 
@@ -84,7 +85,7 @@ The notes name the differences forgectl knows of. cron and launchd differ from i
 - On Linux, cron runs a job whether or not you are logged in, but forgectl's user timer stops at logout unless linger is on. Turn it on with `loginctl enable-linger`. The note says whether it is on now.
 - A process the command leaves in the background (`work &`) is ended when the command exits, and the run can still count as `ok`. Make the command wait for its work.
 - An argument that looks like a credential is printed as `[redacted-arg]`. Put the real one back when you paste: until then the config is invalid and no job runs. Check the block for passwords before you share it, since hiding them is best effort.
-- An entry with something a job cannot express is refused, not trimmed: `EnvironmentVariables`, `KeepAlive`, `WatchPaths`, a day of the month, a `%` in a cron command, or a crontab line below a variable setting.
+- An entry with something a job cannot express is refused, not trimmed: non-`PATH`/`HOME` `EnvironmentVariables`, `KeepAlive`, `WatchPaths`, a day of the month, a `%` in a cron command, or a crontab line below a variable setting. A LaunchAgent whose `EnvironmentVariables` only sets `PATH` or `HOME` is importable with a note that the job runs under the schedule agent's `PATH` and `HOME`; declare `env = { KEY = "VAL" }` on the job when custom variables are needed.
 - A cron command becomes `["/bin/sh", "-c", "<line>"]`.
 - The block sets `timeout_seconds = 86400`, the longest limit, since the original had none.
 - An hourly or stepped entry becomes `every`, which counts from the last start and does not keep the clock times.

@@ -45,10 +45,10 @@ func (a *Adapter) locate(ctx context.Context, ref backend.Ref) (terminal, locate
 		return terminal{}, locateMismatch, backend.NewStartCause(backend.FailureIdentityMismatch,
 			errors.New("the reference names a different hc session selection"))
 	}
-	if err := a.checkCore(ctx); err != nil {
+	if err := a.cachedCheckCore(ctx); err != nil {
 		return terminal{}, locateUnreadable, coreCause(err)
 	}
-	server, cause := a.readiness(ctx)
+	server, cause := a.cachedReadiness(ctx)
 	if cause != nil {
 		return terminal{}, locateUnreadable, *cause
 	}
@@ -56,11 +56,15 @@ func (a *Adapter) locate(ctx context.Context, ref backend.Ref) (terminal, locate
 		state, cause := a.otherCore(ctx)
 		return terminal{}, state, cause
 	}
+	if a.listedAbsent(ctx, id.Terminal()) {
+		return terminal{}, locateAbsent, backend.StartCause{}
+	}
 	t, state, gcause := a.get(ctx, id.Terminal())
 	switch state {
 	case getAbsent:
 		return terminal{}, locateAbsent, backend.StartCause{}
 	case getUnreadable:
+		a.invalidateReadiness()
 		c := backend.NewStartCause(backend.FailureUnavailable, errors.New("hc get failed"))
 		if gcause != nil {
 			c = *gcause

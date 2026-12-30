@@ -8,7 +8,7 @@ import (
 	"slices"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
-	"github.com/cameronsjo/forgectl/internal/herdr"
+	"github.com/cameronsjo/forgectl/internal/herdrapp"
 	"github.com/cameronsjo/forgectl/internal/redact"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
@@ -98,7 +98,7 @@ func (c *Client) appDo(ctx context.Context, app, command string, args any) error
 // window, and returns errNoAppCommand when command is not in it. Asking first
 // keeps a herdr-app from before app.notify from failing every notification.
 func (c *Client) appHas(ctx context.Context, app, command string) error {
-	have, err := herdr.AppCommands(ctx, c.run, app)
+	have, err := herdrapp.AppCommands(ctx, c.run, app)
 	if err != nil {
 		return err
 	}
