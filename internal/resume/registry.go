@@ -167,18 +167,8 @@ func supersedes(e, prev RegistryEntry) bool {
 	return e.Updated().After(prev.Updated())
 }
 
-// LiveEntries returns the registry entries whose process is still running —
-// the input to Snapshot, since only a live session has a /rename name and
-// undeleted tasks to capture.
-//
-// Sorted by session id, and that is load-bearing rather than tidiness. Two live
-// sessions in one checkout can both resolve to the same team task directory
-// when neither has claimed it yet, and Snapshot awards it to whichever it
-// processes FIRST — a claim that is then sticky forever. Ranging over
-// readRegistry's map directly made that a coin flip per run, so identical
-// on-disk state could pair a session with another session's tasks depending on
-// Go's map iteration order. A stable order makes the outcome a function of the
-// state rather than of the run.
+// LiveEntries returns the registry entries whose process is still running,
+// sorted deterministically by session id.
 func LiveEntries(p Paths) []RegistryEntry {
 	var out []RegistryEntry
 	for _, e := range readRegistry(p.registryDir()) {
@@ -190,49 +180,25 @@ func LiveEntries(p Paths) []RegistryEntry {
 	return out
 }
 
-// readLiveRegistry scans ~/.claude/sessions once, returning the sorted winning
-// live entries (matching LiveEntries) alongside the per-session live process
-// counts from <pid>.json files (matching liveHolders), probing each pid once.
-func readLiveRegistry(p Paths) ([]RegistryEntry, map[string]int) {
-	holders := map[string]int{}
-	dir := p.registryDir()
-	entries, err := os.ReadDir(dir)
+// liveHolders counts the running processes registered for each session id.
+func liveHolders(p Paths) map[string]int {
+	out := map[string]int{}
+	entries, err := os.ReadDir(p.registryDir())
 	if err != nil {
-		return nil, holders
+		return out
 	}
-	byID := map[string]RegistryEntry{}
 	for _, de := range entries {
-		if de.IsDir() {
-			continue
-		}
-		stem, ok := strings.CutSuffix(de.Name(), ".json")
+		name, ok := strings.CutSuffix(de.Name(), ".json")
 		if !ok {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(dir, de.Name())) // #nosec G304 -- a .json under the caller's own ~/.claude/sessions
+		pid, err := strconv.Atoi(name)
 		if err != nil {
 			continue
 		}
-		var e RegistryEntry
-		if json.Unmarshal(data, &e) != nil || !validSessionID(e.SessionID) {
-			continue
+		if e, ok := ReadEntry(p, pid); ok && e.Live {
+			out[e.SessionID]++
 		}
-		e.Live = pidAlive(e.Pid)
-		if !e.Live {
-			continue
-		}
-		if filePid, err := strconv.Atoi(stem); err == nil && filePid == e.Pid {
-			holders[e.SessionID]++
-		}
-		if prev, seen := byID[e.SessionID]; seen && !supersedes(e, prev) {
-			continue
-		}
-		byID[e.SessionID] = e
 	}
-	out := make([]RegistryEntry, 0, len(byID))
-	for _, e := range byID {
-		out = append(out, e)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].SessionID < out[j].SessionID })
-	return out, holders
+	return out
 }
