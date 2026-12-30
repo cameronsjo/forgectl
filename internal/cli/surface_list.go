@@ -255,6 +255,9 @@ func runSurfaceList(cmd *cobra.Command, deps module.Deps, opts listOptions) erro
 		return withJSONCode(WithExitCode(err, exitUsage), jsonCodeFailed)
 	}
 	now := time.Now()
+	if len(rows) > 1 {
+		w.hc.EnableListPrefilter()
+	}
 	const listProbeConcurrency = 8
 	probed := make([]listRow, len(rows))
 	sem := make(chan struct{}, listProbeConcurrency)
@@ -277,11 +280,7 @@ func runSurfaceList(cmd *cobra.Command, deps module.Deps, opts listOptions) erro
 	return reportList(cmd, res, opts.JSON)
 }
 
-// reconcileRow checks one ledger row against herdr and git.
-//
-// debt: one Probe per row, each re-reading herdr's readiness and full
-// workspace listing; upgrade to one listing per call when the atelier pane
-// (P6) polls list.
+// reconcileRow checks one ledger row against hc and git.
 func reconcileRow(ctx context.Context, probe backend.Prober, r worker.Row, top string, listed map[string]bool, now time.Time) listRow {
 	path := worker.WorktreePath(top, r.Name)
 	row := listRow{

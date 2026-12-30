@@ -18,24 +18,15 @@ import (
 )
 
 // parkFake is a session's process and terminal. The transcript, registry and
-// store it is parked against are real files under a fixture.
+// parked list it is parked against are real files under a fixture.
 type parkFake struct {
 	*fakeEnv
-	worker     bool
-	captureErr error
-	onCapture  func()
-	locateErr  error
-	closeErr   error
-	closed     []string
+	worker    bool
+	locateErr error
+	closeErr  error
+	closed    []string
 }
 
-func (f *parkFake) Capture(string) error {
-	f.order = append(f.order, "capture")
-	if f.onCapture != nil {
-		f.onCapture()
-	}
-	return f.captureErr
-}
 func (f *parkFake) IsWorker(int) (bool, error) { return f.worker, nil }
 func (f *parkFake) Locate(context.Context, OutdatedSession) (ParkHost, string, error) {
 	return parkFakeHost{f}, testPane, f.locateErr
@@ -111,7 +102,7 @@ func TestPark_StopsRecordsThenCloses(t *testing.T) {
 	if len(events) != 1 || events[0].State != ParkParked {
 		t.Fatalf("events = %+v", events)
 	}
-	if got := strings.Join(c.env.order, ","); got != "capture,terminate,close" {
+	if got := strings.Join(c.env.order, ","); got != "terminate,close" {
 		t.Errorf("order = %s", got)
 	}
 	m, ok := LoadParked(c.Paths.StoreDir)[testSID]
@@ -144,7 +135,6 @@ func TestPark_NeverStopsAnUnsafeSession(t *testing.T) {
 		"read-only worker":  {func(c *parkCase) { c.req.ReadOnly = func(string) (bool, error) { return true, nil } }, "read-only"},
 		"own ancestor":      {func(c *parkCase) { c.req.Ancestors = func() map[int]bool { return map[int]bool{testPid: true} } }, "inside it"},
 		"resume refuses":    {func(c *parkCase) { c.req.CheckResume = func(Session) error { return errors.New("no claude") } }, "no claude"},
-		"capture fails":     {func(c *parkCase) { c.env.captureErr = errors.New("disk full") }, "disk full"},
 		"no transcript":     {func(c *parkCase) { _ = os.Remove(c.transcriptFile()) }, "no transcript"},
 		"no turn yet":       {func(c *parkCase) { c.write(c.transcriptFile(), `{"type":"ai-title","aiTitle":"user"}`+"\n") }, "no transcript"},
 		"transcript in another folder": {func(c *parkCase) {
@@ -168,21 +158,35 @@ func TestPark_NeverStopsAnUnsafeSession(t *testing.T) {
 		"workflow agent at work": {func(c *parkCase) {
 			c.write(filepath.Join(strings.TrimSuffix(c.transcriptFile(), ".jsonl"), "subagents", "workflows", "wf_1", "agent-1.jsonl"), "{}\n")
 		}, "subagents"},
-		"second process starts during the capture": {func(c *parkCase) {
-			c.env.onCapture = func() {
-				pinPids(c.t, map[int]bool{testPid: true, 7: true})
-				c.registryFile(7, testSID, c.cwd, "")
+		"second process starts before stop": {func(c *parkCase) {
+			c.env.onPane = func(call int) {
+				if call == 1 {
+					pinPids(c.t, map[int]bool{testPid: true, 7: true})
+					c.registryFile(7, testSID, c.cwd, "")
+				}
 			}
 		}, "2 processes"},
-		"turns busy during the capture": {func(c *parkCase) {
-			c.env.onCapture = func() { c.env.obs.Entry.Status = "busy" }
+		"turns busy before stop": {func(c *parkCase) {
+			c.env.onPane = func(call int) {
+				if call == 1 {
+					c.env.obs.Entry.Status = "busy"
+				}
+			}
 		}, `"busy"`},
-		"draft typed during the capture": {func(c *parkCase) {
-			c.env.onCapture = func() { c.env.obs.Screen = screen("❯ wait") }
+		"draft typed before stop": {func(c *parkCase) {
+			c.env.onPane = func(call int) {
+				if call == 1 {
+					c.env.obs.Screen = screen("❯ wait")
+				}
+			}
 		}, reasonDraft},
-		"active again during the capture": {func(c *parkCase) {
+		"active again before stop": {func(c *parkCase) {
 			c.req.Idle = time.Hour
-			c.env.onCapture = func() { c.touch(c.transcriptFile(), time.Now()) }
+			c.env.onPane = func(call int) {
+				if call == 1 {
+					c.touch(c.transcriptFile(), time.Now())
+				}
+			}
 		}, "active again"},
 	}
 	for name, tc := range cases {
@@ -203,8 +207,6 @@ func TestPark_NeverStopsAnUnsafeSession(t *testing.T) {
 func TestPark_IdleCountsRealActivity(t *testing.T) {
 	c := newParkCase(t)
 	c.req.Filters, c.req.Idle = nil, 2*time.Hour
-	// Another session's Stop hook stamps every live session's record.
-	c.storeRecord(testSID, c.cwd, time.Now(), "")
 	if got := c.park(); len(got) != 1 || got[0].State != ParkParked {
 		t.Fatalf("3h idle = %+v, want parked", got)
 	}
@@ -318,58 +320,51 @@ func TestPark_Selection(t *testing.T) {
 	}
 }
 
-// TestSnapshot_UnmarksAResumedSession: a snapshot that sees another process
-// drops the mark, even one older than the park (/resume typed in it), and one
-// that still sees the parked process keeps it.
-func TestSnapshot_UnmarksAResumedSession(t *testing.T) {
+// TestScan_UnmarksAResumedSession: Scan and ExactID lookup drop the parked mark
+// when a live process other than the parked one runs the session, while keeping
+// the mark if only the parked process (live or stale dead registry entry) is on
+// disk.
+func TestScan_UnmarksAResumedSession(t *testing.T) {
 	c := newParkCase(t)
 	now := time.Now()
 	if err := MarkParked(c.Paths.StoreDir, ParkedMark{ID: testSID, Cwd: c.cwd, ParkedAt: now, Pid: testPid}); err != nil {
 		t.Fatal(err)
 	}
-	Snapshot(c.Paths, now)
+	if _, err := Scan(c.Paths, Opts{IncludeLive: true}); err != nil {
+		t.Fatal(err)
+	}
 	if len(LoadParked(c.Paths.StoreDir)) != 1 {
-		t.Fatal("a snapshot of the process being parked dropped its mark")
+		t.Fatal("a scan while the parked process still runs dropped its mark")
 	}
-	pinPids(t, map[int]bool{7: true})
+
+	// Stale dead registry entry for a different pid must not unmark a stopped session.
+	pinPids(t, nil)
 	c.registryFile(7, testSID, c.cwd, "")
-	Snapshot(c.Paths, now)
+	if _, err := Scan(c.Paths, Opts{IncludeLive: true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(LoadParked(c.Paths.StoreDir)) != 1 {
+		t.Fatal("a stale dead registry entry dropped the parked mark")
+	}
+
+	// New live process running the session unmarks it during Scan.
+	pinPids(t, map[int]bool{7: true})
+	if _, err := Scan(c.Paths, Opts{IncludeLive: true}); err != nil {
+		t.Fatal(err)
+	}
 	if len(LoadParked(c.Paths.StoreDir)) != 0 {
-		t.Fatal("a resumed session is still marked")
+		t.Fatal("a resumed session is still marked after Scan")
 	}
-}
 
-func TestSystemParkEnv_CaptureNeedsAFreshRecord(t *testing.T) {
-	c := newParkCase(t)
-	env := NewSystemParkEnv(c.Paths, nil, nil, nil)
-	if err := env.Capture(testSID); err != nil {
-		t.Fatalf("live session: %v", err)
+	// Same unmark on ExactID lookup.
+	if err := MarkParked(c.Paths.StoreDir, ParkedMark{ID: testSID, Cwd: c.cwd, ParkedAt: now, Pid: testPid}); err != nil {
+		t.Fatal(err)
 	}
-	pinPids(t, nil) // no longer live, so only the old record is there
-	if err := env.Capture(testSID); err == nil {
-		t.Fatal("a record from an earlier pass was taken as a capture")
+	if _, err := Scan(c.Paths, Opts{Filter: testSID, IncludeLive: true, ExactID: true}); err != nil {
+		t.Fatal(err)
 	}
-}
-
-// TestSystemParkEnv_CaptureNeedsEveryTaskFile: Snapshot drops a task file it
-// cannot parse, or keeps an older body, and stopping the session then loses it.
-func TestSystemParkEnv_CaptureNeedsEveryTaskFile(t *testing.T) {
-	c := newParkCase(t)
-	env := NewSystemParkEnv(c.Paths, nil, nil, nil)
-	dir := TaskDirFor(c.Paths, testSID)
-	c.task(dir, "1", "kept")
-	c.task(dir, "2", "also kept")
-	if err := env.Capture(testSID); err != nil {
-		t.Fatalf("readable tasks: %v", err)
-	}
-	c.write(filepath.Join(dir, "3.json"), "{")
-	if err := env.Capture(testSID); err == nil || !strings.HasSuffix(err.Error(), "not saved: 3") {
-		t.Errorf("a new file that does not parse: %v", err)
-	}
-	c.remove(filepath.Join(dir, "3.json"))
-	c.write(filepath.Join(dir, "2.json"), "{")
-	if err := env.Capture(testSID); err == nil || !strings.HasSuffix(err.Error(), "not saved: 2") {
-		t.Errorf("a saved task whose file no longer parses: %v", err)
+	if len(LoadParked(c.Paths.StoreDir)) != 0 {
+		t.Fatal("a resumed session is still marked after ExactID Scan")
 	}
 }
 

@@ -35,8 +35,8 @@ func newResumeParkCmd(deps module.Deps) *cobra.Command {
 		Use:   "park [filter...]",
 		Short: "Stop idle Claude Code sessions to free memory, to bring back later",
 		Long: `park stops live sessions that are doing nothing, records them as parked, and
-closes their panes. ` + "`forgectl resume unpark`" + ` brings them back with their name,
-folder and tasks.
+closes their panes. ` + "`forgectl resume unpark`" + ` brings them back in their original
+folder and permission mode.
 
   forgectl resume park --idle 2h --dry-run   show what would be parked
   forgectl resume park --idle 2h             park what has been idle for two hours
@@ -60,8 +60,8 @@ Workers, reviews, sessions with agent terminals under them, sessions that two
 processes run, and the session this command runs in are never parked. park does
 not wait: a session that fails a check is reported as skipped and keeps running.
 
-The stop is SIGTERM, after the same capture as ` + "`resume snapshot`" + `. The pane is then
-closed, unless its shell still runs something in the background.
+The stop is SIGTERM. The pane is then closed, unless its shell still runs
+something in the background.
 
 Claude Code deletes old transcripts on its own schedule (cleanupPeriodDays),
 and a parked session cannot come back after that.
@@ -185,7 +185,7 @@ func newResumeUnparkCmd(deps module.Deps) *cobra.Command {
 		Use:   "unpark [filter...] | --all",
 		Short: "Bring parked Claude Code sessions back in herdr-app tabs",
 		Long: `unpark opens each parked session in a new herdr-app tab, in the folder it ran
-in, with its name, tasks and permission mode.
+in, with its name and permission mode.
 
   forgectl resume ls --parked        list the parked sessions
   forgectl resume unpark forgectl    bring back every one a filter matches
@@ -193,8 +193,7 @@ in, with its name, tasks and permission mode.
 
 The tabs open as ` + "`forgectl resume <id> <id>`" + ` opens them: in the selected space,
 running ` + "`forgectl resume --keep-permission-mode <id>`" + `. Without herdr-app, run
-` + "`forgectl resume <id>`" + ` in a terminal instead; that unparks it too, at the next
-` + "`resume snapshot`" + `.
+` + "`forgectl resume <id>`" + ` in a terminal instead; that unparks it too.
 
 Park does not record that a session ran with --no-danger. unpark prints a note
 when allow_danger applies in a tab; pass --no-danger to withhold it.
