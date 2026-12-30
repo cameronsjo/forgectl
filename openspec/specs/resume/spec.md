@@ -1,16 +1,20 @@
 # resume Specification
 
 ## Purpose
-`forgectl resume` finds a recent Claude Code session in any repository, moves into its working directory, restores its snapshotted tasks, and execs claude to continue or fork it.
+`forgectl resume` finds a recent Claude Code session in any repository, moves into its working directory, and execs claude to continue or fork it.
 
 ## Requirements
 
 ### Requirement: Cross-repo session discovery
-`forgectl resume [filter]` SHALL list recent sessions from Claude Code's own history and transcripts across every repository, matching the filter against repo, name, cwd, and id. A single match MUST resume directly after printing the matched row on stderr; several matches on a terminal SHALL open a picker of the newest 25.
+`forgectl resume [filter]` SHALL list recent sessions from Claude Code's own history, live registry, and per-project transcripts across every repository, matching the filter against repo, name, cwd, and id. A single match MUST resume directly after printing the matched row on stderr; several matches on a terminal SHALL open a picker of the newest 25.
 
 #### Scenario: Unique filter
 - **WHEN** exactly one session matches `forgectl resume forgectl`
 - **THEN** stderr names the matched session and claude is exec'd in its recorded cwd
+
+#### Scenario: Exited session created via /clear
+- **WHEN** an exited session has a transcript under `~/.claude/projects/` with a recorded working directory and no entry in `history.jsonl`
+- **THEN** `forgectl resume` and `forgectl resume ls` discover it from its transcript
 
 ### Requirement: Headless ambiguity lists candidates with exit 1
 When more than one session matches and `--dry-run` is set or stdin or stdout is not a terminal, resume MUST NOT open a picker. It SHALL print one candidate row per line on stdout and exit 1. A filter with no match MUST exit 1 with empty stdout.
@@ -49,7 +53,7 @@ The resumed session SHALL take the `[launch]` profile resolved for the session's
 - **THEN** the claude argv carries that repo's model
 
 ### Requirement: Bad launch proxy profile refuses with exit 2
-When `[proxy] launch_profile` names an undefined or empty profile, resume MUST refuse with exit 2 before restoring any task, and this check SHALL run before `--dry-run` returns.
+When `[proxy] launch_profile` names an undefined or empty profile, resume MUST refuse with exit 2 before changing anything on disk, and this check SHALL run before `--dry-run` returns.
 
 #### Scenario: Undefined launch profile
 - **WHEN** `launch_profile = "missing"` and the operator runs `forgectl resume --dry-run x`
@@ -62,32 +66,6 @@ When `[proxy] launch_profile` names an undefined or empty profile, resume MUST r
 - **WHEN** a script runs `forgectl resume ls --json`
 - **THEN** each element carries `live` and, for a live session, `pid`
 
-### Requirement: Snapshot never fails a turn
-`forgectl resume snapshot` SHALL capture each live session's `/rename` name and task bodies into a per-session JSON record in forgectl's config directory, and MUST always exit 0. Repeated snapshots MUST merge by task id and MUST keep previously captured tasks, except a task the running session deleted.
-
-#### Scenario: Stop hook snapshot
-- **WHEN** `forgectl resume snapshot --quiet` runs and a write fails
-- **THEN** the command exits 0 with nothing on stdout
-- **AND** the failure is reported on stderr
-
-#### Scenario: Fewer live tasks
-- **WHEN** Claude Code deletes a session's task files as it exits and a later snapshot sees fewer tasks than an earlier one
-- **THEN** the earlier tasks remain in the record
-
-### Requirement: Task restore never overwrites
-On resume, restoring snapshotted tasks MUST NOT overwrite a task file that already exists for the session and MUST raise but never lower `.highwatermark`. A `--fork` SHALL report snapshotted tasks rather than restore them.
-
-#### Scenario: Restore twice
-- **WHEN** the same session is resumed twice
-- **THEN** the second restore changes nothing on disk
-
-### Requirement: Snapshot store pruning is bounded
-The snapshot store SHALL self-prune at most once a day, retiring records whose Claude Code transcript is gone, and MUST refuse a pass that would retire most of the store. `FORGECTL_RESUME_NO_PRUNE` set to any non-empty value MUST disable pruning.
-
-#### Scenario: Pruning disabled
-- **WHEN** `FORGECTL_RESUME_NO_PRUNE=1` is set
-- **THEN** no snapshot record is removed
-
 ### Requirement: Outdated sessions report is read-only
 `forgectl resume outdated` MUST list live sessions whose recorded claude version is numerically older than the installed one, without signalling anything. It SHALL mark unparseable versions `version_unparseable`, exit 0 whether or not anything is outdated, exit non-zero only when the installed version cannot be determined, and emit `[]` under `--json` when none are outdated.
 
@@ -96,7 +74,7 @@ The snapshot store SHALL self-prune at most once a day, retiring records whose C
 - **THEN** the session is listed as outdated
 
 ### Requirement: Restart stops only provably safe sessions
-`forgectl resume restart --outdated` MUST signal a session only after re-checking that the pid is the same claude that registered it, the status is exactly `idle`, the herdr pane's foreground is that pid, and the input line is empty. It SHALL snapshot first, then relaunch `forgectl resume --keep-permission-mode <id>` in the same pane. Exit is 0 when all sessions resumed or were skipped, 1 on failure or timeout, 2 on bad usage.
+`forgectl resume restart --outdated` MUST signal a session only after re-checking its pid identity, `idle` status, herdr pane foreground ownership, and empty input line, and confirming its transcript or history is on disk before relaunching `forgectl resume --keep-permission-mode <id>`. If `herdr` 0.9 is absent or pane listing fails with no `HERDR_PANE_ID` sessions, it MUST return an error. Exit is 0 when all resumed or skipped, 1 on failure or timeout, 2 on bad usage.
 
 #### Scenario: Busy session waits
 - **WHEN** an outdated session is busy
@@ -109,6 +87,10 @@ The snapshot store SHALL self-prune at most once a day, retiring records whose C
 #### Scenario: Restarted session keeps its mode
 - **WHEN** a session in `acceptEdits` is restarted
 - **THEN** the relaunch line carries `--keep-permission-mode` and the session resumes in `acceptEdits`
+
+#### Scenario: Missing herdr 0.9 binary with outdated sessions
+- **WHEN** `herdr` 0.9 is not installed and one or more outdated sessions exist
+- **THEN** `forgectl resume restart --outdated` fails with exit 1 instead of reporting all sessions skipped
 
 ### Requirement: Update hooks fire once per settled version
 `forgectl resume hooks run` SHALL run `[[resume.on_update]]` entries only when the installed claude version has changed and settled; the first run records a baseline and fires nothing. Command hooks MUST run their argv with no shell and receive versions only through `FORGECTL_HARNESS`, `FORGECTL_OLD_VERSION`, `FORGECTL_NEW_VERSION`. Only `harness = "claude"` is accepted.
@@ -185,21 +167,6 @@ The session's transcript selects Code Mode on resume, so anything that can write
 #### Scenario: Operator turns Code Mode on by hand
 - **WHEN** detection misses and the operator runs `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 forgectl resume <id>`
 - **THEN** claude is exec'd with `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` in its environment
-
-### Requirement: A task the session deleted stays deleted
-A snapshot SHALL drop a captured task when the claude process last seen with it still runs without it and either has other tasks left, or was first seen with an empty list at least a minute earlier. In every other case the snapshot MUST keep the task, including while two processes run the session.
-
-#### Scenario: Delete one task, then exit
-- **WHEN** a session with tasks 1 and 2 is snapshotted, deletes task 2, is snapshotted again and exits
-- **THEN** `forgectl resume <id>` restores task 1 only
-
-#### Scenario: Session open in two terminals
-- **WHEN** two claude processes run one session and one of them exits, removing the task files
-- **THEN** later snapshots keep every captured task
-
-#### Scenario: Resumed without forgectl
-- **WHEN** a session exits, is resumed with `claude --resume` and creates a new task
-- **THEN** the next snapshot holds the new task and the ones captured before the exit
 
 ### Requirement: Several sessions in one resume
 `forgectl resume` SHALL accept several filters and resume every session they name, each session once. When each filter matches exactly one session it MUST NOT open a picker. When any filter matches several, the matches of all filters SHALL be offered together: in the picker on a terminal, otherwise as candidate rows with exit 1. A filter that matches nothing MUST exit 1 naming it, and an empty filter among several MUST exit 2; neither resumes anything.
@@ -303,26 +270,11 @@ Park MUST refuse a session that has a subagent transcript written in the last 15
 - **WHEN** an agent runs `forgectl resume park` with a filter that matches its own session
 - **THEN** that session is reported as skipped and keeps running
 
-### Requirement: Park never stops a session it cannot bring back
-Before the signal, park MUST capture the session's name and tasks, confirm that capture reached the snapshot store, make every check `forgectl resume <id>` makes, and confirm that the session's transcript holds at least one turn in the project folder for its working directory. A capture that lacks a task file present on disk is a failure. A failure MUST leave the session running.
-
-#### Scenario: Unreadable task file
-- **WHEN** one of an idle session's task files does not parse
-- **THEN** park reports it as skipped, naming the task, and does not signal it
-
-#### Scenario: No transcript
-- **WHEN** an idle session has no transcript
-- **THEN** park reports it as skipped and does not signal it
-
-#### Scenario: Working directory gone
-- **WHEN** an idle session's working directory was deleted
-- **THEN** park reports it as skipped and does not signal it
-
 ### Requirement: Parked sessions are recorded
 After the process has exited, park SHALL record the session, its working directory and the time in a parked list. A session whose process does not exit MUST be reported as failed and MUST NOT be recorded. When the record cannot be written, park MUST print the command that resumes the session by hand and exit 1. A mark SHALL end when the session runs again.
 
 #### Scenario: Resumed by hand
-- **WHEN** a parked session is resumed with `forgectl resume <id>` and a snapshot runs
+- **WHEN** a parked session is resumed with `forgectl resume <id>`
 - **THEN** the session is no longer parked, also after it exits again
 
 ### Requirement: Park closes only an unused pane
@@ -348,7 +300,7 @@ Park SHALL exit 1 when a stop or a record failed, when a signal ended the run ea
 
 #### Scenario: Unpark one
 - **WHEN** the operator runs `forgectl resume unpark <id>`
-- **THEN** a tab opens in that session's working directory and its snapshotted tasks are restored
+- **THEN** a tab opens in that session's working directory
 
 #### Scenario: One folder is gone
 - **WHEN** the operator runs `forgectl resume unpark --all` and one parked session's folder was deleted
@@ -374,3 +326,21 @@ Unpark MUST take a session off the parked list only once a live process has regi
 #### Scenario: Old parked session
 - **WHEN** a session parked last week is older than the newest 25
 - **THEN** `forgectl resume ls --parked` lists it
+
+### Requirement: Legacy snapshot stub never fails a turn
+`forgectl resume snapshot` SHALL remain registered as a hidden no-op command accepting `--quiet` and MUST always exit 0 without reading or writing session or task files, so already-running Claude Code sessions carrying a legacy Stop hook never fail a turn.
+
+#### Scenario: Legacy Stop hook snapshot
+- **WHEN** `forgectl resume snapshot --quiet` runs
+- **THEN** the command exits 0 with nothing on stdout or stderr and writes nothing to disk
+
+### Requirement: Park verifies transcript and resume preconditions before stopping
+Before the signal, park MUST make every check `forgectl resume <id>` makes and confirm that the session's transcript holds at least one turn in the project folder for its working directory. A failure MUST leave the session running.
+
+#### Scenario: No transcript
+- **WHEN** an idle session has no transcript
+- **THEN** park reports it as skipped and does not signal it
+
+#### Scenario: Working directory gone
+- **WHEN** an idle session's working directory was deleted
+- **THEN** park reports it as skipped and does not signal it

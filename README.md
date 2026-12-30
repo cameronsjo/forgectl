@@ -13,7 +13,7 @@ Built for two hands and one thumb:
 brew install cameronsjo/tap/forgectl
 ```
 
-Optional, per feature: `gh` (`pr`, `review`, `projects`), `tea` (`projects` against whichever Gitea instance `tea` is logged into, and `review` when `[review.gitea]` is enabled), `kubectl` (`k8s logs`), `docker` (`bench status`/`up`, `docker build/run/shell`, and `clean --docker`), `npm`/`pnpm`/`pip`/`go`/`brew` (`clean --caches` — each is independently opt-in and skipped, not required, when absent), [`mdroll`](https://github.com/tokuhirom/mdroll) (`docs read` in the terminal; without it, `docs read` opens the HTML reader, or with no terminal prints the doc's path). `update`'s roster shares that same `brew`/`go`/`npm` dependency (`softwareupdate` is a macOS built-in) — each step is independently scoped, so a missing tool fails only its own step, never the others.
+Optional, per feature: `gh` (`pr`, `review`, `projects`), `tea` (`projects` against whichever Gitea instance `tea` is logged into, and `review` when `[review.gitea]` is enabled), `docker` (`clean --docker`), `npm`/`pnpm`/`pip`/`go`/`brew` (`clean --caches` — each is independently opt-in and skipped, not required, when absent), [`mdroll`](https://github.com/tokuhirom/mdroll) (`docs read` in the terminal; without it, `docs read` opens the HTML reader, or with no terminal prints the doc's path).
 
 Commands that actually launch a PR review — `forgectl pr <ref>`, `forgectl pr local`, and `forgectl pr pick` once admission establishes there is at least one ref to prepare — require **herdr-core** (its `hc` command on `$PATH`), because a review runs in an hc terminal; see [docs/commands/pr.md](docs/commands/pr.md). `pr pick` checks it at a full review cap too. Read-only PR commands, any `--dry-run`, and empty or all-reviewed selections do not need it.
 
@@ -56,18 +56,12 @@ deep-dive get a link here.
 | `events` | Event log of the PRs your sessions watch and the workers they launch: pushes, checks, reviews, merges, a worker done, blocked or idle, as typed events, read by c3 and cadence-hooks | [events](docs/commands/events.md) |
 | `slot` | Machine-wide limit on heavy runs: a test suite or build waits its turn behind other sessions' | [slot](docs/commands/slot.md) |
 | `schedule` | Recurring machine jobs declared in config and run by one agent, instead of a script and a LaunchAgent each | [schedule](docs/commands/schedule.md) |
-| `recipe` | Run small built-in workbench recipes (alias: `r`) | [recipe](docs/commands/recipe.md) |
 | `workflow` | Run declarative workflows composing forgectl's other verbs (alias: `flow`) | [workflow](docs/commands/workflow.md) |
-| `bench` | Discover, health-check, and wire the local dev bench (hearth, chronicle) | [bench](docs/commands/bench.md) |
 | `sessions` | Drain local session ledgers into the cross-machine concordance | Usage below |
 | `env` | Safe `.env` management: key names visible, values never | [env](docs/commands/env.md) |
-| `branch` | Prune stale/orphaned git branches (alias: `br`) | Usage below |
 | `clean` | Reclaim dep/build directories under a project root (alias: `cln`) | Usage below |
 | `docker` | Build/run/shell images tagged from git repo/branch/sha | Usage below |
 | `docs` | Local markdown reader: render + serve an indexed doc set over loopback HTTP | [docs](docs/commands/docs.md) |
-| `net` | Check cached reachability of the configured probe endpoint | Usage below |
-| `proxy` | Apply a named proxy profile to the current shell, or to every launched harness | [proxy](docs/commands/proxy.md) |
-| `k8s` | Safely stream ordinary kubectl logs, plus bounded namespace/exec/inspect helpers | [k8s](docs/commands/k8s.md) |
 | `theme` | Inspect the resolved colour theme | Usage below |
 | `ghostty` | Theme + keybind reporting, parsed live from the ghostty CLI | Usage below |
 | `pip` | Comment- and whitespace-preserving `pip.conf` editor | Usage below |
@@ -162,8 +156,6 @@ forgectl launch agents --json      # pure passthrough (byte-clean); posture inje
 forgectl launch --here             # from a repo subfolder: stay put instead of starting claude at the root
 forgectl launch which              # show the profile resolved for the current directory (alias: config)
 forgectl launch init               # scaffold the [launch] section into config.toml
-forgectl launch migrate            # explicitly import an existing claunch.conf without retiring it
-forgectl launch init --from-claunch # deprecated alias for `launch migrate`
 forgectl launch edit               # open config.toml in $EDITOR
 forgectl launch doctor             # check harness availability + launch config validity
 
@@ -208,22 +200,7 @@ forgectl surface forget x --surface hc   # drop x's ledger row once hc proves it
 forgectl surface detect --json     # which surface can host a worker here, whether its server runs, and whether you are inside it; starts nothing
 forgectl surface watch --workers workers.txt --cos   # live, read-only view of chief-of-staff workers in hc: status, reports, PRs, NEEDS YOU
 
-# recipe — run small built-in workbench recipes (alias: r)
-forgectl recipe afk                       # run /go:afk on the current Herdr agent, then /compact it
-forgectl recipe afk --target w1:p2        # override the Herdr target; r afk is the same command group alias
-forgectl recipe afk --compact-only        # skip the prompt step — for a caller that already journaled
-forgectl recipe afk --rename parked       # /rename the session before compacting
-forgectl recipe afk --skip-receipt        # do not read the pane back to confirm /compact ran
-forgectl recipe afk --prompt /cadence:save-state  # submit a different slash command instead of /go:afk
-
 # workflow — see [docs/commands/workflow.md](docs/commands/workflow.md)
-
-# bench — discover, health-check, and wire the local dev bench:
-#   hearth (telemetry stack), chronicle (transcript-retention layer)
-forgectl bench status                     # aggregate health card across all components
-forgectl bench status --json              # machine-readable JSON (safe to pipe)
-forgectl bench up                         # bring up the configured services via their own entrypoints
-forgectl bench open [target]              # open a bench UI (hearth | grafana; default hearth)
 
 # sessions — drain local session ledgers into the concordance (a shared Postgres index
 # of every machine's session history, queried from any of them)
@@ -253,14 +230,6 @@ forgectl env set a.b.key --sops [--file secrets.sops.yaml]   # one key into a SO
 #   plus sops' own lastmodified and mac. Add *.sops.yaml.lock to .gitignore — the lock
 #   helper leaves a non-secret sibling behind by design.
 
-# branch — prune stale/orphaned git branches (alias: br)
-forgectl branch                          # dry-run report: local + remote branches, classified against
-                                          #   server-side PR truth (safe-to-delete | blocked | needs-attention)
-forgectl branch --include-gone           # also surface upstream-gone branches with no server-confirmed merge
-forgectl branch --json                   # the dry-run classification as JSON; refused with --apply
-forgectl branch --apply                  # DESTRUCTIVE: delete everything classified safe-to-delete,
-                                          #   after a confirmation prompt
-
 # clean — reclaim dep/build directories under a project root (alias: cln)
 forgectl clean                           # dry-run report against ~/Projects (node_modules, .venv, target, …)
 forgectl clean --type node               # only one type: node|python|go|build
@@ -289,28 +258,6 @@ forgectl docs read <file>                # read one doc in the terminal with mdr
 forgectl docs list [dir|file ...]        # list the indexed docs, no server (--json for scripting)
 forgectl docs check [dir|file ...]       # broken links, broken anchors, orphan pages (exit 1 on error findings, 0 when only informational; --json)
 forgectl docs search <query> [--json]    # full-text search the indexed docs (ripgrep, or opt-in qmd)
-
-# net — check cached reachability of the configured probe endpoint
-forgectl net                             # show the cached (or freshly probed) answer
-forgectl net --refresh                   # force a new probe, bypassing the cache
-forgectl net --json                      # machine-readable output for scripting
-
-# proxy — apply a named profile to the current shell, or to every launched harness
-forgectl proxy use NAME                  # emit a fixed export/unset batch (does not mutate the parent shell)
-forgectl proxy off                       # emit unsets for every supported upper/lower-case variable
-forgectl proxy list                      # list configured profile names only — never a value
-forgectl proxy status                    # matched profile + per-variable set/unset — never a value
-#   [proxy] launch_profile = "work"     # apply one profile to every launch/resume/surface launch
-
-# k8s — safely stream ordinary kubectl logs, plus small bounded namespace/exec/inspect helpers
-forgectl k8s logs deployment/api -f                     # forward resource/follow args directly to kubectl logs
-forgectl k8s logs -n prod -l app=api -f --log-level warn # keep WARN+ JSON logs plus every unrecognized line
-forgectl k8s logs pod/api --color never                  # force color policy: auto | always | never
-forgectl k8s ns                                          # print the current context's namespace (default when unset)
-forgectl k8s ns staging                                  # switch the current context to the staging namespace
-forgectl k8s exec -it pod/api -- sh                       # kubectl exec argv forwarded verbatim, real TTY wired through
-forgectl k8s inspect deployment/api                       # describe + get -o wide + events, in that fixed order
-forgectl k8s inspect pod/api-7f6c9 -n prod                # extra args forward to all three kubectl calls unchanged
 
 # theme — inspect the colours every styled surface draws from
 forgectl theme show                      # resolved hex per role, provenance, contrast
@@ -432,8 +379,6 @@ forgectl upgrade --check                 # report whether an update is available
 # y — clipboard (macOS only) + read-only zsh history recall
 echo hi | forgectl y copy                # copy stdin to the clipboard
 forgectl y paste                         # print the clipboard's current contents
-forgectl y file ./a.pdf                  # put a file reference on the clipboard (attaches, not text; macOS only)
-forgectl y img ./a.png                   # decode + put image data on the clipboard (pastes as a picture; macOS only)
 forgectl y last 5                        # print the 5 most recent zsh commands, oldest first
                                           #   reads $HISTFILE (default ~/.zsh_history); no shell shim, so it sees
                                           #   only what zsh has flushed — set INC_APPEND_HISTORY or SHARE_HISTORY

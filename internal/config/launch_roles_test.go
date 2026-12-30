@@ -46,16 +46,3 @@ allow_unsafe_plugin_disable = false
 		t.Errorf("SessionName = %q", r.SessionName)
 	}
 }
-
-func TestLaunchRoles_LegacyBoundaryRefusesRoles(t *testing.T) {
-	lc, unsupported, err := decodeLegacyLaunch([]byte("[roles.cos]\nposture = \"autonomous\"\n"))
-	if err != nil {
-		t.Fatalf("decodeLegacyLaunch: %v", err)
-	}
-	if !slices.Contains(unsupported, "roles") {
-		t.Errorf("unsupported = %v, want 'roles'", unsupported)
-	}
-	if len(lc.Roles) != 0 {
-		t.Errorf("legacy decode must strip Roles, got %+v", lc.Roles)
-	}
-}

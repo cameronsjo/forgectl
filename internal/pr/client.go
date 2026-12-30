@@ -83,25 +83,15 @@ type Client struct {
 	// Injectable for tests.
 	findingsDir string
 
-	// approve is the human approval gate. It receives the drafted review and
-	// returns whether a post is authorized. No review-post argv reaches the
-	// Runner unless approve returns true. Defaults to a huh confirm; tests
-	// inject a deterministic decision.
-	approve func(review string) (bool, error)
-
-	// confirmRemoval is the gate on a DESTRUCTIVE repair. It is a separate seam
-	// from approve on purpose: approve authorizes posting a review, and its huh
-	// form asks "Post this review to the PR?" — a question whose yes must never
-	// have meant "delete this clean room". Sharing one field also meant a caller
-	// wiring an auto-approver for posting silently auto-approved deletions.
-	// Defaults to a huh confirm naming the removal; tests inject a decision.
+	// confirmRemoval is the gate on a DESTRUCTIVE repair. Defaults to a huh
+	// confirm naming the removal; tests inject a decision.
 	confirmRemoval func(prompt string) (bool, error)
 
 	// approvalTheme styles the default gate's huh form. It is a separate field
-	// rather than a captured value because New installs the default approver
-	// before options run, so a theme supplied by an option would arrive too
-	// late to be closed over. Zero value is Artificer dark, which is what the
-	// gate rendered before it was themed at all.
+	// rather than a captured value because New installs the default gate
+	// after options run, so a theme supplied by an option reaches it. Zero
+	// value is Artificer dark, which is what the gate rendered before it was
+	// themed at all.
 	approvalTheme theme.Theme
 
 	// isTTY reports whether an interactive gate can be shown. When false (or
@@ -225,30 +215,15 @@ func WithReviewHost(host ReviewHost) Option {
 	return func(c *Client) { c.host = host }
 }
 
-// WithApprover overrides the human approval gate — used in tests to supply a
-// deterministic approve/deny without a TTY.
-func WithApprover(fn func(review string) (bool, error)) Option {
-	return func(c *Client) { c.approve = fn }
-}
-
 // WithRemovalConfirmer overrides the destructive-repair confirmation gate —
 // used in tests to drive the interactive path without a TTY.
-//
-// Deliberately NOT the same option as WithApprover: a caller that wants
-// unattended review posting must not thereby consent to unattended deletion of
-// a clean room, so the two decisions are wired separately or not at all.
 func WithRemovalConfirmer(fn func(prompt string) (bool, error)) Option {
 	return func(c *Client) { c.confirmRemoval = fn }
 }
 
-// WithApprovalTheme supplies the resolved theme the default approval gate
-// renders with, so `[theme]` preset, mode, and colour overrides reach the one
-// form that decides whether a review gets posted. It styles the gate; it never
-// changes what the gate decides.
-//
-// A no-op when WithApprover replaced the gate — an injected approver owns its
-// own presentation, and silently restyling someone else's function would be
-// the wrong kind of helpful.
+// WithApprovalTheme supplies the resolved theme the default confirmation gate
+// renders with, so `[theme]` preset, mode, and colour overrides reach the
+// interactive form. It styles the gate; it never changes what the gate decides.
 func WithApprovalTheme(th theme.Theme) Option {
 	return func(c *Client) { c.approvalTheme = th }
 }
@@ -318,12 +293,6 @@ func New(run exec.Runner, opts ...Option) *Client {
 	}
 	for _, opt := range opts {
 		opt(c)
-	}
-	// The default gate is installed after options so it can read the theme one
-	// of them may have supplied. WithApprover still wins: an approver it set is
-	// non-nil here and is left alone.
-	if c.approve == nil {
-		c.approve = func(review string) (bool, error) { return confirmReview(review, c.approvalTheme) }
 	}
 	if c.confirmRemoval == nil {
 		c.confirmRemoval = func(prompt string) (bool, error) { return confirmRemoval(prompt, c.approvalTheme) }

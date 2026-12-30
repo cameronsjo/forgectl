@@ -138,7 +138,7 @@ func TestExecute_MalformedConfigExitsTwo(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte("this = = broken\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	withArgs(t, "docs", "list", "--json")
+	withArgs(t, "projects", "list", "--json")
 
 	r, w, err := os.Pipe()
 	if err != nil {

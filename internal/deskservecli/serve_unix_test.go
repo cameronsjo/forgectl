@@ -20,6 +20,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/cameronsjo/forgectl/internal/clihost"
 	"github.com/cameronsjo/forgectl/internal/desk/deskweb"
 	"github.com/cameronsjo/forgectl/internal/fangsafe/fangsafetest"
 	"github.com/cameronsjo/forgectl/internal/theme"
@@ -31,7 +32,7 @@ func TestDeskServe_RefusesNonLoopbackBind(t *testing.T) {
 		cmd := newServeCmd()
 		cmd.SilenceUsage = true
 		cmd.SilenceErrors = true
-		classifyUsageErrors(cmd)
+		clihost.ClassifyUsageErrors(cmd)
 		cmd.SetArgs([]string{"--dir", dir, "--addr", addr})
 		err := cmd.ExecuteContext(t.Context())
 		if err == nil || ExitCode(err) != deskExitUsage {
@@ -46,7 +47,7 @@ func TestDeskServe_RefusesBadAllowHost(t *testing.T) {
 		cmd := newServeCmd()
 		cmd.SilenceUsage = true
 		cmd.SilenceErrors = true
-		classifyUsageErrors(cmd)
+		clihost.ClassifyUsageErrors(cmd)
 		cmd.SetArgs([]string{"--dir", dir, "--allow-host", host})
 		err := cmd.ExecuteContext(t.Context())
 		if err == nil || ExitCode(err) != deskExitUsage {
@@ -190,10 +191,10 @@ func runWithProbe(t *testing.T, unsafe bool, args ...string) (string, string, in
 	root.Version = "test"
 	root.SilenceUsage = true
 	root.SilenceErrors = true
-	classifyUsageErrors(root)
+	clihost.ClassifyUsageErrors(root)
 	root.AddCommand(
 		&cobra.Command{Use: "fail", RunE: func(*cobra.Command, []string) error { return errors.New("it broke") }},
-		&cobra.Command{Use: "silent", RunE: func(*cobra.Command, []string) error { return &silentCodedError{code: 3} }},
+		&cobra.Command{Use: "silent", RunE: func(*cobra.Command, []string) error { return clihost.NewSilentCodedError(3) }},
 	)
 	var out, errOut bytes.Buffer
 	root.SetOut(&out)

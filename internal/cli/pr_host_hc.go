@@ -17,7 +17,7 @@ import (
 
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/gitenv"
-	"github.com/cameronsjo/forgectl/internal/herdr"
+	"github.com/cameronsjo/forgectl/internal/herdrapp"
 	"github.com/cameronsjo/forgectl/internal/launch"
 	"github.com/cameronsjo/forgectl/internal/pr"
 	"github.com/cameronsjo/forgectl/internal/surface"
@@ -503,12 +503,12 @@ const herdrSpaceTimeout = 2 * time.Second
 // terminal only when it is labeled for a space. Showing it is a convenience, so
 // any failure means "" and the review runs unseen.
 func currentHerdrSpace(ctx context.Context, run exec.Runner, getenv func(string) string) string {
-	if _, err := osexec.LookPath(herdr.AppBinary); err != nil {
+	if _, err := osexec.LookPath(herdrapp.AppBinary); err != nil {
 		return ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, herdrSpaceTimeout)
 	defer cancel()
-	app := herdr.NewApp(run)
+	app := herdrapp.NewApp(run)
 	if own := getenv("HC_TERMINAL_ID"); hcadapter.ValidAddress(own) {
 		if space, _, err := app.LocateTerminal(ctx, own); err == nil {
 			return space

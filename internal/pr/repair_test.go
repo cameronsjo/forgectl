@@ -444,12 +444,10 @@ func TestRepairRollback_InteractiveGateNamesTheRemovalAndHonorsBothAnswers(t *te
 		t.Run(tc.name, func(t *testing.T) {
 			ref := Ref{Owner: "o", Repo: "r", Number: 1}
 			var prompted string
-			postApprovals := 0
 			c := New(&exec.FakeRunner{},
 				WithSessionsDir(t.TempDir()), WithFindingsDir(t.TempDir()),
 				withRunnerHost(), WithLockWait(2*time.Second),
 				WithTTYCheck(func() bool { return true }),
-				WithApprover(func(string) (bool, error) { postApprovals++; return true, nil }),
 				WithRemovalConfirmer(func(prompt string) (bool, error) { prompted = prompt; return tc.answer, nil }),
 			)
 			ws := fakeWorkspace(t)
@@ -458,9 +456,6 @@ func TestRepairRollback_InteractiveGateNamesTheRemovalAndHonorsBothAnswers(t *te
 			report, err := c.Repair(context.Background(), RepairOpts{Record: path, Apply: true, Rollback: true})
 			if err != nil {
 				t.Fatalf("rollback: %v", err)
-			}
-			if postApprovals != 0 {
-				t.Errorf("the review-POSTING approver was consulted %d time(s) for a deletion", postApprovals)
 			}
 			if !strings.Contains(prompted, ref.String()) || !strings.Contains(prompted, ws) {
 				t.Errorf("prompt %q does not name both the ref and the clean room being removed", prompted)
@@ -744,12 +739,10 @@ func TestRepairSetAside_InteractiveGateHonorsBothAnswers(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var prompted string
-			postApprovals := 0
 			c := New(&exec.FakeRunner{},
 				WithSessionsDir(t.TempDir()), WithFindingsDir(t.TempDir()),
 				withRunnerHost(), WithLockWait(2*time.Second),
 				WithTTYCheck(func() bool { return true }),
-				WithApprover(func(string) (bool, error) { postApprovals++; return true, nil }),
 				WithRemovalConfirmer(func(prompt string) (bool, error) { prompted = prompt; return tc.answer, nil }),
 			)
 			bad := filepath.Join(c.SessionsDir(), "o-r-9-1.json")
@@ -760,9 +753,6 @@ func TestRepairSetAside_InteractiveGateHonorsBothAnswers(t *testing.T) {
 			report, err := c.Repair(context.Background(), RepairOpts{Record: bad, Apply: true, ForgetIfAbsent: true})
 			if err != nil {
 				t.Fatalf("set aside: %v", err)
-			}
-			if postApprovals != 0 {
-				t.Errorf("the review-POSTING approver was consulted %d time(s)", postApprovals)
 			}
 			if !strings.Contains(prompted, "cannot read") {
 				t.Errorf("prompt %q does not say the record could not be read", prompted)

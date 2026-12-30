@@ -34,8 +34,6 @@ type ParkEnv interface {
 	Alive(pid int) bool
 	Identity(pid int) (ProcIdentity, error)
 	Terminate(pid int) error
-	// Capture saves the name and tasks the session's exit would destroy.
-	Capture(sessionID string) error
 	// IsWorker reports whether forgectl launched the process as a worker.
 	IsWorker(pid int) (bool, error)
 	// Locate finds the terminal the session runs in.
@@ -354,11 +352,8 @@ func (r *ParkRequest) parkOne(ctx context.Context, s Session, ancestors map[int]
 	if r.DryRun {
 		return ParkEvent{Session: s, State: ParkReady, Detail: fmt.Sprintf("idle, last active %s, pane %s, pid %d", r.lastActivity(s).UTC().Format(time.RFC3339), pane, s.Pid)}
 	}
-	if err := r.Env.Capture(s.ID); err != nil {
-		return skip("could not save its name and tasks (%s)", clipDetail(termsafe.Error(err).Error()))
-	}
-	// Everything that can change while the capture ran is read again, the
-	// terminal last.
+	// Everything that can change while checks ran is read again, the
+	// terminal last, immediately before signalling.
 	if why := r.unresumable(s); why != "" {
 		return skip("%s", why)
 	}
@@ -432,46 +427,6 @@ func (e SystemParkEnv) IsWorker(pid int) (bool, error) {
 		return false, err
 	}
 	return envValue(env, mail.EnvWorker) != "" || envValue(env, mail.EnvDrainWorker) != "", nil
-}
-
-// Capture implements ParkEnv. The record must be from this pass: an older one
-// left by a failed write would bring back stale tasks. So would one that lacks
-// a task file the snapshot could not read.
-func (e SystemParkEnv) Capture(sessionID string) error {
-	now := time.Now()
-	res := snapshot(e.paths, now, true)
-	rec, ok := Load(e.paths.StoreDir, sessionID)
-	if ok && !rec.LastSeen.Before(now) {
-		return tasksSaved(rec)
-	}
-	return errors.Join(append([]error{errors.New("the snapshot store has no fresh record for it")}, res.Errs...)...)
-}
-
-// tasksSaved reports a task file on disk that rec does not hold. Snapshot skips
-// one it cannot read or parse, and keeps an older body if it has one, so a file
-// that is unreadable now counts as not saved either way.
-func tasksSaved(rec *Record) error {
-	present, err := taskIDsIn(rec.TaskDir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("could not list its tasks: %w", termsafe.Error(err))
-	}
-	missing := append(missingFrom(present, taskIDs(rec.Tasks)), missingFrom(present, taskIDs(ReadTaskDir(rec.TaskDir)))...)
-	if len(missing) == 0 {
-		return nil
-	}
-	sortTaskIDs(missing)
-	return fmt.Errorf("task file(s) not saved: %s", strings.Join(slices.Compact(missing), ", "))
-}
-
-func taskIDs(tasks []Task) []string {
-	ids := make([]string, 0, len(tasks))
-	for _, t := range tasks {
-		ids = append(ids, t.ID)
-	}
-	return ids
 }
 
 // envValue returns the first KEY=VALUE entry's value for key, as getenv would.

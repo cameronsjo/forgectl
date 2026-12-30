@@ -13,7 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/cameronsjo/forgectl/internal/config"
-	"github.com/cameronsjo/forgectl/internal/herdr"
+	"github.com/cameronsjo/forgectl/internal/herdrapp"
 	"github.com/cameronsjo/forgectl/internal/launch"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/resume"
@@ -80,8 +80,7 @@ func tabAllowsDanger(deps module.Deps, s resume.Session, flags resumeFlags) bool
 	if flags.noDanger {
 		return false
 	}
-	lc, _ := resolveLaunchConfig(deps.LegacyBoundary, deps.Cfg, "")
-	profile, err := launch.Resolve(lc, s.Cwd)
+	profile, err := launch.Resolve(deps.Cfg.Launch, s.Cwd)
 	return err == nil && profile.AllowDanger
 }
 
@@ -92,7 +91,7 @@ func checkTabSession(deps module.Deps, s resume.Session, flags resumeFlags) erro
 		return WithExitCode(fmt.Errorf("%s is not a session id", safeLabel(s.ID)), exitFailed)
 	}
 	if s.Cwd != "" {
-		if err := herdr.CheckTabFolder(s.Cwd); err != nil {
+		if err := herdrapp.CheckTabFolder(s.Cwd); err != nil {
 			return WithExitCode(err, exitFailed)
 		}
 	}
@@ -100,7 +99,7 @@ func checkTabSession(deps module.Deps, s resume.Session, flags resumeFlags) erro
 	quiet.SetOut(io.Discard)
 	quiet.SetErr(io.Discard)
 	flags.dryRun = true
-	return resumeSessionWith(quiet, deps.Cfg, deps.LegacyBoundary, s, flags)
+	return resumeSessionWith(quiet, deps.Cfg, nil, s, flags)
 }
 
 // resumeInHerdr opens each session in its own herdr-app tab. Nothing opens
@@ -156,11 +155,11 @@ func openInHerdr(cmd *cobra.Command, deps module.Deps, sessions []resume.Session
 		return nil, WithExitCode(fmt.Errorf("%d of %d session(s) cannot be resumed, so no tab was opened — each is named above", refused, len(sessions)), code)
 	}
 
-	app := herdr.NewApp(deps.Runner)
+	app := herdrapp.NewApp(deps.Runner)
 	// Read once, so a person who changes space while the tabs open does not
 	// scatter them.
 	space, err := app.LocalSpace(ctx)
-	if errors.Is(err, herdr.ErrRemoteSpace) {
+	if errors.Is(err, herdrapp.ErrRemoteSpace) {
 		return nil, WithExitCode(fmt.Errorf("%w; select a space on this computer first", termsafe.Error(err)), exitFailed)
 	}
 	if err != nil {
@@ -173,7 +172,7 @@ func openInHerdr(cmd *cobra.Command, deps module.Deps, sessions []resume.Session
 	var opened []resume.Session
 	for _, s := range sessions {
 		argv := tabArgv(forgectl, s.ID, flags)
-		err := app.OpenTab(ctx, herdr.NewTab{
+		err := app.OpenTab(ctx, herdrapp.NewTab{
 			Name: safeTitle(s.Name), Space: space, Folder: s.Cwd, Argv: argv,
 			// The first tab that opens, so a failed first one does not leave
 			// the person looking at the old tab.

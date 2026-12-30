@@ -123,6 +123,9 @@ type Adapter struct {
 	// guard, when set, keeps every call that locates a worker from starting a
 	// core (ForWorker).
 	guard *coreGuard
+	// cache shares core checks, readiness, and an optional list prefilter
+	// across ForWorker copies taken from this adapter.
+	cache *workerCache
 }
 
 // selectionKeys are the variables that can choose which hc core a call
@@ -247,7 +250,7 @@ func New(run exec.SensitiveRunner, hcPath string, getenv func(string) string) (*
 		}
 		session, source = s, backend.HcNamedSessionServer()
 	}
-	return &Adapter{run: run, hcPath: hcPath, session: session, source: source, selection: selectionDigest(session, getenv), getenv: getenv}, nil
+	return &Adapter{run: run, hcPath: hcPath, session: session, source: source, selection: selectionDigest(session, getenv), getenv: getenv, cache: newWorkerCache()}, nil
 }
 
 // Selection is the digest of the hc core the environment selects, the same

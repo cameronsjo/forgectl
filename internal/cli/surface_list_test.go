@@ -3,13 +3,22 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/surface/backend"
+	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
 	"github.com/cameronsjo/forgectl/internal/surface/worker"
 )
 
@@ -176,5 +185,175 @@ func TestReconcileRow_RemovedCmuxSurface(t *testing.T) {
 		if got.State != workerUnreadable || got.Orphan || !strings.Contains(got.Reason, "cmux, is no longer supported") {
 			t.Fatalf("%s: state %q orphan %v reason %q", source, got.State, got.Orphan, got.Reason)
 		}
+	}
+}
+
+// TestSurfaceList_PrefiltersClosedRowsToTwoHcSpawns verifies Rank 2 at the CLI:
+// 13 closed rows whose terminals were removed from hc run only 2 hc processes
+// (`server status --json` and `ls --all --json`, down from 26), while a closed
+// row whose terminal still exists in `ls --all` is still probed via `hc get`
+// and reported as `present` (surface/spec.md:171).
+func TestSurfaceList_PrefiltersClosedRowsToTwoHcSpawns(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "sl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	for _, k := range []string{"HC_SESSION", "HC_SOCKET", "HC_TERMINAL_SOCKET", "HC_TERMINAL_ID", "XDG_RUNTIME_DIR", "FORGECTL_DRAIN_WORKER"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(dir, "s"))
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "c"))
+	realPruneRepo(t)
+
+	sock := filepath.Join(dir, "s", "herdr-core", "default", "default.sock")
+	if err := os.MkdirAll(filepath.Dir(sock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sock, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	selection, err := hcadapter.Selection(os.Getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := backend.FingerprintHcCore("default", "core1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	makeRef := func(addr string, created int64) ([]byte, string) {
+		tag, err := backend.NewRecoveryTag()
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, err := backend.NewHcIdentity(addr, created)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ref, err := backend.NewHcRef(backend.HcDefaultSessionServer(), server, tag, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := ref.MarshalJSON()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw, ref.OwnershipName()
+	}
+
+	for i := 1; i <= 13; i++ {
+		raw, _ := makeRef(fmt.Sprintf("t%d", i), int64(1700000000000+i))
+		name := fmt.Sprintf("w%02d", i)
+		seedPruneLedger(t, name, func(r *worker.Row) {
+			r.Stage, r.Harness, r.Ref = worker.StageClosed, "claude", raw
+			r.HcSocket, r.HcSelection = sock, selection
+			r.StartedAt = time.Now().Add(-time.Hour)
+		})
+	}
+
+	logFile := filepath.Join(dir, "hc.log")
+	lsFile := filepath.Join(dir, "ls.json")
+	if err := os.WriteFile(lsFile, []byte(`{"hidden_finished":0,"terminals":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	liveOwnerFile := filepath.Join(dir, "owner")
+	if err := os.WriteFile(liveOwnerFile, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	bin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	script := `#!/bin/sh
+echo "$*" >>'` + logFile + `'
+case "$*" in
+"server status --json") echo '{"core":{"id":"core1"}}' ;;
+"ls --all --json") cat '` + lsFile + `' ;;
+"get --json -- t99") echo '{"address":"t99","created_ms":1700000000099,"state":"live","turn":1,"status":{"state":"idle","app":"claude-code"},"labels":{"forgectl.surface":"'"$(cat '` + liveOwnerFile + `')"'"}}' ;;
+*) echo '{"error":{"kind":"not_found","message":"gone"}}' >&2; exit 3 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "hc"), []byte(script), 0o700); err != nil { //nolint:gosec // G306: stand-in executable
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	runList := func() (listResult, []string) {
+		if err := os.WriteFile(logFile, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		cmd := newSurfaceListCmd(module.Deps{Runner: exec.OSRunner{}})
+		cmd.SilenceUsage, cmd.SilenceErrors = true, true
+		cmd.SetArgs([]string{"--repo", pruneRepo, "--json"})
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		if err := cmd.ExecuteContext(t.Context()); err != nil {
+			t.Fatalf("surface list = %v\n%s", err, out.String())
+		}
+		var res listResult
+		if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+			t.Fatalf("unmarshal: %v\n%s", err, out.String())
+		}
+		rawCalls, err := os.ReadFile(logFile) //nolint:gosec // G304: test fixture log path
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines := strings.Split(strings.TrimSpace(string(rawCalls)), "\n")
+		if len(lines) == 1 && lines[0] == "" {
+			lines = nil
+		}
+		return res, lines
+	}
+
+	res, calls := runList()
+	if len(res.Workers) != 13 {
+		t.Fatalf("workers = %d, want 13", len(res.Workers))
+	}
+	for _, w := range res.Workers {
+		if w.State != workerGone || !w.Orphan {
+			t.Errorf("worker %s: state=%q orphan=%v, want gone orphan", w.Name, w.State, w.Orphan)
+		}
+	}
+	if len(calls) != 2 {
+		t.Fatalf("13 closed rows spawned %d hc calls %q, want 2 ([server status --json, ls --all --json])", len(calls), calls)
+	}
+
+	// Add a 14th StageClosed row whose terminal is still present on hc: StageClosed
+	// rows MUST still be probed and reported as present + orphan.
+	liveRaw, liveOwner := makeRef("t99", 1700000000099)
+	if err := os.WriteFile(liveOwnerFile, []byte(liveOwner), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(lsFile, []byte(`{"hidden_finished":0,"terminals":[{"address":"t99"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	seedPruneLedger(t, "w99", func(r *worker.Row) {
+		r.Stage, r.Harness, r.Ref = worker.StageClosed, "claude", liveRaw
+		r.HcSocket, r.HcSelection = sock, selection
+		r.StartedAt = time.Now().Add(-time.Hour)
+	})
+
+	res2, calls2 := runList()
+	var sawLiveClosed bool
+	for _, w := range res2.Workers {
+		if w.Name == "w99" {
+			sawLiveClosed = true
+			if w.State != workerPresent || !w.Orphan || w.TerminalID != "t99" {
+				t.Errorf("w99: state=%q orphan=%v term=%q, want present orphan t99", w.State, w.Orphan, w.TerminalID)
+			}
+		}
+	}
+	if !sawLiveClosed {
+		t.Fatal("w99 missing from surface list")
+	}
+	if len(calls2) != 3 {
+		t.Fatalf("13 gone + 1 live closed rows spawned %d hc calls %q, want 3 (server, ls, get t99)", len(calls2), calls2)
 	}
 }

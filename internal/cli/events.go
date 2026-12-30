@@ -49,8 +49,7 @@ func newEventsCmd(deps module.Deps) *cobra.Command {
 Claude Code session hears about them without polling. A session that launched
 workers also gets worker.done, worker.blocked and worker.idle for them.
 
-  forgectl events watch --session ID <pr>...    a session watches PRs
-  forgectl events unwatch --session ID [<pr>...] stop (every PR when none named)
+  forgectl events watch --session ID <pr>...     a session watches PRs
   forgectl events poll [--once] [--interval 90s] read each watched PR, record changes
   forgectl events feed --session ID [--since N] a session's events after N
   forgectl events state <pr>                    a PR's last snapshot
@@ -64,7 +63,7 @@ closed PR comes off every watch list once its event is written.`,
 		SilenceErrors: true,
 	}
 	cmd.SuggestionsMinimumDistance = 2
-	cmd.AddCommand(newEventsWatchCmd(), newEventsUnwatchCmd(), newEventsPollCmd(deps), newEventsFeedCmd(), newEventsStateCmd())
+	cmd.AddCommand(newEventsWatchCmd(), newEventsPollCmd(deps), newEventsFeedCmd(), newEventsStateCmd())
 	return cmd
 }
 
@@ -108,36 +107,6 @@ func newEventsWatchCmd() *cobra.Command {
 				return err
 			}
 			if err := st.Watch(session, refs); err != nil {
-				return err
-			}
-			return printWatching(cmd.OutOrStdout(), st, session, asJSON)
-		},
-	}
-	cmd.Flags().StringVar(&session, "session", "", "the Claude Code session id (required)")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "print the session's watch list as JSON")
-	return cmd
-}
-
-func newEventsUnwatchCmd() *cobra.Command {
-	var session string
-	var asJSON bool
-	cmd := &cobra.Command{
-		Use:          "unwatch --session ID [<pr>...]",
-		Short:        "Stop watching PRs (all of them when none are named)",
-		SilenceUsage: true,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := sessionFlag(session); err != nil {
-				return err
-			}
-			refs, err := parseRefs(args)
-			if err != nil {
-				return err
-			}
-			st, err := eventsStore()
-			if err != nil {
-				return err
-			}
-			if err := st.Unwatch(session, refs); err != nil {
 				return err
 			}
 			return printWatching(cmd.OutOrStdout(), st, session, asJSON)

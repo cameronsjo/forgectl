@@ -34,7 +34,6 @@ func TestTeardown_KillWindowRunsUnderTheLifecycleLock(t *testing.T) {
 		return "", nil
 	}
 	opts := []Option{withRunnerHost(), WithSessionsDir(dir), WithFindingsDir(t.TempDir()),
-		WithApprover(func(string) (bool, error) { return false, nil }),
 		WithTTYCheck(func() bool { return false })}
 	c := New(fake, opts...)
 	other = New(&exec.FakeRunner{}, append(opts, WithLockWait(50*time.Millisecond))...)

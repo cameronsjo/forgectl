@@ -2,13 +2,6 @@ package pr
 
 // Test plan for launch.go
 //
-// PostReview (Classification: SECURITY INVARIANT — no post without approval)
-//   [x] Approval declined → posted=false and NO `gh pr review` argv reaches
-//       the Runner
-//   [x] Headless → staged only, no gate shown, no post
-//   [x] Non-interactive (no TTY) → staged only, no post
-//   [x] Approval granted (+TTY, not headless) → posts with exact argv
-//   [x] Local session → refused outright, NO Runner call at all
 // Launch (Classification: ops layer, host dispatch)
 //   [x] Agent A (InlineSeeded) → a host start with claude + -p prompt
 //   [x] Agent A hardened: no --allow-dangerously-skip-permissions, --permission-mode plan
@@ -35,58 +28,10 @@ import (
 
 	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/exec"
-	"github.com/cameronsjo/forgectl/internal/theme"
 )
-
-func postClient(fake *exec.FakeRunner, approve bool, tty bool) *Client {
-	return New(fake,
-		WithSessionsDir(os.TempDir()),
-		WithApprover(func(string) (bool, error) { return approve, nil }),
-		WithTTYCheck(func() bool { return tty }),
-	)
-}
-
-var testSess = Session{Ref: Ref{Owner: "o", Repo: "r", Number: 9}, Workspace: "/tmp/forgectl-x"}
 
 // successfulLaunchRunner lets every command succeed; runnerHost starts the review.
 func successfulLaunchRunner() *exec.FakeRunner { return &exec.FakeRunner{} }
-
-func TestPostReview_LocalSessionRefused(t *testing.T) {
-	fake := successfulLaunchRunner()
-	c := postClient(fake, true, true) // approve=true, tty=true — must still refuse
-	localSess := Session{Ref: mustLocalRef("abc1234", 1), Workspace: "/tmp/forgectl-x"}
-
-	posted, err := c.PostReview(context.Background(), localSess, "the review", false)
-	if err == nil {
-		t.Fatal("expected PostReview to refuse a local session")
-	}
-	if posted {
-		t.Error("a local session must never post")
-	}
-	if len(fake.Calls) != 0 {
-		t.Errorf("no argv should reach the Runner for a local session; got %+v", fake.Calls)
-	}
-}
-
-// TestPostReview_ReloadedLocalSessionStillRefused guards the reload path: a
-// Session reconstituted from a breadcrumb (loadSession) never carries any
-// in-process-only fields, same as HeadRef/HeadOid. The guard must still catch
-// this case via Ref.IsLocal(), which loadSession restores from the
-// breadcrumb's Local field, or a future verb built on the loadSession pattern
-// would silently defeat PostReview's safety invariant.
-func TestPostReview_ReloadedLocalSessionStillRefused(t *testing.T) {
-	fake := successfulLaunchRunner()
-	c := postClient(fake, true, true)
-	reloaded := Session{Ref: mustLocalRef("abc1234", 1), Workspace: "/tmp/forgectl-x"} // as loadSession produces
-
-	posted, err := c.PostReview(context.Background(), reloaded, "the review", false)
-	if err == nil {
-		t.Fatal("expected PostReview to refuse a reload-reconstituted local session")
-	}
-	if posted || len(fake.Calls) != 0 {
-		t.Errorf("posted=%v calls=%+v, want refused with zero Runner calls", posted, fake.Calls)
-	}
-}
 
 // The local-vs-PR-mode and cross-repo collisions these tests used to pin by
 // literal name (pr-local-abc1234-42, pr-o-a-42) are pinned harder in
@@ -124,136 +69,6 @@ func TestWindowName_StructurallyCoupledToReviewWindowPrefix(t *testing.T) {
 			t.Errorf("ReviewWindowName(%+v) = %q, want prefix %q", ref, got, reviewWindowPrefix)
 		}
 	}
-}
-
-func TestPostReview_DeclinedDoesNotPost(t *testing.T) {
-	fake := successfulLaunchRunner()
-	c := postClient(fake, false, true)
-	posted, err := c.PostReview(context.Background(), testSess, "the review", false)
-	if err != nil {
-		t.Fatalf("PostReview: %v", err)
-	}
-	if posted {
-		t.Error("declined approval must not post")
-	}
-	if len(fake.Calls) != 0 {
-		t.Errorf("no argv should reach the Runner on decline; got %+v", fake.Calls)
-	}
-}
-
-func TestPostReview_HeadlessStagesOnly(t *testing.T) {
-	fake := successfulLaunchRunner()
-	// approve=true, tty=true — but headless flag must still suppress the post.
-	c := postClient(fake, true, true)
-	posted, err := c.PostReview(context.Background(), testSess, "the review", true)
-	if err != nil {
-		t.Fatalf("PostReview: %v", err)
-	}
-	if posted || len(fake.Calls) != 0 {
-		t.Errorf("headless must stage only; posted=%v calls=%+v", posted, fake.Calls)
-	}
-}
-
-func TestPostReview_NoTTYStagesOnly(t *testing.T) {
-	fake := successfulLaunchRunner()
-	c := postClient(fake, true, false) // approve would say yes, but no TTY
-	posted, err := c.PostReview(context.Background(), testSess, "the review", false)
-	if err != nil {
-		t.Fatalf("PostReview: %v", err)
-	}
-	if posted || len(fake.Calls) != 0 {
-		t.Errorf("non-interactive must stage only; posted=%v calls=%+v", posted, fake.Calls)
-	}
-}
-
-func TestPostReview_ApprovedPosts(t *testing.T) {
-	fake := successfulLaunchRunner()
-	c := postClient(fake, true, true)
-	posted, err := c.PostReview(context.Background(), testSess, "the review body", false)
-	if err != nil {
-		t.Fatalf("PostReview: %v", err)
-	}
-	if !posted {
-		t.Fatal("approved review should post")
-	}
-	last := fake.Last()
-	if last.Name != "gh" {
-		t.Fatalf("expected gh post; got %+v", last)
-	}
-	want := []string{"pr", "review", "9", "--repo", "github.com/o/r", "--comment", "--body", "the review body"}
-	if !equalArgs(last.Args, want) {
-		t.Errorf("post argv = %v, want %v", last.Args, want)
-	}
-}
-
-// TestApprovalGate_ThemeAndApproverPrecedence pins the construction order the
-// approval gate now depends on.
-//
-// New installs the default gate AFTER options run, so it can read a theme an
-// option supplied. That reordering puts a security-critical field on a code
-// path that did not exist before, and two properties have to hold: an injected
-// approver still wins (WithApprover must not be quietly replaced by the
-// default), and a gate always exists (a nil approver must never survive
-// construction, since PostReview calls it unconditionally).
-func TestApprovalGate_ThemeAndApproverPrecedence(t *testing.T) {
-	t.Run("an injected approver survives WithApprovalTheme", func(t *testing.T) {
-		called := false
-		c := New(&exec.FakeRunner{},
-			WithApprover(func(string) (bool, error) { called = true; return false, nil }),
-			WithApprovalTheme(theme.New(theme.Options{}, false)),
-		)
-		if _, err := c.approve("body"); err != nil {
-			t.Fatalf("approve: %v", err)
-		}
-		if !called {
-			t.Error("the default gate replaced an injected approver; WithApprover must win")
-		}
-	})
-
-	t.Run("option order does not decide the winner", func(t *testing.T) {
-		called := false
-		c := New(&exec.FakeRunner{},
-			WithApprovalTheme(theme.New(theme.Options{}, false)),
-			WithApprover(func(string) (bool, error) { called = true; return false, nil }),
-		)
-		if _, err := c.approve("body"); err != nil {
-			t.Fatalf("approve: %v", err)
-		}
-		if !called {
-			t.Error("the default gate replaced an injected approver supplied second")
-		}
-	})
-
-	t.Run("a gate always exists", func(t *testing.T) {
-		// The fail-closed half. PostReview calls approve unconditionally, so a
-		// nil here is a panic on the one path that guards posting.
-		for name, c := range map[string]*Client{
-			"no options":       New(&exec.FakeRunner{}),
-			"theme only":       New(&exec.FakeRunner{}, WithApprovalTheme(theme.Default())),
-			"explicitly nil":   New(&exec.FakeRunner{}, WithApprover(nil)),
-			"nil then a theme": New(&exec.FakeRunner{}, WithApprover(nil), WithApprovalTheme(theme.Default())),
-		} {
-			if c.approve == nil {
-				t.Errorf("%s: no approval gate installed", name)
-			}
-		}
-	})
-
-	t.Run("the theme reaches the gate", func(t *testing.T) {
-		// confirmReview renders a huh form, which needs a TTY, so the gate
-		// itself cannot run here. What is checkable is that the theme the
-		// option carried is the one the default closure would hand it, and
-		// that the two modes are actually distinguishable — without the second
-		// assertion this compares a value against itself.
-		light := theme.New(theme.Options{Mode: theme.ModeLight}, false)
-		c := New(&exec.FakeRunner{}, WithApprovalTheme(light))
-		if c.approvalTheme.IsDark() {
-			t.Error("light theme did not reach the client")
-		}
-		if !New(&exec.FakeRunner{}).approvalTheme.IsDark() {
-			t.Error("the zero-value theme is not dark, so this test cannot tell the modes apart")
-		}
-	})
 }
 
 func TestLaunch_InlineDispatch(t *testing.T) {

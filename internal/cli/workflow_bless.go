@@ -19,6 +19,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/module"
+	"github.com/cameronsjo/forgectl/internal/privdir"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 	"github.com/cameronsjo/forgectl/internal/workflow"
 )
@@ -193,7 +194,7 @@ func runWorkflowBless(cmd *cobra.Command, deps module.Deps, name string) error {
 		return err
 	}
 	sidecar := bless.SidecarPath(src.Path)
-	if err := os.WriteFile(sidecar, encoded, 0o644); err != nil {
+	if err := privdir.WriteFileAtomic(sidecar, encoded, privdir.AtomicOpts{Perm: 0o644}); err != nil {
 		return fmt.Errorf("write blessing sidecar %s: %w", termsafe.QuotePath(sidecar), termsafe.Error(err))
 	}
 	fmt.Fprintf(out, "Blessed %q — wrote %s\n", name, sidecar)
@@ -549,6 +550,7 @@ func writeStoreAndSidecar(storePath string, storeBytes, sidecarBytes []byte) err
 	if err := os.Rename(sidecarTmp, sidecarPath); err != nil {
 		return fmt.Errorf("finalize trust store sidecar: %w", termsafe.Error(err))
 	}
+	_ = privdir.SyncDir(filepath.Dir(storePath))
 	return nil
 }
 
@@ -556,31 +558,7 @@ func writeStoreAndSidecar(storePath string, storeBytes, sidecarBytes []byte) err
 // and closed) and returns its path for a caller to rename into place. On any
 // failure it removes the temp file and returns the error.
 func stageTrustFile(target string, data []byte) (string, error) {
-	tmp, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".tmp-*")
-	if err != nil {
-		return "", err
-	}
-	name := tmp.Name()
-	cleanup := func(cause error) (string, error) {
-		_ = tmp.Close()
-		_ = os.Remove(name)
-		return "", cause
-	}
-	if _, err := tmp.Write(data); err != nil {
-		return cleanup(fmt.Errorf("write %s: %w", termsafe.QuotePath(name), termsafe.Error(err)))
-	}
-	if err := tmp.Sync(); err != nil {
-		return cleanup(fmt.Errorf("sync %s: %w", termsafe.QuotePath(name), termsafe.Error(err)))
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(name)
-		return "", fmt.Errorf("close %s: %w", termsafe.QuotePath(name), termsafe.Error(err))
-	}
-	if err := os.Chmod(name, 0o644); err != nil {
-		_ = os.Remove(name)
-		return "", fmt.Errorf("chmod %s: %w", termsafe.QuotePath(name), termsafe.Error(err))
-	}
-	return name, nil
+	return privdir.StageTempFile(filepath.Dir(target), "."+filepath.Base(target)+".tmp-*", data, 0o644)
 }
 
 // newWorkflowTrustListCmd builds `forgectl workflow trust list`: print the

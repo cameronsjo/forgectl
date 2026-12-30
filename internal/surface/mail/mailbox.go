@@ -1,7 +1,6 @@
 package mail
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -10,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/cameronsjo/forgectl/internal/jsonl"
 )
 
 // Status is where a message is in its life.
@@ -111,9 +112,12 @@ func (t *Tx) Load() ([]Entry, error) {
 
 	var entries []Entry
 	index := make(map[string]int)
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64*1024), maxRecord)
+	sc := jsonl.NewScanner(f, maxRecord)
 	for sc.Scan() {
+		if sc.TooLong() {
+			t.Skipped++
+			continue
+		}
 		var r record
 		if err := json.Unmarshal(sc.Bytes(), &r); err != nil {
 			t.Skipped++

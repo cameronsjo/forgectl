@@ -13,7 +13,9 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/gitenv"
+	"github.com/cameronsjo/forgectl/internal/githubauth"
 	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/pr"
 	"github.com/cameronsjo/forgectl/internal/sweep"
@@ -53,16 +55,20 @@ var (
 	sha40Re   = lazyregexp.New(`^[0-9a-f]{40}$`)
 	headSHARe = lazyregexp.New(`^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$`)
 	branchRe  = lazyregexp.New(`^[A-Za-z0-9._/-]{1,200}$`)
-	loginRe   = lazyregexp.New(`^[A-Za-z0-9-]{1,39}$`)
 )
 
-// GitHub finds a branch's PR through gh. Run should be pinned to the
-// GitHub host (githubauth.Runner).
+// GitHub finds a branch's PR through gh. Run is pinned to the GitHub host
+// through githubauth.EnsurePinned.
 type GitHub struct {
-	Run workerwatch.Runner
+	Run  exec.Runner
+	Host string
 
 	mu     sync.Mutex
 	viewer string
+}
+
+func (g *GitHub) runner() (exec.Runner, string) {
+	return githubauth.EnsurePinned(g.Run, g.Host)
 }
 
 // PRFor returns the newest PR whose head is branch in repo (owner/name).
@@ -78,9 +84,10 @@ func (g *GitHub) PRFor(ctx context.Context, repo, branch string) (workerwatch.PR
 	if err != nil {
 		return workerwatch.PR{}, err
 	}
-	out, err := g.Run.Run(ctx, "gh", "api", "graphql",
+	gh, host := g.runner()
+	out, err := gh.Run(ctx, "gh", githubauth.GraphQLArgs(host,
 		"-f", "query="+prQuery, "-f", "owner="+owner, "-f", "name="+name,
-		"-f", "head="+branch, "-f", "author="+viewer)
+		"-f", "head="+branch, "-f", "author="+viewer)...)
 	if err != nil {
 		return workerwatch.PR{}, ghFailure(ctx, "gh api graphql")
 	}
@@ -173,21 +180,14 @@ func (g *GitHub) login(ctx context.Context) (string, error) {
 	if g.viewer != "" {
 		return g.viewer, nil
 	}
-	out, err := g.Run.Run(ctx, "gh", "api", "graphql", "-f", "query=query { viewer { login } }")
+	login, err := githubauth.ViewerLogin(ctx, g.Run, g.Host)
 	if err != nil {
+		if errors.Is(err, githubauth.ErrViewerLoginInvalid) {
+			return "", errors.New("gh did not say which login it is using")
+		}
 		return "", ghFailure(ctx, "gh api graphql (viewer)")
 	}
-	var resp struct {
-		Data struct {
-			Viewer struct {
-				Login string `json:"login"`
-			} `json:"viewer"`
-		} `json:"data"`
-	}
-	if json.Unmarshal([]byte(out), &resp) != nil || !loginRe.MatchString(resp.Data.Viewer.Login) {
-		return "", errors.New("gh did not say which login it is using")
-	}
-	g.viewer = resp.Data.Viewer.Login
+	g.viewer = login
 	return g.viewer, nil
 }
 
