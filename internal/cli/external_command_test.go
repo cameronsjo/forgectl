@@ -488,7 +488,7 @@ func TestExternalCommand_SiblingExecutableWinsOverLookPath(t *testing.T) {
 		sibDir := t.TempDir()
 		selfBin := filepath.Join(sibDir, "forgectl")
 		sibDocs := filepath.Join(sibDir, "forgectl-docs")
-		if err := os.WriteFile(sibDocs, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		if err := os.WriteFile(sibDocs, []byte("#!/bin/sh\n"), 0o700); err != nil { //nolint:gosec // G306: executable bit required for sibling binary check
 			t.Fatal(err)
 		}
 		var lookPathCalls int
@@ -523,7 +523,7 @@ func TestExternalCommand_SiblingExecutableWinsOverLookPath(t *testing.T) {
 		linkDir := t.TempDir()
 		caskDir := t.TempDir()
 		realSelf := filepath.Join(caskDir, "forgectl")
-		if err := os.WriteFile(realSelf, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		if err := os.WriteFile(realSelf, []byte("#!/bin/sh\n"), 0o700); err != nil { //nolint:gosec // G306: executable bit required for self binary fixture
 			t.Fatal(err)
 		}
 		linkSelf := filepath.Join(linkDir, "forgectl")
@@ -531,7 +531,7 @@ func TestExternalCommand_SiblingExecutableWinsOverLookPath(t *testing.T) {
 			t.Fatal(err)
 		}
 		caskDocs := filepath.Join(caskDir, "forgectl-docs")
-		if err := os.WriteFile(caskDocs, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		if err := os.WriteFile(caskDocs, []byte("#!/bin/sh\n"), 0o700); err != nil { //nolint:gosec // G306: executable bit required for sibling binary check
 			t.Fatal(err)
 		}
 		var gotPath string
@@ -559,7 +559,7 @@ func TestExternalCommand_SiblingExecutableWinsOverLookPath(t *testing.T) {
 		sibDir := t.TempDir()
 		selfBin := filepath.Join(sibDir, "forgectl")
 		nonExec := filepath.Join(sibDir, "forgectl-docs")
-		if err := os.WriteFile(nonExec, []byte("not executable"), 0o644); err != nil {
+		if err := os.WriteFile(nonExec, []byte("not executable"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		pathBin := filepath.Join(t.TempDir(), "forgectl-docs")

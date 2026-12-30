@@ -1,16 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0 WITH Commons-Clause
 
-package herdr
+package herdrapp
 
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
 )
+
+func fixture(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", name)) //nolint:gosec // test fixture
+	if err != nil {
+		t.Fatalf("read fixture %s: %v", name, err)
+	}
+	return strings.TrimRight(string(raw), "\r\n")
+}
+
+func runnerFor(out string, err error) *exec.FakeRunner {
+	return &exec.FakeRunner{RunFunc: func(string, []string) (string, error) { return out, err }}
+}
 
 // appRunner answers `herdr-app ls` and `commands` from the recorded fixtures
 // and records every other call.

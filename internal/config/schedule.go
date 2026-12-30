@@ -5,6 +5,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -32,8 +33,9 @@ type ScheduleJob struct {
 	Every string `toml:"every"`
 	At    string `toml:"at"`
 	// Dir is absolute or starts with "~/"; empty is the home directory.
-	Dir            string `toml:"dir"`
-	TimeoutSeconds int    `toml:"timeout_seconds"`
+	Dir            string            `toml:"dir"`
+	Env            map[string]string `toml:"env"`
+	TimeoutSeconds int               `toml:"timeout_seconds"`
 	// Destructive marks a job that deletes. Until Enabled is true, its runs
 	// execute DryRunCommand, a whole argv, instead of Command. forgectl never
 	// edits either: it cannot know which program would read an added flag.
@@ -54,6 +56,7 @@ const (
 
 var (
 	scheduleNameRe   = lazyregexp.New(`^[a-z0-9][a-z0-9-]{0,39}$`)
+	scheduleEnvKeyRe = lazyregexp.New(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	scheduleDaysRe   = lazyregexp.New(`^([0-9]{1,4})([dw])$`)
 	scheduleClockRe  = lazyregexp.New(`^([0-9]{2}):([0-9]{2})$`)
 	scheduleWeekdays = [7]string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
@@ -97,6 +100,9 @@ func (j ScheduleJob) validate() error {
 	if j.Dir != "" && !filepath.IsAbs(j.Dir) && j.Dir != "~" && !strings.HasPrefix(j.Dir, "~/") || badScheduleText(j.Dir) {
 		return fmt.Errorf("dir %s must be an absolute path or start with ~/", quoteConfigValue(j.Dir))
 	}
+	if err := validateScheduleEnv(j.Env); err != nil {
+		return err
+	}
 	if j.TimeoutSeconds < 0 || j.TimeoutSeconds > ScheduleMaxTimeoutSeconds {
 		return fmt.Errorf("timeout_seconds %d is out of range: use 0 (the default) up to %d", j.TimeoutSeconds, ScheduleMaxTimeoutSeconds)
 	}
@@ -137,6 +143,22 @@ func validateScheduleArgv(key string, argv []string) error {
 	// name is looked up on PATH.
 	if p := argv[0]; strings.Contains(p, "/") && !filepath.IsAbs(p) && !strings.HasPrefix(p, "~/") {
 		return fmt.Errorf("%s's program must be a name on PATH, an absolute path, or start with ~/", key)
+	}
+	return nil
+}
+
+func validateScheduleEnv(env map[string]string) error {
+	for _, k := range slices.Sorted(maps.Keys(env)) {
+		if !scheduleEnvKeyRe.MatchString(k) {
+			return fmt.Errorf("env key %s must start with an ASCII letter or '_' and contain only ASCII letters, digits, and '_'", quoteConfigValue(k))
+		}
+		v := env[k]
+		if badScheduleText(v) {
+			return fmt.Errorf("env %s holds a control character or is not UTF-8", k)
+		}
+		if strings.Contains(v, redact.ArgMarker) {
+			return fmt.Errorf("env %s holds %s, which `forgectl schedule import` prints in place of a withheld value; put the real one back", k, redact.ArgMarker)
+		}
 	}
 	return nil
 }

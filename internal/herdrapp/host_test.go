@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0 WITH Commons-Clause
 
-package herdr
+package herdrapp
 
 import "testing"
 

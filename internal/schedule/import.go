@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
@@ -165,6 +166,22 @@ func readPlist(c *Candidate, data []byte) {
 			c.Notes = append(c.Notes, k+" is not kept: output goes to the job's forgectl log")
 		case "ProcessType", "Nice", "LowPriorityIO", "LowPriorityBackgroundIO":
 			c.Notes = append(c.Notes, k+" is not kept")
+		case "EnvironmentVariables":
+			var env map[string]string
+			if err = json.Unmarshal(v, &env); err == nil {
+				onlyAmbient := true
+				for ek := range env {
+					if ek != "PATH" && ek != "HOME" {
+						onlyAmbient = false
+						break
+					}
+				}
+				if !onlyAmbient {
+					unknown = append(unknown, k)
+				} else if len(env) > 0 {
+					c.Notes = append(c.Notes, "EnvironmentVariables (PATH/HOME) is not kept: jobs run with the schedule agent's PATH and HOME")
+				}
+			}
 		default:
 			unknown = append(unknown, k)
 		}
@@ -463,6 +480,16 @@ func TOML(job config.ScheduleJob) string {
 		if kv[1] != "" {
 			b.WriteString(kv[0] + " = " + tomlString(kv[1]) + "\n")
 		}
+	}
+	if len(job.Env) > 0 {
+		b.WriteString("env = { ")
+		for i, k := range slices.Sorted(maps.Keys(job.Env)) {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			b.WriteString(k + " = " + tomlString(job.Env[k]))
+		}
+		b.WriteString(" }\n")
 	}
 	if job.TimeoutSeconds != 0 {
 		fmt.Fprintf(&b, "timeout_seconds = %d\n", job.TimeoutSeconds)

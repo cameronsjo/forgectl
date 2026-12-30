@@ -100,7 +100,7 @@ func TestConfigWriteLock_ConcurrentTopInitSerializesCleanly(t *testing.T) {
 			t.Fatalf("writer %d error = %v", i, err)
 		}
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // test temp file path
 	if err != nil {
 		t.Fatal(err)
 	}

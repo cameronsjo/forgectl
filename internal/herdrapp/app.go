@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0 WITH Commons-Clause
 
-package herdr
+// Package herdrapp drives the herdr-app window CLI (`herdr-app ls`, `do`,
+// `commands`) and detects whether the current process runs inside a herdr-app
+// terminal or a herdr 0.9 pane.
+package herdrapp
 
 import (
 	"context"
@@ -14,11 +17,27 @@ import (
 	"unicode/utf8"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/herdr/wire"
 	"github.com/cameronsjo/forgectl/internal/redact"
+	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
 // AppBinary is the executable the herdr-app client runs.
 const AppBinary = "herdr-app"
+
+const appTextMaxRunes = 512
+
+// Workspace is one space reported by `herdr-app ls`.
+type Workspace struct {
+	WorkspaceID string `json:"workspace_id"`
+	Label       string `json:"label"`
+	Number      int    `json:"number"`
+	ActiveTabID string `json:"active_tab_id"`
+	AgentStatus string `json:"agent_status"`
+	Focused     bool   `json:"focused"`
+	PaneCount   int    `json:"pane_count"`
+	TabCount    int    `json:"tab_count"`
+}
 
 // AppClient reads and changes the herdr-app window the process runs in, by
 // shelling to `herdr-app` through an [exec.Runner]. It never calls herdr-app
@@ -345,4 +364,21 @@ func AppCommands(ctx context.Context, r exec.Runner, bin string) ([]string, erro
 		names = append(names, c.Name)
 	}
 	return names, nil
+}
+
+func printableMax(s string) string {
+	return termsafe.SafeLineMax(s, appTextMaxRunes)
+}
+
+func checkID(what, id string) error {
+	if err := wire.CheckOperand(id); err != nil {
+		if errors.Is(err, wire.ErrEmptyOperand) {
+			return errors.New("herdr: empty " + what)
+		}
+		if errors.Is(err, wire.ErrLongOperand) {
+			return fmt.Errorf("herdr: %s %w", what, err)
+		}
+		return fmt.Errorf("herdr: %s %q %w", what, id, err)
+	}
+	return nil
 }

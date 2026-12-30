@@ -1,16 +1,9 @@
 package herdr
 
-// Workspace is one row of `herdr workspace list`.
-type Workspace struct {
-	WorkspaceID string `json:"workspace_id"`
-	Label       string `json:"label"`
-	Number      int    `json:"number"`
-	ActiveTabID string `json:"active_tab_id"`
-	AgentStatus string `json:"agent_status"`
-	Focused     bool   `json:"focused"`
-	PaneCount   int    `json:"pane_count"`
-	TabCount    int    `json:"tab_count"`
-}
+import "github.com/cameronsjo/forgectl/internal/herdrapp"
+
+// Workspace aliases herdrapp.Workspace.
+type Workspace = herdrapp.Workspace
 
 // AgentSession identifies the agent's own session (for resuming it).
 type AgentSession struct {

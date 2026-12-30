@@ -8,8 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	osexec "os/exec"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -85,6 +88,9 @@ func (r Runner) wait(ctx context.Context, job config.ScheduleJob, dryRun bool, o
 	if job.Dir != "" {
 		cmd.Dir = expandHome(job.Dir, r.Home)
 	}
+	if len(job.Env) > 0 {
+		cmd.Env = mergeJobEnv(os.Environ(), job.Env)
+	}
 	cmd.Stdout, cmd.Stderr = out, out // one writer, so os/exec uses one pipe and keeps the order
 	ownGroup(cmd)
 	cmd.WaitDelay = stopGrace
@@ -114,6 +120,20 @@ func (r Runner) wait(ctx context.Context, job config.ScheduleJob, dryRun bool, o
 }
 
 var errTimeout = errors.New("job timed out")
+
+func mergeJobEnv(base []string, extra map[string]string) []string {
+	out := make([]string, 0, len(base)+len(extra))
+	for _, entry := range base {
+		k, _, _ := strings.Cut(entry, "=")
+		if _, overridden := extra[k]; !overridden {
+			out = append(out, entry)
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(extra)) {
+		out = append(out, k+"="+extra[k])
+	}
+	return out
+}
 
 // cappedWriter writes to a log until the run's share is used up, then says so
 // once and drops the rest. It never fails, so a full disk or a chatty job
