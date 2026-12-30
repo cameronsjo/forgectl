@@ -18,13 +18,13 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/sys/unix"
 
 	"github.com/cameronsjo/forgectl/internal/attention"
 	"github.com/cameronsjo/forgectl/internal/desk"
 	"github.com/cameronsjo/forgectl/internal/desk/ask"
 	"github.com/cameronsjo/forgectl/internal/herdr"
 	"github.com/cameronsjo/forgectl/internal/module"
+	"github.com/cameronsjo/forgectl/internal/privdir"
 	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
 )
 
@@ -483,19 +483,14 @@ func hasAskFrom(asks []attention.AskItem) bool {
 // file that is not a regular file, is too large, or does not validate is
 // one skipped entry.
 func attentionSweep(path string) (*attention.Sweep, int, string) {
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-	if errors.Is(err, unix.ENOENT) {
+	f, err := privdir.OpenRegular(path, privdir.RegularOpts{})
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil, 0, sourceAbsent
 	}
 	if err != nil {
 		return nil, 1, sourceMalformed
 	}
-	f := os.NewFile(uintptr(fd), path)
 	defer f.Close() //nolint:errcheck // read-only
-	fi, err := f.Stat()
-	if err != nil || !fi.Mode().IsRegular() {
-		return nil, 1, sourceMalformed
-	}
 	data, err := io.ReadAll(io.LimitReader(f, attentionSweepMax+1))
 	if err != nil || len(data) > attentionSweepMax {
 		return nil, 1, sourceMalformed

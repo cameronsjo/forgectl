@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cameronsjo/forgectl/internal/privdir"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -61,24 +62,16 @@ type recordFS interface {
 	Lstat(path string) (fs.FileInfo, error)
 }
 
-// osRecordFS is the production recordFS. OpenExclusive lives in the
-// platform-split files.
+// osRecordFS is the production recordFS backed by privdir.
 type osRecordFS struct{}
+
+func (osRecordFS) OpenExclusive(path string) (recordFile, error) {
+	return privdir.OpenExclusive(path, 0o600)
+}
 
 func (osRecordFS) Rename(oldpath, newpath string) error { return os.Rename(oldpath, newpath) }
 
-func (osRecordFS) SyncDir(path string) error {
-	d, err := os.Open(path) //nolint:gosec // the sessions dir, validated by the caller
-	if err != nil {
-		return err
-	}
-	syncErr := d.Sync()
-	closeErr := d.Close()
-	if syncErr != nil {
-		return syncErr
-	}
-	return closeErr
-}
+func (osRecordFS) SyncDir(path string) error { return privdir.SyncDir(path) }
 
 func (osRecordFS) Remove(path string) error { return os.Remove(path) }
 

@@ -187,6 +187,32 @@ func Runner(run exec.Runner, host string) exec.Runner {
 	return pinnedRunner{base: run, host: resolved}
 }
 
+// EnsurePinned guarantees run is wrapped by a host-pinned, token-scrubbing
+// Runner and reports its effective host ("" when fail-closed). When host is
+// empty and run was already wrapped by Runner, run's existing host pin is
+// preserved rather than overwritten with DefaultHost.
+func EnsurePinned(run exec.Runner, host string) (exec.Runner, string) {
+	if p, ok := run.(pinnedRunner); ok && strings.TrimSpace(host) == "" {
+		return p, p.host
+	}
+	pinned := Runner(run, host)
+	if p, ok := pinned.(pinnedRunner); ok {
+		return p, p.host
+	}
+	return pinned, ""
+}
+
+// GraphQLArgs returns the leading `gh api graphql` arguments pinned with
+// `--hostname <host>` when host is non-empty, followed by extra.
+func GraphQLArgs(host string, extra ...string) []string {
+	args := make([]string, 0, 4+len(extra))
+	args = append(args, "api", "graphql")
+	if host != "" {
+		args = append(args, "--hostname", host)
+	}
+	return append(args, extra...)
+}
+
 // pinEnv copies env (nil allowed) and applies the pin. On a non-default host,
 // caller-supplied token overrides are deleted so they cannot defeat the
 // filtered-environment removal; GH_HOST is set last so it beats any

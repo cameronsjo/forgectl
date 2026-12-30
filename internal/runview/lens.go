@@ -17,6 +17,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/cameronsjo/forgectl/internal/lazyregexp"
+	"github.com/cameronsjo/forgectl/internal/privdir"
 )
 
 // A Lens teaches forgectl to read one app's log as a run (ADR-0014): how a
@@ -140,7 +141,7 @@ var sayRef = lazyregexp.New(`\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 
 // LoadLens reads the lens file at path, named by its stem.
 func LoadLens(path string) (*Lens, error) {
-	f, err := openLensFile(path)
+	f, err := privdir.OpenNoBlock(path, false)
 	if err != nil {
 		return nil, cleanErr(err)
 	}

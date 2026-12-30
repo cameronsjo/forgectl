@@ -15,6 +15,7 @@ import (
 
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/module"
+	"github.com/cameronsjo/forgectl/internal/termsafe"
 	"github.com/cameronsjo/forgectl/internal/theme"
 )
 
@@ -49,15 +50,15 @@ func TestTrailingTrimWriter(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var sink bytes.Buffer
-			w := &trailingTrimWriter{w: &sink}
+			w := termsafe.NewTrailingTrimWriter(&sink)
 			for _, s := range tt.writes {
 				n, err := w.Write([]byte(s))
 				if err != nil || n != len(s) {
 					t.Fatalf("Write(%q) = (%d, %v), want (%d, nil)", s, n, err, len(s))
 				}
 			}
-			if err := w.flush(); err != nil {
-				t.Fatalf("flush() = %v", err)
+			if err := w.Flush(); err != nil {
+				t.Fatalf("Flush() = %v", err)
 			}
 			if got := sink.String(); got != tt.want {
 				t.Errorf("sink = %q, want %q", got, tt.want)

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cameronsjo/forgectl/internal/jsonl"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -331,42 +332,27 @@ func (p *repairLogPlan) drops(line []byte) bool {
 // stripped: a '\r' before it is content. A final line with no '\n' is
 // delivered like any other.
 func walkRepairLog(r io.Reader, line func([]byte) error, long func(chunk []byte, end bool) error) (int64, error) {
-	br := bufio.NewReaderSize(r, maxRepairLogLineBytes)
-	var n int64
-	for {
-		b, err := br.ReadSlice('\n')
-		n += int64(len(b))
-		if errors.Is(err, bufio.ErrBufferFull) {
-			for errors.Is(err, bufio.ErrBufferFull) {
-				if lerr := long(b, false); lerr != nil {
-					return n, lerr
-				}
-				b, err = br.ReadSlice('\n')
-				n += int64(len(b))
-			}
-			if err != nil && !errors.Is(err, io.EOF) {
-				return n, fmt.Errorf("read repair audit log: %w", err)
-			}
-			if lerr := long(bytes.TrimSuffix(b, []byte("\n")), true); lerr != nil {
-				return n, lerr
-			}
-			if err != nil {
-				return n, nil // io.EOF, after an over-long final line with no '\n'
-			}
-			continue
+	var callbackErr error
+	n, err := jsonl.WalkRaw(r, maxRepairLogLineBytes-1, func(b []byte) error {
+		if lerr := line(b); lerr != nil {
+			callbackErr = lerr
+			return lerr
 		}
-		if err != nil && !errors.Is(err, io.EOF) {
-			return n, fmt.Errorf("read repair audit log: %w", err)
+		return nil
+	}, func(chunk []byte, end bool) error {
+		if lerr := long(chunk, end); lerr != nil {
+			callbackErr = lerr
+			return lerr
 		}
-		if b = bytes.TrimSuffix(b, []byte("\n")); len(b) > 0 {
-			if lerr := line(b); lerr != nil {
-				return n, lerr
-			}
+		return nil
+	})
+	if err != nil {
+		if callbackErr != nil && errors.Is(err, callbackErr) {
+			return n, err
 		}
-		if err != nil {
-			return n, nil // io.EOF, after a final line with no '\n'
-		}
+		return n, fmt.Errorf("read repair audit log: %w", err)
 	}
+	return n, nil
 }
 
 // scanRepairLog is pass one: it classifies every id in r and counts what the

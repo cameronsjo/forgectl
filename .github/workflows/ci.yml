@@ -21,8 +21,12 @@ permissions:
   contents: read
 
 jobs:
-  build-test:
+  # The Linux checks run as two jobs side by side: `linux-test` runs the tests,
+  # `linux-vet` builds, vets for three systems and checks formatting.
+  # `build-test` below is the required check and passes only when both do.
+  linux-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
         # Pinned to a commit SHA: a mutable tag is a supply-chain seam. This job
@@ -32,6 +36,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
+        id: go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26'
@@ -39,6 +44,24 @@ jobs:
           # a runner image with an older 1.26 cached would fail every job.
           # Release and Vulncheck resolve the newest patch the same way.
           check-latest: true
+          # The build cache is restored below instead.
+          cache: false
+
+      - name: Restore the Go build cache
+        # setup-go's own cache is keyed on go.sum alone, so it is written once
+        # and then goes stale: every later run recompiles almost everything.
+        # This one is refreshed by each push to main, and a PR starts from the
+        # newest main copy. One per job, because each compiles different things.
+        id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-test-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-test-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}-
+            go-test-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
 
       - name: Install ripgrep
         # internal/docs' TestSearchRealRg runs `docs search`'s real rg against
@@ -94,6 +117,77 @@ jobs:
           sops --version --disable-version-check
           age-keygen --version
 
+      - name: Test
+        # Each FORGECTL_REQUIRE_* turns a tool-absent skip into a failure: on a
+        # runner where these tests are meant to run, a skip and a pass must not
+        # look alike. The env gate is what enforces that, not the install step
+        # above — a step is a file anyone can edit in a PR, and deleting it
+        # would otherwise just make the tests quietly stop running.
+        env:
+          FORGECTL_REQUIRE_SOPS_INTEGRATION: '1'
+          FORGECTL_REQUIRE_RG: '1'
+        #
+        # -count=1: the restored cache also holds old test results, and this
+        # job must run every test, not report one that passed on main.
+        run: go test -count=1 ./...
+
+      - name: Real-sops integration tests (named)
+        # Same tests, -v: the run log naming each Integration test as PASS is
+        # the readable proof they executed rather than skipped.
+        env:
+          FORGECTL_REQUIRE_SOPS_INTEGRATION: '1'
+        run: go test -v -count=1 -run Integration ./internal/sops
+
+      - name: Save the Go build cache
+        # main only: a PR's cache is no use to any other PR and would push
+        # main's copies out of the 10 GB the repository gets.
+        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
+
+  linux-vet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        # Pinned to a commit SHA: a mutable tag is a supply-chain seam. This job
+        # only builds and tests, so it keeps no credential in .git/config either.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        id: go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26'
+          # go.mod requires go1.26.8 and setup-go exports GOTOOLCHAIN=local, so
+          # a runner image with an older 1.26 cached would fail every job.
+          # Release and Vulncheck resolve the newest patch the same way.
+          check-latest: true
+          # The build cache is restored below instead.
+          cache: false
+
+      - name: Restore the Go build cache
+        # setup-go's own cache is keyed on go.sum alone, so it is written once
+        # and then goes stale: every later run recompiles almost everything.
+        # This one is refreshed by each push to main, and a PR starts from the
+        # newest main copy. One per job, because each compiles different things.
+        id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-vet-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-vet-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}-
+            go-vet-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
+
       - name: Build
         run: go build ./...
 
@@ -116,24 +210,6 @@ jobs:
           GOOS: freebsd
         run: go vet ./...
 
-      - name: Test
-        # Each FORGECTL_REQUIRE_* turns a tool-absent skip into a failure: on a
-        # runner where these tests are meant to run, a skip and a pass must not
-        # look alike. The env gate is what enforces that, not the install step
-        # above — a step is a file anyone can edit in a PR, and deleting it
-        # would otherwise just make the tests quietly stop running.
-        env:
-          FORGECTL_REQUIRE_SOPS_INTEGRATION: '1'
-          FORGECTL_REQUIRE_RG: '1'
-        run: go test ./...
-
-      - name: Real-sops integration tests (named)
-        # Same tests, -v: the run log naming each Integration test as PASS is
-        # the readable proof they executed rather than skipped.
-        env:
-          FORGECTL_REQUIRE_SOPS_INTEGRATION: '1'
-        run: go test -v -count=1 -run Integration ./internal/sops
-
       - name: Check formatting
         run: |
           unformatted="$(gofmt -l .)"
@@ -142,6 +218,36 @@ jobs:
             echo "$unformatted"
             exit 1
           fi
+
+      - name: Save the Go build cache
+        # main only: a PR's cache is no use to any other PR and would push
+        # main's copies out of the 10 GB the repository gets.
+        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
+
+  build-test:
+    # Required by the branch ruleset under this name. `if: always()` matters: a
+    # job skipped because a `needs` failed counts as passed, so without it a
+    # broken Linux build could merge.
+    if: ${{ always() }}
+    needs: [linux-test, linux-vet]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check that both Linux jobs passed
+        env:
+          TEST_RESULT: ${{ needs.linux-test.result }}
+          VET_RESULT: ${{ needs.linux-vet.result }}
+        run: |
+          echo "linux-test: $TEST_RESULT"
+          echo "linux-vet: $VET_RESULT"
+          [ "$TEST_RESULT" = success ] && [ "$VET_RESULT" = success ]
 
   openspec:
     # openspec/ holds the capability specs and the change proposals (#1305).

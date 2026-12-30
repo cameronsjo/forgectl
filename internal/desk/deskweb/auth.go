@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/desk/ask"
+	"github.com/cameronsjo/forgectl/internal/privdir"
 )
 
 // TokenName is the per-install token file inside the asks directory.
@@ -106,38 +107,11 @@ func writeToken(p string) (string, error) {
 	return tok, nil
 }
 
-// writePrivate replaces p with a 0600 file holding content, through a temp
-// file and a rename.
+// writePrivate replaces p with a 0600 file holding content, through an O_EXCL
+// temp file, fsync, rename, and directory sync.
 func writePrivate(p, content string) error {
-	base := filepath.Base(p)
-	tmp, err := os.CreateTemp(filepath.Dir(p), "."+base+"-*")
-	if err != nil {
-		return fmt.Errorf("deskweb: create %s: %w", base, err)
-	}
-	name := tmp.Name()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(name)
-		return err
-	}
-	if _, err := tmp.WriteString(content); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(name)
-		return err
-	}
-	// Synced before the rename, so a power loss cannot leave an empty file.
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(name)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(name)
-		return err
-	}
-	if err := os.Rename(name, p); err != nil {
-		_ = os.Remove(name)
-		return fmt.Errorf("deskweb: install %s: %w", base, err)
+	if err := privdir.WriteFileAtomic(p, []byte(content), privdir.AtomicOpts{Perm: 0o600}); err != nil {
+		return fmt.Errorf("deskweb: install %s: %w", filepath.Base(p), err)
 	}
 	return nil
 }
