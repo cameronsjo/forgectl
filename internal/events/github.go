@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
-	"github.com/cameronsjo/forgectl/internal/lazyregexp"
+	"github.com/cameronsjo/forgectl/internal/githubauth"
 	"github.com/cameronsjo/forgectl/internal/pr"
 	"github.com/cameronsjo/forgectl/internal/redact"
 	"github.com/cameronsjo/forgectl/internal/sweep"
@@ -34,8 +34,6 @@ const (
 	// size stay well below GitHub's complexity limit and maxGHOutput.
 	maxBatchPRs = 25
 )
-
-var loginRe = lazyregexp.New(`^[A-Za-z0-9_-]{1,64}$`)
 
 // prQuery reads one PR by number: its state, head, the head's check rollup,
 // its labels, the viewer's own last 20 reviews (only the viewer's markers
@@ -83,12 +81,17 @@ type BatchFetcher interface {
 // (githubauth.Runner). Reviewers, when set, limits which marker names count,
 // as [sweep] reviewers does.
 type GitHub struct {
-	Run       workerwatch.Runner
+	Run       exec.Runner
+	Host      string
 	Reviewers []string
 	Now       func() time.Time
 
 	mu     sync.Mutex
 	viewer string
+}
+
+func (g *GitHub) runner() (exec.Runner, string) {
+	return githubauth.EnsurePinned(g.Run, g.Host)
 }
 
 type gqlPRNode struct {
@@ -146,9 +149,10 @@ func (g *GitHub) Fetch(ctx context.Context, ref Ref) (PRState, error) {
 	if err != nil {
 		return PRState{}, err
 	}
-	out, err := g.Run.Run(ctx, "gh", "api", "graphql",
+	gh, host := g.runner()
+	out, err := gh.Run(ctx, "gh", githubauth.GraphQLArgs(host,
 		"-f", "query="+prQuery, "-f", "owner="+owner, "-f", "name="+name,
-		"-F", "number="+strconv.Itoa(ref.Number), "-f", "author="+viewer)
+		"-F", "number="+strconv.Itoa(ref.Number), "-f", "author="+viewer)...)
 	if err != nil {
 		return PRState{}, ghFailure(ctx, "gh api graphql")
 	}
@@ -331,7 +335,8 @@ func (g *GitHub) fetchChunk(ctx context.Context, viewer string, chunk []Ref) ([]
 
 	var varDecls []string
 	var body strings.Builder
-	args := []string{"api", "graphql", "-f", "author=" + viewer}
+	gh, host := g.runner()
+	args := githubauth.GraphQLArgs(host, "-f", "author="+viewer)
 	varDecls = append(varDecls, "$author: String!")
 	for gi, grp := range groups {
 		oVar := "o" + strconv.Itoa(gi)
@@ -349,7 +354,7 @@ func (g *GitHub) fetchChunk(ctx context.Context, viewer string, chunk []Ref) ([]
 	query := "query(" + strings.Join(varDecls, ", ") + ") {\n" + body.String() + "}\n" + prFieldsFragment
 	args = append(args, "-f", "query="+query)
 
-	out, runErr := g.Run.Run(ctx, "gh", args...)
+	out, runErr := gh.Run(ctx, "gh", args...)
 	if ctx.Err() != nil {
 		return nil, 0, ctx.Err()
 	}
@@ -484,21 +489,14 @@ func (g *GitHub) login(ctx context.Context) (string, error) {
 	if g.viewer != "" {
 		return g.viewer, nil
 	}
-	out, err := g.Run.Run(ctx, "gh", "api", "graphql", "-f", "query=query { viewer { login } }")
+	login, err := githubauth.ViewerLogin(ctx, g.Run, g.Host)
 	if err != nil {
+		if errors.Is(err, githubauth.ErrViewerLoginInvalid) {
+			return "", errors.New("gh did not say which login it is using")
+		}
 		return "", ghFailure(ctx, "gh api graphql (viewer)")
 	}
-	var resp struct {
-		Data struct {
-			Viewer struct {
-				Login string `json:"login"`
-			} `json:"viewer"`
-		} `json:"data"`
-	}
-	if json.Unmarshal([]byte(out), &resp) != nil || !loginRe.MatchString(resp.Data.Viewer.Login) {
-		return "", errors.New("gh did not say which login it is using")
-	}
-	g.viewer = resp.Data.Viewer.Login
+	g.viewer = login
 	return g.viewer, nil
 }
 

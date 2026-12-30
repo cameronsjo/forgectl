@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/githubauth"
 )
 
 const (
@@ -246,12 +247,12 @@ func TestParsePR(t *testing.T) {
 
 func TestLoginAcceptsManagedUsers(t *testing.T) {
 	for _, l := range []string{"me", "mona-cat_octo"} {
-		if !loginRe.MatchString(l) {
+		if !githubauth.ValidViewerLogin(l) {
 			t.Errorf("%q rejected", l)
 		}
 	}
 	for _, l := range []string{"", "a b", "x\"y"} {
-		if loginRe.MatchString(l) {
+		if githubauth.ValidViewerLogin(l) {
 			t.Errorf("%q accepted", l)
 		}
 	}

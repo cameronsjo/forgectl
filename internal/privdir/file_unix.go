@@ -76,6 +76,9 @@ func OpenFile(dirFD int, name string, flags int, mode fs.FileMode) (*os.File, er
 func createat(openat func(int, string, int, uint32) (int, error), dirFD int, name string, flags int, mode uint32) (int, error) {
 	for try := 1; ; try++ {
 		fd, err := openat(dirFD, name, flags, mode)
+		if errors.Is(err, unix.EINTR) && try < createTries {
+			continue
+		}
 		if flags&unix.O_CREAT == 0 || !errors.Is(err, unix.ENOENT) || try == createTries {
 			return fd, err
 		}

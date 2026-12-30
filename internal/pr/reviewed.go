@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cameronsjo/forgectl/internal/privdir"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -600,33 +601,5 @@ func splitLastElem(p string) (dir, base string) {
 // over dest, returning the written file's own Fstat for persist's post-write
 // identity check. The temp file is removed on any failure before the rename.
 func writeFileAtomic(dest string, data []byte) (written fs.FileInfo, err error) {
-	tmp, err := os.CreateTemp(filepath.Dir(dest), "."+filepath.Base(dest)+".tmp-*")
-	if err != nil {
-		return nil, err
-	}
-	tmpName := tmp.Name()
-	defer func() {
-		if err != nil {
-			_ = os.Remove(tmpName)
-		}
-	}()
-	if _, err = tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return nil, err
-	}
-	if err = tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return nil, err
-	}
-	if written, err = tmp.Stat(); err != nil {
-		_ = tmp.Close()
-		return nil, err
-	}
-	if err = tmp.Close(); err != nil {
-		return nil, err
-	}
-	if err = os.Rename(tmpName, dest); err != nil {
-		return nil, err
-	}
-	return written, nil
+	return privdir.WriteFileAtomicStat(dest, data, privdir.AtomicOpts{Perm: 0o600})
 }
