@@ -92,15 +92,15 @@ func TestPrPrs_InvalidConfiguredHostFailsClosed(t *testing.T) {
 
 // TestPrPickViewPost_OneHostEndToEnd is the #413 regression for a two-host
 // run. With [github] host = ghe.example.test, a PR listed by the pinned @me
-// search must be viewed, cloned, and posted to on that same host. A two-part
+// search must be viewed and cloned on that same host. A two-part
 // `--repo owner/repo` is resolved by gh against GH_HOST or its default host,
-// never the checkout, so before the fix the view and the post went to
+// never the checkout, so before the fix the view went to
 // github.com's same-named (and squattable) repository.
 //
 // Mutation that turns it red: in internal/pr/session.go viewPR, run
 // `c.run.Run(... "--repo", ref.Slug() ...)` instead of the pinned runner with
 // host+"/"+ref.Slug() — the view call then carries no GH_HOST and a two-part
-// --repo. The same edit in PostReview (launch.go) reddens the post leg.
+// --repo.
 func TestPrPickViewPost_OneHostEndToEnd(t *testing.T) {
 	t.Setenv("GH_HOST", "")
 	for _, tc := range []struct {
@@ -178,7 +178,6 @@ func TestPrPickViewPost_OneHostEndToEnd(t *testing.T) {
 			client := pr.New(fake,
 				prGitHubHostOption(fake, tc.configured),
 				pr.WithSessionsDir(t.TempDir()),
-				pr.WithApprover(func(string) (bool, error) { return true, nil }),
 				pr.WithTTYCheck(func() bool { return true }),
 			)
 
@@ -188,12 +187,8 @@ func TestPrPickViewPost_OneHostEndToEnd(t *testing.T) {
 				t.Fatalf("Prepare: %v", err)
 			}
 			t.Cleanup(func() { _ = os.RemoveAll(sess.Workspace) })
-			posted, err := client.PostReview(context.Background(), sess, "body", false)
-			if err != nil || !posted {
-				t.Fatalf("PostReview = %v, %v; want posted", posted, err)
-			}
 
-			var sawView, sawPost, sawClone bool
+			var sawView, sawClone bool
 			for _, call := range fake.Calls {
 				argv := strings.Join(call.Args, " ")
 				switch call.Name {
@@ -211,7 +206,6 @@ func TestPrPickViewPost_OneHostEndToEnd(t *testing.T) {
 					}
 					if len(call.Args) >= 2 && call.Args[0] == "pr" {
 						sawView = sawView || call.Args[1] == "view"
-						sawPost = sawPost || call.Args[1] == "review"
 						if !strings.Contains(argv, "--repo "+tc.wantHost+"/platform/tools ") {
 							t.Errorf("gh %s: --repo does not name %s/platform/tools", argv, tc.wantHost)
 						}
@@ -225,8 +219,8 @@ func TestPrPickViewPost_OneHostEndToEnd(t *testing.T) {
 					}
 				}
 			}
-			if !sawView || !sawPost || !sawClone {
-				t.Fatalf("view=%v clone=%v post=%v; want all three legs exercised", sawView, sawClone, sawPost)
+			if !sawView || !sawClone {
+				t.Fatalf("view=%v clone=%v; want both legs exercised", sawView, sawClone)
 			}
 		})
 	}

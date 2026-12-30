@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/cameronsjo/forgectl/internal/clihost"
 	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/module"
@@ -372,8 +373,8 @@ func TestFinishSync_MissingFailsRunInBothRenderings(t *testing.T) {
 			t.Errorf("asJSON=%v: exit code = %d, want 1", asJSON, ExitCode(err))
 		}
 		if asJSON {
-			if _, ok := err.(*silentCodedError); !ok {
-				t.Errorf("asJSON=true: error = %T %v, want a silentCodedError", err, err)
+			if _, ok := err.(*clihost.SilentCodedError); !ok {
+				t.Errorf("asJSON=true: error = %T %v, want a SilentCodedError", err, err)
 			}
 		} else if err == nil || !strings.Contains(err.Error(), "reconcile failed") {
 			t.Errorf("asJSON=false: error = %v, want the reconcile failure", err)
@@ -676,8 +677,8 @@ func TestWithConcordance_NoDSNIsExit2(t *testing.T) {
 	if ran {
 		t.Error("fn ran with no DSN")
 	}
-	var coded *jsonCodedError
-	if !chainAs(err, &coded) || coded.code != jsonCodeNotConfigured {
+	var coded *clihost.JSONCodedError
+	if !clihost.ChainAs(err, &coded) || coded.Code != jsonCodeNotConfigured {
 		t.Errorf("err = %#v; want it to carry the not_configured JSON code", err)
 	}
 }
@@ -698,8 +699,8 @@ func TestSessionsSync_NoDSNIsExit2(t *testing.T) {
 	if !errors.Is(err, sessions.ErrNoDSN) || ExitCode(err) != exitUsage {
 		t.Fatalf("err = %v (exit %d); want the no-DSN error with exit %d", err, ExitCode(err), exitUsage)
 	}
-	var coded *jsonCodedError
-	if !chainAs(err, &coded) || coded.code != jsonCodeNotConfigured {
+	var coded *clihost.JSONCodedError
+	if !clihost.ChainAs(err, &coded) || coded.Code != jsonCodeNotConfigured {
 		t.Errorf("err = %#v; want it to carry the not_configured JSON code", err)
 	}
 	if err := run("--dry-run"); err != nil {

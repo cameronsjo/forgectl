@@ -33,7 +33,7 @@ func noDangerProbe(t *testing.T, allowDanger bool, args []string) (argv []string
 	cfg := usageConfig(t, "claude", false)
 	cfg.Launch.Defaults.PermissionMode = "plan"
 	cfg.Launch.Defaults.AllowDanger = &allowDanger
-	out = captureStdio(t, func() { err = launchExec(nil, cfg, args) })
+	out = captureStdio(t, func() { err = launchExec(cfg, args) })
 	return argv, out, err
 }
 

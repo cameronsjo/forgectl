@@ -35,7 +35,6 @@ var jsonContractExempt = map[string]string{
 	"launch":                 "a bare launch starts a session in the terminal; nothing to report (`launch which --json` and `launch stats --json` report state)",
 	"launch edit":            "opens config.toml in $EDITOR; nothing to report",
 	"launch init":            "scaffolds the [launch] section into config.toml; the exit code is the outcome",
-	"launch migrate":         "imports a claunch.conf into config.toml; the exit code is the outcome",
 	"pr":                     "a bare `pr <ref>` starts a clean-room review; nothing to report (`pr list --json` enumerates sessions)",
 	"pr attach":              "shows a review in this terminal; nothing to report (`pr list --json` enumerates sessions)",
 	"pr cleanup":             "discards a day's review sessions; the exit code is the outcome (`pr history --json` reads back the audit log)",

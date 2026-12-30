@@ -14,10 +14,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/cameronsjo/forgectl/internal/herdr/ready"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/surface/backend"
 	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
+	"github.com/cameronsjo/forgectl/internal/surface/ready"
 	"github.com/cameronsjo/forgectl/internal/surface/worker"
 )
 
@@ -323,7 +323,7 @@ var hcTable = func() *ready.Table {
 
 // hcFixture reads one of the ready package's captured screens.
 func hcFixture(name string) string {
-	b, err := os.ReadFile(filepath.Join("..", "herdr", "ready", "testdata", name+".screen")) //nolint:gosec // G304: name is a literal at every call site
+	b, err := os.ReadFile(filepath.Join("..", "surface", "ready", "testdata", name+".screen")) //nolint:gosec // G304: name is a literal at every call site
 	if err != nil {
 		panic(err)
 	}

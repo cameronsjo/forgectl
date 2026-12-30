@@ -13,6 +13,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/desk"
 	"github.com/cameronsjo/forgectl/internal/herdr"
+	"github.com/cameronsjo/forgectl/internal/herdrapp"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/notify"
 	"github.com/cameronsjo/forgectl/internal/progstatus"
@@ -67,7 +68,7 @@ func deskBannerGroup(sha string) string {
 // this process's own, when it runs in one. In a herdr 0.9 pane, or no host
 // at all, the click only brings herdr-app forward.
 func deskClickTerminal() string {
-	if herdr.DetectHost(deskLookupEnv) != herdr.HostApp {
+	if herdrapp.DetectHost(deskLookupEnv) != herdrapp.HostApp {
 		return ""
 	}
 	v, _ := deskLookupEnv("HC_TERMINAL_ID")

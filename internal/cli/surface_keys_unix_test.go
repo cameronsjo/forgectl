@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cameronsjo/forgectl/internal/herdr/ready"
 	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
+	"github.com/cameronsjo/forgectl/internal/surface/ready"
 	"github.com/cameronsjo/forgectl/internal/surface/worker"
 )
 
@@ -59,7 +59,7 @@ func TestSurfaceKeysRefusesEveryOtherScreen(t *testing.T) {
 		"claude-trust-dialog-short":                 "folder-trust dialog",
 		"claude-plan-approval":                      "plan-approval dialog",
 	}
-	files, err := filepath.Glob(filepath.Join("..", "herdr", "ready", "testdata", "claude-*.screen"))
+	files, err := filepath.Glob(filepath.Join("..", "surface", "ready", "testdata", "claude-*.screen"))
 	if err != nil {
 		t.Fatal(err)
 	}

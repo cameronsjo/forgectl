@@ -1,9 +1,7 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
-	"log/slog"
 
 	"github.com/spf13/cobra"
 
@@ -106,29 +104,15 @@ allow_danger    = true       # adds --allow-dangerously-skip-permissions (reacha
 # tools           = ["Bash", "Read", "Edit", "Write", "Grep", "Glob", "Skill", "Agent"]  # claude workers: the only built-in tools they get
 `
 
-func newLaunchInitCmd(boundary *config.LegacyMigrationBoundary) *cobra.Command {
-	cmd := &cobra.Command{
+func newLaunchInitCmd() *cobra.Command {
+	return &cobra.Command{
 		Use:   "init",
 		Short: "Scaffold the [launch] section into config.toml",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			// GetBool only errors on an undefined or non-bool flag; from-claunch
-			// is registered as Bool below, so the error is unreachable here.
-			if fromClaunch, _ := cmd.Flags().GetBool("from-claunch"); fromClaunch {
-				return termsafe.Error(runLaunchMigrate(cmd, boundary))
-			}
-			if err := refuseConfigMutationForLegacyBoundary(boundary); err != nil {
+			path, err := config.ConfigPath()
+			if err != nil {
 				return termsafe.Error(err)
-			}
-			path := ""
-			if boundary != nil {
-				path = boundary.ConfigPath
-			} else {
-				var err error
-				path, err = config.ConfigPath()
-				if err != nil {
-					return termsafe.Error(err)
-				}
 			}
 			action, err := updateConfigLocked(path, nativeConfigWriterOps(), func(raw []byte) ([]byte, error) {
 				if hasLaunchSection(raw) {
@@ -146,95 +130,6 @@ func newLaunchInitCmd(boundary *config.LegacyMigrationBoundary) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().Bool("from-claunch", false, "deprecated: use `forgectl launch migrate`; import an existing ~/.config/claunch/claunch.conf into config.toml")
-	return cmd
-}
-
-// newLaunchMigrateCmd builds `forgectl launch migrate` — the discoverable
-// spelling of the one-shot claunch.conf importer. `launch init --from-claunch`
-// remains a deprecated alias for the same runLaunchMigrate logic so existing
-// docs/muscle memory don't break.
-func newLaunchMigrateCmd(boundary *config.LegacyMigrationBoundary) *cobra.Command {
-	return &cobra.Command{
-		Use:   "migrate",
-		Short: "Import an existing ~/.config/claunch/claunch.conf into config.toml's [launch] section",
-		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return termsafe.Error(runLaunchMigrate(cmd, boundary))
-		},
-	}
-}
-
-// runLaunchMigrate migrates an existing legacy ~/.config/claunch/claunch.conf
-// into config.toml's [launch] section, so `forgectl launch` stops falling
-// back to the legacy file. It refuses to run when config.toml already has a
-// [launch] section — import once, then edit config.toml directly. Shared by
-// `forgectl launch migrate` and the deprecated `launch init --from-claunch`
-// spelling.
-func runLaunchMigrate(cmd *cobra.Command, boundary *config.LegacyMigrationBoundary) error {
-	slog.Debug("Preparing to import legacy claunch.conf into config.toml.")
-	owned := false
-	if boundary == nil {
-		env, err := config.CaptureEnvSnapshot()
-		if err != nil {
-			return err
-		}
-		boundary, err = config.PrepareLegacyMigrationBoundary(env, config.NativeMigrationFS())
-		if err != nil {
-			return err
-		}
-		owned = true
-	}
-	if owned {
-		defer boundary.Close() //nolint:errcheck
-	}
-	result := migrateLegacyExplicit(boundary, nativeMigrationTxnOps())
-	if result.Err != nil {
-		if errors.Is(result.Err, config.ErrLegacyMalformed) {
-			return fmt.Errorf("legacy claunch.conf is malformed, not importing: %w", result.Err)
-		}
-		if errors.Is(result.Err, config.ErrNoLegacyLaunch) {
-			// #417: forgectl migrates the historical claunch.conf format only.
-			// A claunch that has since moved to a config.toml of its own is
-			// present, not absent — name it rather than send the operator
-			// looking for a file that is sitting right there.
-			if sibling := boundary.UnmigratableSiblingPath(); sibling != "" {
-				// The path goes to stdout, not into the returned error: the
-				// styled error renderer title-cases every word, which turns an
-				// absolute path into something the operator cannot copy
-				// (#418 review). The error stays terse and keeps the exit
-				// non-zero — nothing was imported.
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s is present but forgectl cannot migrate it — it migrates the historical claunch.conf format only, so settle that file by hand.\n",
-					termsafe.QuotePath(sibling))
-				return errors.New("found a config forgectl cannot migrate; nothing was imported")
-			}
-		}
-		if errors.Is(result.Err, config.ErrLegacyUnsupportedFields) {
-			// #417: importing would render [launch] from a partial decode and
-			// drop the rest. Name the fields so the operator can settle them
-			// by hand; forgectl migrates the historical format only.
-			// The key names are read off the error rather than re-derived
-			// from boundary.Source: one source for the list, and no second
-			// dereference of a snapshot this arm does not otherwise touch.
-			return fmt.Errorf("legacy claunch.conf carries settings forgectl cannot represent, not importing: %s",
-				safeText(result.Err.Error()))
-		}
-		return result.Err
-	}
-	slog.Info("Successfully imported legacy claunch.conf.", "legacy_path", termsafe.QuotePath(boundary.LegacyPath), "config_path", termsafe.QuotePath(boundary.ConfigPath), "project_count", len(result.Effective.Projects))
-	// result.Notice is deliberately not reused here: the explicit surface
-	// prints the resolved paths the notice has no room for. A zero-profile
-	// import is legitimate ([defaults] and no [[project]]) and would otherwise
-	// read as a no-op, so it gets its own line.
-	if len(result.Effective.Projects) == 0 {
-		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Imported launch defaults (no project profiles) from %s into %s\n", termsafe.QuotePath(boundary.LegacyPath), termsafe.QuotePath(boundary.ConfigPath))
-	} else {
-		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Imported %d launch profile(s) from %s into %s\n", len(result.Effective.Projects), termsafe.QuotePath(boundary.LegacyPath), termsafe.QuotePath(boundary.ConfigPath))
-	}
-	if len(result.DroppedBinaryKeys) > 0 {
-		_, _ = fmt.Fprintln(cmd.OutOrStdout(), droppedBinaryNotice(result.DroppedBinaryKeys, "imported"))
-	}
-	return nil
 }
 
 // hasLaunchSection reports whether data already defines a [launch] table. It

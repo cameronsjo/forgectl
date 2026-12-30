@@ -125,7 +125,6 @@ func TestTrimErrorFrame(t *testing.T) {
 // the same path main takes through fang.
 func runFramed(t *testing.T, args ...string) (stdout, stderr string) {
 	t.Helper()
-	t.Setenv(skipLegacyMigrateEnv, "1")
 	deps := module.Deps{Runner: &exec.FakeRunner{}, Theme: theme.Default()}
 	root := newRoot(deps)
 	var out, errBuf bytes.Buffer
@@ -183,7 +182,6 @@ func TestRootHelp_SizeBound(t *testing.T) {
 // execCommand an os.File that the seam reports as a terminal, so fang's width
 // padding must still be there.
 func TestFrames_TerminalStreamKeepsItsFrame(t *testing.T) {
-	t.Setenv(skipLegacyMigrateEnv, "1")
 	prev := isTerminalFd
 	t.Cleanup(func() { isTerminalFd = prev })
 	isTerminalFd = func(uintptr) bool { return true }
@@ -215,7 +213,6 @@ const dataVerbOutput = "id\tname\t\nrow \t\n   \nlast "
 
 func dataVerbRoot(t *testing.T) (*cobra.Command, module.Deps) {
 	t.Helper()
-	t.Setenv(skipLegacyMigrateEnv, "1")
 	deps := module.Deps{Runner: &exec.FakeRunner{}, Theme: theme.Default()}
 	root := newRoot(deps)
 	root.AddCommand(&cobra.Command{
@@ -329,7 +326,6 @@ func TestWithTrimmedOut_InheritedStreamStaysInherited(t *testing.T) {
 // then writes more data (internal/cli/k8s.go does this on --help). The data is
 // byte-identical and the help in the middle is trimmed.
 func TestTrim_RunEHelpBetweenData(t *testing.T) {
-	t.Setenv(skipLegacyMigrateEnv, "1")
 	const before, after = "before \t\n", "after  "
 	deps := module.Deps{Runner: &exec.FakeRunner{}, Theme: theme.Default()}
 	root := newRoot(deps)
@@ -365,7 +361,6 @@ func TestTrim_RunEHelpBetweenData(t *testing.T) {
 // Execute registers them, but they print data, so their stream is not trimmed.
 // help does render a page, so it still is.
 func TestTrim_LazyBuiltinsKeepTheirData(t *testing.T) {
-	t.Setenv(skipLegacyMigrateEnv, "1")
 	deps := module.Deps{Runner: &exec.FakeRunner{}, Theme: theme.Default()}
 	build := func() *cobra.Command {
 		root := newRoot(deps)
