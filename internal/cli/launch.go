@@ -55,7 +55,7 @@ var launchModule = module.Manifest{
 var ownLaunchVerbs = map[string]bool{
 	"which": true, "edit": true, "init": true, "doctor": true,
 	"stats": true, "default": true,
-	"help":  true, "--help": true, "-h": true,
+	"help": true, "--help": true, "-h": true,
 }
 
 // isOwnLaunchVerb reports whether tok routes to the Cobra launch subtree — a
