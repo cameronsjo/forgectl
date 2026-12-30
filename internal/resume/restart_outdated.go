@@ -107,9 +107,24 @@ func RestartOutdated(ctx context.Context, req RestartRequest) (RestartResult, er
 	var ambiguous map[string][]string
 	if len(list) > 0 {
 		panes, listErr := req.Panes(ctx)
+		if isHerdrMissing(listErr) {
+			return RestartResult{}, fmt.Errorf("herdr 0.9 is not installed (%s); cannot restart %d outdated session(s)", clipDetail(listErr.Error()), len(list))
+		}
 		list, ambiguous = resolvePanes(list, panes, listErr)
 		if listErr != nil {
 			req.Progress(RestartEvent{State: StateNote, Detail: paneListProblem(listErr) + "; each session's pane comes from its environment"})
+			if !req.DryRun {
+				hasEnvPane := false
+				for _, s := range list {
+					if s.Pane != "" {
+						hasEnvPane = true
+						break
+					}
+				}
+				if !hasEnvPane {
+					return RestartResult{}, fmt.Errorf("%s and none of %d outdated session(s) carry HERDR_PANE_ID", paneListProblem(listErr), len(list))
+				}
+			}
 		}
 	}
 	plan := SkipReadOnly(SkipAncestors(SkipAmbiguousPanes(PlanRestart(list, req.Only), ambiguous), req.Ancestors()), req.ReadOnly)

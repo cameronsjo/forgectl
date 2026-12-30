@@ -104,14 +104,16 @@ type Profile struct {
 	// let Claude Code's own default (settings.json effortLevel) apply. It is
 	// derived from Model when neither layer of config sets it — see
 	// EffortForModel.
-	Effort         string
-	PermissionMode string
-	AllowDanger    bool
-	ApprovalPolicy string
-	Sandbox        string
-	Env            map[string]string
-	AddDir         []string
-	Match          string // original `match` of the winning project; "" when defaults-only
+	Effort                string
+	PermissionMode        string
+	AllowDanger           bool
+	AgySkipPermissions    bool
+	AgySkipPermissionsSet bool
+	ApprovalPolicy        string
+	Sandbox               string
+	Env                   map[string]string
+	AddDir                []string
+	Match                 string // original `match` of the winning project; "" when defaults-only
 
 	// StrictMCP emits `--strict-mcp-config`, which makes Claude Code use ONLY
 	// MCP servers passed via --mcp-config and ignore every discovered MCP
@@ -191,8 +193,9 @@ func resolveMatched(lc config.LaunchConfig, cwd string, userHome func() (string,
 	// Resolve each match path's symlinks so a block written through a symlink
 	// still matches the physical cwd normalizeCWD produced. One match is chosen
 	// here and handed to resolveWithWin, so the profile and the returned block
-	// agree and the warning fires once.
-	win := matchProject(lc, norm, home, physicalMatch)
+	// agree and the warning fires once. Component Lstats are memoized across the
+	// project loop so shared ancestors are probed once per Resolve call.
+	win := matchProject(lc, norm, home, newMatchPathResolver().physicalMatch)
 	return resolveWithWin(lc, home, win), win, nil
 }
 
@@ -249,6 +252,10 @@ func covers(dir, cwd string) bool {
 // `<repo>/scratch` (say with allow_danger) to the whole repo (forgectl#1042).
 // A symlink outside every worktree, such as a moved `~/src`, is followed.
 func physicalMatch(path, cwd string) (string, bool) {
+	return newMatchPathResolver().physicalMatch(path, cwd)
+}
+
+func (r *matchPathResolver) physicalMatch(path, cwd string) (string, bool) {
 	if !filepath.IsAbs(path) {
 		// Never matches the absolute cwd; say so rather than let a block
 		// that tightens posture silently not apply (forgectl#1700).
@@ -256,7 +263,7 @@ func physicalMatch(path, cwd string) (string, bool) {
 			"path", termsafe.QuotePath(path))
 		return "", false
 	}
-	resolved, err := resolveMatchPath(path)
+	resolved, err := r.resolve(path)
 	if err != nil {
 		var inRepo *repoSymlinkError
 		if errors.As(err, &inRepo) {
@@ -320,6 +327,7 @@ func RefusedMatches(lc config.LaunchConfig, cwd string) ([]RefusedMatch, error) 
 		return nil, err
 	}
 	norm := normalizeCWD(cwd)
+	resolver := newMatchPathResolver()
 	var out []RefusedMatch
 	for _, p := range lc.Projects {
 		path := filepath.Clean(expandTilde(p.Match, home))
@@ -327,7 +335,7 @@ func RefusedMatches(lc config.LaunchConfig, cwd string) ([]RefusedMatch, error) 
 			continue
 		}
 		var inRepo *repoSymlinkError
-		if _, err := resolveMatchPath(path); errors.As(err, &inRepo) && wouldCover(path, norm) {
+		if _, err := resolver.resolve(path); errors.As(err, &inRepo) && wouldCover(path, norm) {
 			out = append(out, RefusedMatch{Match: p.Match, Symlink: inRepo.link, Worktree: inRepo.worktree, Err: inRepo.cause})
 		}
 	}
@@ -350,6 +358,76 @@ func (e *repoSymlinkError) Error() string {
 	return fmt.Sprintf("symlink %s is inside the git worktree at %s", e.link, e.worktree)
 }
 
+type lstatMemo struct {
+	symlink bool
+	err     error
+}
+
+type worktreeMemo struct {
+	worktree string
+	inRepo   bool
+	err      error
+}
+
+type readlinkMemo struct {
+	target string
+	err    error
+}
+
+// matchPathResolver memoizes component Lstat, Readlink, and enclosing-worktree
+// checks across one project-matching pass so shared prefixes (e.g.
+// /Users/name/Projects/…) are probed once per Resolve or RefusedMatches call
+// instead of once per configured project.
+type matchPathResolver struct {
+	lstatFn   func(string) (fs.FileInfo, error)
+	stats     map[string]lstatMemo
+	worktrees map[string]worktreeMemo
+	links     map[string]readlinkMemo
+}
+
+func newMatchPathResolver() *matchPathResolver {
+	return newMatchPathResolverWith(os.Lstat)
+}
+
+func newMatchPathResolverWith(lstatFn func(string) (fs.FileInfo, error)) *matchPathResolver {
+	return &matchPathResolver{
+		lstatFn:   lstatFn,
+		stats:     make(map[string]lstatMemo, 32),
+		worktrees: make(map[string]worktreeMemo),
+		links:     make(map[string]readlinkMemo),
+	}
+}
+
+func (r *matchPathResolver) lstat(path string) (symlink bool, err error) {
+	if m, ok := r.stats[path]; ok {
+		return m.symlink, m.err
+	}
+	fi, err := r.lstatFn(path)
+	if err == nil {
+		symlink = fi.Mode()&os.ModeSymlink != 0
+	}
+	r.stats[path] = lstatMemo{symlink: symlink, err: err}
+	return symlink, err
+}
+
+func (r *matchPathResolver) worktree(dir string) (string, bool, error) {
+	if m, ok := r.worktrees[dir]; ok {
+		return m.worktree, m.inRepo, m.err
+	}
+	wt, inRepo, err := findWorktree(dir)
+	r.worktrees[dir] = worktreeMemo{worktree: wt, inRepo: inRepo, err: err}
+	return wt, inRepo, err
+}
+
+func (r *matchPathResolver) readlink(path string) (string, error) {
+	if m, ok := r.links[path]; ok {
+		return m.target, m.err
+	}
+	target, err := os.Readlink(path)
+	r.links[path] = readlinkMemo{target: target, err: err}
+	return target, err
+}
+
 // resolveMatchPath is filepath.EvalSymlinks for a match path, walked one
 // component at a time so each symlink's location can be checked before it is
 // followed. A symlink whose parent directory lies inside a git worktree stops
@@ -366,6 +444,10 @@ func (e *repoSymlinkError) Error() string {
 // symlink in a Mercurial, Jujutsu or Sapling repository with no .git, or in a
 // home directory tracked by a bare git repository, is followed.
 func resolveMatchPath(path string) (string, error) {
+	return newMatchPathResolver().resolve(path)
+}
+
+func (r *matchPathResolver) resolve(path string) (string, error) {
 	if !filepath.IsAbs(path) {
 		return path, nil
 	}
@@ -388,15 +470,15 @@ func resolveMatchPath(path string) (string, error) {
 			continue
 		}
 		next := filepath.Join(cur, name)
-		fi, err := os.Lstat(next)
+		isSymlink, err := r.lstat(next)
 		if err != nil {
 			return "", err
 		}
-		if fi.Mode()&os.ModeSymlink == 0 {
+		if !isSymlink {
 			cur = next
 			continue
 		}
-		wt, inRepo, err := findWorktree(cur)
+		wt, inRepo, err := r.worktree(cur)
 		if err != nil {
 			// Cannot tell whether a repo holds this link: refuse it.
 			return "", &repoSymlinkError{link: next, cause: err}
@@ -408,7 +490,7 @@ func resolveMatchPath(path string) (string, error) {
 		if followed > maxMatchSymlinks {
 			return "", fmt.Errorf("too many symlinks resolving %s", path)
 		}
-		target, err := os.Readlink(next)
+		target, err := r.readlink(next)
 		if err != nil {
 			return "", err
 		}
@@ -454,11 +536,21 @@ func enclosingWorktree(dir string) (string, bool, error) {
 }
 
 // normalizeCWD resolves cwd's symlinks best-effort and makes it absolute and
-// clean, as project matching expects.
+// clean, as project matching expects. When cwd is absolute and resolves on
+// disk, the physical path is staged in lastResolvedCWD so the immediately
+// following settingsRoot check in BuildInvocation or `launch which` reuses it
+// without walking cwd's components a second time.
 func normalizeCWD(cwd string) string {
-	resolved := cwd
-	if r, err := filepath.EvalSymlinks(cwd); err == nil {
+	clean := filepath.Clean(cwd)
+	resolved := clean
+	if r, err := evalCWDSymlinks(clean); err == nil {
 		resolved = r
+		if filepath.IsAbs(clean) {
+			lastResolvedCWD.Store(&cwdSymlinkResolution{
+				clean:    clean,
+				resolved: filepath.Clean(r),
+			})
+		}
 	}
 	if abs, err := filepath.Abs(resolved); err == nil {
 		resolved = abs
@@ -612,6 +704,10 @@ func resolveWithWin(lc config.LaunchConfig, home string, win *config.LaunchProje
 		if win.AllowDanger != nil {
 			p.AllowDanger = *win.AllowDanger
 		}
+		if win.AgySkipPermissions != nil {
+			p.AgySkipPermissions = *win.AgySkipPermissions
+			p.AgySkipPermissionsSet = true
+		}
 		if win.ApprovalPolicy != "" {
 			p.ApprovalPolicy = win.ApprovalPolicy
 		}
@@ -657,15 +753,17 @@ func withDeclaredHarness(p Profile, lc config.LaunchConfig, explicitEffort strin
 func defaultsProfile(d config.LaunchDefaults, home string) Profile {
 	harness := firstNonEmpty(d.Harness, builtinHarness)
 	p := Profile{
-		Harness:        harness,
-		Model:          firstNonEmpty(d.Model, builtinModelForHarness(harness)),
-		Provider:       d.Provider,
-		PermissionMode: firstNonEmpty(d.PermissionMode, builtinPermissionMode),
-		AllowDanger:    boolOr(d.AllowDanger, builtinAllowDanger),
-		ApprovalPolicy: firstNonEmpty(d.ApprovalPolicy, builtinApprovalPolicy),
-		Sandbox:        firstNonEmpty(d.Sandbox, builtinSandbox),
-		Env:            mergeEnv(nil, d.Env),
-		AddDir:         expandAll(d.AddDir, home),
+		Harness:               harness,
+		Model:                 firstNonEmpty(d.Model, builtinModelForHarness(harness)),
+		Provider:              d.Provider,
+		PermissionMode:        firstNonEmpty(d.PermissionMode, builtinPermissionMode),
+		AllowDanger:           boolOr(d.AllowDanger, builtinAllowDanger),
+		AgySkipPermissions:    boolOr(d.AgySkipPermissions, false),
+		AgySkipPermissionsSet: d.AgySkipPermissions != nil,
+		ApprovalPolicy:        firstNonEmpty(d.ApprovalPolicy, builtinApprovalPolicy),
+		Sandbox:               firstNonEmpty(d.Sandbox, builtinSandbox),
+		Env:                   mergeEnv(nil, d.Env),
+		AddDir:                expandAll(d.AddDir, home),
 	}
 	// Last statement, against the final model — the same ordering resolve
 	// relies on, and the reason both derive here rather than in the exported

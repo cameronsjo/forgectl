@@ -405,12 +405,21 @@ func readNames(dir int) ([]string, error) {
 	return d.Readdirnames(-1)
 }
 
-// flock is unix.Flock retried when a signal interrupts it.
+// flock delegates to privdir.FlockFile / UnlockFile / TryFlockFile.
 func flock(f *os.File, how int) error {
-	for {
-		err := unix.Flock(int(f.Fd()), how)
-		if !errors.Is(err, unix.EINTR) {
+	if how == unix.LOCK_UN {
+		return privdir.UnlockFile(f)
+	}
+	exclusive := how&unix.LOCK_EX != 0
+	if how&unix.LOCK_NB != 0 {
+		ok, err := privdir.TryFlockFile(f, exclusive)
+		if err != nil {
 			return err
 		}
+		if !ok {
+			return unix.EWOULDBLOCK
+		}
+		return nil
 	}
+	return privdir.FlockFile(context.Background(), f, exclusive, 0, 0)
 }

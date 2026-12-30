@@ -276,3 +276,129 @@ func TestGitCLIBranchDirect(t *testing.T) {
 		}
 	})
 }
+
+func TestGitCLIRepoDirect(t *testing.T) {
+	noRun := &exec.FakeRunner{RunFunc: func(name string, args []string) (string, error) {
+		t.Errorf("unexpected git subprocess call: %s %v", name, args)
+		return "", errors.New("should not run")
+	}}
+	g := GitCLI{Run: noRun}
+
+	t.Run("normal .git/config ssh and https", func(t *testing.T) {
+		for _, remoteURL := range []string{
+			"git@github.com:cameronsjo/forgectl.git",
+			"https://github.com/cameronsjo/forgectl.git",
+		} {
+			wt := t.TempDir()
+			if err := os.Mkdir(filepath.Join(wt, ".git"), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			cfg := "[core]\n\trepositoryformatversion = 0\n[remote \"origin\"]\n\turl = " + remoteURL + "\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n"
+			if err := os.WriteFile(filepath.Join(wt, ".git", "config"), []byte(cfg), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := g.Repo(context.Background(), wt)
+			if err != nil || got != "cameronsjo/forgectl" {
+				t.Fatalf("Repo(%s) = %q, %v; want cameronsjo/forgectl, nil", remoteURL, got, err)
+			}
+		}
+	})
+
+	t.Run("linked worktree resolves shared commondir config", func(t *testing.T) {
+		base := t.TempDir()
+		commonDir := filepath.Join(base, "repo", ".git")
+		gitDir := filepath.Join(commonDir, "worktrees", "wt1")
+		wt := filepath.Join(base, "wt1")
+		if err := os.MkdirAll(gitDir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(wt, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+gitDir+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(gitDir, "commondir"), []byte("../..\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg := "[remote \"origin\"]\n\turl = git@github.com:cameronsjo/forgectl.git\n"
+		if err := os.WriteFile(filepath.Join(commonDir, "config"), []byte(cfg), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := g.Repo(context.Background(), wt)
+		if err != nil || got != "cameronsjo/forgectl" {
+			t.Fatalf("linked worktree Repo = %q, %v; want cameronsjo/forgectl, nil", got, err)
+		}
+	})
+
+	t.Run("non-trivial configs fall back to git remote get-url", func(t *testing.T) {
+		cases := map[string]struct {
+			cfg         string
+			worktreeCfg bool
+			fallbackURL string
+			wantRepo    string
+			wantNotGH   bool
+		}{
+			"include directive": {
+				cfg:         "[include]\n\tpath = ~/.gitconfig-extra\n[remote \"origin\"]\n\turl = git@github.com:o/wrong.git\n",
+				fallbackURL: "git@github.com:o/right.git\n",
+				wantRepo:    "o/right",
+			},
+			"url insteadOf rewrite": {
+				cfg:         "[url \"git@github.com:\"]\n\tinsteadOf = https://example.invalid/\n[remote \"origin\"]\n\turl = https://example.invalid/o/rewritten.git\n",
+				fallbackURL: "git@github.com:o/rewritten.git\n",
+				wantRepo:    "o/rewritten",
+			},
+			"multiple origin urls": {
+				cfg:         "[remote \"origin\"]\n\turl = git@github.com:o/one.git\n\turl = git@github.com:o/two.git\n",
+				fallbackURL: "git@github.com:o/one.git\n",
+				wantRepo:    "o/one",
+			},
+			"per-worktree config file": {
+				cfg:         "[remote \"origin\"]\n\turl = git@github.com:o/common.git\n",
+				worktreeCfg: true,
+				fallbackURL: "git@github.com:o/worktree.git\n",
+				wantRepo:    "o/worktree",
+			},
+			"non-github remote": {
+				cfg:         "[remote \"origin\"]\n\turl = https://gitlab.com/o/r.git\n",
+				fallbackURL: "https://gitlab.com/o/r.git\n",
+				wantNotGH:   true,
+			},
+		}
+		for name, tc := range cases {
+			t.Run(name, func(t *testing.T) {
+				wt := t.TempDir()
+				if err := os.Mkdir(filepath.Join(wt, ".git"), 0o750); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(wt, ".git", "config"), []byte(tc.cfg), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if tc.worktreeCfg {
+					if err := os.WriteFile(filepath.Join(wt, ".git", "config.worktree"), []byte(""), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				called := 0
+				fg := GitCLI{Run: &exec.FakeRunner{RunFunc: func(_ string, _ []string) (string, error) {
+					called++
+					return tc.fallbackURL, nil
+				}}}
+				got, err := fg.Repo(context.Background(), wt)
+				if called != 1 {
+					t.Fatalf("fallback git calls = %d, want 1", called)
+				}
+				if tc.wantNotGH {
+					if !errors.Is(err, workerwatch.ErrNotGitHub) {
+						t.Fatalf("err = %v, want ErrNotGitHub", err)
+					}
+					return
+				}
+				if err != nil || got != tc.wantRepo {
+					t.Fatalf("Repo = %q, %v; want %q, nil", got, err, tc.wantRepo)
+				}
+			})
+		}
+	})
+}

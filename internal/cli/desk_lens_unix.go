@@ -11,13 +11,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/runview"
 )
 
@@ -211,7 +211,7 @@ func lensCheck(lens *runview.Lens, r *loadedRun) lensCheckJSON {
 }
 
 // digitRun is a run of digits, which lineShape folds.
-var digitRun = regexp.MustCompile(`[0-9]+`)
+var digitRun = lazyregexp.New(`[0-9]+`)
 
 // lineShape is a line with each run of digits replaced by #.
 func lineShape(s string) string { return digitRun.ReplaceAllString(s, "#") }

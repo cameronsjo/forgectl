@@ -388,7 +388,6 @@ func failedMarkerWriteKeepsDir(t *testing.T, fault string) {
 	faultMarkerTemp(t, fault)
 	c := New(localGitRunner(),
 		WithSessionsDir(t.TempDir()), WithFindingsDir(t.TempDir()),
-		WithApprover(func(string) (bool, error) { return false, nil }),
 		WithTTYCheck(func() bool { return false }))
 	sess, err := c.PrepareLocal(context.Background(), t.TempDir(), PrepareLocalOpts{Agent: "claude"})
 	if err != nil {
@@ -467,7 +466,6 @@ func TestPrepareLocal_MarkerIsWrittenAfterTheRecord(t *testing.T) {
 	c := New(localGitRunner(),
 		WithSessionsDir(ofs.sessionsDir), WithFindingsDir(ofs.findingsDir),
 		WithRecordFS(ofs),
-		WithApprover(func(string) (bool, error) { return false, nil }),
 		WithTTYCheck(func() bool { return false }))
 	sess, err := c.PrepareLocal(context.Background(), t.TempDir(), PrepareLocalOpts{Agent: "claude"})
 	if err != nil {

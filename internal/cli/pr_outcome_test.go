@@ -31,7 +31,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/cameronsjo/forgectl/internal/config"
-	netpkg "github.com/cameronsjo/forgectl/internal/net"
 	"github.com/cameronsjo/forgectl/internal/pr"
 	"github.com/cameronsjo/forgectl/internal/sandbox"
 	"github.com/cameronsjo/forgectl/internal/theme"
@@ -45,7 +44,7 @@ func remoteReviewCmd(t *testing.T, l *reviewLedger) (*cobra.Command, *bytes.Buff
 	reviewTempRoot(t)
 	fake := prepareRunner()
 	client := l.client(t, fake)
-	cmd := newPrCmdForClient(config.Config{}, client, netpkg.New(fake), filepath.Join(t.TempDir(), "reviewed.json"), theme.Theme{})
+	cmd := newPrCmdForClient(config.Config{}, client, filepath.Join(t.TempDir(), "reviewed.json"), theme.Theme{})
 	out := new(bytes.Buffer)
 	cmd.SetOut(out)
 	cmd.SetErr(new(bytes.Buffer))

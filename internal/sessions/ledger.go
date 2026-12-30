@@ -24,13 +24,13 @@
 package sessions
 
 import (
-	"bufio"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
 	"time"
 
+	"github.com/cameronsjo/forgectl/internal/jsonl"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -81,10 +81,14 @@ func ReadLedger(path string) (rows []LedgerRow, skipped int, err error) {
 	}
 	defer f.Close()
 
-	sc := bufio.NewScanner(f)
-	// Ledger lines carry full byModel breakdowns; give the scanner headroom.
-	sc.Buffer(make([]byte, 0, 256*1024), 4*1024*1024)
+	// Ledger lines carry full byModel breakdowns; drain and skip any row past
+	// 4 MiB rather than aborting the whole sync with bufio.ErrTooLong.
+	sc := jsonl.NewScanner(f, 4*1024*1024)
 	for sc.Scan() {
+		if sc.TooLong() {
+			skipped++
+			continue
+		}
 		line := sc.Bytes()
 		if len(line) == 0 {
 			continue

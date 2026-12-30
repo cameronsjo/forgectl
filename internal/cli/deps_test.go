@@ -14,8 +14,7 @@ import (
 // is a nil interface whichever module first needs it discovers at its own call
 // site, at which point the failure is far from the wiring that caused it.
 func TestProductionDeps_FillsEverySeam(t *testing.T) {
-	boundary := &config.LegacyMigrationBoundary{}
-	deps := productionDeps(config.Config{}, boundary, io.Discard)
+	deps := productionDeps(config.Config{}, io.Discard)
 
 	// Enumerated by reflection rather than by name. A named list only pins the
 	// seams someone remembered to add to it, and the failure this guards against
@@ -28,6 +27,10 @@ func TestProductionDeps_FillsEverySeam(t *testing.T) {
 	}
 	for i := range v.NumField() {
 		field, name := v.Field(i), v.Type().Field(i).Name
+		if name == "LegacyBoundary" {
+			// Inert nil compatibility stub retained after claunch.conf migration retirement.
+			continue
+		}
 		switch field.Kind() {
 		case reflect.Chan, reflect.Func, reflect.Interface,
 			reflect.Map, reflect.Pointer, reflect.Slice, reflect.UnsafePointer:
@@ -38,10 +41,6 @@ func TestProductionDeps_FillsEverySeam(t *testing.T) {
 			// A non-nil-able field (a string, an int, a value struct) has no
 			// unfilled state to detect — its zero value may be legitimate.
 		}
-	}
-
-	if deps.LegacyBoundary != boundary {
-		t.Error("LegacyBoundary was not passed through")
 	}
 
 	// The two runners are deliberately different types: the sensitive seam is a

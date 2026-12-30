@@ -7,8 +7,10 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/charmbracelet/fang"
 	cterm "github.com/charmbracelet/x/term"
@@ -81,12 +83,11 @@ func fangTrustsProbeFor(fangProbed bool, env theme.Env) bool {
 // osArgs is here for the same reason — Execute reads process argv directly,
 // which is the behavior under test, so the test has to be able to set it.
 var (
-	captureEnvSnapshot    = config.CaptureEnvSnapshot
-	prepareLegacyBoundary = config.PrepareLegacyMigrationBoundary
-	setupLogger           = config.SetupLogger
-	buildRoot             = defaultBuildRoot
-	buildRootArgs         []string
-	osArgs                = os.Args
+	captureEnvSnapshot = config.CaptureEnvSnapshot
+	setupLogger        = config.SetupLogger
+	buildRoot          = defaultBuildRoot
+	buildRootArgs      []string
+	osArgs             = os.Args
 )
 
 func defaultBuildRoot(deps module.Deps) *cobra.Command {
@@ -154,6 +155,11 @@ func execute(ctx context.Context) error {
 	// they are not reachable from a call site.
 	normalizeColorEnv()
 
+	args := normalizeArgs(processArgs())
+	if handled, err := tryCompanionFastPath(args, currentExternalCommandRuntime()); handled {
+		return err
+	}
+
 	// Both steps below return before fang exists and before the config gate,
 	// so a failure here reports itself through preFangFailure: its own line,
 	// or under --json the verb's one failure object. The tree does not exist
@@ -164,32 +170,22 @@ func execute(ctx context.Context) error {
 	// not fail the turn over it, the same exemption the config gate makes
 	// (#738). The hook then runs on built-in defaults with no legacy boundary;
 	// every other verb stops here, as before.
-	var legacyBoundary *config.LegacyMigrationBoundary
-	defaultRoot := func() *cobra.Command { return buildRoot(productionDeps(config.Config{}, nil, io.Discard)) }
+	var cfg config.Config
+	defaultRoot := func() *cobra.Command { return buildRoot(productionDeps(config.Config{}, io.Discard)) }
 	env, err := captureEnvSnapshot()
 	if err != nil {
-		if args := normalizeArgs(processArgs()); !invokesHookVerb(args) {
+		if !invokesHookVerb(args) {
 			return preFangFailure(defaultRoot, args, WithExitCode(err, preFangUsageExit(args)))
 		}
-	} else {
-		legacyBoundary, err = prepareLegacyBoundary(env, config.NativeMigrationFS())
-		if err != nil {
-			return preFangFailure(defaultRoot, normalizeArgs(processArgs()), err)
-		}
-		defer legacyBoundary.Close() //nolint:errcheck
-	}
-
-	var cfg config.Config
-	if legacyBoundary != nil && !errors.Is(legacyBoundary.Refusal, config.ErrLegacyPathControl) {
-		cfg = config.LoadPath(legacyBoundary.ConfigPath)
+	} else if configPath := envConfigPath(env); configPath != "" {
+		cfg = config.LoadPath(configPath)
 	}
 	closer := setupLogger(cfg)
 	defer closer.Close()
 
 	slog.Debug("Starting forgectl.", "version", meta.Version)
 	var themeWarning strings.Builder
-	deps := productionDeps(cfg, legacyBoundary, &themeWarning)
-	args := normalizeArgs(processArgs())
+	deps := productionDeps(cfg, &themeWarning)
 	buildRootArgs = args
 	root := buildRoot(deps)
 	buildRootArgs = nil
@@ -224,7 +220,7 @@ func execute(ctx context.Context) error {
 		}
 	}
 
-	if handled, err := tryExtensionRungs(root, args, defaultExternalCommandRuntime()); handled {
+	if handled, err := tryExtensionRungs(root, args, currentExternalCommandRuntime()); handled {
 		return err
 	}
 
@@ -235,7 +231,9 @@ func execute(ctx context.Context) error {
 		if termIsDumb() {
 			return preFangFailure(builtRoot, args, WithExitCode(errHubDumbTerminal, classExit(classUsage)))
 		}
-		root = buildRoot(deps)
+		if len(args) != 0 {
+			root = buildRoot(deps)
+		}
 		slog.Debug("Launching TUI.", "no_icons", noIcons)
 		opts := hubRunOptions(ctx, deps, root)
 		opts.NoIcons = noIcons
@@ -309,14 +307,54 @@ func canonicalVerb(root *cobra.Command, args []string) string {
 // wiring is assertable: a seam that production forgets to fill is a nil
 // interface a module would have to discover at its own call site. A bad [theme]
 // is named on themeWarn.
-func productionDeps(cfg config.Config, boundary *config.LegacyMigrationBoundary, themeWarn io.Writer) module.Deps {
+func productionDeps(cfg config.Config, themeWarn io.Writer) module.Deps {
 	return module.Deps{
 		Cfg:             cfg,
 		Runner:          exec.OSRunner{},
-		LegacyBoundary:  boundary,
 		SensitiveRunner: exec.NewOSSensitiveRunner(),
 		Theme:           resolveTheme(cfg, themeWarn),
 	}
+}
+
+// envConfigPath derives the config.toml path from an already-captured
+// EnvSnapshot, refusing control characters so a hostile $HOME or
+// $XDG_CONFIG_HOME is never opened.
+func envConfigPath(env config.EnvSnapshot) string {
+	for _, v := range []string{env.Home, env.XDGConfigHome, env.UserConfigHome} {
+		for _, r := range v {
+			if unicode.IsControl(r) {
+				return ""
+			}
+		}
+	}
+	base := env.UserConfigHome
+	if base == "" {
+		if env.Home == "" && env.XDGConfigHome == "" {
+			return ""
+		}
+		var err error
+		if base, err = os.UserConfigDir(); err != nil {
+			return ""
+		}
+	}
+	return filepath.Clean(filepath.Join(base, "forgectl", "config.toml"))
+}
+
+// needsCompletionCmd reports whether args can invoke, complete, list, or
+// suggest Cobra's lazy `completion` builtin. Known top-level verbs and
+// `--version` / `-v` skip constructing the five completion commands.
+func needsCompletionCmd(root *cobra.Command, args []string) bool {
+	if isRootVersionArgs(args) {
+		return false
+	}
+	first, _ := firstNonFlag(args)
+	if first == "" {
+		return true
+	}
+	if first == "completion" || strings.HasPrefix(first, "__complete") || first == "help" || first == "man" {
+		return true
+	}
+	return findChild(root, first) == nil
 }
 
 // execCommand hands args to Cobra via fang, which renders styled help,
@@ -325,11 +363,20 @@ func productionDeps(cfg config.Config, boundary *config.LegacyMigrationBoundary,
 // where fang writes output, which the caller sets via root.SetOut first.
 func execCommand(ctx context.Context, root *cobra.Command, args []string, th theme.Theme) error {
 	// `completion` is a lazy builtin, so classifyUsageErrors (newRoot) never saw it.
-	// Register it now (idempotent) and give it the same usage class (ADR-0015).
-	root.InitDefaultCompletionCmd()
-	if c, _, err := root.Find([]string{"completion"}); err == nil && c != nil && c != root {
-		classifyUsageErrors(c)
+	// Register it only when this invocation can reach completion, root help, or
+	// top-level unknown-command suggestions; otherwise keep Cobra's ExecuteC from
+	// allocating the five completion commands too.
+	prevDisableCompletion := root.CompletionOptions.DisableDefaultCmd
+	if needsCompletionCmd(root, args) {
+		root.CompletionOptions.DisableDefaultCmd = false
+		root.InitDefaultCompletionCmd()
+		if c, _, err := root.Find([]string{"completion"}); err == nil && c != nil && c != root {
+			classifyUsageErrors(c)
+		}
+	} else {
+		root.CompletionOptions.DisableDefaultCmd = true
 	}
+	defer func() { root.CompletionOptions.DisableDefaultCmd = prevDisableCompletion }()
 	// Before cobra: it prints help for an unknown command under --help, and for a
 	// group with no Run, and exits 0 either way (forgectl#1080, #1090).
 	if err := unknownSubcommand(root, args); err != nil {
@@ -576,10 +623,12 @@ func newSilentCodedError(code int) error {
 	return &silentCodedError{code: code}
 }
 
+var runHubTUI hubRunner = tui.Run
+
 // runAction opens the hub and runs what was chosen in it, after Bubble Tea has
 // released the terminal.
 func runAction(ctx context.Context, deps module.Deps, root *cobra.Command, opts tui.RunOptions) error {
-	return runActionWith(ctx, opts, tui.Run, func(argv []string) error {
+	return runActionWith(ctx, opts, runHubTUI, func(argv []string) error {
 		return runHubVerb(ctx, deps, root, argv, opts.Theme)
 	})
 }
@@ -640,7 +689,7 @@ func runHubVerb(ctx context.Context, deps module.Deps, root *cobra.Command, argv
 			return err
 		}
 	}
-	if handled, err := tryExtensionRungs(root, argv, defaultExternalCommandRuntime()); handled {
+	if handled, err := tryExtensionRungs(root, argv, currentExternalCommandRuntime()); handled {
 		return err
 	}
 	return execDispatch(ctx, deps, root, argv, th)

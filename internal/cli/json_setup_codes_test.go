@@ -14,7 +14,6 @@ import (
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/ghfail"
 	"github.com/cameronsjo/forgectl/internal/review"
-	"github.com/cameronsjo/forgectl/internal/sessions"
 	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
 	"github.com/cameronsjo/forgectl/internal/surface/merge"
 	"github.com/cameronsjo/forgectl/internal/theme"
@@ -47,16 +46,11 @@ func TestJSONMissingSetupCode(t *testing.T) {
 		{[]string{"surface", "read", "nope"}, exitUsage},
 		{[]string{"surface", "close", "nope"}, exitUsage},
 		{[]string{"surface", "status", "nope"}, exitUsage},
-		{[]string{"sessions", "sync"}, exitUsage}, // no DSN
-		{[]string{"sessions", "search", "q"}, exitUsage},
-		{[]string{"sessions", "why", "q"}, exitUsage},
-		{[]string{"sessions", "last", "repo"}, exitUsage},
 		{[]string{"pr", "prs"}, exitFailed}, // no gh on PATH
 		{[]string{"review"}, exitFailed},
 	} {
 		isolateJSONContractEnv(t)
 		t.Setenv("PATH", t.TempDir())
-		t.Setenv("FORGECTL_SESSIONS_DSN", "")
 		_, stderr, err := runJSONThroughFang(t, productionJSONRoot(ghDown(errGhMissing)), append(tt.args, "--json")...)
 		if err == nil {
 			t.Fatalf("%v: no error", tt.args)
@@ -74,16 +68,10 @@ func TestJSONMissingSetupCode(t *testing.T) {
 // unavailable at exit 1. Exit 5 stays reserved (ADR-0015).
 func TestJSONUnavailableCode(t *testing.T) {
 	for _, args := range [][]string{
-		{"sessions", "sync"},
-		{"sessions", "search", "q"},
-		{"sessions", "why", "q"},
-		{"sessions", "last", "repo"},
 		{"pr", "prs"},
 		{"review"},
 	} {
 		isolateJSONContractEnv(t)
-		// Port 1 refuses the connection, so nothing leaves the machine.
-		t.Setenv("FORGECTL_SESSIONS_DSN", "postgres://u@127.0.0.1:1/x?sslmode=disable")
 		_, stderr, err := runJSONThroughFang(t, productionJSONRoot(ghDown(errGhUnreachable)), append(args, "--json")...)
 		if err == nil {
 			t.Fatalf("%v: no error", args)
@@ -110,16 +98,13 @@ func TestJSONFailedStaysFailed(t *testing.T) {
 	}}
 	for name, tt := range map[string]struct {
 		run  exec.Runner
-		dsn  string
 		args []string
 	}{
-		"gh not signed in": {ghDown(ghStderr("run gh auth login")), "", []string{"pr", "prs"}},
-		"gh rate limited":  {ghDown(ghStderr("API rate limit exceeded")), "", []string{"review"}},
-		"mixed causes":     {mixed, "", []string{"pr", "prs"}},
-		"malformed DSN":    {&exec.FakeRunner{}, "postgres://u@127.0.0.1:notaport/x", []string{"sessions", "last", "repo"}},
+		"gh not signed in": {ghDown(ghStderr("run gh auth login")), []string{"pr", "prs"}},
+		"gh rate limited":  {ghDown(ghStderr("API rate limit exceeded")), []string{"review"}},
+		"mixed causes":     {mixed, []string{"pr", "prs"}},
 	} {
 		isolateJSONContractEnv(t)
-		t.Setenv("FORGECTL_SESSIONS_DSN", tt.dsn)
 		_, stderr, err := runJSONThroughFang(t, productionJSONRoot(tt.run), append(tt.args, "--json")...)
 		if got := decodeOneStderrObject(t, stderr)["code"]; got != jsonCodeFailed || ExitCode(err) != exitFailed {
 			t.Errorf("%s: code = %v, exit = %d; want failed and 1", name, got, ExitCode(err))
@@ -162,7 +147,6 @@ func TestRunFailureCodeFromChain(t *testing.T) {
 		"ssh refused or down":            {deskRemoteResult("desk ask", remote, deskExitSSH, nil, "lost"), "failed"},
 		"hc core down":                   {WithExitCode(hcadapter.ErrCoreNotRunning, exitFailed), "unavailable"},
 		"hc core elsewhere":              {WithExitCode(hcadapter.ErrCoreElsewhere, exitFailed), "failed"},
-		"sessions database down":         {fmt.Errorf("x: %w", sessions.ErrUnreachable), "unavailable"},
 		"gh timed out":                   {ghfail.WithCause(errors.New("x"), ghfail.Timeout), "unavailable"},
 		"another program's CommandError": {ghStderr("connection refused"), "failed"},
 	} {

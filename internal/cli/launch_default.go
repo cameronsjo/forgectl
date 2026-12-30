@@ -38,7 +38,7 @@ var launchDefaultHarnesses = []string{"claude", "codex", "pi", "agy"}
 // newLaunchDefaultCmd builds `forgectl launch default`, the home for writing the
 // [launch.defaults] posture. `launch which` and `forgectl config` already print
 // the resolved defaults, so there is deliberately no `get` here.
-func newLaunchDefaultCmd(boundary *config.LegacyMigrationBoundary) *cobra.Command {
+func newLaunchDefaultCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "default",
 		Short: "Write the [launch.defaults] posture",
@@ -60,12 +60,12 @@ config.toml is per-machine and is not synced between your Macs, so a default
 set here changes this machine only. Inspect the resolved posture with
 ` + "`forgectl launch which`" + `.`,
 	}
-	cmd.AddCommand(newLaunchDefaultSetCmd(boundary))
+	cmd.AddCommand(newLaunchDefaultSetCmd())
 	return cmd
 }
 
 // newLaunchDefaultSetCmd builds `forgectl launch default set [<harness>] <field> <value>`.
-func newLaunchDefaultSetCmd(boundary *config.LegacyMigrationBoundary) *cobra.Command {
+func newLaunchDefaultSetCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "set [<harness>] <field> <value>",
 		Short: "Set a launch default, globally or for one harness",
@@ -86,15 +86,15 @@ The whole resolved posture is validated before the write, so an invalid value
 		Args: cobra.RangeArgs(2, 3),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 3 {
-				return termsafe.Error(runLaunchDefaultSetHarness(cmd, boundary, args[0], args[1], args[2]))
+				return termsafe.Error(runLaunchDefaultSetHarness(cmd, args[0], args[1], args[2]))
 			}
-			return termsafe.Error(runLaunchDefaultSet(cmd, boundary, args[0], args[1]))
+			return termsafe.Error(runLaunchDefaultSet(cmd, args[0], args[1]))
 		},
 	}
 }
 
 // runLaunchDefaultSet writes a global [launch.defaults] field.
-func runLaunchDefaultSet(cmd *cobra.Command, boundary *config.LegacyMigrationBoundary, field, value string) error {
+func runLaunchDefaultSet(cmd *cobra.Command, field, value string) error {
 	key, ok := launchDefaultFields[field]
 	if !ok {
 		return WithExitCode(fmt.Errorf(
@@ -105,13 +105,13 @@ func runLaunchDefaultSet(cmd *cobra.Command, boundary *config.LegacyMigrationBou
 	if strings.TrimSpace(value) == "" {
 		return WithExitCode(fmt.Errorf("value for %s must not be empty", field), exitUsage)
 	}
-	return writeLaunchDefault(cmd, boundary, "[launch.defaults]", key, value, func(raw []byte) error {
+	return writeLaunchDefault(cmd, "[launch.defaults]", key, value, func(raw []byte) error {
 		return validateLaunchDefaults(raw)
 	}, fmt.Sprintf("Set launch default %s = %q", key, value))
 }
 
 // runLaunchDefaultSetHarness writes a [launch.defaults.<harness>] field.
-func runLaunchDefaultSetHarness(cmd *cobra.Command, boundary *config.LegacyMigrationBoundary, harness, field, value string) error {
+func runLaunchDefaultSetHarness(cmd *cobra.Command, harness, field, value string) error {
 	if !oneOfStr(harness, launchDefaultHarnesses) {
 		return WithExitCode(fmt.Errorf(
 			"unknown harness %s: want one of %s",
@@ -126,7 +126,7 @@ func runLaunchDefaultSetHarness(cmd *cobra.Command, boundary *config.LegacyMigra
 		return WithExitCode(fmt.Errorf("value for %s must not be empty", field), exitUsage)
 	}
 	header := "[launch.defaults." + harness + "]"
-	return writeLaunchDefault(cmd, boundary, header, key, value, func(raw []byte) error {
+	return writeLaunchDefault(cmd, header, key, value, func(raw []byte) error {
 		return validateHarnessDefaults(raw, harness)
 	}, fmt.Sprintf("Set %s default %s = %q", harness, key, value))
 }
@@ -157,19 +157,10 @@ func launchDefaultHarnessKey(harness, field string) (string, error) {
 
 // writeLaunchDefault performs the locked, validated, comment-preserving write
 // shared by the global and per-harness forms.
-func writeLaunchDefault(cmd *cobra.Command, boundary *config.LegacyMigrationBoundary, header, key, value string, validate func([]byte) error, okMsg string) error {
-	if err := refuseConfigMutationForLegacyBoundary(boundary); err != nil {
+func writeLaunchDefault(cmd *cobra.Command, header, key, value string, validate func([]byte) error, okMsg string) error {
+	path, err := config.ConfigPath()
+	if err != nil {
 		return err
-	}
-	path := ""
-	if boundary != nil {
-		path = boundary.ConfigPath
-	} else {
-		var err error
-		path, err = config.ConfigPath()
-		if err != nil {
-			return err
-		}
 	}
 
 	source := ""

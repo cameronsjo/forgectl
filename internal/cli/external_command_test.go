@@ -2,12 +2,15 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,6 +18,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/cameronsjo/forgectl/internal/config"
 	runnerexec "github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/meta"
 	"github.com/cameronsjo/forgectl/internal/module"
@@ -471,6 +475,164 @@ func TestIntegration_ExternalCommandMissPreservesHeadlessCobraFallback(t *testin
 	}
 	if !strings.Contains(strings.ToLower(stderr.String()), "unknown command") {
 		t.Errorf("stderr = %q, want Cobra unknown-command fallback", stderr.String())
+	}
+}
+
+func TestExternalCommand_SiblingExecutableWinsOverLookPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("executable permission bit assertions target Unix")
+	}
+	root := newRoot(module.Deps{Runner: &runnerexec.FakeRunner{}})
+
+	t.Run("direct sibling of os.Executable wins over PATH", func(t *testing.T) {
+		sibDir := t.TempDir()
+		selfBin := filepath.Join(sibDir, "forgectl")
+		sibDocs := filepath.Join(sibDir, "forgectl-docs")
+		if err := os.WriteFile(sibDocs, []byte("#!/bin/sh\n"), 0o700); err != nil { //nolint:gosec // G306: executable bit required for sibling binary check
+			t.Fatal(err)
+		}
+		var lookPathCalls int
+		var gotPath string
+		rt := externalCommandRuntime{
+			executable:   func() (string, error) { return selfBin, nil },
+			evalSymlinks: filepath.EvalSymlinks,
+			lookPath: func(string) (string, error) {
+				lookPathCalls++
+				return "/usr/local/bin/forgectl-docs", nil
+			},
+			exec: func(path string, _, _ []string) error {
+				gotPath = path
+				return nil
+			},
+			environ: func() []string { return nil },
+			stderr:  &bytes.Buffer{},
+		}
+		handled, err := tryExtensionRungs(root, []string{"docs", "serve"}, rt)
+		if !handled || err != nil {
+			t.Fatalf("tryExtensionRungs() = (%v, %v), want (true, nil)", handled, err)
+		}
+		if gotPath != sibDocs {
+			t.Errorf("exec path = %q, want sibling %q", gotPath, sibDocs)
+		}
+		if lookPathCalls != 0 {
+			t.Errorf("LookPath called %d times, want 0 when sibling exists", lookPathCalls)
+		}
+	})
+
+	t.Run("EvalSymlinks target sibling wins when executable is a symlink", func(t *testing.T) {
+		linkDir := t.TempDir()
+		caskDir := t.TempDir()
+		realSelf := filepath.Join(caskDir, "forgectl")
+		if err := os.WriteFile(realSelf, []byte("#!/bin/sh\n"), 0o700); err != nil { //nolint:gosec // G306: executable bit required for self binary fixture
+			t.Fatal(err)
+		}
+		linkSelf := filepath.Join(linkDir, "forgectl")
+		if err := os.Symlink(realSelf, linkSelf); err != nil {
+			t.Fatal(err)
+		}
+		caskDocs := filepath.Join(caskDir, "forgectl-docs")
+		if err := os.WriteFile(caskDocs, []byte("#!/bin/sh\n"), 0o700); err != nil { //nolint:gosec // G306: executable bit required for sibling binary check
+			t.Fatal(err)
+		}
+		var gotPath string
+		rt := externalCommandRuntime{
+			executable:   func() (string, error) { return linkSelf, nil },
+			evalSymlinks: filepath.EvalSymlinks,
+			lookPath:     func(string) (string, error) { return "", osexec.ErrNotFound },
+			exec: func(path string, _, _ []string) error {
+				gotPath = path
+				return nil
+			},
+			environ: func() []string { return nil },
+			stderr:  &bytes.Buffer{},
+		}
+		handled, err := tryExtensionRungs(root, []string{"docs", "list"}, rt)
+		if !handled || err != nil {
+			t.Fatalf("tryExtensionRungs() = (%v, %v), want (true, nil)", handled, err)
+		}
+		if gotPath != caskDocs {
+			t.Errorf("exec path = %q, want EvalSymlinks sibling %q", gotPath, caskDocs)
+		}
+	})
+
+	t.Run("non-executable sibling falls back to LookPath", func(t *testing.T) {
+		sibDir := t.TempDir()
+		selfBin := filepath.Join(sibDir, "forgectl")
+		nonExec := filepath.Join(sibDir, "forgectl-docs")
+		if err := os.WriteFile(nonExec, []byte("not executable"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		pathBin := filepath.Join(t.TempDir(), "forgectl-docs")
+		var gotPath string
+		rt := externalCommandRuntime{
+			executable: func() (string, error) { return selfBin, nil },
+			lookPath:   func(string) (string, error) { return pathBin, nil },
+			exec: func(path string, _, _ []string) error {
+				gotPath = path
+				return nil
+			},
+			environ: func() []string { return nil },
+			stderr:  &bytes.Buffer{},
+		}
+		handled, err := tryExtensionRungs(root, []string{"docs"}, rt)
+		if !handled || err != nil {
+			t.Fatalf("tryExtensionRungs() = (%v, %v), want (true, nil)", handled, err)
+		}
+		if gotPath != pathBin {
+			t.Errorf("exec path = %q, want fallback %q", gotPath, pathBin)
+		}
+	})
+}
+
+func TestExecute_CompanionFastPathSkipsConfigAndBuildRoot(t *testing.T) {
+	for _, argv := range [][]string{
+		{"forgectl", "docs", "--help"},
+		{"forgectl", "--no-icons", "sessions", "--help"},
+	} {
+		t.Run(strings.Join(argv[1:], "_"), func(t *testing.T) {
+			prevArgs, prevEnv, prevLogger, prevRoot, prevExt := osArgs, captureEnvSnapshot, setupLogger, buildRoot, currentExternalCommandRuntime
+			t.Cleanup(func() {
+				osArgs, captureEnvSnapshot, setupLogger, buildRoot, currentExternalCommandRuntime = prevArgs, prevEnv, prevLogger, prevRoot, prevExt
+			})
+
+			osArgs = argv
+			captureEnvSnapshot = func() (config.EnvSnapshot, error) {
+				t.Fatal("captureEnvSnapshot ran on companion fast-path")
+				return config.EnvSnapshot{}, nil
+			}
+			setupLogger = func(config.Config) io.Closer {
+				t.Fatal("setupLogger ran on companion fast-path")
+				return io.NopCloser(nil)
+			}
+			buildRoot = func(module.Deps) *cobra.Command {
+				t.Fatal("buildRoot ran on companion fast-path")
+				return nil
+			}
+
+			var gotBin string
+			var gotArgv []string
+			currentExternalCommandRuntime = func() externalCommandRuntime {
+				return externalCommandRuntime{
+					lookPath: func(name string) (string, error) {
+						gotBin = name
+						return "/opt/homebrew/bin/" + name, nil
+					},
+					exec: func(_ string, execArgv, _ []string) error {
+						gotArgv = append([]string(nil), execArgv...)
+						return nil
+					},
+					environ: func() []string { return nil },
+					stderr:  &bytes.Buffer{},
+				}
+			}
+
+			if err := Execute(context.Background()); err != nil {
+				t.Fatalf("Execute(%v) error = %v", argv, err)
+			}
+			if gotBin == "" || len(gotArgv) != 2 || gotArgv[1] != "--help" {
+				t.Errorf("dispatched bin=%q argv=%v, want companion --help", gotBin, gotArgv)
+			}
+		})
 	}
 }
 

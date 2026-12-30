@@ -39,12 +39,9 @@ func (s *store) tryLock() (unlock func(), ok bool, err error) {
 	if err != nil {
 		return nil, false, err
 	}
-	err = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-	if err != nil {
+	ok, err = privdir.TryFlockFile(f, true)
+	if err != nil || !ok {
 		_ = f.Close()
-		if errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EINTR) {
-			err = nil
-		}
 		return nil, false, err
 	}
 	return func() { _ = f.Close() }, true, nil
@@ -71,24 +68,12 @@ func (s *store) read() ([]byte, error) {
 }
 
 // write replaces the entry in one rename, so a reader sees the old bytes or
-// the new ones. The caller holds the lock, so the temp name is its own. The
-// file is not synced: an entry lost to a crash is only a cache miss.
+// the new ones. The file is not synced: an entry lost to a crash is only a
+// cache miss.
 func (s *store) write(b []byte) error {
-	tmp := s.name + ".tmp"
-	if err := unix.Unlinkat(s.dir, tmp, 0); err != nil && !errors.Is(err, unix.ENOENT) {
-		return err
-	}
-	f, err := privdir.OpenFile(s.dir, tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(b)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		_ = unix.Unlinkat(s.dir, tmp, 0)
-		return err
-	}
-	return unix.Renameat(s.dir, tmp, s.dir, s.name+".json")
+	return privdir.WriteAtomicAt(s.dir, s.name+".json", b, privdir.AtomicOpts{
+		Perm:      0o600,
+		NoSync:    true,
+		NoDirSync: true,
+	})
 }

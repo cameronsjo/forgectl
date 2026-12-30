@@ -83,7 +83,8 @@ func TestHistoryCommand_NeverSurfacesHistoryText(t *testing.T) {
 	}{
 		{"forgectl pr prs", "pr prs", true},
 		{"forgectl proj ls", "projects list", true},
-		{"forgectl sessions last cadence", "sessions last", true},
+		{"forgectl env get KEY", "env get", true},
+		{"forgectl sessions last cadence", "", true},
 		{"forgectl $(rm -rf ~)", "", true},
 		{"forgectl \x1b]0;pwned\x07", "", true},
 		{"forgectl --no-icons pr prs", "", true},

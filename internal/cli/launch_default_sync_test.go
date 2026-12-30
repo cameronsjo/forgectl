@@ -8,8 +8,6 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
-
-	"github.com/cameronsjo/forgectl/internal/config"
 )
 
 // bufCmd returns a cobra command whose stdout and stderr are captured.
@@ -41,10 +39,16 @@ func TestExpandDefaultsSource(t *testing.T) {
 }
 
 // writeLive writes a live config.toml with the given [launch] defaults_source
-// and returns a boundary pointed at it.
-func writeLive(t *testing.T, dir, defaultsSource string) *config.LegacyMigrationBoundary {
+// under dir, points config.ConfigPath() at it via XDG_CONFIG_HOME, and returns
+// the config.toml path.
+func writeLive(t *testing.T, dir, defaultsSource string) string {
 	t.Helper()
-	livePath := filepath.Join(dir, "config.toml")
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	cfgDir := filepath.Join(dir, "forgectl")
+	if err := os.MkdirAll(cfgDir, 0o750); err != nil {
+		t.Fatalf("make config dir: %v", err)
+	}
+	livePath := filepath.Join(cfgDir, "config.toml")
 	body := "[launch]\n"
 	if defaultsSource != "" {
 		body += "defaults_source = \"" + defaultsSource + "\"\n"
@@ -52,21 +56,21 @@ func writeLive(t *testing.T, dir, defaultsSource string) *config.LegacyMigration
 	if err := os.WriteFile(livePath, []byte(body), 0o600); err != nil {
 		t.Fatalf("seed live config: %v", err)
 	}
-	return &config.LegacyMigrationBoundary{ConfigPath: livePath}
+	return livePath
 }
 
 func TestWriteLaunchDefault_MirrorsToSource(t *testing.T) {
 	dir := t.TempDir()
 	// Parent of the source does not exist yet: the write must create it.
 	source := filepath.Join(dir, "synced", "launch-defaults.toml")
-	boundary := writeLive(t, dir, source)
+	livePath := writeLive(t, dir, source)
 
 	cmd, out, _ := bufCmd()
-	if err := runLaunchDefaultSet(cmd, boundary, "effort", "high"); err != nil {
+	if err := runLaunchDefaultSet(cmd, "effort", "high"); err != nil {
 		t.Fatalf("set effort: %v", err)
 	}
 
-	live, err := os.ReadFile(boundary.ConfigPath)
+	live, err := os.ReadFile(livePath) //nolint:gosec // G304: reads a temp file the test just wrote
 	if err != nil {
 		t.Fatalf("read live: %v", err)
 	}
@@ -90,10 +94,10 @@ func TestWriteLaunchDefault_MirrorsToSource(t *testing.T) {
 
 func TestWriteLaunchDefault_NoSourceKeepsPerMachineNote(t *testing.T) {
 	dir := t.TempDir()
-	boundary := writeLive(t, dir, "")
+	writeLive(t, dir, "")
 
 	cmd, out, _ := bufCmd()
-	if err := runLaunchDefaultSet(cmd, boundary, "effort", "high"); err != nil {
+	if err := runLaunchDefaultSet(cmd, "effort", "high"); err != nil {
 		t.Fatalf("set effort: %v", err)
 	}
 
@@ -108,14 +112,14 @@ func TestWriteLaunchDefault_NoSourceKeepsPerMachineNote(t *testing.T) {
 func TestWriteLaunchDefault_MirrorsPerHarness(t *testing.T) {
 	dir := t.TempDir()
 	source := filepath.Join(dir, "launch-defaults.toml")
-	boundary := writeLive(t, dir, source)
+	livePath := writeLive(t, dir, source)
 
 	cmd, _, _ := bufCmd()
-	if err := runLaunchDefaultSetHarness(cmd, boundary, "agy", "model", "Gemini Carbon (High)"); err != nil {
+	if err := runLaunchDefaultSetHarness(cmd, "agy", "model", "Gemini Carbon (High)"); err != nil {
 		t.Fatalf("set agy model: %v", err)
 	}
 
-	for _, p := range []string{boundary.ConfigPath, source} {
+	for _, p := range []string{livePath, source} {
 		raw, err := os.ReadFile(p) //nolint:gosec // G304: reads a temp file the test just wrote
 		if err != nil {
 			t.Fatalf("read %s: %v", p, err)

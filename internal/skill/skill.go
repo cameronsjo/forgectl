@@ -17,6 +17,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/cameronsjo/forgectl/internal/privdir"
 )
 
 //go:embed all:skill
@@ -106,7 +108,7 @@ func Install(dir string) ([]string, error) {
 	if !info.IsDir() {
 		return nil, fmt.Errorf("--install path %q is not a directory", dir)
 	}
-	root, err := os.OpenRoot(dir)
+	root, err := privdir.OpenDirRoot(dir)
 	if err != nil {
 		return nil, fmt.Errorf("--install directory %q: %w", dir, err)
 	}
@@ -143,23 +145,9 @@ func Install(dir string) ([]string, error) {
 	return written, nil
 }
 
-// writeFile replaces name inside root with data. It writes a sibling temp file
-// and renames it over the target, so a hardlink planted at name is replaced as
-// a directory entry rather than written through. A failed close is reported: a
-// write that did not flush is a write that did not happen.
-func writeFile(root *os.Root, name string, data []byte) (err error) {
-	tmp := name + ".forgectl-tmp"
-	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(data)
-	err = errors.Join(err, f.Close())
-	if err == nil {
-		err = root.Rename(tmp, name)
-	}
-	if err != nil {
-		_ = root.Remove(tmp) // best effort; the write error is the one to report
-	}
-	return err
+// writeFile replaces name inside root with data atomically via an O_EXCL
+// sibling temp file, fsyncing the file before rename so a crash cannot leave a
+// zero-byte installed skill file.
+func writeFile(root *os.Root, name string, data []byte) error {
+	return privdir.WriteAtomicInRoot(root, name, data, privdir.AtomicOpts{Perm: 0o644})
 }

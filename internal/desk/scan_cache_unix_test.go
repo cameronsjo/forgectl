@@ -251,3 +251,186 @@ func BenchmarkDeskScanCached(b *testing.B) {
 		}
 	}
 }
+
+func TestScanPendingSkipsHistoryAndMatchesScan(t *testing.T) {
+	dir := t.TempDir()
+	d, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer d.Close() //nolint:errcheck // test cleanup
+
+	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	d.now = func() time.Time { return now }
+
+	rc0, rc2 := 0, 2
+	// Seed done/ and skipped/ history plus dependencies for pending items.
+	for i := range 20 {
+		name := fmt.Sprintf("%02d-hist", i+20)
+		if err := d.writeMeta(DirDone, name, Meta{Kind: KindScript, StartedAt: &now, EndedAt: &now, ExitCode: &rc0}); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, DirDone, name+".sh"), []byte("#!/bin/bash\n# WHAT: done\n# WHY: test\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, DirDone, name+".log"), []byte("ok\nEXIT=0\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := d.writeMeta(DirDone, "01-ok", Meta{Kind: KindScript, StartedAt: &now, EndedAt: &now, ExitCode: &rc0}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, DirDone, "01-ok.log"), []byte("EXIT=0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.writeMeta(DirDone, "02-fail", Meta{Kind: KindScript, StartedAt: &now, EndedAt: &now, ExitCode: &rc2}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, DirDone, "02-fail.log"), []byte("EXIT=2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, DirDone, "03-taken.log"), []byte("EXIT=0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.writeMeta(DirSkipped, "04-skip", Meta{Kind: KindScript, SkipReason: SkipOperator, SkipNote: "skip"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, DirSkipped, "04-skip.sh"), []byte("#!/bin/bash\n# WHAT: skip\n# WHY: test\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	writePending := func(name, body string) {
+		t.Helper()
+		raw := []byte(body)
+		if err := os.WriteFile(filepath.Join(dir, DirPending, name+".sh"), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.writeMeta(DirPending, name, Meta{Kind: KindScript, AddedAt: &now, SHA256: SHA256Hex(raw)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writePending("03-taken", "#!/bin/bash\n# WHAT: name collision\n# WHY: test\necho taken\n")
+	writePending("10-wait", "#!/bin/bash\n# WHAT: ready after 01-ok\n# WHY: test\n# AFTER: 01-ok\necho wait\n")
+	writePending("11-held", "#!/bin/bash\n# WHAT: held on failed 02-fail\n# WHY: test\n# AFTER: 02-fail\necho held\n")
+
+	var historyReads int
+	prevHook := onScanCacheRead
+	onScanCacheRead = func(_, _ string) { historyReads++ }
+	t.Cleanup(func() { onScanCacheRead = prevHook })
+
+	pending, err := d.ScanPending()
+	if err != nil {
+		t.Fatalf("ScanPending: %v", err)
+	}
+	if historyReads != 0 {
+		t.Fatalf("ScanPending read %d history items, want 0", historyReads)
+	}
+
+	snap, err := d.Scan()
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	if historyReads == 0 {
+		t.Fatal("expected full Scan to populate cold history cache")
+	}
+	if !reflect.DeepEqual(pending, snap.Pending) {
+		t.Fatalf("ScanPending != Scan.Pending:\ngot:  %+v\nwant: %+v", pending, snap.Pending)
+	}
+
+	// Verify single-item lookups on a cold desk also avoid history scans and match Scan.
+	ro, err := OpenReadOnly(dir)
+	if err != nil {
+		t.Fatalf("OpenReadOnly: %v", err)
+	}
+	defer ro.Close() //nolint:errcheck // test cleanup
+	ro.now = func() time.Time { return now }
+
+	historyReads = 0
+	findInSnap := func(name string) (Item, bool) {
+		for _, group := range [][]Item{snap.Pending, snap.Running, snap.Done, snap.Skipped} {
+			for _, it := range group {
+				if it.Name == name {
+					return it, true
+				}
+			}
+		}
+		return Item{}, false
+	}
+	for _, name := range []string{"03-taken", "10-wait", "11-held", "01-ok", "02-fail", "04-skip", "99-missing"} {
+		want, wantOK := findInSnap(name)
+		if gotHas := ro.HasItem(name); gotHas != wantOK {
+			t.Fatalf("HasItem(%q) = %v, want %v", name, gotHas, wantOK)
+		}
+		got, gotOK, err := ro.Item(name)
+		if err != nil {
+			t.Fatalf("Item(%q): %v", name, err)
+		}
+		if gotOK != wantOK {
+			t.Fatalf("Item(%q) ok = %v, want %v", name, gotOK, wantOK)
+		}
+		if wantOK && !reflect.DeepEqual(got, want) {
+			t.Fatalf("Item(%q) mismatch:\ngot:  %+v\nwant: %+v", name, got, want)
+		}
+	}
+	if historyReads != 0 {
+		t.Fatalf("single-item lookups triggered %d history scan reads, want 0", historyReads)
+	}
+}
+
+func TestOpenSkipsFileSweepOnAlreadyPrivateHistory(t *testing.T) {
+	dir := t.TempDir()
+	d, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open 1: %v", err)
+	}
+	_ = d.Close()
+
+	doneFile := filepath.Join(dir, DirDone, "01-old.log")
+	skipFile := filepath.Join(dir, DirSkipped, "02-old.sh")
+	pendFile := filepath.Join(dir, DirPending, "03-hand.sh")
+	runFile := filepath.Join(dir, DirRunning, "04-run.sh")
+	for _, p := range []string{doneFile, skipFile, pendFile, runFile} {
+		if err := os.WriteFile(p, []byte("x\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(p, 0o644); err != nil { //nolint:gosec // G302: intentional wide mode under test
+			t.Fatal(err)
+		}
+	}
+
+	// All 4 dirs are already 0700: Open skips per-file sweeps on done/ and skipped/,
+	// while still tightening files dropped into pending/ and running/.
+	d2, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open 2: %v", err)
+	}
+	_ = d2.Close()
+
+	checkMode := func(path string, want os.FileMode) {
+		t.Helper()
+		fi, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fi.Mode().Perm(); got != want {
+			t.Fatalf("%s mode = %04o, want %04o", path, got, want)
+		}
+	}
+	checkMode(doneFile, 0o644)
+	checkMode(skipFile, 0o644)
+	checkMode(pendFile, 0o600)
+	checkMode(runFile, 0o600)
+
+	// If a legacy done/ directory itself has wider permissions, Open tightens both
+	// the directory and its files.
+	if err := os.Chmod(filepath.Join(dir, DirDone), 0o755); err != nil { //nolint:gosec // G302: legacy mode migration test
+		t.Fatal(err)
+	}
+	d3, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open 3: %v", err)
+	}
+	_ = d3.Close()
+	checkMode(filepath.Join(dir, DirDone), 0o700)
+	checkMode(doneFile, 0o600)
+}

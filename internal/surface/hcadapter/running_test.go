@@ -179,3 +179,73 @@ func TestListeningSocket(t *testing.T) {
 		}
 	}
 }
+
+// TestForWorkerMemoizesCoreAndReadinessAcrossBriefSteps verifies that back-to-back
+// ForWorker operations on one worker (`surface brief`'s screen check, Escape,
+// re-check, and send) run `hc server status --json` once instead of once per
+// step, and re-verify readiness immediately after an unreadable `hc get`.
+func TestForWorkerMemoizesCoreAndReadinessAcrossBriefSteps(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "mb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "default.sock")
+	if err := listenUnixTemp(t, sock); err != nil {
+		t.Fatal(err)
+	}
+
+	f := &fakeHC{coreID: "core1", terminals: map[string]string{}}
+	a, err := New(f.runner(), "/usr/local/bin/hc", func(k string) string {
+		if k == "HC_SOCKET" {
+			return sock
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := startWorker(t, f, a)
+	// Mark the scripted worker idle so PressEscape and SendBrief accept it.
+	for addr, raw := range f.terminals {
+		f.terminals[addr] = replaceStateWorkingWithIdle(raw)
+	}
+	f.verbs = nil
+
+	w := a.ForWorker(sock, a.SelectionDigest())
+	checked, err := w.WorkerPromptScreen(t.Context(), ref)
+	if err != nil {
+		t.Fatalf("WorkerPromptScreen 1 = %v", err)
+	}
+	if err := w.PressEscape(t.Context(), ref, checked); err != nil {
+		t.Fatalf("PressEscape = %v", err)
+	}
+	checked, err = w.WorkerPromptScreen(t.Context(), ref)
+	if err != nil {
+		t.Fatalf("WorkerPromptScreen 2 = %v", err)
+	}
+	if _, err := w.SendBrief(t.Context(), ref, "continue", checked); err != nil {
+		t.Fatalf("SendBrief = %v", err)
+	}
+
+	servers := 0
+	for _, v := range f.verbs {
+		if v == "server" {
+			servers++
+		}
+	}
+	if servers != 1 {
+		t.Fatalf("verbs = %v (server count = %d), want 1 server status call across brief sequence", f.verbs, servers)
+	}
+}
+
+func replaceStateWorkingWithIdle(raw string) string {
+	const old = `"status":{"state":"working"`
+	const idle = `"status":{"state":"idle"`
+	for i := 0; i+len(old) <= len(raw); i++ {
+		if raw[i:i+len(old)] == old {
+			return raw[:i] + idle + raw[i+len(old):]
+		}
+	}
+	return raw
+}

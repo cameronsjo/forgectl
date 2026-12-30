@@ -36,7 +36,6 @@ func newFileStore(stateBase, key string) store {
 }
 
 func (s fileStore) dataName() string { return s.key + ".json" }
-func (s fileStore) tmpName() string  { return s.key + ".json.tmp" }
 func (s fileStore) lockName() string { return s.key + ".lock" }
 
 func (s fileStore) pin(create bool) (int, error) {
@@ -84,7 +83,7 @@ func (s fileStore) update(fn func([]byte) ([]byte, error)) error {
 		return err
 	}
 	defer lock.Close() //nolint:errcheck // closing releases the flock
-	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
+	if err := privdir.FlockFile(context.Background(), lock, true, 0, 0); err != nil {
 		return fmt.Errorf("worker: lock ledger: %w", err)
 	}
 
@@ -96,7 +95,7 @@ func (s fileStore) update(fn func([]byte) ([]byte, error)) error {
 	if err != nil {
 		return err
 	}
-	return writeAt(dir, s.tmpName(), s.dataName(), next)
+	return writeAt(dir, s.dataName(), next)
 }
 
 // lockPoll is how often lockNamed retries a lock another process holds.
@@ -107,43 +106,25 @@ func (s fileStore) lockNamed(ctx context.Context, suffix string) (func(), error)
 	if err != nil {
 		return nil, err
 	}
-	for {
-		err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-		if err == nil {
-			return func() { _ = lock.Close() }, nil // closing releases the flock
-		}
-		if !errors.Is(err, unix.EWOULDBLOCK) && !errors.Is(err, unix.EINTR) {
-			_ = lock.Close()
-			return nil, fmt.Errorf("worker: lock %s: %w", suffix, err)
-		}
-		select {
-		case <-ctx.Done():
-			_ = lock.Close()
+	if err := privdir.FlockFile(ctx, lock, true, 0, lockPoll); err != nil {
+		_ = lock.Close()
+		if errors.Is(err, ctx.Err()) && ctx.Err() != nil {
 			return nil, fmt.Errorf("%w: %w", ErrBriefBusy, ctx.Err())
-		case <-time.After(lockPoll):
 		}
+		return nil, fmt.Errorf("worker: lock %s: %w", suffix, err)
 	}
+	return func() { _ = lock.Close() }, nil // closing releases the flock
 }
 
-// lockOpenAttempts bounds the retries of a lock file's create-or-open. On
-// macOS, two processes that openat the same new name with O_CREAT at once
-// can get ENOENT: a two-goroutine probe on APFS saw it on about 20% of
-// opens, with or without O_NOFOLLOW. By the time the loser retries, the
-// winner's file exists, so a retry opens it.
-const lockOpenAttempts = 3
-
-// openLockFile opens (creating) the lock file name in the pinned directory
-// dir, retrying the create race lockOpenAttempts describes.
+// openLockFile opens (creating) the lock file name in the pinned directory dir
+// through privdir.OpenFile, which retries APFS's concurrent openat(O_CREAT)
+// ENOENT race and refuses symlinks, FIFOs, hardlinks, and foreign owners.
 func openLockFile(dir int, name string) (*os.File, error) {
-	var last error
-	for range lockOpenAttempts {
-		lock, err := openVerified(dir, name, unix.O_RDWR|unix.O_CREAT)
-		if !errors.Is(err, os.ErrNotExist) {
-			return lock, err
-		}
-		last = err
+	lock, err := openVerified(dir, name, unix.O_RDWR|unix.O_CREAT)
+	if err != nil {
+		return nil, err
 	}
-	return nil, fmt.Errorf("worker: open the lock %s: %w", name, last)
+	return lock, nil
 }
 
 // openLock pins the ledger directory and opens (creating) the named lock
@@ -273,33 +254,13 @@ func readAt(dir int, name string) ([]byte, error) {
 	return data, nil
 }
 
-// writeAt replaces name atomically: write a temp file in the same directory,
-// sync it, rename it over name, sync the directory. The caller holds the lock,
-// so a fixed temp name cannot collide with another writer.
-func writeAt(dir int, tmp, name string, data []byte) error {
-	if err := unix.Unlinkat(dir, tmp, 0); err != nil && !errors.Is(err, unix.ENOENT) {
-		return fmt.Errorf("worker: clear stale ledger temp: %w", err)
-	}
-	f, err := openVerified(dir, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL)
-	if err != nil {
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		f.Close() //nolint:errcheck,gosec // already failing
+// writeAt replaces name atomically via privdir.WriteAtomicAt.
+func writeAt(dir int, name string, data []byte) error {
+	if err := privdir.WriteAtomicAt(dir, name, data, privdir.AtomicOpts{Perm: ledgerFileMode}); err != nil {
+		if errors.Is(err, privdir.ErrUnsafeFile) {
+			return fmt.Errorf("%w: %s", ErrLedgerUnreadable, privdir.Reason(err))
+		}
 		return fmt.Errorf("worker: write ledger: %w", err)
-	}
-	if err := f.Sync(); err != nil {
-		f.Close() //nolint:errcheck,gosec // already failing
-		return fmt.Errorf("worker: sync ledger: %w", err)
-	}
-	if err := f.Close(); err != nil {
-		return fmt.Errorf("worker: close ledger: %w", err)
-	}
-	if err := unix.Renameat(dir, tmp, dir, name); err != nil {
-		return fmt.Errorf("worker: replace ledger: %w", err)
-	}
-	if err := unix.Fsync(dir); err != nil {
-		return fmt.Errorf("worker: sync ledger directory: %w", err)
 	}
 	return nil
 }

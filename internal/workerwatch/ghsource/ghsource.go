@@ -13,7 +13,9 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/gitenv"
+	"github.com/cameronsjo/forgectl/internal/githubauth"
 	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/pr"
 	"github.com/cameronsjo/forgectl/internal/sweep"
@@ -53,16 +55,20 @@ var (
 	sha40Re   = lazyregexp.New(`^[0-9a-f]{40}$`)
 	headSHARe = lazyregexp.New(`^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$`)
 	branchRe  = lazyregexp.New(`^[A-Za-z0-9._/-]{1,200}$`)
-	loginRe   = lazyregexp.New(`^[A-Za-z0-9-]{1,39}$`)
 )
 
-// GitHub finds a branch's PR through gh. Run should be pinned to the
-// GitHub host (githubauth.Runner).
+// GitHub finds a branch's PR through gh. Run is pinned to the GitHub host
+// through githubauth.EnsurePinned.
 type GitHub struct {
-	Run workerwatch.Runner
+	Run  exec.Runner
+	Host string
 
 	mu     sync.Mutex
 	viewer string
+}
+
+func (g *GitHub) runner() (exec.Runner, string) {
+	return githubauth.EnsurePinned(g.Run, g.Host)
 }
 
 // PRFor returns the newest PR whose head is branch in repo (owner/name).
@@ -78,9 +84,10 @@ func (g *GitHub) PRFor(ctx context.Context, repo, branch string) (workerwatch.PR
 	if err != nil {
 		return workerwatch.PR{}, err
 	}
-	out, err := g.Run.Run(ctx, "gh", "api", "graphql",
+	gh, host := g.runner()
+	out, err := gh.Run(ctx, "gh", githubauth.GraphQLArgs(host,
 		"-f", "query="+prQuery, "-f", "owner="+owner, "-f", "name="+name,
-		"-f", "head="+branch, "-f", "author="+viewer)
+		"-f", "head="+branch, "-f", "author="+viewer)...)
 	if err != nil {
 		return workerwatch.PR{}, ghFailure(ctx, "gh api graphql")
 	}
@@ -173,21 +180,14 @@ func (g *GitHub) login(ctx context.Context) (string, error) {
 	if g.viewer != "" {
 		return g.viewer, nil
 	}
-	out, err := g.Run.Run(ctx, "gh", "api", "graphql", "-f", "query=query { viewer { login } }")
+	login, err := githubauth.ViewerLogin(ctx, g.Run, g.Host)
 	if err != nil {
+		if errors.Is(err, githubauth.ErrViewerLoginInvalid) {
+			return "", errors.New("gh did not say which login it is using")
+		}
 		return "", ghFailure(ctx, "gh api graphql (viewer)")
 	}
-	var resp struct {
-		Data struct {
-			Viewer struct {
-				Login string `json:"login"`
-			} `json:"viewer"`
-		} `json:"data"`
-	}
-	if json.Unmarshal([]byte(out), &resp) != nil || !loginRe.MatchString(resp.Data.Viewer.Login) {
-		return "", errors.New("gh did not say which login it is using")
-	}
-	g.viewer = resp.Data.Viewer.Login
+	g.viewer = login
 	return g.viewer, nil
 }
 
@@ -213,9 +213,12 @@ type GitCLI struct {
 	Run gitenv.Runner
 }
 
-// maxGitHeadFileBytes bounds direct reads of .git and HEAD files so a
-// non-git regular file at that path is never slurped into memory.
+// maxGitHeadFileBytes bounds direct reads of .git, HEAD, and commondir files
+// so a non-git regular file at that path is never slurped into memory.
 const maxGitHeadFileBytes = 4096
+
+// maxGitConfigBytes bounds direct reads of .git/config when resolving origin.
+const maxGitConfigBytes = 64 << 10
 
 // Branch implements workerwatch.Git. It resolves the current branch directly
 // from <worktree>/.git/HEAD (or the gitdir target for a linked worktree) to
@@ -239,46 +242,75 @@ func (g GitCLI) Branch(ctx context.Context, worktree string) (string, error) {
 	return branch, nil
 }
 
-// readBranchDirect resolves worktree's checked-out branch by reading its .git
-// entry and HEAD file directly. It returns (branch, true) on a clean hit
-// (with branch == "" for a detached commit SHA, matching `git branch
-// --show-current`) and ("", false) whenever the caller should fall back to git.
-func readBranchDirect(worktree string) (string, bool) {
+// resolveGitDirs locates worktree's own gitDir (where HEAD lives) and its
+// commonDir (where shared config lives, via <gitDir>/commondir for linked
+// worktrees).
+func resolveGitDirs(worktree string) (gitDir, commonDir string, ok bool) {
 	if worktree == "" {
-		return "", false
+		return "", "", false
 	}
 	gitPath := filepath.Join(worktree, ".git")
 	fi, err := os.Stat(gitPath)
 	if err != nil {
-		return "", false
+		return "", "", false
 	}
-	var gitDir string
 	switch {
 	case fi.IsDir():
 		gitDir = gitPath
 	case fi.Mode().IsRegular() && fi.Size() <= maxGitHeadFileBytes:
 		data, err := os.ReadFile(gitPath) //nolint:gosec // G304: reading caller-specified worktree's .git pointer file (capped to 4 KiB)
 		if err != nil {
-			return "", false
+			return "", "", false
 		}
 		line, _, _ := strings.Cut(string(data), "\n")
 		line = strings.TrimSpace(line)
-		rest, ok := strings.CutPrefix(line, "gitdir:")
-		if !ok {
-			return "", false
+		rest, hasPrefix := strings.CutPrefix(line, "gitdir:")
+		if !hasPrefix {
+			return "", "", false
 		}
 		target := strings.TrimSpace(rest)
 		if target == "" {
-			return "", false
+			return "", "", false
 		}
 		if !filepath.IsAbs(target) {
 			target = filepath.Join(worktree, target)
 		}
 		gitDir = filepath.Clean(target)
 	default:
-		return "", false
+		return "", "", false
 	}
 
+	commonPath := filepath.Join(gitDir, "commondir")
+	cfi, err := os.Stat(commonPath) //nolint:gosec // G703: reading local git commondir resolved from worktree's .git
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return gitDir, gitDir, true
+	case err != nil || !cfi.Mode().IsRegular() || cfi.Size() > maxGitHeadFileBytes:
+		return "", "", false
+	}
+	commonBytes, err := os.ReadFile(commonPath) //nolint:gosec // G304,G703: reading local git commondir (capped to 4 KiB)
+	if err != nil {
+		return "", "", false
+	}
+	commonTarget := strings.TrimSpace(string(commonBytes))
+	if commonTarget == "" {
+		return "", "", false
+	}
+	if !filepath.IsAbs(commonTarget) {
+		commonTarget = filepath.Join(gitDir, commonTarget)
+	}
+	return gitDir, filepath.Clean(commonTarget), true
+}
+
+// readBranchDirect resolves worktree's checked-out branch by reading its .git
+// entry and HEAD file directly. It returns (branch, true) on a clean hit
+// (with branch == "" for a detached commit SHA, matching `git branch
+// --show-current`) and ("", false) whenever the caller should fall back to git.
+func readBranchDirect(worktree string) (string, bool) {
+	gitDir, _, ok := resolveGitDirs(worktree)
+	if !ok {
+		return "", false
+	}
 	headPath := filepath.Join(gitDir, "HEAD")
 	hfi, err := os.Stat(headPath) //nolint:gosec // G703: reading local git HEAD resolved from worktree's .git gitdir pointer
 	if err != nil || !hfi.Mode().IsRegular() || hfi.Size() > maxGitHeadFileBytes {
@@ -302,8 +334,105 @@ func readBranchDirect(worktree string) (string, bool) {
 	return "", false
 }
 
-// Repo implements workerwatch.Git.
+// readOriginDirect resolves worktree's GitHub owner/repo directly from its
+// .git/config (or linked worktree commondir/config) without spawning git. Any
+// non-trivial config feature (per-worktree config, [include]/[includeIf], [url]
+// rewrites, line continuations, quotes/escapes/inline comments, multiple url
+// entries, or non-github.com URLs) returns ("", false) so Repo falls back to
+// `git remote get-url origin`.
+func readOriginDirect(worktree string) (string, bool) {
+	gitDir, commonDir, ok := resolveGitDirs(worktree)
+	if !ok {
+		return "", false
+	}
+	if _, err := os.Lstat(filepath.Join(gitDir, "config.worktree")); !errors.Is(err, os.ErrNotExist) { //nolint:gosec // G703: local worktree gitDir
+		return "", false
+	}
+	cfgPath := filepath.Join(commonDir, "config")
+	cfi, err := os.Stat(cfgPath) //nolint:gosec // G703: local repository config under commonDir
+	if err != nil || !cfi.Mode().IsRegular() || cfi.Size() > maxGitConfigBytes {
+		return "", false
+	}
+	raw, err := os.ReadFile(cfgPath) //nolint:gosec // G304,G703: local repository config capped to 64 KiB
+	if err != nil {
+		return "", false
+	}
+	return parseOriginFromGitConfig(string(raw))
+}
+
+// parseOriginFromGitConfig extracts a single unambiguous github.com origin
+// owner/repo from raw .git/config text, returning ("", false) whenever git's
+// full config parser should be consulted instead.
+func parseOriginFromGitConfig(raw string) (string, bool) {
+	inOrigin := false
+	var originURL string
+	for line := range strings.SplitSeq(raw, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || trimmed[0] == '#' || trimmed[0] == ';' {
+			continue
+		}
+		if strings.HasSuffix(trimmed, `\`) {
+			return "", false
+		}
+		if trimmed[0] == '[' {
+			closeIdx := strings.LastIndexByte(trimmed, ']')
+			if closeIdx < 0 {
+				return "", false
+			}
+			// Trailing text after ']' must be empty or a comment.
+			if rest := strings.TrimSpace(trimmed[closeIdx+1:]); rest != "" && rest[0] != '#' && rest[0] != ';' {
+				return "", false
+			}
+			header := strings.TrimSpace(trimmed[1:closeIdx])
+			lowerHeader := strings.ToLower(header)
+			if lowerHeader == "include" || strings.HasPrefix(lowerHeader, "include ") ||
+				strings.HasPrefix(lowerHeader, "include.") || strings.HasPrefix(lowerHeader, "includeif ") ||
+				strings.HasPrefix(lowerHeader, "includeif.") || strings.HasPrefix(lowerHeader, "url ") ||
+				strings.HasPrefix(lowerHeader, "url.") || strings.HasPrefix(lowerHeader, "remote.") {
+				return "", false
+			}
+			inOrigin = isRemoteOriginHeader(header)
+			continue
+		}
+		if !inOrigin {
+			continue
+		}
+		key, val, hasEq := strings.Cut(trimmed, "=")
+		if !hasEq {
+			if strings.EqualFold(trimmed, "url") {
+				return "", false
+			}
+			continue
+		}
+		if !strings.EqualFold(strings.TrimSpace(key), "url") {
+			continue
+		}
+		val = strings.TrimSpace(val)
+		if val == "" || originURL != "" || strings.ContainsAny(val, "\"\\#; \t") {
+			return "", false
+		}
+		originURL = val
+	}
+	if originURL == "" {
+		return "", false
+	}
+	return RepoFromRemote(originURL)
+}
+
+func isRemoteOriginHeader(header string) bool {
+	if len(header) < len("remote") || !strings.EqualFold(header[:len("remote")], "remote") {
+		return false
+	}
+	sub := strings.TrimSpace(header[len("remote"):])
+	return sub == `"origin"`
+}
+
+// Repo implements workerwatch.Git. It resolves github.com origins directly from
+// .git/config when unambiguous, falling back to `git remote get-url origin`.
 func (g GitCLI) Repo(ctx context.Context, worktree string) (string, error) {
+	if repo, ok := readOriginDirect(worktree); ok {
+		return repo, nil
+	}
 	out, err := gitenv.Run(ctx, g.Run, gitenv.Local, "-C", worktree, "remote", "get-url", "origin")
 	if err != nil {
 		return "", errors.New("git remote get-url origin failed")

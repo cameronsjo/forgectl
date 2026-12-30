@@ -111,20 +111,8 @@ var ErrEmptyBody = errors.New("message body is empty")
 // message markers.
 func CleanBody(body string) (string, error) {
 	body = norm.NFKC.String(strings.ReplaceAll(body, "\r\n", "\n"))
-	var b strings.Builder
-	b.Grow(len(body))
-	for _, r := range body {
-		switch {
-		case r == '\n' || r == '\t':
-			b.WriteRune(r)
-		case r < 0x20 || r == 0x7f:
-		case r >= 0x80 && r < 0xa0:
-		case termsafe.IsInvisibleRune(r):
-		default:
-			b.WriteRune(r)
-		}
-	}
-	out := markerLike.ReplaceAllLiteralString(b.String(), neutralMarker)
+	cleaned := termsafe.StripControlsAndInvisibles(body, true, true)
+	out := markerLike.ReplaceAllLiteralString(cleaned, neutralMarker)
 	if strings.TrimSpace(out) == "" {
 		return "", ErrEmptyBody
 	}
@@ -177,13 +165,7 @@ func quoteTrunc(s string) string {
 // oneLine flattens subprocess or peer output for a status detail: one line,
 // no control characters, bounded length.
 func oneLine(b []byte, limit int) string {
-	s := strings.Join(strings.Fields(string(b)), " ")
-	s = strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
-			return -1
-		}
-		return r
-	}, s)
+	s := termsafe.StripControlsAndInvisibles(strings.Join(strings.Fields(string(b)), " "), false, false)
 	if len(s) > limit {
 		s = cutBytes(s, limit) + "..."
 	}

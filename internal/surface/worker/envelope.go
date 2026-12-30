@@ -2,6 +2,7 @@ package worker
 
 import (
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
@@ -172,11 +173,15 @@ func Envelope(from, kind, body string) string {
 // the longest sender name, so it is the same whichever terminal runs
 // forgectl. A forgectl or hc tag written in the text grows by 3 when it is
 // neutralized, which the cap counts and this figure does not.
-var typedBriefRoom = MaxTypedBrief - (utf8.RuneCountInString(TypedBrief("x", strings.Repeat("0", 2*markerBytes), strings.Repeat("x", maxSenderLen))) - 1)
+//
+// Computed lazily so TypedBrief does not run at package init and force
+// senderShape / envelopeTagLike regex compilation on every forgectl startup.
+var typedBriefRoom = sync.OnceValue(func() int {
+	return MaxTypedBrief - (utf8.RuneCountInString(TypedBrief("x", strings.Repeat("0", 2*markerBytes), strings.Repeat("x", maxSenderLen))) - 1)
+})
 
-// TypedBriefRoom returns typedBriefRoom, the most characters a typed brief's
-// own text may have.
-func TypedBriefRoom() int { return typedBriefRoom }
+// TypedBriefRoom returns the most characters a typed brief's own text may have.
+func TypedBriefRoom() int { return typedBriefRoom() }
 
 // TypedBrief is the one line forgectl types into a worker for a brief: the
 // text with its report instruction (Compose), in forgectl's envelope.

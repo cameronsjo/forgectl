@@ -115,6 +115,42 @@ func TestDirSize_BrokenSymlinkDoesNotAbort(t *testing.T) {
 	}
 }
 
+func TestMeasureTarget_FusedSizeAndNestedGit(t *testing.T) {
+	t.Run("plain target sums regular files and ignores symlinks", func(t *testing.T) {
+		dir := t.TempDir()
+		mustWriteFile(t, filepath.Join(dir, "a.bin"), 120)
+		mustWriteFile(t, filepath.Join(dir, "nested", "b.bin"), 80)
+		_ = os.Symlink(filepath.Join(dir, "a.bin"), filepath.Join(dir, "dup-link"))
+
+		size, nestedGit := measureTarget(dir)
+		if nestedGit || size != 200 {
+			t.Fatalf("measureTarget = (%d, %v), want (200, false)", size, nestedGit)
+		}
+	})
+
+	t.Run("nested .git directory aborts with nestedGit true", func(t *testing.T) {
+		dir := t.TempDir()
+		mustWriteFile(t, filepath.Join(dir, "sub", ".git", "HEAD"), 16)
+		mustWriteFile(t, filepath.Join(dir, "other", "big.bin"), 1024)
+
+		size, nestedGit := measureTarget(dir)
+		if !nestedGit || size != 0 {
+			t.Fatalf("measureTarget = (%d, %v), want (0, true)", size, nestedGit)
+		}
+	})
+
+	t.Run("nested .git worktree gitfile aborts with nestedGit true", func(t *testing.T) {
+		dir := t.TempDir()
+		mustWriteFile(t, filepath.Join(dir, "wt", ".git"), 32)
+		mustWriteFile(t, filepath.Join(dir, "wt", "code.go"), 64)
+
+		size, nestedGit := measureTarget(dir)
+		if !nestedGit || size != 0 {
+			t.Fatalf("measureTarget = (%d, %v), want (0, true)", size, nestedGit)
+		}
+	})
+}
+
 // --- Scan ----------------------------------------------------------------
 
 func TestScan_FindsMatchedTargetSize(t *testing.T) {

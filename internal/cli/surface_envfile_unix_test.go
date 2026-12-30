@@ -73,10 +73,16 @@ func TestOpenPrivateFileRefusals(t *testing.T) {
 	if err := unix.Mkfifo(fifo, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	hardBase := writeEnvFile(t, "A=1\n", 0o600)
+	hardLink := filepath.Join(t.TempDir(), "hard.env")
+	if err := os.Link(hardBase, hardLink); err != nil {
+		t.Fatal(err)
+	}
 	for name, tc := range map[string]struct{ path, want string }{
 		"group can read": {writeEnvFile(t, "A=1\n", 0o640), "chmod 600"},
 		"others can":     {writeEnvFile(t, "A=1\n", 0o604), "chmod 600"},
 		"symlink":        {link, "symlink"},
+		"hardlink":       {hardLink, "hard links"},
 		"FIFO":           {fifo, "not a regular file"},
 		"directory":      {t.TempDir(), "not a regular file"},
 		"missing":        {filepath.Join(t.TempDir(), "none"), "no such file"},

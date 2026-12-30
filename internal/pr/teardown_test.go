@@ -569,7 +569,6 @@ func hangingClient(t *testing.T, run exec.Runner) *Client {
 	t.Helper()
 	return New(run, WithSessionsDir(t.TempDir()), WithFindingsDir(t.TempDir()), withRunnerHost(),
 		WithLockWait(2*time.Second),
-		WithApprover(func(string) (bool, error) { return false, nil }),
 		WithTTYCheck(func() bool { return false }))
 }
 

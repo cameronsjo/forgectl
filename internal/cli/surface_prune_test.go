@@ -49,28 +49,18 @@ const (
 
 var pruneNow = time.Date(2027, 1, 5, 12, 0, 0, 0, time.UTC)
 
-// testPruneDeps is prune over the real ledgers and status cache under the
-// test's XDG_STATE_HOME.
+// testPruneDeps is prune over the real ledgers under the test's
+// XDG_STATE_HOME.
 func testPruneDeps(t *testing.T) pruneDeps {
 	t.Helper()
 	return pruneDeps{
 		ledgers: worker.ListLedgers,
 		ledger:  func(id worker.LedgerID) (pruneLedger, error) { return worker.Open(id.Repo, id.Session) },
-		cache:   mustStatusCache(t),
 		// The seeded worktrees are gone.
 		worktreeHeld: func(context.Context, worker.LedgerID, string, string) (string, error) { return "", nil },
 		session:      pruneSession,
 		hc:           func() (pruneHc, error) { return nil, errHcNotOnPath },
 	}
-}
-
-func mustStatusCache(t *testing.T) worker.StatusCache {
-	t.Helper()
-	c, err := worker.OpenStatusCache()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return c
 }
 
 func openPruneLedger(t *testing.T) *worker.Ledger {
@@ -396,6 +386,30 @@ esac
 	}
 }
 
+func TestWorktreeHeld_MemoizesListedWorktreesPerRepo(t *testing.T) {
+	realPruneRepo(t)
+	var listCalls int
+	runner := &exec.FakeRunner{
+		RunFunc: func(name string, args []string) (string, error) {
+			if slices.Contains(args, "worktree") && slices.Contains(args, "list") {
+				listCalls++
+			}
+			return (exec.OSRunner{}).Run(t.Context(), name, args...)
+		},
+	}
+	held := worktreeHeld(runner, pruneSession)
+	id := worker.LedgerID{Repo: pruneRepo, Session: pruneSession}
+	for _, w := range []string{"w1", "w2", "w3", "w4"} {
+		reason, err := held(t.Context(), id, w, worker.WorktreePath(pruneRepo, w))
+		if err != nil || reason != "" {
+			t.Fatalf("held(%s) = %q, %v; want empty, nil", w, reason, err)
+		}
+	}
+	if listCalls != 1 {
+		t.Fatalf("git worktree list ran %d time(s) for 4 workers in one repo, want 1", listCalls)
+	}
+}
+
 // TestRunPruneClosedRowWithoutClosedAt pins, against real paths, that a
 // closed ledger row from before closed_at existed goes only once its recorded
 // worktree is gone.
@@ -451,72 +465,14 @@ func TestSurfacePruneStateUnreadableExitsOne(t *testing.T) {
 	}
 }
 
-// seedStatusCache writes a cache entry as an older build left it, last
-// written at.
-func seedStatusCache(t *testing.T, head string, at time.Time) {
-	t.Helper()
-	dir := filepath.Join(os.Getenv("XDG_STATE_HOME"), "forgectl", "surface")
-	if err := os.MkdirAll(dir, 0o700); err != nil { //nolint:gosec // G703: the test's own t.TempDir state directory
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, "status-cache-"+head+".json")
-	if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil { //nolint:gosec // G703: the test's own t.TempDir state directory
-		t.Fatal(err)
-	}
-	if err := os.Chtimes(path, at, at); err != nil { //nolint:gosec // G703: the test's own t.TempDir state directory
-		t.Fatal(err)
-	}
-}
-
-// Old status cache entries go and young ones stay; --dry-run removes
-// neither. The queue files an older build left are never touched.
-func TestRunPruneStatusCache(t *testing.T) {
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	oldHead, newHead := strings.Repeat("a", 40), strings.Repeat("b", 40)
-	seedStatusCache(t, oldHead, pruneNow.Add(-pruneAge-time.Hour))
-	seedStatusCache(t, newHead, pruneNow.Add(-time.Hour))
-	dir := filepath.Join(os.Getenv("XDG_STATE_HOME"), "forgectl", "surface")
-	leftovers := []string{"queue.json", "drain.json", "drain-events.jsonl", "usage-daily.jsonl", "merge-audit.jsonl"}
-	for _, name := range leftovers {
-		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil { //nolint:gosec // G703: the test's own t.TempDir state directory
-			t.Fatal(err)
-		}
-		at := pruneNow.Add(-2 * pruneAge)
-		if err := os.Chtimes(path, at, at); err != nil { //nolint:gosec // G703: the test's own t.TempDir state directory
-			t.Fatal(err)
-		}
-	}
-	for _, dryRun := range []bool{true, false} {
-		res, err := runPrune(t.Context(), testPruneDeps(t), pruneNow, pruneAge, dryRun)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := itemNames(res.Removed); got != "status-cache:"+oldHead || res.DryRun != dryRun {
-			t.Fatalf("dry run %v: removed %s", dryRun, got)
-		}
-		entries, err := mustStatusCache(t).Entries()
-		want := 1
-		if dryRun {
-			want = 2
-		}
-		if err != nil || len(entries) != want {
-			t.Fatalf("dry run %v: left %+v, %v; want %d", dryRun, entries, err, want)
-		}
-	}
-	for _, name := range leftovers {
-		if _, err := os.Stat(filepath.Join(dir, name)); err != nil { //nolint:gosec // G703: the test's own t.TempDir state directory
-			t.Errorf("%s: %v; prune must leave the old queue files alone", name, err)
-		}
-	}
-}
-
 // A ledger file prune cannot read is named in the notes and stops nothing
 // else.
 func TestRunPruneNotesAnUnreadableLedgerFile(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	oldHead := strings.Repeat("a", 40)
-	seedStatusCache(t, oldHead, pruneNow.Add(-pruneAge-time.Hour))
+	seedClosedLedger(t, "old", pruneNow.Add(-pruneAge-time.Hour))
+	if err := openPruneLedger(t).Update("old", func(r *worker.Row) { r.Failure = "the launch failed" }); err != nil {
+		t.Fatal(err)
+	}
 	const badName = "0123456789abcdef0123456789abcdef.json"
 	path := filepath.Join(os.Getenv("XDG_STATE_HOME"), "forgectl", "surface", badName)
 	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil { //nolint:gosec // G703: the test's own t.TempDir state directory
@@ -526,7 +482,7 @@ func TestRunPruneNotesAnUnreadableLedgerFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := itemNames(res.Removed); got != "status-cache:"+oldHead {
+	if got := itemNames(res.Removed); got != "ledger:old" {
 		t.Fatalf("removed %s", got)
 	}
 	if !slices.ContainsFunc(res.Notes, func(n string) bool { return strings.Contains(n, badName) }) {

@@ -134,13 +134,20 @@ func TestSyncRoundTrip_TwoMachines(t *testing.T) {
 
 	// Machine A: a machine-local config.toml pointing at the synced file, with
 	// sync on. `set` writes A's config, mirrors to the synced file, and pushes.
-	aConfig := filepath.Join(t.TempDir(), "config.toml")
+	// XDG_CONFIG_HOME points config.ConfigPath() at A's config.toml.
+	aBase := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", aBase)
+	aCfgDir := filepath.Join(aBase, "forgectl")
+	if err := os.MkdirAll(aCfgDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	aConfig := filepath.Join(aCfgDir, "config.toml")
 	body := "[launch]\ndefaults_source = \"" + sourceA + "\"\ndefaults_sync = true\n"
 	if err := os.WriteFile(aConfig, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cmd, out, _ := bufCmd()
-	if err := runLaunchDefaultSet(cmd, &config.LegacyMigrationBoundary{ConfigPath: aConfig}, "effort", "high"); err != nil {
+	if err := runLaunchDefaultSet(cmd, "effort", "high"); err != nil {
 		t.Fatalf("machine A set: %v", err)
 	}
 	if !strings.Contains(out.String(), "pick it up on their next apply") {

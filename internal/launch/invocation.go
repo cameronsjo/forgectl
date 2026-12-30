@@ -219,6 +219,12 @@ type InvocationRequest struct {
 	// harness (`--yolo`). Fails closed under NoDanger, allow_danger = false,
 	// Worker, or Handoff (see applyYolo).
 	Yolo bool
+	// AgySkipPermissions enables --dangerously-skip-permissions alongside
+	// --mode on interactive TTY agy launches (`--agy-skip-permissions`) when
+	// config did not explicitly set agy_skip_permissions = false. Withheld
+	// under NoDanger, allow_danger = false, non-TTY stdout, and print mode,
+	// and refused on workers and handoffs.
+	AgySkipPermissions bool
 }
 
 var (
@@ -291,6 +297,7 @@ func applyWorkerFloor(p Profile) (Profile, error) {
 		return Profile{}, fmt.Errorf("%w: harness %q has no worker floor (workers run claude, codex, or pi)", ErrWorkerPosture, p.Harness)
 	}
 	p.AllowDanger = false
+	p.AgySkipPermissions = false
 	// A worker edits its own worktree. Extra directories from the repo profile
 	// would let acceptEdits or workspace-write reach past it, so they are dropped.
 	p.AddDir = nil
@@ -370,6 +377,7 @@ func applyNoDanger(p Profile, args []string) (Profile, string, error) {
 	if p.Custom != nil && hasRun(args, p.Custom.PermissionModes[bypassMode]) {
 		return Profile{}, "", fmt.Errorf("%w: the arguments hold [launch.harnesses.%s] permission_modes.%s", ErrNoDanger, p.Harness, bypassMode)
 	}
+	p.AgySkipPermissions = false
 	if !p.AllowDanger {
 		return p, "", nil
 	}
@@ -765,6 +773,17 @@ func BuildInvocation(req InvocationRequest) (BuiltInvocation, error) {
 	if err := profile.Validate(); err != nil {
 		return BuiltInvocation{}, err
 	}
+	if req.AgySkipPermissions {
+		if req.Worker {
+			return BuiltInvocation{}, fmt.Errorf("%w: --agy-skip-permissions is not allowed for a worker", ErrWorkerPosture)
+		}
+		if req.Handoff {
+			return BuiltInvocation{}, fmt.Errorf("%w: --agy-skip-permissions is not allowed for a handoff", ErrHandoffPosture)
+		}
+		if !profile.AgySkipPermissionsSet {
+			profile.AgySkipPermissions = true
+		}
+	}
 	if req.NoDanger {
 		// Before selectPosture, the one place every argv builder (session,
 		// builder, agents, print, codex, pi, agy) takes the profile from, so no
@@ -1091,6 +1110,10 @@ func selectPosture(p Profile, args []string, stdoutTerminal bool) (Posture, []st
 		return posture, out, nil
 	}
 	if p.Harness == "agy" {
+		if !stdoutTerminal {
+			p.AllowDanger = false
+			p.AgySkipPermissions = false
+		}
 		switch {
 		case len(args) == 0:
 			return PostureAgySession, AgySessionArgs(p, nil), nil

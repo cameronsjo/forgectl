@@ -15,7 +15,7 @@ A verdict can gain fields without changing its `state` or exit code. `surface re
 
 Some failures happen before any verb starts: a `config.toml` that does not parse or cannot be read (exit 2), and an environment forgectl cannot resolve its directories from, such as an unset `$HOME` or a relative `$XDG_CONFIG_HOME` (exit 2). These follow the same rule. When the verb you ran declares `--json` and you passed it, stderr gets that verb's one failure object in place of the plain `forgectl: …` line: code `failed` for most verbs, and the family shapes below for `env check` and the docs verbs. `launch` declares no `--json`, because everything after `launch` goes to the harness, so a `launch` failure stays a plain line.
 
-Some verbs also write documented progress or notes to stderr under `--json`: the `update` transcript, `herdr organize`'s human report, `projects list`'s and `review`'s per-host degradation notes on a run that still produced rows, `pr prs`'s and `pr dash`'s per-query notes, and `sessions why`'s match count. Those lines are part of the verb's normal output. The contract only rules out the human error frame on top of them.
+Some verbs also write documented progress or notes to stderr under `--json`: the `update` transcript, `projects list`'s and `review`'s per-host degradation notes on a run that still produced rows, `pr prs`'s and `pr dash`'s per-query notes, and `sessions why`'s match count. Those lines are part of the verb's normal output. The contract only rules out the human error frame on top of them.
 
 ## The failure object
 

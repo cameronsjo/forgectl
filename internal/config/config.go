@@ -44,12 +44,7 @@ const logKeepDays = 7
 //	match = "~/Projects/minute"
 //	model = "sonnet"
 //
-//	[net]                # forgectl net — cached reachability probe
-//	probe_host = "1.1.1.1"           # baked default; public host
-//	probe_port = 443
-//	ttl_seconds = 60
-//	timeout_ms = 1000
-//	[proxy]              # forgectl proxy — named proxy profiles
+//	[proxy]              # named proxy profiles for launched sessions
 //	launch_profile = "work"   # applied to every launch/resume/surface launch
 //	[proxy.profiles.work]
 //	http_proxy  = "http://proxy.example:8080"
@@ -106,12 +101,6 @@ const logKeepDays = 7
 //	[theme.colors]
 //	accent = "#dbbb6f"                              # scalar: both modes
 //	danger = { dark = "#e6a8a2", light = "#8a2418" } # table: per mode
-//	[herdr.organize]     # forgectl herdr organize — group herdr tabs into workspaces
-//	default = "misc"                 # workspace for tabs no rule matches
-//	workspace_order = ["forge", "misc"]
-//	[[herdr.organize.rule]]
-//	glob      = "*/Projects/forge/* :: *"  # matched against "<cwd> :: <title>"
-//	workspace = "forge"
 //	[attention]          # forgectl attention — the per-machine attention queue
 //	worker_prefix = "cos-"           # sessions whose name starts with this are workers
 //	[sweep]              # forgectl sweep — the chief-of-staff ledger; nothing is defaulted
@@ -129,7 +118,6 @@ type Config struct {
 	LogFile   string          `toml:"log_file"`
 	Launch    LaunchConfig    `toml:"launch"`
 	Workflow  WorkflowConfig  `toml:"workflow"`
-	Net       NetConfig       `toml:"net"`
 	Proxy     ProxyConfig     `toml:"proxy"`
 	Bench     BenchConfig     `toml:"bench"`
 	Clean     CleanConfig     `toml:"clean"`
@@ -141,7 +129,6 @@ type Config struct {
 	Github    GithubConfig    `toml:"github"`
 	GhCache   GhCacheConfig   `toml:"github_cache"`
 	Theme     ThemeConfig     `toml:"theme"`
-	Herdr     HerdrConfig     `toml:"herdr"`
 	Resume    ResumeConfig    `toml:"resume"`
 	Desk      DeskConfig      `toml:"desk"`
 	Attention AttentionConfig `toml:"attention"`
@@ -163,9 +150,6 @@ type Config struct {
 	// (allow_dangr, macth) instead of silently applying the built-in value
 	// in its place (forgectl#1699).
 	launchUnknown []string
-	// herdrOrganizeSet records that [herdr.organize] is present in the file,
-	// even as an empty table (what `forgectl init` writes).
-	herdrOrganizeSet bool
 	// decodeDegraded records that the config file existed but failed to
 	// decode, so this Config may be missing sections the operator wrote.
 	// Host-sensitive consumers (projects, review) must refuse loudly rather
@@ -223,13 +207,6 @@ func (c Config) LaunchUnknownKeysWarning() string {
 // read, as dotted names. See LaunchUnknownKeysWarning.
 func (c Config) LaunchUnknownKeys() []string {
 	return slices.Clone(c.launchUnknown)
-}
-
-// HasHerdrOrganizeSection reports whether the file defines [herdr.organize],
-// even empty. `forgectl init` writes an empty one, and `herdr organize` words
-// its no-rules guidance differently once the section exists.
-func (c Config) HasHerdrOrganizeSection() bool {
-	return c.herdrOrganizeSet || !c.Herdr.Organize.IsZero()
 }
 
 // LaunchConfig is the [launch] section: base defaults plus directory-keyed
@@ -346,20 +323,21 @@ func (w LaunchWorker) isZero() bool {
 // nothing. The whole point of the key is raising or lowering a derived level,
 // not suppressing one.
 type LaunchDefaults struct {
-	Harness         string            `toml:"harness"` // claude (default) | codex | pi | agy
-	Model           string            `toml:"model"`
-	Provider        string            `toml:"provider"` // Pi provider; empty = Pi's own default
-	Effort          string            `toml:"effort"`   // low|medium|high|xhigh|max; unset = derived from Model
-	PermissionMode  string            `toml:"permission_mode"`
-	AllowDanger     *bool             `toml:"allow_danger"`
-	ApprovalPolicy  string            `toml:"approval_policy"` // Codex: untrusted|on-request|never
-	Sandbox         string            `toml:"sandbox"`         // Codex: read-only|workspace-write|danger-full-access
-	Env             map[string]string `toml:"env"`
-	AddDir          []string          `toml:"add_dir"`
-	BinaryPath      string            `toml:"binary_path"`       // explicit claude path; env FORGECTL_CLAUDE_BIN wins
-	CodexBinaryPath string            `toml:"codex_binary_path"` // env FORGECTL_CODEX_BIN wins
-	PiBinaryPath    string            `toml:"pi_binary_path"`    // env FORGECTL_PI_BIN wins
-	AgyBinaryPath   string            `toml:"agy_binary_path"`   // env FORGECTL_AGY_BIN wins
+	Harness            string            `toml:"harness"` // claude (default) | codex | pi | agy
+	Model              string            `toml:"model"`
+	Provider           string            `toml:"provider"` // Pi provider; empty = Pi's own default
+	Effort             string            `toml:"effort"`   // low|medium|high|xhigh|max; unset = derived from Model
+	PermissionMode     string            `toml:"permission_mode"`
+	AllowDanger        *bool             `toml:"allow_danger"`
+	ApprovalPolicy     string            `toml:"approval_policy"` // Codex: untrusted|on-request|never
+	Sandbox            string            `toml:"sandbox"`         // Codex: read-only|workspace-write|danger-full-access
+	Env                map[string]string `toml:"env"`
+	AddDir             []string          `toml:"add_dir"`
+	BinaryPath         string            `toml:"binary_path"`       // explicit claude path; env FORGECTL_CLAUDE_BIN wins
+	CodexBinaryPath    string            `toml:"codex_binary_path"` // env FORGECTL_CODEX_BIN wins
+	PiBinaryPath       string            `toml:"pi_binary_path"`    // env FORGECTL_PI_BIN wins
+	AgyBinaryPath      string            `toml:"agy_binary_path"`   // env FORGECTL_AGY_BIN wins
+	AgySkipPermissions *bool             `toml:"agy_skip_permissions"`
 
 	// Per-harness default posture, `[launch.defaults.<harness>]`. Each block
 	// overrides the scalars above when its harness is the one being launched,
@@ -410,21 +388,14 @@ func (d LaunchDefaults) HarnessDefaults(harness string) *LaunchHarnessDefaults {
 	}
 }
 
-// binaryTrust holds one verdict per harness binary key. A key a legacy file
-// filled in a merge carries the legacy refusal, whatever config.toml's own
-// verdict is.
+// binaryTrust holds one verdict per harness binary key.
 type binaryTrust struct{ claude, codex, pi, agy error }
-
-// ErrLegacyBinaryPath is the verdict on a binary path read from the legacy
-// claunch config: that reader cannot judge who could write the file, so a
-// path from it is refused rather than trusted.
-var ErrLegacyBinaryPath = errors.New("a binary path from the legacy claunch config is not judged for who could write the file; set it in [launch.defaults] in config.toml")
 
 // BinaryFileError says why the file the binary path for harness (claude,
 // codex, pi or agy) came from cannot be trusted to choose an executable to run:
-// owned by someone other than you or root, writable by group or other, or a
-// legacy file. Nil when it can, when no file was read, or for any other
-// harness. It was decided from the descriptor LoadPath read.
+// owned by someone other than you or root, or writable by group or other. Nil
+// when it can, when no file was read, or for any other harness. It was decided
+// from the descriptor LoadPath read.
 func (d LaunchDefaults) BinaryFileError(harness string) error {
 	switch harness {
 	case "claude":
@@ -439,85 +410,23 @@ func (d LaunchDefaults) BinaryFileError(harness string) error {
 	return nil
 }
 
-// WithBinaryTrustFrom carries the verdicts of base (the Config as LoadPath
-// read it) onto lc, a launch profile rebuilt from a second decode of the same
-// file (the legacy migration re-reads config.toml under its lock and decodes
-// it without a verdict). A key with no verdict of its own takes base's when
-// both hold the same path; a key set to a path base does not hold, with no
-// verdict, has no known source and is refused like a legacy path.
-func (lc LaunchConfig) WithBinaryTrustFrom(base LaunchConfig) LaunchConfig {
-	carry := func(path, basePath string, own, baseTrust *error) {
-		if path == "" || *own != nil {
-			return
-		}
-		if path == basePath {
-			*own = *baseTrust
-			return
-		}
-		*own = ErrLegacyBinaryPath
-	}
-	d, b := &lc.Defaults, base.Defaults
-	carry(d.BinaryPath, b.BinaryPath, &d.binaryTrust.claude, &b.binaryTrust.claude)
-	carry(d.CodexBinaryPath, b.CodexBinaryPath, &d.binaryTrust.codex, &b.binaryTrust.codex)
-	carry(d.PiBinaryPath, b.PiBinaryPath, &d.binaryTrust.pi, &b.binaryTrust.pi)
-	carry(d.AgyBinaryPath, b.AgyBinaryPath, &d.binaryTrust.agy, &b.binaryTrust.agy)
-	lc.Harnesses = harnessesWithTrustFrom(lc.Harnesses, base.Harnesses)
-	return lc
-}
-
-// WithoutLegacyBinaryPaths returns lc without the binary paths that were read
-// from the legacy file, and the config keys it dropped. The legacy migration
-// renders from this, so it never copies a path nothing judged into a
-// config.toml that LoadPath would then trust.
-func (lc LaunchConfig) WithoutLegacyBinaryPaths() (LaunchConfig, []string) {
-	var dropped []string
-	drop := func(key string, path *string, trust error) {
-		if *path != "" && errors.Is(trust, ErrLegacyBinaryPath) {
-			*path = ""
-			dropped = append(dropped, key)
-		}
-	}
-	d := &lc.Defaults
-	drop("binary_path", &d.BinaryPath, d.binaryTrust.claude)
-	drop("codex_binary_path", &d.CodexBinaryPath, d.binaryTrust.codex)
-	drop("pi_binary_path", &d.PiBinaryPath, d.binaryTrust.pi)
-	drop("agy_binary_path", &d.AgyBinaryPath, d.binaryTrust.agy)
-	return lc, dropped
-}
-
-// untrustedLegacy marks every binary path in lc as read from the legacy file.
-func untrustedLegacy(lc LaunchConfig) LaunchConfig {
-	lc.Defaults.binaryTrust = binaryTrust{ErrLegacyBinaryPath, ErrLegacyBinaryPath, ErrLegacyBinaryPath, ErrLegacyBinaryPath}
-	return lc
-}
-
 // LaunchProject is one [[launch.project]] directory-keyed override block.
 type LaunchProject struct {
-	Match          string            `toml:"match"`
-	Harness        string            `toml:"harness"`
-	Model          string            `toml:"model"`
-	Provider       string            `toml:"provider"`
-	Effort         string            `toml:"effort"`
-	PermissionMode string            `toml:"permission_mode"`
-	AllowDanger    *bool             `toml:"allow_danger"`
-	ApprovalPolicy string            `toml:"approval_policy"`
-	Sandbox        string            `toml:"sandbox"`
-	Env            map[string]string `toml:"env"`
-	AddDir         []string          `toml:"add_dir"`
+	Match              string            `toml:"match"`
+	Harness            string            `toml:"harness"`
+	Model              string            `toml:"model"`
+	Provider           string            `toml:"provider"`
+	Effort             string            `toml:"effort"`
+	PermissionMode     string            `toml:"permission_mode"`
+	AllowDanger        *bool             `toml:"allow_danger"`
+	AgySkipPermissions *bool             `toml:"agy_skip_permissions"`
+	ApprovalPolicy     string            `toml:"approval_policy"`
+	Sandbox            string            `toml:"sandbox"`
+	Env                map[string]string `toml:"env"`
+	AddDir             []string          `toml:"add_dir"`
 }
 
-// IsZero reports whether the [launch] section was absent or empty — the signal
-// the launcher uses to fall back to a legacy claunch.conf.
-//
-// A [launch.worker] table counts toward non-empty the same way usage_stats
-// does, below.
-//
-// usage_stats counts toward non-empty, which changes how one specific operator
-// is routed: someone holding both a claunch.conf and a config.toml containing
-// nothing but the opt-in used to get wholesale legacy import and now gets the
-// additive shadow-merge in MergeLegacyIntoLaunch. Every legacy setting survives
-// either route — the difference is which code path carries it, and that is
-// worth stating here because the opt-in reads like it should be inert.
+// IsZero reports whether the [launch] section was absent or empty.
 func (lc LaunchConfig) IsZero() bool {
 	return len(lc.Projects) == 0 && lc.Defaults.isZero() && lc.Worker.isZero() && len(lc.Roles) == 0 && len(lc.Harnesses) == 0 && !lc.UsageStats
 }
@@ -537,28 +446,8 @@ func (wc WorkflowConfig) IsZero() bool {
 	return len(wc.StripGlobs) == 0
 }
 
-// NetConfig is the [net] section: the endpoint `forgectl net` probes for
-// reachability, and how long a cached answer stays fresh. A zero value means
-// "section absent" — internal/net's Client applies its own built-in defaults
-// (probe_host 1.1.1.1, probe_port 443, ttl_seconds 60, timeout_ms 1000) for
-// whichever fields are left unset. Those defaults point at a public host, so
-// an unconfigured [net] answers "is the internet up" — set probe_host to an
-// internal-only endpoint for an internal-network answer.
-type NetConfig struct {
-	ProbeHost  string `toml:"probe_host"`
-	ProbePort  int    `toml:"probe_port"`
-	TTLSeconds int    `toml:"ttl_seconds"`
-	TimeoutMs  int    `toml:"timeout_ms"`
-}
-
-// IsZero reports whether the [net] section was absent or empty.
-func (nc NetConfig) IsZero() bool {
-	return nc.ProbeHost == "" && nc.ProbePort == 0 && nc.TTLSeconds == 0 && nc.TimeoutMs == 0
-}
-
-// ProxyConfig is the [proxy] section: named profiles whose values are emitted
-// only by `forgectl proxy use NAME` for a shell wrapper to capture and eval,
-// or injected into a launched harness's environment by LaunchProfile.
+// ProxyConfig is the [proxy] section: named profiles whose values are injected
+// into a launched harness's environment by LaunchProfile.
 // The generic config renderer deliberately exposes profile names but, because
 // Profiles is a map, applies its map-value redaction policy to every value.
 type ProxyConfig struct {
@@ -1322,7 +1211,7 @@ func expandTilde(path, home string) string {
 // holds maps/slices, so it is not comparable with == — check each field.
 func (d LaunchDefaults) isZero() bool {
 	return d.Harness == "" && d.Model == "" && d.Provider == "" && d.Effort == "" && d.PermissionMode == "" &&
-		d.AllowDanger == nil && d.ApprovalPolicy == "" && d.Sandbox == "" &&
+		d.AllowDanger == nil && d.AgySkipPermissions == nil && d.ApprovalPolicy == "" && d.Sandbox == "" &&
 		len(d.Env) == 0 && len(d.AddDir) == 0 && d.BinaryPath == "" &&
 		d.CodexBinaryPath == "" && d.PiBinaryPath == "" && d.AgyBinaryPath == ""
 }
@@ -1420,7 +1309,6 @@ func DecodeStrict(data []byte) (Config, error) {
 	}
 	meta, err := toml.Decode(string(data), &cfg)
 	cfg.launchSet = meta.IsDefined("launch")
-	cfg.herdrOrganizeSet = meta.IsDefined("herdr", "organize")
 	cfg.Surface.Identity.set = meta.IsDefined("surface", "identity")
 	for _, k := range meta.Undecoded() {
 		// A top-level on_update table is collected too, so Validate can point
@@ -1496,7 +1384,7 @@ func Validate() error {
 
 // ValidatePath strictly decodes the already-resolved config path, then asks
 // each section that owns a semantic rule to check itself — [docs], [proxy],
-// [herdr.organize], [surface.identity], [resume], [schedule], and [theme]. log_level and
+// [surface.identity], [resume], [schedule], and [theme]. log_level and
 // [github_cache] are checked by the decode itself. A missing file remains valid and selects built-in defaults.
 //
 // The semantic half is the point for `launch doctor`: a config can decode
@@ -1518,9 +1406,6 @@ func ValidatePath(path string) error {
 		return err
 	}
 	if err := cfg.Proxy.Validate(); err != nil {
-		return err
-	}
-	if err := cfg.Herdr.Organize.Validate(); err != nil {
 		return err
 	}
 	if err := cfg.Surface.Identity.Validate(); err != nil {
@@ -1687,25 +1572,9 @@ func pruneOldLogs(dir string) {
 	pruneLogsMatching(dir, "forgectl-", ".log", "2006-01-02")
 }
 
-// PruneUpdateLogs deletes update-YYYYMMDD-HHMMSS.log files in dir that are
-// older than logKeepDays days — `forgectl update`'s equivalent of
-// pruneOldLogs above, since its transcript logs use their own timestamped
-// naming (one file per run, not one per day) rather than the daily-rotated
-// scheme. Exported (unlike pruneOldLogs) because the update-logs directory
-// is opened from internal/cli, not this package; errors are silently
-// ignored — log pruning is never fatal. Safe to call regardless of whether
-// dir is the default (UpdateLogDir()) or a user override ([update] log_dir):
-// it only ever touches files matching this exact pattern, never anything
-// else that might share the directory.
-func PruneUpdateLogs(dir string) {
-	pruneLogsMatching(dir, "update-", ".log", "20060102-150405")
-}
-
 // pruneLogsMatching deletes files in dir named prefix+<timestamp>+suffix
-// whose embedded timestamp (parsed per layout) is older than logKeepDays —
-// the shared body behind pruneOldLogs (daily forgectl-*.log) and
-// PruneUpdateLogs (per-run update-*.log), which differ only in naming
-// scheme. Errors are silently ignored — log pruning is never fatal.
+// whose embedded timestamp (parsed per layout) is older than logKeepDays.
+// Errors are silently ignored — log pruning is never fatal.
 func pruneLogsMatching(dir, prefix, suffix, layout string) {
 	cutoff := time.Now().AddDate(0, 0, -logKeepDays)
 	entries, err := os.ReadDir(dir)
@@ -1783,7 +1652,7 @@ func WorkflowStateDir() (string, error) {
 // TrustStorePath returns the on-disk path for the workflow-blessing trust
 // store: <os.UserConfigDir()>/forgectl/trust.toml (macOS: ~/Library/Application
 // Support/forgectl/trust.toml; Linux: ~/.config/forgectl/trust.toml). It derives
-// from the same configDir() base as ConfigPath/NetCachePath, so all of them
+// from the same configDir() base as ConfigPath and WorkflowsDir, so all of them
 // never drift. The store lists enrolled machine keys and is itself a blessed
 // file — its .blessing sidecar sits alongside it (internal/bless).
 func TrustStorePath() (string, error) {
@@ -1792,48 +1661,6 @@ func TrustStorePath() (string, error) {
 		return "", err
 	}
 	return filepath.Join(dir, "trust.toml"), nil
-}
-
-// NetCachePath returns the on-disk path for the internal/net reachability
-// cache: <os.UserConfigDir()>/forgectl/net-cache.json (macOS: ~/Library/
-// Application Support/forgectl/net-cache.json; Linux: ~/.config/forgectl/
-// net-cache.json). It derives from the same configDir() base as ConfigPath
-// and WorkflowsDir, so all three never drift.
-func NetCachePath() (string, error) {
-	dir, err := configDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "net-cache.json"), nil
-}
-
-// UpdateLogDir returns the default directory for `forgectl update`'s
-// timestamped transcript logs: <os.UserConfigDir()>/forgectl/update-logs
-// (macOS: ~/Library/Application Support/forgectl/update-logs; Linux:
-// ~/.config/forgectl/update-logs). It derives from the same configDir()
-// base as every other forgectl path, so it never drifts from them. [update]
-// log_dir overrides this; callers should prefer that when set.
-func UpdateLogDir() (string, error) {
-	dir, err := configDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "update-logs"), nil
-}
-
-// DockerLastTagPath returns the on-disk path for the `forgectl docker`
-// last-built-tag cache: <os.UserConfigDir()>/forgectl/docker-lasttag (macOS:
-// ~/Library/Application Support/forgectl/docker-lasttag; Linux:
-// ~/.config/forgectl/docker-lasttag). It derives from the same configDir()
-// base as ConfigPath/NetCachePath, so all three never drift. `run`/`shell`
-// read this to reuse the tag `build` most recently produced when --tag is
-// omitted.
-func DockerLastTagPath() (string, error) {
-	dir, err := configDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "docker-lasttag"), nil
 }
 
 // PrReviewedPath returns the on-disk path for the `forgectl pr` reviewed-state
@@ -1868,7 +1695,7 @@ func ReviewReviewedPath() (string, error) {
 // session breadcrumbs: <os.UserConfigDir()>/forgectl/pr-sessions (macOS:
 // ~/Library/Application Support/forgectl/pr-sessions; Linux:
 // ~/.config/forgectl/pr-sessions). It derives from the same configDir() base
-// as ConfigPath/WorkflowsDir/NetCachePath, so all four never drift. The
+// as ConfigPath and WorkflowsDir, so all three never drift. The
 // breadcrumb location check (internal/pr) enforces that a breadcrumb path
 // resolves to inside this dir before any `git -C <workspace>` can run.
 func PrSessionsDir() (string, error) {
@@ -1926,7 +1753,7 @@ func PrFindingsDir() (string, error) {
 // resume` session snapshots: <os.UserConfigDir()>/forgectl/resume-sessions
 // (macOS: ~/Library/Application Support/forgectl/resume-sessions; Linux:
 // ~/.config/forgectl/resume-sessions). It derives from the same configDir()
-// base as ConfigPath/PrSessionsDir/NetCachePath, so none of them drift.
+// base as ConfigPath and PrSessionsDir, so none of them drift.
 //
 // One JSON file per Claude Code session id. The store exists because two
 // things a session owns do NOT survive its exit: the /rename name, and the
@@ -1941,131 +1768,39 @@ func ResumeStoreDir() (string, error) {
 	return filepath.Join(dir, "resume-sessions"), nil
 }
 
-// LegacyLaunchPath returns the legacy claunch config location, honoring
-// $XDG_CONFIG_HOME. Retained so `forgectl launch` keeps reading an existing
-// ~/.config/claunch/claunch.conf until the user migrates the profiles into the
-// [launch] section of config.toml (via `forgectl launch init`).
-func LegacyLaunchPath() (string, error) {
-	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
-		return filepath.Join(xdg, "claunch", "claunch.conf"), nil
-	}
+// EnvSnapshot captures the process environment inputs used to resolve the user
+// configuration directory at startup.
+type EnvSnapshot struct {
+	Home           string
+	XDGConfigHome  string
+	UserConfigHome string
+}
+
+// CaptureEnvSnapshot captures the inputs os.UserConfigDir uses before startup
+// loads config.toml.
+func CaptureEnvSnapshot() (EnvSnapshot, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", err
+		return EnvSnapshot{}, fmt.Errorf("resolve home directory: %w", err)
 	}
-	return filepath.Join(home, ".config", "claunch", "claunch.conf"), nil
-}
-
-// ErrNoLegacyLaunch signals that no legacy claunch.conf exists at the resolved
-// path — the expected "nothing to import / nothing to shadow" outcome, distinct
-// from a path-resolution or decode failure (which callers surface as real
-// errors). Test for it with errors.Is.
-var (
-	ErrNoLegacyLaunch   = errors.New("no legacy claunch.conf found")
-	ErrConfigNonRegular = errors.New("config path does not resolve to a regular file")
-)
-
-// LoadLegacyLaunch reads a legacy claunch.conf into a LaunchConfig — the same
-// TOML shape as [launch] ([defaults] + [[project]]) — and returns the resolved
-// legacy path alongside, so callers can report it without recomputing it via
-// LegacyLaunchPath(). The error distinguishes the three outcomes callers care
-// about: nil on success; ErrNoLegacyLaunch (wrapped with the path) when the file
-// is simply absent; and a wrapped path-resolution or decode error otherwise.
-// Its one caller, resolveLaunchConfig (cli/launch.go), is lenient: an absent
-// file is silent, and any other error is logged as a warning before it falls
-// through to config.toml.
-func LoadLegacyLaunch() (LaunchConfig, string, error) {
-	path, err := LegacyLaunchPath()
+	configHome, err := os.UserConfigDir()
 	if err != nil {
-		return LaunchConfig{}, "", fmt.Errorf("resolve legacy claunch path: %w", err)
+		return EnvSnapshot{}, fmt.Errorf("resolve user config directory: %w", err)
 	}
-	var lc LaunchConfig
-	if _, err := toml.DecodeFile(path, &lc); err != nil {
-		if os.IsNotExist(err) {
-			return LaunchConfig{}, path, fmt.Errorf("%w at %s", ErrNoLegacyLaunch, termsafe.QuotePath(path))
-		}
-		// A file that exists but cannot be read (EISDIR, EACCES, ELOOP) is an
-		// *os.PathError, which Scrub passes through with its path raw;
-		// termsafe.Error rebuilds it with the path quoted (#761).
-		cause := tomlerr.Scrub(err)
-		var pathErr *os.PathError
-		if errors.As(err, &pathErr) {
-			cause = termsafe.Error(err)
-		}
-		return LaunchConfig{}, path, fmt.Errorf("read legacy claunch.conf at %s: %w", termsafe.QuotePath(path), cause)
-	}
-	return untrustedLegacy(stripLegacyUsageOptIn(lc)), path, nil
+	return EnvSnapshot{
+		Home:           home,
+		XDGConfigHome:  os.Getenv("XDG_CONFIG_HOME"),
+		UserConfigHome: configHome,
+	}, nil
 }
 
-// MergeLegacyIntoLaunch performs the additive-only merge behind the
-// shadow-scenario auto-migration (#114): legacy claunch.conf fields are
-// folded into cfg.Launch only where the corresponding config.toml field is
-// still zero-valued, and legacy [[project]] entries are appended only for
-// match paths not already present in [[launch.project]]. It never overwrites
-// or duplicates anything already set in [launch] — added counts how many
-// defaults fields and project entries actually came from legacy, so a caller
-// can tell "nothing new" (0, the legacy file is fully superseded) from a real
-// merge.
-func MergeLegacyIntoLaunch(cfg Config, legacy LaunchConfig) (merged LaunchConfig, added int) {
-	merged = cfg.Launch
-	d := &merged.Defaults
-	l := legacy.Defaults
+// LegacyMigrationBoundary is an inert compatibility stub retained so callers
+// still carrying a nil pointer parameter compile cleanly after claunch.conf
+// migration retirement.
+type LegacyMigrationBoundary struct{}
 
-	fillString := func(dst *string, src string) {
-		if *dst == "" && src != "" {
-			*dst = src
-			added++
-		}
-	}
-	fillString(&d.Harness, l.Harness)
-	fillString(&d.Model, l.Model)
-	fillString(&d.Provider, l.Provider)
-	fillString(&d.Effort, l.Effort)
-	fillString(&d.PermissionMode, l.PermissionMode)
-	fillString(&d.ApprovalPolicy, l.ApprovalPolicy)
-	fillString(&d.Sandbox, l.Sandbox)
-	// A binary path filled from legacy carries the legacy refusal; one the
-	// config file already set keeps that file's own verdict.
-	fillBinary := func(dst *string, src string, trust *error) {
-		if *dst == "" && src != "" {
-			*trust = ErrLegacyBinaryPath
-		}
-		fillString(dst, src)
-	}
-	fillBinary(&d.BinaryPath, l.BinaryPath, &d.binaryTrust.claude)
-	fillBinary(&d.CodexBinaryPath, l.CodexBinaryPath, &d.binaryTrust.codex)
-	fillBinary(&d.PiBinaryPath, l.PiBinaryPath, &d.binaryTrust.pi)
-	fillBinary(&d.AgyBinaryPath, l.AgyBinaryPath, &d.binaryTrust.agy)
-
-	if d.AllowDanger == nil && l.AllowDanger != nil {
-		v := *l.AllowDanger
-		d.AllowDanger = &v
-		added++
-	}
-	if len(d.Env) == 0 && len(l.Env) > 0 {
-		d.Env = l.Env
-		added++
-	}
-	if len(d.AddDir) == 0 && len(l.AddDir) > 0 {
-		d.AddDir = l.AddDir
-		added++
-	}
-
-	existing := make(map[string]bool, len(merged.Projects))
-	for _, p := range merged.Projects {
-		existing[p.Match] = true
-	}
-	for _, p := range legacy.Projects {
-		if existing[p.Match] {
-			continue
-		}
-		merged.Projects = append(merged.Projects, p)
-		existing[p.Match] = true
-		added++
-	}
-
-	return merged, added
-}
+// ErrConfigNonRegular signals a config path that is not a regular file.
+var ErrConfigNonRegular = errors.New("config path does not resolve to a regular file")
 
 // nopCloser is an io.Closer that does nothing — stdlib io.NopCloser wraps
 // io.Reader, not a generic Closer, so we keep this small private type.

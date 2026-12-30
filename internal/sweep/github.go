@@ -12,6 +12,7 @@ import (
 
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/ghfail"
+	"github.com/cameronsjo/forgectl/internal/githubauth"
 	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/pr"
 )
@@ -63,7 +64,12 @@ var (
 // untrusted: repo names and numbers are validated, enums are matched, and text
 // is cut here and cleaned again when it enters the ledger.
 type GitHub struct {
-	Run exec.Runner
+	Run  exec.Runner
+	Host string
+}
+
+func (g GitHub) runner() (exec.Runner, string) {
+	return githubauth.EnsurePinned(g.Run, g.Host)
 }
 
 type gqlResponse struct {
@@ -119,13 +125,14 @@ func (g GitHub) OpenPRs(ctx context.Context, owner string) (facts []PRFacts, tru
 	if err != nil {
 		return nil, false, err
 	}
+	gh, host := g.runner()
 	after := ""
 	for page := 0; page < maxOpenPages; page++ {
-		args := []string{"api", "graphql", "-f", "query=" + openQuery, "-f", "q=" + query, "-f", "author=" + viewer}
+		args := githubauth.GraphQLArgs(host, "-f", "query="+openQuery, "-f", "q="+query, "-f", "author="+viewer)
 		if after != "" {
 			args = append(args, "-f", "after="+after)
 		}
-		out, err := g.Run.Run(ctx, "gh", args...)
+		out, err := gh.Run(ctx, "gh", args...)
 		if err != nil {
 			return nil, false, ghFailure(ctx, err, "gh api graphql")
 		}
@@ -193,21 +200,14 @@ func (n gqlPR) facts(viewer string) (PRFacts, bool) {
 // viewer is the authenticated login: the only account whose reviews are read
 // for markers.
 func (g GitHub) viewer(ctx context.Context) (string, error) {
-	out, err := g.Run.Run(ctx, "gh", "api", "graphql", "-f", "query=query { viewer { login } }")
+	login, err := githubauth.ViewerLogin(ctx, g.Run, g.Host)
 	if err != nil {
+		if errors.Is(err, githubauth.ErrViewerLoginInvalid) {
+			return "", errors.New("sweep: GitHub did not name the authenticated login")
+		}
 		return "", ghFailure(ctx, err, "gh api graphql")
 	}
-	var resp struct {
-		Data struct {
-			Viewer struct {
-				Login string `json:"login"`
-			} `json:"viewer"`
-		} `json:"data"`
-	}
-	if json.NewDecoder(bytes.NewReader([]byte(out))).Decode(&resp) != nil || !pr.ValidOwnerRepoPart(resp.Data.Viewer.Login) {
-		return "", errors.New("sweep: GitHub did not name the authenticated login")
-	}
-	return resp.Data.Viewer.Login, nil
+	return login, nil
 }
 
 type ghMerged struct {
@@ -228,7 +228,8 @@ func (g GitHub) MergedPRs(ctx context.Context, owner string, since time.Time) (m
 	if !pr.ValidOwnerRepoPart(owner) {
 		return nil, false, errors.New("sweep: owner is not a GitHub account name")
 	}
-	out, err := g.Run.Run(ctx, "gh", "search", "prs", "--owner", owner,
+	gh, _ := g.runner()
+	out, err := gh.Run(ctx, "gh", "search", "prs", "--owner", owner,
 		"--merged-at", ">="+since.UTC().Format(time.DateOnly),
 		"--limit", fmt.Sprint(maxMerged), "--json", "repository,number,title,closedAt,author")
 	if err != nil {

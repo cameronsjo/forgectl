@@ -222,8 +222,15 @@ func (d *Desk) tightenDir(sub string) error {
 		return fmt.Errorf("desk: open %s/: %w", sub, err)
 	}
 	defer unix.Close(sfd) //nolint:errcheck // read-only descriptor
-	if err := fchmodTo(sfd, dirMode); err != nil {
+	tightened, err := fchmodChanged(sfd, dirMode)
+	if err != nil {
 		return fmt.Errorf("desk: tighten %s/: %w", sub, err)
+	}
+	// done/ and skipped/ hold history the desk itself wrote at 0600; once their
+	// directory is already 0700 there is no legacy tree to migrate. pending/
+	// and running/ are still checked per file in case an item was dropped by hand.
+	if !tightened && (sub == DirDone || sub == DirSkipped) {
+		return nil
 	}
 	entries, err := d.list(sub)
 	if err != nil {
@@ -259,14 +266,21 @@ func (d *Desk) tightenDir(sub string) error {
 
 // fchmodTo sets fd's permission bits to mode when they differ.
 func fchmodTo(fd int, mode fs.FileMode) error {
+	_, err := fchmodChanged(fd, mode)
+	return err
+}
+
+// fchmodChanged sets fd's permission bits to mode when they differ and reports
+// whether a chmod was needed.
+func fchmodChanged(fd int, mode fs.FileMode) (bool, error) {
 	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
-		return err
+		return false, err
 	}
 	if uint32(st.Mode)&0o7777 == uint32(mode) { // all twelve bits, so a stray setgid is cleared too
-		return nil
+		return false, nil
 	}
-	return unix.Fchmod(fd, uint32(mode))
+	return true, unix.Fchmod(fd, uint32(mode))
 }
 
 // list reads a protocol subdirectory, sorted by name.
