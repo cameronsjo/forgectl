@@ -220,9 +220,10 @@ A config key is refused when `config.toml` is owned by someone other than you or
 
 **On a network that requires a proxy**, set `[proxy] launch_profile` and
 `launch`, `resume`, `surface launch`, and the `forgectl pr` reviewer all inject
-that profile's variables into the harness environment — see [proxy](proxy.md),
-which covers the two ways the `pr` path differs. A profile's `env` still wins
-over the injected values.
+that profile's variables into the harness environment (see
+[configuration.md](../configuration.md)). On `forgectl pr`, a proxy URL carrying
+`user:pass@` is refused (exit 2) so credentials do not enter the reviewer window.
+A profile's `env` still wins over the injected values.
 
 **`launch which` names what gets injected.** An `injected` row (and
 `injected_env_keys` under `--json`) lists the variable names forgectl adds on

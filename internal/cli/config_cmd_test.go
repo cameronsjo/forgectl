@@ -142,14 +142,14 @@ func TestConfig_PrintsEverySection(t *testing.T) {
 // misspelled key is silently ignored by the decoder, and value-only output
 // renders it identically to "never set".
 func TestConfig_TypoIsFlagged(t *testing.T) {
-	doc := runConfigJSON(t, "[net]\nprobe_hostt = \"10.0.0.1\"\n")
+	doc := runConfigJSON(t, "[clean]\ndefault_roott = \"~/Projects\"\n")
 
-	if len(doc.Unrecognized) != 1 || doc.Unrecognized[0] != "net.probe_hostt" {
-		t.Errorf("unrecognized = %v, want exactly [net.probe_hostt]", doc.Unrecognized)
+	if len(doc.Unrecognized) != 1 || doc.Unrecognized[0] != "clean.default_roott" {
+		t.Errorf("unrecognized = %v, want exactly [clean.default_roott]", doc.Unrecognized)
 	}
 
-	out := runConfig(t, "[net]\nprobe_hostt = \"10.0.0.1\"\n")
-	if !strings.Contains(out, "unrecognized keys") || !strings.Contains(out, "net.probe_hostt") {
+	out := runConfig(t, "[clean]\ndefault_roott = \"~/Projects\"\n")
+	if !strings.Contains(out, "unrecognized keys") || !strings.Contains(out, "clean.default_roott") {
 		t.Errorf("human output does not flag the typo; got:\n%s", out)
 	}
 }
@@ -157,7 +157,7 @@ func TestConfig_TypoIsFlagged(t *testing.T) {
 // TestConfig_CorrectKeyIsNotFlagged is the negative control for
 // TestConfig_TypoIsFlagged: a detector that flags everything passes that test.
 func TestConfig_CorrectKeyIsNotFlagged(t *testing.T) {
-	doc := runConfigJSON(t, "[net]\nprobe_host = \"10.0.0.1\"\n")
+	doc := runConfigJSON(t, "[clean]\ndefault_root = \"~/Projects\"\n")
 	if len(doc.Unrecognized) != 0 {
 		t.Errorf("unrecognized = %v on a config with only valid keys, want empty", doc.Unrecognized)
 	}
@@ -181,22 +181,22 @@ func TestConfig_EnvMapKeysAreNotFlagged(t *testing.T) {
 // TestConfig_ProvenanceMarker asserts BOTH directions on the same key. A
 // marker hardcoded to "set" passes a one-sided test.
 func TestConfig_ProvenanceMarker(t *testing.T) {
-	set := runConfigJSON(t, "[net]\nprobe_host = \"10.0.0.1\"\n")
-	if e := findEntry(t, set, "net.probe_host"); !e.Set || e.Value != "10.0.0.1" {
-		t.Errorf("net.probe_host = %#v set=%v, want value 10.0.0.1 set=true", e.Value, e.Set)
+	set := runConfigJSON(t, "[clean]\ndefault_root = \"~/Projects\"\n")
+	if e := findEntry(t, set, "clean.default_root"); !e.Set || e.Value != "~/Projects" {
+		t.Errorf("clean.default_root = %#v set=%v, want value ~/Projects set=true", e.Value, e.Set)
 	}
 	// A sibling key inside the SAME present section must still read default —
 	// provenance is per key, not per section.
-	if e := findEntry(t, set, "net.probe_port"); e.Set {
-		t.Errorf("net.probe_port set = true, want false (the section is present but this key is not)")
+	if e := findEntry(t, set, "clean.default_type"); e.Set {
+		t.Errorf("clean.default_type set = true, want false (the section is present but this key is not)")
 	}
 
 	absent := runConfigJSON(t, "")
-	if e := findEntry(t, absent, "net.probe_host"); e.Set {
-		t.Errorf("net.probe_host set = true with no config file, want false")
+	if e := findEntry(t, absent, "clean.default_root"); e.Set {
+		t.Errorf("clean.default_root set = true with no config file, want false")
 	}
 
-	setText := runConfig(t, "[net]\nprobe_host = \"10.0.0.1\"\n")
+	setText := runConfig(t, "[clean]\ndefault_root = \"~/Projects\"\n")
 	if !strings.Contains(setText, "(set)") {
 		t.Errorf("human output carries no (set) marker; got:\n%s", setText)
 	}
@@ -494,7 +494,7 @@ func TestConfig_EveryBindableFieldIsTagged(t *testing.T) {
 // value: a wrong-typed value aborts the decode partway, Load tolerates it with
 // a warning, and every affected key then renders exactly like "never set".
 func TestConfig_DecodeErrorSurfaces(t *testing.T) {
-	const body = "[net]\nprobe_port = \"443\"\n"
+	const body = "[pr]\nmax_concurrent = \"4\"\n"
 
 	out := runConfig(t, body)
 	if !strings.Contains(out, "decode error") {
@@ -521,7 +521,7 @@ func TestConfig_DecodeErrorSurfaces(t *testing.T) {
 // The report must say which it is, and must not show the refused value as a
 // value in effect: the loader drops it.
 func TestConfig_AnInvalidValueIsNotADecodeError(t *testing.T) {
-	const body = "log_level = \"loud\"\n\n[net]\nprobe_host = \"example.com\"\n"
+	const body = "log_level = \"loud\"\n\n[clean]\ndefault_root = \"~/Projects\"\n"
 
 	out := runConfig(t, body)
 	for _, wrong := range []string{"decode error", "values below reflect only what parsed before the error"} {
@@ -551,7 +551,7 @@ func TestConfig_AnInvalidValueIsNotADecodeError(t *testing.T) {
 		t.Errorf("the row does not show the value to fix: %q", row)
 	}
 	// A key the validation did not touch keeps its ordinary marker.
-	if !regexp.MustCompile(`(?m)^  net\.probe_host\s+example\.com\s+\(set\)$`).MatchString(out) {
+	if !regexp.MustCompile(`(?m)^  clean\.default_root\s+~/Projects\s+\(set\)$`).MatchString(out) {
 		t.Errorf("an unrelated key lost its (set) marker:\n%s", out)
 	}
 

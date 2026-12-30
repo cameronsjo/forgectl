@@ -12,17 +12,6 @@ type Workspace struct {
 	TabCount    int    `json:"tab_count"`
 }
 
-// Tab is one row of `herdr tab list`, or the result of `herdr tab get`.
-type Tab struct {
-	TabID       string `json:"tab_id"`
-	WorkspaceID string `json:"workspace_id"`
-	Label       string `json:"label"`
-	Number      int    `json:"number"`
-	AgentStatus string `json:"agent_status"`
-	Focused     bool   `json:"focused"`
-	PaneCount   int    `json:"pane_count"`
-}
-
 // AgentSession identifies the agent's own session (for resuming it).
 type AgentSession struct {
 	Agent  string `json:"agent"`
@@ -74,23 +63,4 @@ type AgentTokens struct {
 	CWD      string `json:"cwd"`
 	Worktree string `json:"worktree"`
 	Session  string `json:"session"`
-}
-
-// ReadSource selects which text `herdr pane read` returns.
-type ReadSource string
-
-// The sources herdr accepts (measured from `herdr pane read --help`).
-const (
-	ReadVisible         ReadSource = "visible"
-	ReadRecent          ReadSource = "recent"
-	ReadRecentUnwrapped ReadSource = "recent-unwrapped"
-	ReadDetection       ReadSource = "detection"
-)
-
-func (s ReadSource) valid() bool {
-	switch s {
-	case ReadVisible, ReadRecent, ReadRecentUnwrapped, ReadDetection:
-		return true
-	}
-	return false
 }

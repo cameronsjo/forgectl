@@ -31,8 +31,8 @@ func TestErrorEnvelopeBecomesTypedError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ce := &exec.CommandError{Name: Binary, Args: []string{"tab", "list", "--workspace", "wNOPE"}, ExitCode: 1, Stderr: string(stderr)}
-	_, gotErr := New(runnerFor("", ce)).Tabs(context.Background(), "wNOPE")
+	ce := &exec.CommandError{Name: Binary, Args: []string{"pane", "list"}, ExitCode: 1, Stderr: string(stderr)}
+	_, gotErr := New(runnerFor("", ce)).Panes(context.Background())
 	var he *Error
 	if !errors.As(gotErr, &he) {
 		t.Fatalf("err = %v, want *Error", gotErr)
@@ -44,7 +44,7 @@ func TestErrorEnvelopeBecomesTypedError(t *testing.T) {
 
 func TestServerNotRunningIsATypedError(t *testing.T) {
 	ce := &exec.CommandError{Name: Binary, ExitCode: 1, Stderr: `{"id":"cli:workspace:list","error":{"code":"server_not_running","message":"no herdr server is running at /nonexistent/herdr.sock"}}`}
-	_, err := New(runnerFor("", ce)).Workspaces(context.Background())
+	_, err := New(runnerFor("", ce)).Panes(context.Background())
 	var he *Error
 	if !errors.As(err, &he) || he.Code != "server_not_running" {
 		t.Fatalf("err = %v, want *Error server_not_running", err)
@@ -65,7 +65,7 @@ func TestUnparsableStderrStaysTheWrappedCommandError(t *testing.T) {
 		{"two objects", &exec.CommandError{Name: Binary, ExitCode: 1, Stderr: good + "\n" + good}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := New(runnerFor("", tt.ce)).Workspaces(context.Background())
+			_, err := New(runnerFor("", tt.ce)).Panes(context.Background())
 			var he *Error
 			if errors.As(err, &he) {
 				t.Fatalf("got *Error %+v, want the wrapped *exec.CommandError", he)
@@ -82,16 +82,15 @@ func TestErrorTextCarriesNoControlCharacters(t *testing.T) {
 	// herdr can echo a pane-controlled value in a message; a decoded \u001b must not
 	// reach a terminal that prints the error.
 	ce := &exec.CommandError{Name: Binary, ExitCode: 1, Stderr: `{"error":{"code":"x\u001by","message":"a\u001b[31mred\u0007\nb"}}`}
-	_, err := New(runnerFor("", ce)).Workspaces(context.Background())
+	_, err := New(runnerFor("", ce)).Panes(context.Background())
 	var he *Error
 	if !errors.As(err, &he) {
 		t.Fatalf("err = %v, want *Error", err)
 	}
-	for _, s := range []string{he.Error(), (&Declined{TabID: "w1:t\u001b1", Reason: "r\u001b[0m\n"}).Error()} {
-		for _, r := range s {
-			if unicode.IsControl(r) {
-				t.Errorf("%q contains control character %U", s, r)
-			}
+	s := he.Error()
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			t.Errorf("%q contains control character %U", s, r)
 		}
 	}
 	if he.Code != "x\x1by" {
@@ -101,7 +100,7 @@ func TestErrorTextCarriesNoControlCharacters(t *testing.T) {
 
 func TestErrorUnwrapsToTheCommandError(t *testing.T) {
 	ce := &exec.CommandError{Name: Binary, ExitCode: 1, Stderr: `{"error":{"code":"tab_not_found","message":"m"}}`}
-	_, err := New(runnerFor("", ce)).Workspaces(context.Background())
+	_, err := New(runnerFor("", ce)).Panes(context.Background())
 	var got *exec.CommandError
 	if !errors.As(err, &got) || got != ce {
 		t.Fatalf("errors.As(*exec.CommandError) = %v, want the original", got)
@@ -144,22 +143,21 @@ func TestEnvelopeFromAKilledChildIsNotHerdrsRefusal(t *testing.T) {
 
 func TestRunnerErrorWithoutCommandErrorIsWrappedNotSwallowed(t *testing.T) {
 	sentinel := errors.New("herdr not found on PATH")
-	_, err := New(runnerFor("", sentinel)).Workspaces(context.Background())
+	_, err := New(runnerFor("", sentinel)).Panes(context.Background())
 	if !errors.Is(err, sentinel) {
 		t.Fatalf("err = %v, want it to wrap the runner error", err)
 	}
 }
 
-// herdr error text renders its argv through redact.Args and CheckFork's
-// stderr through redact.Text (#782): forgectl builds every herdr argv today,
-// so this pins the path a future user-supplied id or label would take.
+// herdr error text renders its argv through redact.Args (#782): forgectl builds
+// every herdr argv today, so this pins the path a future user-supplied id or
+// label would take.
 //
 // Mutation that turns it red: make argvText a raw strings.Join (the classify
-// and decode rows show the token), or drop redact.Text from CheckFork's exit
-// arm (the probe row shows it).
+// and decode rows show the token).
 func TestHerdrErrorTextRedactsArgvAndStderr(t *testing.T) {
 	const secret = "SEKRIT-herdr-782" //nolint:gosec // G101: a fake credential the test plants
-	args := []string{"tab", "move", "--token", secret}
+	args := []string{"pane", "get", "--token", secret}
 
 	if err := classify(args, errors.New("boom")); strings.Contains(err.Error(), secret) {
 		t.Errorf("classify: %q carries the credential", err)
@@ -169,13 +167,6 @@ func TestHerdrErrorTextRedactsArgvAndStderr(t *testing.T) {
 	}
 	if _, err := read[struct{}](context.Background(), New(runnerFor(`{"id":1}`, nil)), args...); err == nil || strings.Contains(err.Error(), secret) {
 		t.Errorf("read missing result: %v (want an error without the credential)", err)
-	}
-
-	stderr := "error: Authorization: Bearer " + secret
-	probe := runnerFor("", &exec.CommandError{Name: Binary, ExitCode: 3, Stderr: stderr})
-	err := CheckFork(context.Background(), probe)
-	if err == nil || strings.Contains(err.Error(), secret) {
-		t.Errorf("CheckFork: %v (want an error without the credential)", err)
 	}
 }
 
@@ -190,7 +181,7 @@ func TestErrorMessageIsRedacted(t *testing.T) {
 	const secret = "SEKRIT-herdr-816" //nolint:gosec // G101: a fake credential the test plants
 	env := `{"error":{"code":"bad_request","message":"kept line\nAuthorization: Bearer ` + secret + `"}}`
 	ce := &exec.CommandError{Name: Binary, ExitCode: 1, Stderr: env}
-	_, err := New(runnerFor("", ce)).Workspaces(context.Background())
+	_, err := New(runnerFor("", ce)).Panes(context.Background())
 	var he *Error
 	if !errors.As(err, &he) {
 		t.Fatalf("err = %v, want *Error", err)
@@ -200,47 +191,22 @@ func TestErrorMessageIsRedacted(t *testing.T) {
 	}
 }
 
-// TestErrorFieldsHoldRedactedText is #941: Message and Reason are exported
-// and were stored raw, redacted only by Error(), so %#v, a log of the struct,
-// or a future reader of the field showed herdr's text. They are stored
-// redacted now; a line without a credential shape survives.
+// TestErrorFieldsHoldRedactedText is #941: Message is exported and was stored
+// raw, redacted only by Error(), so %#v, a log of the struct, or a future
+// reader of the field showed herdr's text. It is stored redacted now; a line
+// without a credential shape survives.
 //
-// Mutation that turns it red: store r.Message raw in refusal
-// (the Message row), or mr.Reason raw in MoveTab (the Reason row).
+// Mutation that turns it red: store r.Message raw in refusal.
 func TestErrorFieldsHoldRedactedText(t *testing.T) {
 	const secret = "SEKRIT-herdr-941" //nolint:gosec // G101: a fake credential the test plants
 	env := `{"error":{"code":"bad_request","message":"kept line\nAuthorization: Bearer ` + secret + `"}}`
-	_, err := New(runnerFor("", &exec.CommandError{Name: Binary, ExitCode: 1, Stderr: env})).Workspaces(context.Background())
+	_, err := New(runnerFor("", &exec.CommandError{Name: Binary, ExitCode: 1, Stderr: env})).Panes(context.Background())
 	var he *Error
 	if !errors.As(err, &he) {
 		t.Fatalf("err = %v, want *Error", err)
 	}
 	if got := fmt.Sprintf("%#v", he); strings.Contains(got, secret) || !strings.Contains(he.Message, "kept line") {
 		t.Errorf("Message row: %%#v = %s; want the credential line withheld and the other kept", got)
-	}
-
-	out := `{"id":"1","result":{"move_result":{"changed":false,"reason":"last_tab_in_workspace\nAuthorization: Bearer ` + secret + `"}}}`
-	_, err = New(runnerFor(out, nil)).MoveTab(context.Background(), "w1:t1", ToIndex(0))
-	var d *Declined
-	if !errors.As(err, &d) {
-		t.Fatalf("MoveTab err = %v, want *Declined", err)
-	}
-	if got := fmt.Sprintf("%#v", d); strings.Contains(got, secret) || !strings.Contains(d.Reason, "last_tab_in_workspace") {
-		t.Errorf("Reason row: %%#v = %s; want the credential line withheld and the reason code kept", got)
-	}
-}
-
-// TestDeclinedReasonIsRedacted is #832 item 7: Declined.Reason rendered
-// through printable only, while (*Error).Error already redacted Message. A
-// credential herdr put in the reason is now withheld, and a line without a
-// credential shape survives.
-//
-// Mutation: drop redact.Text from (*Declined).Error and the secret shows.
-func TestDeclinedReasonIsRedacted(t *testing.T) {
-	const secret = "SEKRIT-herdr-832" //nolint:gosec // G101: a fake credential the test plants
-	got := (&Declined{TabID: "w1:t1", Reason: "last_tab_in_workspace\nAuthorization: Bearer " + secret}).Error()
-	if strings.Contains(got, secret) || !strings.Contains(got, "last_tab_in_workspace") {
-		t.Errorf("Declined.Error() = %q; want the credential line withheld and the reason code kept", got)
 	}
 }
 
@@ -254,35 +220,25 @@ func TestDeclinedReasonIsRedacted(t *testing.T) {
 func TestErrorTextEscapesFormatCharacters(t *testing.T) {
 	const planted = "a\u202eb\u2066c\u200bd\u2060e\ufeff"
 	ce := &exec.CommandError{Name: Binary, ExitCode: 1, Stderr: `{"error":{"code":"x\u202ey","message":"` + planted + `"}}`}
-	_, err := New(runnerFor("", ce)).Workspaces(context.Background())
+	_, err := New(runnerFor("", ce)).Panes(context.Background())
 	var he *Error
 	if !errors.As(err, &he) {
 		t.Fatalf("err = %v, want *Error", err)
 	}
-	probeErr := probe(context.Background(), runnerFor("", &exec.CommandError{Name: Binary, ExitCode: 1, Stderr: planted}), envOf(inPane), statSocket)
-	if probeErr == nil {
-		t.Fatal("probe: exit 1 accepted")
+	s := he.Error()
+	for _, r := range s {
+		if unicode.Is(unicode.Cf, r) || unicode.IsControl(r) {
+			t.Errorf("Error: %q carries %U raw", s, r)
+		}
 	}
-	for name, s := range map[string]string{
-		"Error":    he.Error(),
-		"Declined": (&Declined{TabID: "w1:\u202et1", Reason: planted}).Error(),
-		"probe":    probeErr.Error(),
-	} {
-		for _, r := range s {
-			if unicode.Is(unicode.Cf, r) || unicode.IsControl(r) {
-				t.Errorf("%s: %q carries %U raw", name, s, r)
-			}
-		}
-		if !strings.Contains(s, `\u202e`) {
-			t.Errorf("%s: %q does not show the override as an escape", name, s)
-		}
+	if !strings.Contains(s, `\u202e`) {
+		t.Errorf("Error: %q does not show the override as an escape", s)
 	}
 }
 
-// TestHerdrTextIsCapped is #837: Error.Message, Error.Code and
-// Declined.Reason were escaped but not capped, bounded only by exec's 64 KiB
-// stderr tail. Each now stops at herdrTextMaxRunes and says so; the head
-// survives.
+// TestHerdrTextIsCapped is #837: Error.Message and Error.Code were escaped
+// but not capped, bounded only by exec's 64 KiB stderr tail. Each now stops
+// at herdrTextMaxRunes and says so; the head survives.
 //
 // Mutation: make printableMax return termsafe.SafeLine(s) and every row
 // renders the whole 100k-rune field.
@@ -291,7 +247,6 @@ func TestHerdrTextIsCapped(t *testing.T) {
 	for name, got := range map[string]string{
 		"Message": (&Error{Code: "bad_request", Message: long}).Error(),
 		"Code":    (&Error{Code: long, Message: "m"}).Error(),
-		"Reason":  (&Declined{TabID: "w1:t1", Reason: long}).Error(),
 	} {
 		if n := utf8.RuneCountInString(got); n > 2*herdrTextMaxRunes+100 {
 			t.Errorf("%s: error text is %d runes; want at most about %d", name, n, herdrTextMaxRunes)

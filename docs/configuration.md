@@ -27,7 +27,7 @@ The settings an environment variable can supply print in one more block, as the 
 
 `sessions.dsn` renders as `(redacted)`; its `(set)`/`(default)` marker is the useful signal and a connection string can carry a password. `launch.defaults.env` and `proxy.profiles` render their **key names only** for the same reason — they hold arbitrary environment values or credential-bearing proxy URLs. `forgectl launch which` applies the same policy to the launch map. `proxy.launch_profile` is a profile **name**, not a value, so it renders plain while the profile it names stays redacted.
 
-Proxy values reach exactly two forgectl outputs, both purpose-built and neither a display surface: the `proxy use` shell protocol, and the environment of a harness started with `proxy.launch_profile` set — both described in the [proxy](commands/proxy.md) doc. Capture the shell protocol through the wrapper rather than displaying it. Note what the second one implies: a launched agent can read its own environment, so every proxy value is readable by the harness and anything it runs. A `forgectl pr` review receives the same values, so a launch profile whose proxy URL carries `user:pass@` is refused.
+Proxy values reach only the environment of a harness started with `proxy.launch_profile` set — never a display surface (`forgectl config`, `launch which`, or `--dry-run`). Note what that implies: a launched agent can read its own environment, so every proxy value is readable by the harness and anything it runs. A `forgectl pr` review receives the same values, so a launch profile whose proxy URL carries `user:pass@` is refused.
 
 `--json` emits the same information machine-readably and is the stable surface — the human rendering may reflow.
 
@@ -45,14 +45,12 @@ Several command groups own their own config section, documented alongside that c
 - [`resume`](commands/resume.md) — session resume across repos; `[[resume.on_update]]`, the hooks fired when claude updates
 - [`launch`](commands/launch.md) — `[launch]`, per-project Claude Code / Codex / Pi profiles, `[launch.worker]`, declarative `[launch.roles.<name>]` role profiles (`--role <name>`), and `[launch.harnesses.<name>]` for other agent CLIs
 - [`pr`](commands/pr.md) — `[pr]`, the clean-room reviewer's own posture
-- [`proxy`](commands/proxy.md) — `[proxy.profiles]`, named profiles; `launch_profile` applies one to every launch
+- `proxy` — `[proxy.profiles.<name>]` (`http_proxy`, `https_proxy`, `no_proxy`), named proxy profiles; `[proxy] launch_profile` applies one to every launch, resume, surface launch, and PR review
 - [`projects` and `review`](commands/projects-and-review.md) — `[projects]`, `[[projects.wings]]`, `[review]`, `[github]`, whose repos get enumerated and where clones land
 - [`github_cache`](github-cache.md#what-reads-through-it) — `[github_cache]`, `pr_ttl_seconds` (default 60) and `repo_ttl_seconds` (default 300): how long `pr dash`, `status` and `projects list` reuse a saved GitHub result. A value outside 1 to 86400 makes the file invalid
-- [`bench`](commands/bench.md) — `[bench]`, interop with the local dev services
-- [`k8s`](commands/k8s.md) — bounded, terminal-safe log streaming
+- `bench` — `[bench]`, interop with local dev services (`hearth_dir`, `chronicle_dir`, `otlp_endpoint`, `otlp_protocol`, and `telemetry` to inject OTLP variables into launched sessions)
 - [`docs`](commands/docs.md) — `[docs]`, local markdown reader
 - [`theme`](commands/theme.md) — `[theme]`, `[theme.colors]`, the palette every styled surface draws from
-- `herdr` — `[herdr.organize]` belonged to the removed `forgectl-herdr` plugin; a valid `[herdr.organize]` table in an existing config still loads and does nothing
 - [`desk`](commands/desk.md#forgectl-desk-add-file) — `[desk]`, `notify_herdr` and `notify_macos`: whether `desk add` signals the operator through herdr and macOS (both default on)
 - [`attention`](commands/attention.md#config) — `[attention]`, `worker_prefix` (default `cos-`): sessions whose names start with it are tagged `origin: worker`. A refused value exits 2 and names the key
 - [`sweep`](commands/sweep.md#config) — `[sweep]`, `owner`, `since` (YYYY-MM-DD), `briefs` (absolute path) and `reviewers` (cadence-review marker names that count, a claim filter): nothing is defaulted, and a missing key exits 2 and names it; `--owner`, `--since` and `--briefs` override the first three

@@ -6,8 +6,8 @@ holds the reference pages it links to, plus the supporting record — why
 decisions were made, what was explored, and how the running system is
 operated.
 
-- **[`commands/`](commands/)** — per-command deep dives (env, launch, k8s,
-  docs, [recipe](commands/recipe.md), [audit](commands/audit.md), …) split out of the README; the README keeps the full roster and
+- **[`commands/`](commands/)** — per-command deep dives (env, launch,
+  docs, [audit](commands/audit.md), …) split out of the README; the README keeps the full roster and
   usage summary.
 - **[`json-contract.md`](json-contract.md)** — what a `--json` verb writes to
   stderr when it exits non-zero, and the failure object's `code` strings.

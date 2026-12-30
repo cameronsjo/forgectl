@@ -49,18 +49,6 @@ const workflowScaffold = `
 strip_globs = [] # ADDED to quarantine.DefaultTargets; to narrow, set globs on the [[step]]
 `
 
-// netScaffold is the [net] section. Values mirror internal/net's own baked
-// constants (defaultProbeHost/-Port/-TTLSeconds/-TimeoutMs), so an untouched
-// scaffold is a no-op posture.
-const netScaffold = `
-# ── net: cached reachability probe (forgectl net) ───────────────────────────
-[net]
-probe_host  = "1.1.1.1" # baked default; public — set an internal-only host for an internal-network answer
-probe_port  = 443       # baked default
-ttl_seconds = 60        # cached result freshness window, seconds
-timeout_ms  = 1000      # probe dial timeout, milliseconds
-`
-
 // proxyScaffold names the schema without installing a machine-specific
 // endpoint. Profile values may contain credentials, so the example remains
 // commented and `forgectl config` exposes only configured profile names.
@@ -215,21 +203,6 @@ const themeScaffold = `
 # danger = { dark = "#e6a8a2", light = "#8a2418" } # table: per-mode override
 `
 
-// herdrScaffold is the [herdr.organize] section. The header is ACTIVE so the
-// section exists (an empty table decodes to no rules, which `forgectl herdr
-// organize` reports by pointing at this section instead of at init), and every
-// key stays commented: a rule names workspaces and paths that are one
-// machine's, so there is no default worth baking in.
-const herdrScaffold = `
-# ── herdr: group herdr tabs into workspaces (forgectl herdr organize) ───────
-[herdr.organize]
-# default = "misc"                     # workspace for tabs no rule matches; required once a rule exists
-# workspace_order = ["forge", "misc"]  # left-to-right order; a label with no workspace yet is skipped
-# [[herdr.organize.rule]]
-# glob      = "*/Projects/forge/* :: *"  # matched against "<cwd> :: <title>"; * also matches /
-# workspace = "forge"
-`
-
 // resumeScaffold is the [resume] section. The header is ACTIVE so the section
 // exists and `forgectl init` does not re-append it, and the one hook stays
 // commented: restart is the hook most operators want, but firing it is a
@@ -315,7 +288,6 @@ var initSections = []initSection{
 	{"", "host scalars", hostScalarsScaffold},
 	{"launch", "launch", launchScaffold},
 	{"workflow", "workflow", workflowScaffold},
-	{"net", "net", netScaffold},
 	{"proxy", "proxy", proxyScaffold},
 	{"bench", "bench", benchScaffold},
 	{"clean", "clean", cleanScaffold},
@@ -327,7 +299,6 @@ var initSections = []initSection{
 	{"docs", "docs", docsScaffold},
 	{"pr", "pr", prScaffold},
 	{"theme", "theme", themeScaffold},
-	{"herdr", "herdr", herdrScaffold},
 	{"resume", "resume", resumeScaffold},
 	{"desk", "desk", deskScaffold},
 	{"attention", "attention", attentionScaffold},

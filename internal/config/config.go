@@ -44,12 +44,7 @@ const logKeepDays = 7
 //	match = "~/Projects/minute"
 //	model = "sonnet"
 //
-//	[net]                # legacy reachability probe section (retained and ignored)
-//	probe_host = "1.1.1.1"           # baked default; public host
-//	probe_port = 443
-//	ttl_seconds = 60
-//	timeout_ms = 1000
-//	[proxy]              # forgectl proxy — named proxy profiles
+//	[proxy]              # named proxy profiles for launched sessions
 //	launch_profile = "work"   # applied to every launch/resume/surface launch
 //	[proxy.profiles.work]
 //	http_proxy  = "http://proxy.example:8080"
@@ -106,12 +101,6 @@ const logKeepDays = 7
 //	[theme.colors]
 //	accent = "#dbbb6f"                              # scalar: both modes
 //	danger = { dark = "#e6a8a2", light = "#8a2418" } # table: per mode
-//	[herdr.organize]     # forgectl herdr organize — group herdr tabs into workspaces
-//	default = "misc"                 # workspace for tabs no rule matches
-//	workspace_order = ["forge", "misc"]
-//	[[herdr.organize.rule]]
-//	glob      = "*/Projects/forge/* :: *"  # matched against "<cwd> :: <title>"
-//	workspace = "forge"
 //	[attention]          # forgectl attention — the per-machine attention queue
 //	worker_prefix = "cos-"           # sessions whose name starts with this are workers
 //	[sweep]              # forgectl sweep — the chief-of-staff ledger; nothing is defaulted
@@ -129,7 +118,6 @@ type Config struct {
 	LogFile   string          `toml:"log_file"`
 	Launch    LaunchConfig    `toml:"launch"`
 	Workflow  WorkflowConfig  `toml:"workflow"`
-	Net       NetConfig       `toml:"net"`
 	Proxy     ProxyConfig     `toml:"proxy"`
 	Bench     BenchConfig     `toml:"bench"`
 	Clean     CleanConfig     `toml:"clean"`
@@ -141,7 +129,6 @@ type Config struct {
 	Github    GithubConfig    `toml:"github"`
 	GhCache   GhCacheConfig   `toml:"github_cache"`
 	Theme     ThemeConfig     `toml:"theme"`
-	Herdr     HerdrConfig     `toml:"herdr"`
 	Resume    ResumeConfig    `toml:"resume"`
 	Desk      DeskConfig      `toml:"desk"`
 	Attention AttentionConfig `toml:"attention"`
@@ -163,9 +150,6 @@ type Config struct {
 	// (allow_dangr, macth) instead of silently applying the built-in value
 	// in its place (forgectl#1699).
 	launchUnknown []string
-	// herdrOrganizeSet records that [herdr.organize] is present in the file,
-	// even as an empty table (what `forgectl init` writes).
-	herdrOrganizeSet bool
 	// decodeDegraded records that the config file existed but failed to
 	// decode, so this Config may be missing sections the operator wrote.
 	// Host-sensitive consumers (projects, review) must refuse loudly rather
@@ -223,13 +207,6 @@ func (c Config) LaunchUnknownKeysWarning() string {
 // read, as dotted names. See LaunchUnknownKeysWarning.
 func (c Config) LaunchUnknownKeys() []string {
 	return slices.Clone(c.launchUnknown)
-}
-
-// HasHerdrOrganizeSection reports whether the file defines [herdr.organize],
-// even empty. `forgectl init` writes an empty one, and `herdr organize` words
-// its no-rules guidance differently once the section exists.
-func (c Config) HasHerdrOrganizeSection() bool {
-	return c.herdrOrganizeSet || !c.Herdr.Organize.IsZero()
 }
 
 // LaunchConfig is the [launch] section: base defaults plus directory-keyed
@@ -413,24 +390,8 @@ func (wc WorkflowConfig) IsZero() bool {
 	return len(wc.StripGlobs) == 0
 }
 
-// NetConfig is the legacy [net] section, retained so existing config.toml
-// files containing [net] continue to parse harmlessly without unrecognized-key
-// warnings after the reachability probe package was removed.
-type NetConfig struct {
-	ProbeHost  string `toml:"probe_host"`
-	ProbePort  int    `toml:"probe_port"`
-	TTLSeconds int    `toml:"ttl_seconds"`
-	TimeoutMs  int    `toml:"timeout_ms"`
-}
-
-// IsZero reports whether the [net] section was absent or empty.
-func (nc NetConfig) IsZero() bool {
-	return nc.ProbeHost == "" && nc.ProbePort == 0 && nc.TTLSeconds == 0 && nc.TimeoutMs == 0
-}
-
-// ProxyConfig is the [proxy] section: named profiles whose values are emitted
-// only by `forgectl proxy use NAME` for a shell wrapper to capture and eval,
-// or injected into a launched harness's environment by LaunchProfile.
+// ProxyConfig is the [proxy] section: named profiles whose values are injected
+// into a launched harness's environment by LaunchProfile.
 // The generic config renderer deliberately exposes profile names but, because
 // Profiles is a map, applies its map-value redaction policy to every value.
 type ProxyConfig struct {
@@ -1292,7 +1253,6 @@ func DecodeStrict(data []byte) (Config, error) {
 	}
 	meta, err := toml.Decode(string(data), &cfg)
 	cfg.launchSet = meta.IsDefined("launch")
-	cfg.herdrOrganizeSet = meta.IsDefined("herdr", "organize")
 	cfg.Surface.Identity.set = meta.IsDefined("surface", "identity")
 	for _, k := range meta.Undecoded() {
 		// A top-level on_update table is collected too, so Validate can point
@@ -1368,7 +1328,7 @@ func Validate() error {
 
 // ValidatePath strictly decodes the already-resolved config path, then asks
 // each section that owns a semantic rule to check itself — [docs], [proxy],
-// [herdr.organize], [surface.identity], [resume], [schedule], and [theme]. log_level and
+// [surface.identity], [resume], [schedule], and [theme]. log_level and
 // [github_cache] are checked by the decode itself. A missing file remains valid and selects built-in defaults.
 //
 // The semantic half is the point for `launch doctor`: a config can decode
@@ -1390,9 +1350,6 @@ func ValidatePath(path string) error {
 		return err
 	}
 	if err := cfg.Proxy.Validate(); err != nil {
-		return err
-	}
-	if err := cfg.Herdr.Organize.Validate(); err != nil {
 		return err
 	}
 	if err := cfg.Surface.Identity.Validate(); err != nil {
@@ -1559,25 +1516,9 @@ func pruneOldLogs(dir string) {
 	pruneLogsMatching(dir, "forgectl-", ".log", "2006-01-02")
 }
 
-// PruneUpdateLogs deletes update-YYYYMMDD-HHMMSS.log files in dir that are
-// older than logKeepDays days — `forgectl update`'s equivalent of
-// pruneOldLogs above, since its transcript logs use their own timestamped
-// naming (one file per run, not one per day) rather than the daily-rotated
-// scheme. Exported (unlike pruneOldLogs) because the update-logs directory
-// is opened from internal/cli, not this package; errors are silently
-// ignored — log pruning is never fatal. Safe to call regardless of whether
-// dir is the default (UpdateLogDir()) or a user override ([update] log_dir):
-// it only ever touches files matching this exact pattern, never anything
-// else that might share the directory.
-func PruneUpdateLogs(dir string) {
-	pruneLogsMatching(dir, "update-", ".log", "20060102-150405")
-}
-
 // pruneLogsMatching deletes files in dir named prefix+<timestamp>+suffix
-// whose embedded timestamp (parsed per layout) is older than logKeepDays —
-// the shared body behind pruneOldLogs (daily forgectl-*.log) and
-// PruneUpdateLogs (per-run update-*.log), which differ only in naming
-// scheme. Errors are silently ignored — log pruning is never fatal.
+// whose embedded timestamp (parsed per layout) is older than logKeepDays.
+// Errors are silently ignored — log pruning is never fatal.
 func pruneLogsMatching(dir, prefix, suffix, layout string) {
 	cutoff := time.Now().AddDate(0, 0, -logKeepDays)
 	entries, err := os.ReadDir(dir)
@@ -1664,35 +1605,6 @@ func TrustStorePath() (string, error) {
 		return "", err
 	}
 	return filepath.Join(dir, "trust.toml"), nil
-}
-
-// UpdateLogDir returns the default directory for `forgectl update`'s
-// timestamped transcript logs: <os.UserConfigDir()>/forgectl/update-logs
-// (macOS: ~/Library/Application Support/forgectl/update-logs; Linux:
-// ~/.config/forgectl/update-logs). It derives from the same configDir()
-// base as every other forgectl path, so it never drifts from them. [update]
-// log_dir overrides this; callers should prefer that when set.
-func UpdateLogDir() (string, error) {
-	dir, err := configDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "update-logs"), nil
-}
-
-// DockerLastTagPath returns the on-disk path for the `forgectl docker`
-// last-built-tag cache: <os.UserConfigDir()>/forgectl/docker-lasttag (macOS:
-// ~/Library/Application Support/forgectl/docker-lasttag; Linux:
-// ~/.config/forgectl/docker-lasttag). It derives from the same configDir()
-// base as ConfigPath and WorkflowsDir, so all three never drift. `run`/`shell`
-// read this to reuse the tag `build` most recently produced when --tag is
-// omitted.
-func DockerLastTagPath() (string, error) {
-	dir, err := configDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "docker-lasttag"), nil
 }
 
 // PrReviewedPath returns the on-disk path for the `forgectl pr` reviewed-state
