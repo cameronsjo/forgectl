@@ -22,6 +22,34 @@ func loginFake(out string, err error) *exec.FakeRunner {
 	}
 }
 
+func TestValidViewerLoginAndViewerLogin(t *testing.T) {
+	for _, ok := range []string{"me", "octo", "mona-cat_octo", "User-42"} {
+		if !ValidViewerLogin(ok) {
+			t.Errorf("ValidViewerLogin(%q) = false, want true", ok)
+		}
+	}
+	for _, bad := range []string{"", "-flag", ".", "..", "a.b", "a b", "x\"y", strings.Repeat("a", 65)} {
+		if ValidViewerLogin(bad) {
+			t.Errorf("ValidViewerLogin(%q) = true, want false", bad)
+		}
+	}
+
+	fake := &exec.FakeRunner{RunFunc: func(name string, args []string) (string, error) {
+		if name == "gh" && strings.Join(args, " ") == "api graphql --hostname ghe.example.com -f query=query { viewer { login } }" {
+			return `{"data":{"viewer":{"login":"mona-cat_octo"}}}`, nil
+		}
+		return "", errors.New("unexpected: " + name + " " + strings.Join(args, " "))
+	}}
+	login, err := ViewerLogin(t.Context(), Runner(fake, "ghe.example.com"), "")
+	if err != nil || login != "mona-cat_octo" {
+		t.Fatalf("ViewerLogin = %q, %v; want mona-cat_octo, nil", login, err)
+	}
+	call := fake.Last()
+	if call.Env["GH_HOST"] != "ghe.example.com" || len(call.UnsetEnv) == 0 {
+		t.Errorf("ViewerLogin did not pin GH_HOST and scrub tokens on enterprise host: env=%v unset=%v", call.Env, call.UnsetEnv)
+	}
+}
+
 func TestValidOwner(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cameronsjo/forgectl/internal/lazyregexp"
+	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
 // ChecklistItem is one unchecked "- [ ]" item of a checklist.
@@ -330,16 +331,11 @@ func plainText(s string) string {
 	return strings.Join(strings.Fields(text.String()), " ")
 }
 
-// cleanText is s with \n line ends and no other control or format
+// cleanText is s with \n line ends and no other control or invisible format
 // character, tabs aside.
 func cleanText(s string) string {
 	s = strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
-	return strings.Map(func(r rune) rune {
-		if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Cf, r)) {
-			return -1
-		}
-		return r
-	}, s)
+	return termsafe.StripFormatKeeping(s, true, true)
 }
 
 // expandTabs turns the tabs that indent a line into four-column stops.

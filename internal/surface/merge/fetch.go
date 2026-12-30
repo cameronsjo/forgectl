@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/githubauth"
 )
 
 // The fetch side: every read Facts needs, through one gh runner the caller
@@ -42,9 +43,8 @@ type Snapshot struct {
 }
 
 func (r Reader) graphQL(ctx context.Context, query string, vars ...string) ([]byte, error) {
-	args := []string{"api", "graphql", "--hostname", Host, "-f", "query=" + query}
-	args = append(args, vars...)
-	out, err := r.GH.Run(ctx, "gh", args...)
+	gh := githubauth.Runner(r.GH, Host)
+	out, err := gh.Run(ctx, "gh", githubauth.GraphQLArgs(Host, append([]string{"-f", "query=" + query}, vars...)...)...)
 	if err != nil {
 		return nil, fmt.Errorf("%w: gh api graphql: %w", ErrRead, err)
 	}
