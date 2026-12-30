@@ -80,8 +80,7 @@ func tabAllowsDanger(deps module.Deps, s resume.Session, flags resumeFlags) bool
 	if flags.noDanger {
 		return false
 	}
-	lc, _ := resolveLaunchConfig(deps.LegacyBoundary, deps.Cfg, "")
-	profile, err := launch.Resolve(lc, s.Cwd)
+	profile, err := launch.Resolve(deps.Cfg.Launch, s.Cwd)
 	return err == nil && profile.AllowDanger
 }
 
@@ -100,7 +99,7 @@ func checkTabSession(deps module.Deps, s resume.Session, flags resumeFlags) erro
 	quiet.SetOut(io.Discard)
 	quiet.SetErr(io.Discard)
 	flags.dryRun = true
-	return resumeSessionWith(quiet, deps.Cfg, deps.LegacyBoundary, s, flags)
+	return resumeSessionWith(quiet, deps.Cfg, nil, s, flags)
 }
 
 // resumeInHerdr opens each session in its own herdr-app tab. Nothing opens

@@ -83,12 +83,11 @@ func fangTrustsProbeFor(fangProbed bool, env theme.Env) bool {
 // osArgs is here for the same reason — Execute reads process argv directly,
 // which is the behavior under test, so the test has to be able to set it.
 var (
-	captureEnvSnapshot    = config.CaptureEnvSnapshot
-	prepareLegacyBoundary = config.PrepareLegacyMigrationBoundary
-	setupLogger           = config.SetupLogger
-	buildRoot             = defaultBuildRoot
-	buildRootArgs         []string
-	osArgs                = os.Args
+	captureEnvSnapshot = config.CaptureEnvSnapshot
+	setupLogger        = config.SetupLogger
+	buildRoot          = defaultBuildRoot
+	buildRootArgs      []string
+	osArgs             = os.Args
 )
 
 func defaultBuildRoot(deps module.Deps) *cobra.Command {
@@ -171,22 +170,12 @@ func execute(ctx context.Context) error {
 	// not fail the turn over it, the same exemption the config gate makes
 	// (#738). The hook then runs on built-in defaults with no legacy boundary;
 	// every other verb stops here, as before.
-	var legacyBoundary *config.LegacyMigrationBoundary
 	var cfg config.Config
-	defaultRoot := func() *cobra.Command { return buildRoot(productionDeps(config.Config{}, nil, io.Discard)) }
+	defaultRoot := func() *cobra.Command { return buildRoot(productionDeps(config.Config{}, io.Discard)) }
 	env, err := captureEnvSnapshot()
 	if err != nil {
 		if !invokesHookVerb(args) {
 			return preFangFailure(defaultRoot, args, WithExitCode(err, preFangUsageExit(args)))
-		}
-	} else if needsLegacyBoundary(args) {
-		legacyBoundary, err = prepareLegacyBoundary(env, config.NativeMigrationFS())
-		if err != nil {
-			return preFangFailure(defaultRoot, args, err)
-		}
-		defer legacyBoundary.Close() //nolint:errcheck
-		if legacyBoundary != nil && !errors.Is(legacyBoundary.Refusal, config.ErrLegacyPathControl) {
-			cfg = config.LoadPath(legacyBoundary.ConfigPath)
 		}
 	} else if configPath := envConfigPath(env); configPath != "" {
 		cfg = config.LoadPath(configPath)
@@ -196,7 +185,7 @@ func execute(ctx context.Context) error {
 
 	slog.Debug("Starting forgectl.", "version", meta.Version)
 	var themeWarning strings.Builder
-	deps := productionDeps(cfg, legacyBoundary, &themeWarning)
+	deps := productionDeps(cfg, &themeWarning)
 	buildRootArgs = args
 	root := buildRoot(deps)
 	buildRootArgs = nil
@@ -318,49 +307,18 @@ func canonicalVerb(root *cobra.Command, args []string) string {
 // wiring is assertable: a seam that production forgets to fill is a nil
 // interface a module would have to discover at its own call site. A bad [theme]
 // is named on themeWarn.
-func productionDeps(cfg config.Config, boundary *config.LegacyMigrationBoundary, themeWarn io.Writer) module.Deps {
+func productionDeps(cfg config.Config, themeWarn io.Writer) module.Deps {
 	return module.Deps{
 		Cfg:             cfg,
 		Runner:          exec.OSRunner{},
-		LegacyBoundary:  boundary,
 		SensitiveRunner: exec.NewOSSensitiveRunner(),
 		Theme:           resolveTheme(cfg, themeWarn),
 	}
 }
 
-// legacyBoundaryVerbs are the normalized top-level verbs (and group aliases)
-// whose execution can inspect or refuse over deps.LegacyBoundary
-// (~/.config/claunch/claunch.conf). Hook verbs (`resume snapshot`, `surface
-// event`) and stateless verbs (`--version`, `version`, `events`, `attention`,
-// …) skip legacy fd-pinning and TOML probing on startup.
-var legacyBoundaryVerbs = map[string]bool{
-	"launch": true, "cl": true,
-	"resume": true,
-	"doctor": true,
-	"config": true, "cfg": true,
-	"init": true,
-	"menu": true,
-}
-
-func needsLegacyBoundary(args []string) bool {
-	if invokesHookVerb(args) {
-		return false
-	}
-	first, _ := firstNonFlag(args)
-	if first == "" {
-		// Bare invoke (`forgectl`) can open the interactive hub menu, from
-		// which the operator may run launch, resume, config, init, or doctor.
-		// Flag-only invocations (`--version`, `-v`, `--help`, `-h`, `--skill`)
-		// never open the hub and never read LegacyBoundary.
-		return len(args) == 0
-	}
-	return legacyBoundaryVerbs[first]
-}
-
 // envConfigPath derives the config.toml path from an already-captured
-// EnvSnapshot when prepareLegacyBoundary is skipped, mirroring its
-// control-character refusal so a hostile $HOME or $XDG_CONFIG_HOME is never
-// opened.
+// EnvSnapshot, refusing control characters so a hostile $HOME or
+// $XDG_CONFIG_HOME is never opened.
 func envConfigPath(env config.EnvSnapshot) string {
 	for _, v := range []string{env.Home, env.XDGConfigHome, env.UserConfigHome} {
 		for _, r := range v {

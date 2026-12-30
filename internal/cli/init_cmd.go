@@ -351,7 +351,7 @@ var initModule = module.Manifest{
 // not already present in config.toml. It never overwrites or reflows a
 // section that's already there. --dry-run reports the same plan and writes
 // nothing (forgectl#1151).
-func newInitCmd(deps module.Deps) *cobra.Command {
+func newInitCmd(_ module.Deps) *cobra.Command {
 	var dryRun bool
 	cmd := &cobra.Command{
 		Use:   "init",
@@ -367,18 +367,9 @@ Next: forgectl doctor checks the workbench is wired.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			slog.Debug("Preparing to scaffold config.toml.")
-			if err := refuseConfigMutationForLegacyBoundary(deps.LegacyBoundary); err != nil {
+			path, err := config.ConfigPath()
+			if err != nil {
 				return termsafe.Error(err)
-			}
-			path := ""
-			if deps.LegacyBoundary != nil {
-				path = deps.LegacyBoundary.ConfigPath
-			} else {
-				var err error
-				path, err = config.ConfigPath()
-				if err != nil {
-					return termsafe.Error(err)
-				}
 			}
 			out := cmd.OutOrStdout()
 			if dryRun {

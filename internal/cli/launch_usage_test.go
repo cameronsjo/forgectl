@@ -119,7 +119,7 @@ func TestLaunchExec_ClassifiesEveryBranchWithoutReadingArgv(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			probe := installUsageProbe(t)
-			if err := launchExec(nil, usageConfig(t, tc.harness, true), tc.args); err != nil {
+			if err := launchExec(usageConfig(t, tc.harness, true), tc.args); err != nil {
 				t.Fatalf("launchExec: %v", err)
 			}
 			if len(probe.events) != 1 || probe.execs != 1 {
@@ -227,7 +227,7 @@ func TestLaunchExec_RecordFailureIsByteIdenticalToDisabled(t *testing.T) {
 	baselineProbe := installUsageProbe(t)
 	baseline := captureStdio(t, func() {
 		slog.SetDefault(debugLoggerToStderr())
-		if err := launchExec(nil, cfg, args); err != nil {
+		if err := launchExec(cfg, args); err != nil {
 			t.Errorf("disabled launchExec: %v", err)
 		}
 	})
@@ -251,7 +251,7 @@ func TestLaunchExec_RecordFailureIsByteIdenticalToDisabled(t *testing.T) {
 			probe.failWith = failure
 			got := captureStdio(t, func() {
 				slog.SetDefault(debugLoggerToStderr())
-				if err := launchExec(nil, enabled, args); err != nil {
+				if err := launchExec(enabled, args); err != nil {
 					t.Errorf("enabled launchExec: %v", err)
 				}
 			})
@@ -284,7 +284,7 @@ func TestLaunchExec_PreExecBlockersRecordZero(t *testing.T) {
 			probe := installUsageProbe(t)
 			cfg := usageConfig(t, tc.harness, true)
 			tc.mutate(&cfg)
-			if err := launchExec(nil, cfg, tc.args); err == nil {
+			if err := launchExec(cfg, tc.args); err == nil {
 				t.Fatal("launchExec succeeded; this case must refuse before exec")
 			}
 			if len(probe.events) != 0 || probe.execs != 0 {
@@ -297,7 +297,7 @@ func TestLaunchExec_PreExecBlockersRecordZero(t *testing.T) {
 
 func TestLaunchExec_DisabledRecordsNothingAndStillExecs(t *testing.T) {
 	probe := installUsageProbe(t)
-	if err := launchExec(nil, usageConfig(t, "claude", false), nil); err != nil {
+	if err := launchExec(usageConfig(t, "claude", false), nil); err != nil {
 		t.Fatalf("launchExec: %v", err)
 	}
 	if len(probe.enabled) != 1 || probe.enabled[0] {
@@ -350,7 +350,7 @@ func TestLaunchExec_StdoutTerminalDecidesAllowDanger(t *testing.T) {
 		for _, terminal := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/terminal=%t", tc.name, terminal), func(t *testing.T) {
 				got := pinLaunchStdoutTerminal(t, terminal)
-				if err := launchExec(nil, usageConfig(t, "claude", false), tc.args); err != nil {
+				if err := launchExec(usageConfig(t, "claude", false), tc.args); err != nil {
 					t.Fatalf("launchExec: %v", err)
 				}
 				if len(*got) == 0 {

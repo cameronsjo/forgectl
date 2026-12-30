@@ -162,8 +162,6 @@ forgectl launch agents --json      # pure passthrough (byte-clean); posture inje
 forgectl launch --here             # from a repo subfolder: stay put instead of starting claude at the root
 forgectl launch which              # show the profile resolved for the current directory (alias: config)
 forgectl launch init               # scaffold the [launch] section into config.toml
-forgectl launch migrate            # explicitly import an existing claunch.conf without retiring it
-forgectl launch init --from-claunch # deprecated alias for `launch migrate`
 forgectl launch edit               # open config.toml in $EDITOR
 forgectl launch doctor             # check harness availability + launch config validity
 

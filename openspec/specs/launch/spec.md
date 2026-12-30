@@ -125,16 +125,12 @@ forgectl SHALL choose the harness binary from the environment override (`FORGECT
 - **AND** no proxy value appears in the output
 
 ### Requirement: Unknown launch keys are named
-A key under `[launch]` that forgectl does not read MUST NOT pass silently. `forgectl launch` and `forgectl launch which` (with or without `--json`) SHALL name each such key on stderr and still run, and `forgectl launch doctor` MUST report a failing `config` check naming the keys and exit non-zero. When a legacy merge on the same run removed the keys from `config.toml`, the message MUST name the backup file that still holds them instead of pointing at `config.toml`.
+A key under `[launch]` that forgectl does not read MUST NOT pass silently. `forgectl launch` and `forgectl launch which` (with or without `--json`) SHALL name each such key on stderr and still run, and `forgectl launch doctor` MUST report a failing `config` check naming the keys and exit non-zero.
 
 #### Scenario: Misspelled allow_danger
 - **WHEN** `[launch.defaults]` sets `allow_dangr = false` and the operator runs `forgectl launch doctor`
 - **THEN** a failing check names `launch.defaults.allow_dangr`
 - **AND** doctor exits non-zero
-
-#### Scenario: Merge removes a misspelled key
-- **WHEN** `[launch.defaults]` sets `allow_dangr = false`, `claunch.conf` adds a key `config.toml` lacks, and the operator runs `forgectl launch which`
-- **THEN** stderr names `launch.defaults.allow_dangr` and the `config.toml.bak` file that still holds the line
 
 ### Requirement: Claude workers classify every shell command
 Every claude worker's `--settings` MUST carry `autoMode.classifyAllShell: true`, so an `auto` worker sends every shell command to Claude Code's classifier, including one an allow rule matches.
@@ -173,22 +169,6 @@ forgectl MUST record launches only when `[launch] usage_stats = true`. When on, 
 #### Scenario: Recorded row carries no context
 - **WHEN** collection is on and a launch execs claude
 - **THEN** the appended row holds only the seven named fields, with no directory, prompt, or argument
-
-### Requirement: Legacy claunch.conf migration is non-destructive
-On Unix, an automatic migration MUST refuse a `claunch.conf` that carries keys the launch schema does not model, leaving the source in place. Backups MUST never overwrite an existing `claunch.conf.bak`, and new config and backup files MUST be no broader than `0600`. `FORGECTL_SKIP_LEGACY_MIGRATE=1` SHALL select read-only fallback with no writes.
-
-#### Scenario: Unknown legacy key
-- **WHEN** `claunch.conf` holds a key with no `[launch]` field and the operator runs `forgectl launch migrate`
-- **THEN** the command names the key and exits non-zero
-- **AND** `claunch.conf` is left unchanged
-
-### Requirement: Legacy merge backs up config.toml before rewriting it
-A migration that merges into an existing `[launch]` table MUST first keep the previous `config.toml` bytes as `config.toml.bak`, never overwriting an existing one, and MUST leave `config.toml` and `claunch.conf` unchanged when it cannot.
-
-#### Scenario: Merge into an existing launch table
-- **WHEN** `config.toml` has a commented `[launch.defaults]` table and `claunch.conf` adds a key it lacks
-- **THEN** the previous `config.toml` is kept as `config.toml.bak` before the rewrite
-- **AND** the notice names that backup
 
 ### Requirement: Worker settings file merges into a claude worker's settings
 When `[launch.worker] settings` names a file (absolute, or `~/`-relative), a claude worker launch MUST read it as JSON and merge it into the worker's `--settings` document. A key forgectl already sets SHALL keep forgectl's value, and deny rules SHALL be the union of both lists. Codex and pi workers MUST NOT read the file.
@@ -379,7 +359,7 @@ When the first argument is listed in `passthrough_subcommands`, or is `--help`, 
 - **THEN** the argv is the `plan` arguments, then `-p hi`
 
 ### Requirement: Declared harness binary and file trust
-The binary SHALL be `bin` (absolute, or starting with `~/`), else the harness name on `PATH`. A launch MUST be refused when the config file that declares the harness is owned by someone other than the operator or root, or is writable by group or other, whether or not `bin` is set, and forgectl MUST NOT rewrite such a file. A legacy `claunch.conf` MUST NOT declare a harness.
+The binary SHALL be `bin` (absolute, or starting with `~/`), else the harness name on `PATH`. A launch MUST be refused when the config file that declares the harness is owned by someone other than the operator or root, or is writable by group or other, whether or not `bin` is set, and forgectl MUST NOT rewrite such a file.
 
 #### Scenario: Group-writable config
 - **WHEN** config.toml is group-writable and the profile's harness is a declared one with no `bin`

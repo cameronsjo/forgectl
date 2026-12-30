@@ -17,10 +17,9 @@ import (
 // installedVersionFn is the seam for resolving the installed harness version,
 // so a cli test does not depend on the developer's own claude install.
 var installedVersionFn = func(ctx context.Context, deps module.Deps) (string, error) {
-	lc, _ := resolveLaunchConfig(deps.LegacyBoundary, deps.Cfg, "")
 	// Same lookup `forgectl launch` uses, so FORGECTL_CLAUDE_BIN and
 	// [launch.defaults] binary_path are respected.
-	claudePath, err := launch.ClaudePath(lc.Defaults)
+	claudePath, err := launch.ClaudePath(deps.Cfg.Launch.Defaults)
 	if err != nil {
 		return "", fmt.Errorf("locate the claude binary: %w", err)
 	}

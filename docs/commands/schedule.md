@@ -40,7 +40,7 @@ dry_run = ["prune-notes", "/abs/notes", "--older-than", "14d", "--dry-run"]
 
 A job with an unknown key or a bad value stops every job, not only that one, and `forgectl doctor` fails on it: a misspelled `destructive` must not turn a dry run into a real one.
 
-`tick` and `run` refuse, with exit 2, to run jobs from a `config.toml` that someone else could have written: one that is not owned by you or root, or is writable by group or other. `doctor` fails on it. `forgectl init`, `launch init` and the `claunch.conf` migration will not rewrite such a file while it declares a job, because the rewrite makes it private and so trusted. Check that the jobs are yours, then run `chmod go-w` on the file.
+`tick` and `run` refuse, with exit 2, to run jobs from a `config.toml` that someone else could have written: one that is not owned by you or root, or is writable by group or other. `doctor` fails on it. `forgectl init` and `launch init` will not rewrite such a file while it declares a job, because the rewrite makes it private and so trusted. Check that the jobs are yours, then run `chmod go-w` on the file.
 
 Do not put a secret in `command` or `dry_run`: other processes can read an argv. `list` and `import` print an argument that looks like a credential as `[redacted-arg]`, but this is best effort: a password in a form forgectl does not know is printed as it is.
 

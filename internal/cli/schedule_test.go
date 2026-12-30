@@ -238,16 +238,10 @@ func TestConfigWritersKeepUntrustedJobsRefused(t *testing.T) {
 			return cmd.Execute()
 		},
 		"launch init": func(*testing.T) error {
-			cmd := newLaunchInitCmd(nil)
+			cmd := newLaunchInitCmd()
 			cmd.SetArgs(nil)
 			cmd.SetOut(&bytes.Buffer{})
 			return cmd.Execute()
-		},
-		"launch migrate": func(t *testing.T) error {
-			return migrateLegacyExplicit(scheduleLegacyBoundary(t), nativeMigrationTxnOps()).Err
-		},
-		"automatic merge": func(t *testing.T) error {
-			return migrateLegacyAutomatically(scheduleLegacyBoundary(t), config.Config{}, nativeMigrationTxnOps()).Err
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -274,29 +268,6 @@ func TestConfigWritersKeepUntrustedJobsRefused(t *testing.T) {
 			}
 		})
 	}
-}
-
-// scheduleLegacyBoundary adds a claunch.conf beside the fixture's config.toml.
-func scheduleLegacyBoundary(t *testing.T) *config.LegacyMigrationBoundary {
-	t.Helper()
-	path, err := config.ConfigPath()
-	if err != nil {
-		t.Fatal(err)
-	}
-	base := filepath.Dir(filepath.Dir(path))
-	legacy := filepath.Join(base, "claunch", "claunch.conf")
-	if err := os.MkdirAll(filepath.Dir(legacy), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(legacy, []byte("[defaults]\nmodel = \"sonnet\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	boundary, err := config.PrepareLegacyMigrationBoundary(config.EnvSnapshot{Home: os.Getenv("HOME"), XDGConfigHome: base, UserConfigHome: base}, config.NativeMigrationFS())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = boundary.Close() })
-	return boundary
 }
 
 // importOne previews one entry, as text and as JSON.

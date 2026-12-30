@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
 	"reflect"
 	"sort"
 	"strings"
@@ -179,7 +178,7 @@ func newConfigCmd(deps module.Deps) *cobra.Command {
 			cfg, rep := config.Describe()
 			entries := walkConfig(cfg, rep)
 			hosts := resolveHostView(cfg)
-			resolved := effectiveLaunchView(deps.LegacyBoundary, cfg, rep)
+			resolved := effectiveLaunchView(cfg, rep)
 			envResolved := resolveEnvView(cfg, deskGetenv)
 
 			if asJSON {
@@ -470,49 +469,18 @@ func resolveHostView(cfg config.Config) hostResolvedView {
 }
 
 // effectiveLaunchView is resolveLaunchView over the profile `forgectl launch`
-// would use. That is config.toml's [launch] section when it has one, with what
-// the next launch would merge into it from a legacy claunch.conf; else that
-// legacy file (forgectl#1702). It only reads: migrating the legacy file is the
-// launch verbs' job. A config.toml that did not parse keeps its
-// own partial values, because whether it has a [launch] section is unknown
-// and launch refuses to run on it.
-func effectiveLaunchView(boundary *config.LegacyMigrationBoundary, cfg config.Config, rep config.Report) launchResolvedView {
+// would use from config.toml's [launch] section (or built-in defaults).
+func effectiveLaunchView(cfg config.Config, rep config.Report) launchResolvedView {
 	src := launchConfigSource{Path: rep.Path, Note: "did not parse"}
 	switch {
 	case rep.PathErr != nil:
 		src.Note = "unavailable — built-in defaults"
 	case rep.DecodeErr == nil:
-		if merged, pending := pendingLegacyMerge(boundary, cfg); pending {
-			cfg.Launch, src.Note = merged, launchNoteMergePending
-		} else {
-			cfg.Launch, src = resolveLaunchConfigSource(boundary, cfg, "")
-		}
+		cfg.Launch, src = resolveLaunchConfigSource(cfg)
 	}
 	view := resolveLaunchView(cfg)
 	view.ConfigPath, view.ConfigNote = src.Path, src.Note
 	return view
-}
-
-// launchNoteMergePending is the note for a [launch] section shown with the
-// claunch.conf settings the next launch will merge into it.
-const launchNoteMergePending = "with claunch.conf, which the next launch merges in"
-
-// pendingLegacyMerge returns the [launch] profile the next launch would run
-// with after merging a legacy claunch.conf into config.toml's section, and
-// false when it would merge nothing: no section, no usable legacy file, a
-// legacy file forgectl refuses to migrate, a config.toml that fails the check
-// the migration runs first (launch then runs unmerged), or migration switched
-// off.
-func pendingLegacyMerge(boundary *config.LegacyMigrationBoundary, cfg config.Config) (config.LaunchConfig, bool) {
-	if os.Getenv(skipLegacyMigrateEnv) != "" || !cfg.HasLaunchSection() ||
-		boundary == nil || boundary.Refusal != nil || boundary.Source == nil || unsupportedFieldsCause(boundary) != nil {
-		return config.LaunchConfig{}, false
-	}
-	if config.ValidatePath(boundary.ConfigPath) != nil {
-		return config.LaunchConfig{}, false
-	}
-	merged, added := config.MergeLegacyIntoLaunch(cfg, boundary.Source.Launch)
-	return merged.WithBinaryTrustFrom(cfg.Launch), added > 0
 }
 
 // resolveLaunchView reproduces the pre-existing bespoke [launch] block: the
@@ -639,12 +607,6 @@ func renderConfigText(out io.Writer, entries []configEntry, rep config.Report, h
 	}
 
 	fmt.Fprintf(out, "\n[launch] resolved (built-in fallbacks and binary precedence applied)\n")
-	if resolved.ConfigNote == launchNoteMergePending {
-		_, _ = fmt.Fprintf(out, "  launch.config        %s (%s)\n", termsafe.QuotePath(resolved.ConfigPath), launchNoteMergePending)
-	}
-	if resolved.ConfigNote == launchNoteLegacy {
-		_, _ = fmt.Fprintf(out, "  launch.config        %s (legacy; config.toml has no [launch] section)\n", termsafe.QuotePath(resolved.ConfigPath))
-	}
 	_, _ = fmt.Fprintf(out, "  launch.harness       %s\n", safeTitle(resolved.Harness))
 	if resolved.Harness == "pi" && resolved.Provider != "" {
 		_, _ = fmt.Fprintf(out, "  launch.provider      %s\n", safeTitle(resolved.Provider))

@@ -12,7 +12,6 @@ import (
 	"github.com/charmbracelet/fang"
 	"github.com/spf13/cobra"
 
-	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
@@ -100,8 +99,6 @@ func TestUnknownVerbReturnsCobraError(t *testing.T) {
 // hands the same argv to the same execCommand a typed invocation uses —
 // launchIntercept and the extension rungs apply either way.
 func TestRunHubVerb_MatchesTypedDispatch(t *testing.T) {
-	t.Setenv(skipLegacyMigrateEnv, "1") // skip the migration side-effects; not what this test is about
-
 	deps := module.Deps{Runner: &exec.FakeRunner{}, Theme: theme.Default()}
 	argv := []string{"launch", "which"}
 
@@ -334,62 +331,6 @@ func TestTermsafeErrorHandler_CapsAWrappedPathError(t *testing.T) {
 	termsafeErrorHandler(&again, fang.Styles{}, termsafe.Error(wrapped))
 	if again.String() != got {
 		t.Errorf("root handler is not idempotent:\n%q\nthen\n%q", got, again.String())
-	}
-}
-
-func TestNeedsLegacyBoundary(t *testing.T) {
-	for _, tt := range []struct {
-		args []string
-		want bool
-	}{
-		{args: nil, want: true},
-		{args: []string{}, want: true},
-		{args: []string{"launch"}, want: true},
-		{args: []string{"launch", "--dry-run"}, want: true},
-		{args: []string{"cl", "which"}, want: true},
-		{args: []string{"--no-icons", "launch"}, want: true},
-		{args: []string{"resume"}, want: true},
-		{args: []string{"resume", "ls", "--json"}, want: true},
-		{args: []string{"doctor", "--json"}, want: true},
-		{args: []string{"config", "--json"}, want: true},
-		{args: []string{"cfg"}, want: true},
-		{args: []string{"init", "--dry-run"}, want: true},
-		{args: []string{"menu", "--json"}, want: true},
-		{args: []string{"resume", "snapshot", "--quiet"}, want: false},
-		{args: []string{"--no-icons", "resume", "snapshot"}, want: false},
-		{args: []string{"surface", "event", "--harness", "claude"}, want: false},
-		{args: []string{"events", "list", "--json"}, want: false},
-		{args: []string{"attention", "list", "--json"}, want: false},
-		{args: []string{"--version"}, want: false},
-		{args: []string{"-v"}, want: false},
-		{args: []string{"version"}, want: false},
-		{args: []string{"--help"}, want: false},
-		{args: []string{"projects", "list"}, want: false},
-	} {
-		if got := needsLegacyBoundary(tt.args); got != tt.want {
-			t.Errorf("needsLegacyBoundary(%q) = %v, want %v", tt.args, got, tt.want)
-		}
-	}
-}
-
-func TestExecute_StatelessVerbsSkipPrepareLegacyBoundary(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("XDG_CONFIG_HOME", "")
-
-	prevBoundary := prepareLegacyBoundary
-	t.Cleanup(func() { prepareLegacyBoundary = prevBoundary })
-	prepareLegacyBoundary = func(config.EnvSnapshot, config.MigrationFS) (*config.LegacyMigrationBoundary, error) {
-		t.Error("prepareLegacyBoundary ran for a stateless invocation")
-		return nil, errors.New("unexpected legacy boundary probe")
-	}
-
-	for _, argv := range [][]string{
-		{"--version"},
-		{"version"},
-		{"surface", "event"},
-	} {
-		withArgs(t, argv...)
-		_ = Execute(context.Background())
 	}
 }
 

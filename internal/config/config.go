@@ -355,21 +355,14 @@ type LaunchDefaults struct {
 	binaryTrust binaryTrust
 }
 
-// binaryTrust holds one verdict per harness binary key. A key a legacy file
-// filled in a merge carries the legacy refusal, whatever config.toml's own
-// verdict is.
+// binaryTrust holds one verdict per harness binary key.
 type binaryTrust struct{ claude, codex, pi, agy error }
-
-// ErrLegacyBinaryPath is the verdict on a binary path read from the legacy
-// claunch config: that reader cannot judge who could write the file, so a
-// path from it is refused rather than trusted.
-var ErrLegacyBinaryPath = errors.New("a binary path from the legacy claunch config is not judged for who could write the file; set it in [launch.defaults] in config.toml")
 
 // BinaryFileError says why the file the binary path for harness (claude,
 // codex, pi or agy) came from cannot be trusted to choose an executable to run:
-// owned by someone other than you or root, writable by group or other, or a
-// legacy file. Nil when it can, when no file was read, or for any other
-// harness. It was decided from the descriptor LoadPath read.
+// owned by someone other than you or root, or writable by group or other. Nil
+// when it can, when no file was read, or for any other harness. It was decided
+// from the descriptor LoadPath read.
 func (d LaunchDefaults) BinaryFileError(harness string) error {
 	switch harness {
 	case "claude":
@@ -382,58 +375,6 @@ func (d LaunchDefaults) BinaryFileError(harness string) error {
 		return d.binaryTrust.agy
 	}
 	return nil
-}
-
-// WithBinaryTrustFrom carries the verdicts of base (the Config as LoadPath
-// read it) onto lc, a launch profile rebuilt from a second decode of the same
-// file (the legacy migration re-reads config.toml under its lock and decodes
-// it without a verdict). A key with no verdict of its own takes base's when
-// both hold the same path; a key set to a path base does not hold, with no
-// verdict, has no known source and is refused like a legacy path.
-func (lc LaunchConfig) WithBinaryTrustFrom(base LaunchConfig) LaunchConfig {
-	carry := func(path, basePath string, own, baseTrust *error) {
-		if path == "" || *own != nil {
-			return
-		}
-		if path == basePath {
-			*own = *baseTrust
-			return
-		}
-		*own = ErrLegacyBinaryPath
-	}
-	d, b := &lc.Defaults, base.Defaults
-	carry(d.BinaryPath, b.BinaryPath, &d.binaryTrust.claude, &b.binaryTrust.claude)
-	carry(d.CodexBinaryPath, b.CodexBinaryPath, &d.binaryTrust.codex, &b.binaryTrust.codex)
-	carry(d.PiBinaryPath, b.PiBinaryPath, &d.binaryTrust.pi, &b.binaryTrust.pi)
-	carry(d.AgyBinaryPath, b.AgyBinaryPath, &d.binaryTrust.agy, &b.binaryTrust.agy)
-	lc.Harnesses = harnessesWithTrustFrom(lc.Harnesses, base.Harnesses)
-	return lc
-}
-
-// WithoutLegacyBinaryPaths returns lc without the binary paths that were read
-// from the legacy file, and the config keys it dropped. The legacy migration
-// renders from this, so it never copies a path nothing judged into a
-// config.toml that LoadPath would then trust.
-func (lc LaunchConfig) WithoutLegacyBinaryPaths() (LaunchConfig, []string) {
-	var dropped []string
-	drop := func(key string, path *string, trust error) {
-		if *path != "" && errors.Is(trust, ErrLegacyBinaryPath) {
-			*path = ""
-			dropped = append(dropped, key)
-		}
-	}
-	d := &lc.Defaults
-	drop("binary_path", &d.BinaryPath, d.binaryTrust.claude)
-	drop("codex_binary_path", &d.CodexBinaryPath, d.binaryTrust.codex)
-	drop("pi_binary_path", &d.PiBinaryPath, d.binaryTrust.pi)
-	drop("agy_binary_path", &d.AgyBinaryPath, d.binaryTrust.agy)
-	return lc, dropped
-}
-
-// untrustedLegacy marks every binary path in lc as read from the legacy file.
-func untrustedLegacy(lc LaunchConfig) LaunchConfig {
-	lc.Defaults.binaryTrust = binaryTrust{ErrLegacyBinaryPath, ErrLegacyBinaryPath, ErrLegacyBinaryPath, ErrLegacyBinaryPath}
-	return lc
 }
 
 // LaunchProject is one [[launch.project]] directory-keyed override block.
@@ -452,18 +393,7 @@ type LaunchProject struct {
 	AddDir             []string          `toml:"add_dir"`
 }
 
-// IsZero reports whether the [launch] section was absent or empty — the signal
-// the launcher uses to fall back to a legacy claunch.conf.
-//
-// A [launch.worker] table counts toward non-empty the same way usage_stats
-// does, below.
-//
-// usage_stats counts toward non-empty, which changes how one specific operator
-// is routed: someone holding both a claunch.conf and a config.toml containing
-// nothing but the opt-in used to get wholesale legacy import and now gets the
-// additive shadow-merge in MergeLegacyIntoLaunch. Every legacy setting survives
-// either route — the difference is which code path carries it, and that is
-// worth stating here because the opt-in reads like it should be inert.
+// IsZero reports whether the [launch] section was absent or empty.
 func (lc LaunchConfig) IsZero() bool {
 	return len(lc.Projects) == 0 && lc.Defaults.isZero() && lc.Worker.isZero() && len(lc.Roles) == 0 && len(lc.Harnesses) == 0 && !lc.UsageStats
 }
@@ -1870,136 +1800,39 @@ func ResumeStoreDir() (string, error) {
 	return filepath.Join(dir, "resume-sessions"), nil
 }
 
-// LegacyLaunchPath returns the legacy claunch config location, honoring
-// $XDG_CONFIG_HOME. Retained so `forgectl launch` keeps reading an existing
-// ~/.config/claunch/claunch.conf until the user migrates the profiles into the
-// [launch] section of config.toml (via `forgectl launch init`).
-func LegacyLaunchPath() (string, error) {
-	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
-		return filepath.Join(xdg, "claunch", "claunch.conf"), nil
-	}
+// EnvSnapshot captures the process environment inputs used to resolve the user
+// configuration directory at startup.
+type EnvSnapshot struct {
+	Home           string
+	XDGConfigHome  string
+	UserConfigHome string
+}
+
+// CaptureEnvSnapshot captures the inputs os.UserConfigDir uses before startup
+// loads config.toml.
+func CaptureEnvSnapshot() (EnvSnapshot, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", err
+		return EnvSnapshot{}, fmt.Errorf("resolve home directory: %w", err)
 	}
-	return filepath.Join(home, ".config", "claunch", "claunch.conf"), nil
-}
-
-// ErrNoLegacyLaunch signals that no legacy claunch.conf exists at the resolved
-// path — the expected "nothing to import / nothing to shadow" outcome, distinct
-// from a path-resolution or decode failure (which callers surface as real
-// errors). Test for it with errors.Is.
-var (
-	ErrNoLegacyLaunch   = errors.New("no legacy claunch.conf found")
-	ErrConfigNonRegular = errors.New("config path does not resolve to a regular file")
-)
-
-// LoadLegacyLaunch reads a legacy claunch.conf into a LaunchConfig — the same
-// TOML shape as [launch] ([defaults] + [[project]]) — and returns the resolved
-// legacy path alongside, so callers can report it without recomputing it via
-// LegacyLaunchPath(). The error distinguishes the three outcomes callers care
-// about: nil on success; ErrNoLegacyLaunch (wrapped with the path) when the file
-// is simply absent; and a wrapped path-resolution or decode error otherwise.
-// Its one caller, resolveLaunchConfig (cli/launch.go), is lenient: an absent
-// file is silent, and any other error is logged as a warning before it falls
-// through to config.toml.
-func LoadLegacyLaunch() (LaunchConfig, string, error) {
-	path, err := LegacyLaunchPath()
+	configHome, err := os.UserConfigDir()
 	if err != nil {
-		return LaunchConfig{}, "", fmt.Errorf("resolve legacy claunch path: %w", err)
+		return EnvSnapshot{}, fmt.Errorf("resolve user config directory: %w", err)
 	}
-	var lc LaunchConfig
-	if _, err := toml.DecodeFile(path, &lc); err != nil {
-		if os.IsNotExist(err) {
-			return LaunchConfig{}, path, fmt.Errorf("%w at %s", ErrNoLegacyLaunch, termsafe.QuotePath(path))
-		}
-		// A file that exists but cannot be read (EISDIR, EACCES, ELOOP) is an
-		// *os.PathError, which Scrub passes through with its path raw;
-		// termsafe.Error rebuilds it with the path quoted (#761).
-		cause := tomlerr.Scrub(err)
-		var pathErr *os.PathError
-		if errors.As(err, &pathErr) {
-			cause = termsafe.Error(err)
-		}
-		return LaunchConfig{}, path, fmt.Errorf("read legacy claunch.conf at %s: %w", termsafe.QuotePath(path), cause)
-	}
-	return untrustedLegacy(stripLegacyUsageOptIn(lc)), path, nil
+	return EnvSnapshot{
+		Home:           home,
+		XDGConfigHome:  os.Getenv("XDG_CONFIG_HOME"),
+		UserConfigHome: configHome,
+	}, nil
 }
 
-// MergeLegacyIntoLaunch performs the additive-only merge behind the
-// shadow-scenario auto-migration (#114): legacy claunch.conf fields are
-// folded into cfg.Launch only where the corresponding config.toml field is
-// still zero-valued, and legacy [[project]] entries are appended only for
-// match paths not already present in [[launch.project]]. It never overwrites
-// or duplicates anything already set in [launch] — added counts how many
-// defaults fields and project entries actually came from legacy, so a caller
-// can tell "nothing new" (0, the legacy file is fully superseded) from a real
-// merge.
-func MergeLegacyIntoLaunch(cfg Config, legacy LaunchConfig) (merged LaunchConfig, added int) {
-	merged = cfg.Launch
-	d := &merged.Defaults
-	l := legacy.Defaults
+// LegacyMigrationBoundary is an inert compatibility stub retained so callers
+// still carrying a nil pointer parameter compile cleanly after claunch.conf
+// migration retirement.
+type LegacyMigrationBoundary struct{}
 
-	fillString := func(dst *string, src string) {
-		if *dst == "" && src != "" {
-			*dst = src
-			added++
-		}
-	}
-	fillString(&d.Harness, l.Harness)
-	fillString(&d.Model, l.Model)
-	fillString(&d.Provider, l.Provider)
-	fillString(&d.Effort, l.Effort)
-	fillString(&d.PermissionMode, l.PermissionMode)
-	fillString(&d.ApprovalPolicy, l.ApprovalPolicy)
-	fillString(&d.Sandbox, l.Sandbox)
-	// A binary path filled from legacy carries the legacy refusal; one the
-	// config file already set keeps that file's own verdict.
-	fillBinary := func(dst *string, src string, trust *error) {
-		if *dst == "" && src != "" {
-			*trust = ErrLegacyBinaryPath
-		}
-		fillString(dst, src)
-	}
-	fillBinary(&d.BinaryPath, l.BinaryPath, &d.binaryTrust.claude)
-	fillBinary(&d.CodexBinaryPath, l.CodexBinaryPath, &d.binaryTrust.codex)
-	fillBinary(&d.PiBinaryPath, l.PiBinaryPath, &d.binaryTrust.pi)
-	fillBinary(&d.AgyBinaryPath, l.AgyBinaryPath, &d.binaryTrust.agy)
-
-	if d.AllowDanger == nil && l.AllowDanger != nil {
-		v := *l.AllowDanger
-		d.AllowDanger = &v
-		added++
-	}
-	if d.AgySkipPermissions == nil && l.AgySkipPermissions != nil {
-		v := *l.AgySkipPermissions
-		d.AgySkipPermissions = &v
-		added++
-	}
-	if len(d.Env) == 0 && len(l.Env) > 0 {
-		d.Env = l.Env
-		added++
-	}
-	if len(d.AddDir) == 0 && len(l.AddDir) > 0 {
-		d.AddDir = l.AddDir
-		added++
-	}
-
-	existing := make(map[string]bool, len(merged.Projects))
-	for _, p := range merged.Projects {
-		existing[p.Match] = true
-	}
-	for _, p := range legacy.Projects {
-		if existing[p.Match] {
-			continue
-		}
-		merged.Projects = append(merged.Projects, p)
-		existing[p.Match] = true
-		added++
-	}
-
-	return merged, added
-}
+// ErrConfigNonRegular signals a config path that is not a regular file.
+var ErrConfigNonRegular = errors.New("config path does not resolve to a regular file")
 
 // nopCloser is an io.Closer that does nothing — stdlib io.NopCloser wraps
 // io.Reader, not a generic Closer, so we keep this small private type.
