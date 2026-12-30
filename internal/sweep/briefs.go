@@ -15,6 +15,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/attention"
 	"github.com/cameronsjo/forgectl/internal/jsonl"
 	"github.com/cameronsjo/forgectl/internal/lazyregexp"
+	"github.com/cameronsjo/forgectl/internal/privdir"
 )
 
 const (
@@ -123,7 +124,7 @@ func openRegular(path string) (*os.File, os.FileInfo, bool) {
 	if err != nil || !li.Mode().IsRegular() {
 		return nil, nil, false
 	}
-	f, err := openNoBlock(path)
+	f, err := privdir.OpenNoBlock(path, true)
 	if err != nil {
 		return nil, nil, false
 	}

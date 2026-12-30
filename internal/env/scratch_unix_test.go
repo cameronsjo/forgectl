@@ -27,6 +27,8 @@ import (
 	"testing"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/cameronsjo/forgectl/internal/privdir"
 )
 
 const plantedIgnore = "a .gitignore this process did not write\n"
@@ -117,11 +119,11 @@ func setGoneSeam(t *testing.T) {
 // createAt creates an empty file name in the directory dirfd names: the
 // descriptor teardown's way to plant a late entry.
 func createAt(dirfd int, name string) error {
-	fd, err := openatCreate(dirfd, name, unix.O_EXCL|unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	f, err := privdir.OpenFile(dirfd, name, unix.O_EXCL|unix.O_WRONLY|unix.O_CREAT, 0o600)
 	if err != nil {
 		return err
 	}
-	return unix.Close(fd)
+	return f.Close()
 }
 
 // failRmdir makes both teardowns' rmdir fail with EIO, leaving the directory

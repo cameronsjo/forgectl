@@ -3,10 +3,11 @@
 package env
 
 import (
+	"context"
 	"errors"
 	"fmt"
-	"syscall"
 
+	"github.com/cameronsjo/forgectl/internal/privdir"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -73,10 +74,10 @@ func withFileLock(t Target, fn func() error) error {
 	}
 	defer func() { _ = f.Close() }()
 
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+	if err := privdir.FlockFile(context.Background(), f, true, 0, 0); err != nil {
 		return fmt.Errorf("lock %s: %w", termsafe.QuotePath(t.Rel()), termsafe.Error(err))
 	}
-	defer func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN) }()
+	defer func() { _ = privdir.UnlockFile(f) }()
 
 	// Under the lock and before fn creates any scratch of its own: see
 	// scanLeftovers for why both orderings matter.

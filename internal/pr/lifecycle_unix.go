@@ -13,8 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/sys/unix"
-
+	"github.com/cameronsjo/forgectl/internal/privdir"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -155,19 +154,14 @@ func (c *Client) withLifecycleLock(ctx context.Context, verb string, fn func() e
 			termsafe.QuotePath(c.sessionsDir), perm)
 	}
 	lockPath := filepath.Join(c.sessionsDir, lifecycleLockName)
-	fd, err := unix.Open(lockPath, unix.O_CREAT|unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	f, err := privdir.OpenLockPath(lockPath, 0o600)
 	if err != nil {
+		if errors.Is(err, privdir.ErrNotRegular) {
+			return fmt.Errorf("lifecycle lock %s is not a regular file; refusing", termsafe.QuotePath(lockPath))
+		}
 		return fmt.Errorf("open lifecycle lock %s: %w", termsafe.QuotePath(lockPath), err)
 	}
-	f := os.NewFile(uintptr(fd), lockPath)
 	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil {
-		return fmt.Errorf("stat lifecycle lock %s: %w", termsafe.QuotePath(lockPath), err)
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("lifecycle lock %s is not a regular file; refusing", termsafe.QuotePath(lockPath))
-	}
 	if c.afterLockOpen != nil {
 		c.afterLockOpen()
 	}
@@ -176,25 +170,16 @@ func (c *Client) withLifecycleLock(ctx context.Context, verb string, fn func() e
 	if wait <= 0 {
 		wait = defaultLockWait
 	}
-	deadline := time.Now().Add(wait)
-	for {
-		err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, unix.EWOULDBLOCK) && !errors.Is(err, unix.EAGAIN) {
-			return fmt.Errorf("lock %s: %w", termsafe.QuotePath(lockPath), err)
-		}
-		if time.Now().After(deadline) {
+	if err := privdir.FlockFile(ctx, f, true, wait, lockPollInterval); err != nil {
+		if errors.Is(err, privdir.ErrLockBusy) {
 			return &lockBusyError{path: lockPath, holder: readLockHolder(f), waited: wait}
 		}
-		select {
-		case <-ctx.Done():
+		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 			return ctx.Err()
-		case <-time.After(lockPollInterval):
 		}
+		return fmt.Errorf("lock %s: %w", termsafe.QuotePath(lockPath), err)
 	}
-	defer func() { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN) }()
+	defer func() { _ = privdir.UnlockFile(f) }()
 	if c.onLock != nil {
 		c.onLock(verb, "acquire")
 		defer c.onLock(verb, "release")

@@ -72,19 +72,15 @@ func TestOpenDirRoot_IsTheOnlyPathRootOpener(t *testing.T) {
 				if !hit {
 					return true
 				}
-				if isFunc && fd.Name.Name == "pinDirRoot" && fd.Recv == nil {
-					inPin++
-					return false
-				}
-				t.Errorf("%s: os.OpenRoot referenced in %s; open the directory with openDirRoot so a FIFO at the path cannot block it",
+				t.Errorf("%s: os.OpenRoot referenced in %s; open the directory with openDirRoot (privdir.OpenDirRoot) so a FIFO at the path cannot block it",
 					fset.Position(n.Pos()), where)
 				return false
 			}
 			ast.Inspect(d, visit)
 		}
 	}
-	if inPin != 1 {
-		t.Fatalf("found %d os.OpenRoot references in pinDirRoot, want 1; the check cannot see the open it guards", inPin)
+	if inPin != 0 {
+		t.Fatalf("found %d direct os.OpenRoot references, want 0 (delegated to privdir.OpenDirRoot)", inPin)
 	}
 }
 
@@ -134,18 +130,14 @@ func TestOpenChildDirRoot_IsTheOnlyChildRootOpener(t *testing.T) {
 				if pkg, ok := sel.X.(*ast.Ident); ok && osName != "" && isPackageOS(pkg, osName) {
 					return true
 				}
-				if isFunc && fd.Name.Name == "openChildDirRoot" && fd.Recv == nil {
-					inChild++
-					return true
-				}
-				t.Errorf("%s: Root.OpenRoot referenced in %s; open the child with openChildDirRoot so a FIFO at the name cannot block it",
+				t.Errorf("%s: Root.OpenRoot referenced in %s; open the child with openChildDirRoot (privdir.OpenChildDirRoot) so a FIFO at the name cannot block it",
 					fset.Position(sel.Pos()), where)
 				return true
 			})
 		}
 	}
-	if inChild != 1 {
-		t.Fatalf("found %d Root.OpenRoot references in openChildDirRoot, want 1; the check cannot see the open it guards", inChild)
+	if inChild != 0 {
+		t.Fatalf("found %d direct Root.OpenRoot references, want 0 (delegated to privdir.OpenChildDirRoot)", inChild)
 	}
 }
 
