@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 
 	"golang.org/x/sys/unix"
 
@@ -44,11 +43,7 @@ func openStateDir() (*stateDir, error) {
 var randRead = rand.Read
 
 func (d *stateDir) createTemp(pattern string) (*os.File, string, error) {
-	f, name, err := privdir.CreateTempAt(d.fd, pattern, 0o600, randRead)
-	if err != nil {
-		return nil, "", err
-	}
-	return os.NewFile(f.Fd(), filepath.Join(d.path, name)), name, nil
+	return privdir.CreateTempAt(d.fd, pattern, 0o600, randRead)
 }
 
 func (d *stateDir) writeAtomic(name string, data []byte) error {
