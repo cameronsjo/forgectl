@@ -39,12 +39,19 @@ func TestExpandDefaultsSource(t *testing.T) {
 }
 
 // writeLive writes a live config.toml with the given [launch] defaults_source
-// under dir, points config.ConfigPath() at it via XDG_CONFIG_HOME, and returns
-// the config.toml path.
+// and points config.ConfigPath() at it, and returns the config.toml path.
+// config.ConfigPath() goes through os.UserConfigDir() — $HOME/.config on Linux
+// but $HOME/Library/Application Support on darwin, which ignores
+// XDG_CONFIG_HOME — so redirect via HOME and ask UserConfigDir where that lands.
 func writeLive(t *testing.T, dir, defaultsSource string) string {
 	t.Helper()
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	cfgDir := filepath.Join(dir, "forgectl")
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	base, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatalf("UserConfigDir: %v", err)
+	}
+	cfgDir := filepath.Join(base, "forgectl")
 	if err := os.MkdirAll(cfgDir, 0o750); err != nil {
 		t.Fatalf("make config dir: %v", err)
 	}

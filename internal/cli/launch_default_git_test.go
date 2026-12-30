@@ -134,9 +134,14 @@ func TestSyncRoundTrip_TwoMachines(t *testing.T) {
 
 	// Machine A: a machine-local config.toml pointing at the synced file, with
 	// sync on. `set` writes A's config, mirrors to the synced file, and pushes.
-	// XDG_CONFIG_HOME points config.ConfigPath() at A's config.toml.
-	aBase := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", aBase)
+	// config.ConfigPath() goes through os.UserConfigDir(), which ignores
+	// XDG_CONFIG_HOME on darwin, so redirect via HOME and ask where it lands.
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", "")
+	aBase, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
 	aCfgDir := filepath.Join(aBase, "forgectl")
 	if err := os.MkdirAll(aCfgDir, 0o750); err != nil {
 		t.Fatal(err)
