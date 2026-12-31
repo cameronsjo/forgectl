@@ -15,3 +15,5 @@
 - [x] 3.2 Overlay the per-harness block in `internal/launch` resolution — `defaultsProfileWithHome`, `resolveWithWin`, and the `--harness` override — between the top-level scalars and the project block.
 - [x] 3.3 Add the `set <harness> <field> <value>` form with a sub-table writer and harness-context validation.
 - [x] 3.4 Cover the precedence matrix (default harness, project-block switch, `--harness` override, project-block-wins, no-op) and the writer/validation in tests.
+- [x] 3.5 Keep a matched project block's own posture under a `--harness` override, for `launch` and `launch which`.
+- [x] 3.6 Add `effort_source` to `launch which --json` and document it.

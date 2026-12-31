@@ -379,9 +379,10 @@ func TestWorkerTask_ShowsTheTask(t *testing.T) {
 	for name, c := range map[string]struct{ in, want string }{
 		"launch":           {launch, "Fix the login bug."},
 		"older launch":     {worker.Envelope("t1k", worker.KindLaunch, worker.LaunchPreambles()[1]+"\n\nFix the old bug."), "Fix the old bug."},
-		"typed":            {typed, "Run the tests. When you finish"},
+		"oldest launch":    {worker.Envelope("t1k", worker.KindLaunch, worker.LaunchPreambles()[2]+"\n\nFix the old bug."), "Fix the old bug."},
+		"typed":            {typed, "Run the tests. When done"},
 		"no sender":        {worker.Envelope("", worker.KindLaunch, worker.Compose("Fix the login bug.", "00112233aabb", worker.ViaLaunch)), "Fix the login bug."},
-		"typed, no sender": {worker.TypedBrief("Run the tests.", "00112233aabb", ""), "Run the tests. When you finish"},
+		"typed, no sender": {worker.TypedBrief("Run the tests.", "00112233aabb", ""), "Run the tests. When done"},
 		"operator":         {"<forgectlx> is not ours", "<forgectlx> is not ours"},
 	} {
 		if got := firstLine(workerTask(c.in)); !strings.HasPrefix(got, c.want) {

@@ -23,7 +23,7 @@ func TestSendDelivers(t *testing.T) {
 	if res.Status != StatusSent {
 		t.Fatalf("status %s, want sent (%s)", res.Status, res.Detail)
 	}
-	if len(ad.texts) != 1 || !strings.HasPrefix(ad.texts[0], Marker+" from=coord to=pi-1 ") {
+	if len(ad.texts) != 1 || !strings.HasPrefix(ad.texts[0], `<forgectl from="coord" kind="mail" `) {
 		t.Fatalf("rendered %q", ad.texts)
 	}
 }

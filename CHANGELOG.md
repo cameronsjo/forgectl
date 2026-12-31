@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.76.0](https://github.com/cameronsjo/forgectl/compare/v0.75.0...v0.76.0) (2026-12-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* **forgectl:** package forgectl-docs in GoReleaser, fast-path companion dispatch, unlock PATH/HOME schedule imports, and prune retired migration and dead commands
+* **herdr:** remove unshipped forgectl-herdr CLI and organize
+
+### Features
+
+* **forgectl:** package forgectl-docs in GoReleaser, fast-path companion dispatch, unlock PATH/HOME schedule imports, and prune retired migration and dead commands ([91bd754](https://github.com/cameronsjo/forgectl/commit/91bd7543709f8225d4ccc90fcdb37160e7fd0627))
+* **herdr:** remove unshipped forgectl-herdr CLI and organize ([44cfb9b](https://github.com/cameronsjo/forgectl/commit/44cfb9b40c38b0de4b6e53fac43a6f563049bda0))
+* **launch:** add `agy_skip_permissions` and `--agy-skip-permissions` to skip interactive `agy` tool prompts while keeping `--mode` for `Shift+Tab` mode cycling ([c556752](https://github.com/cameronsjo/forgectl/commit/c5567528fcfd1a4cd030cc7d84b448a372ca4a41))
+* **surface:** deliver `surface send` mail in forgectl's envelope (`<forgectl from="…" kind="mail">`) and shorten the text around briefs ([a7ba280](https://github.com/cameronsjo/forgectl/commit/a7ba28031edb99c66259b5dbf7fdf01893c33a11))
+
+
+### Bug Fixes
+
+* **attention:** avoid auto-starting hc or spawning herdr when neither session socket is active ([d2f1cce](https://github.com/cameronsjo/forgectl/commit/d2f1cce4482020dc790a27cba72f077ec3eafa5a))
+* **resume:** return an error from `resume restart --outdated` when herdr 0.9 is absent instead of reporting zero panes as skipped ([48007fb](https://github.com/cameronsjo/forgectl/commit/48007fb5fa3c683c2f6851208589710ebb270190))
+* retry concurrent APFS lock-file creation, sync staged batch and skill writes before rename, and skip oversized JSONL lines without aborting scans ([911c197](https://github.com/cameronsjo/forgectl/commit/911c19738f4cfc6c9aff3ea29339d1d3e9be003a))
+
+
+### Performance Improvements
+
+* **cli:** extract desk serve and sessions into companion binaries and remove internal/net ([6a0172b](https://github.com/cameronsjo/forgectl/commit/6a0172bc48e23b730600100cce9c62519fab48f0))
+* **cli:** skip legacy migration probes on stateless verbs and memoize launch path matching ([662a7de](https://github.com/cameronsjo/forgectl/commit/662a7ded8decbe245b6dca2b0fd69ee1da41254e))
+* **desk:** speed up attention and desk status scans, batch PR event polls, and make package regexes lazy ([d2f1cce](https://github.com/cameronsjo/forgectl/commit/d2f1cce4482020dc790a27cba72f077ec3eafa5a))
+* **resume:** discover /clear transcripts directly and retire the snapshot task store; `forgectl resume snapshot` remains a hidden exit-0 no-op for running sessions ([48007fb](https://github.com/cameronsjo/forgectl/commit/48007fb5fa3c683c2f6851208589710ebb270190))
+* **resume:** read transcript titles from the tail window, parse macOS bundle symlinks, and eliminate per-turn snapshot rewrites ([a57f838](https://github.com/cameronsjo/forgectl/commit/a57f83804c0aecc5ddbb7889da42f7577bf5374b))
+* **resume:** short-circuit exact session IDs and scan transcript modes from EOF ([2634fa1](https://github.com/cameronsjo/forgectl/commit/2634fa1e4e35eeddbc464ace2fb75c8a6dddee6a))
+* speed up clean, GitHub cache, surface list, and git sweeps ([#1852](https://github.com/cameronsjo/forgectl/issues/1852)) ([eb5749c](https://github.com/cameronsjo/forgectl/commit/eb5749c6bc0a8f9bc708053d6c94fb7a649f3a0d))
+* **surface:** memoize hc readiness and prefilter `surface list` probes with `hc ls --all`, cutting closed-row hc spawns from 2N to 2 ([48007fb](https://github.com/cameronsjo/forgectl/commit/48007fb5fa3c683c2f6851208589710ebb270190))
+
 ## [0.75.0](https://github.com/cameronsjo/forgectl/compare/v0.74.0...v0.75.0) (2026-12-25)
 
 

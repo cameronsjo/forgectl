@@ -696,7 +696,7 @@ func resumeSessionWith(cmd *cobra.Command, cfg config.Config, boundary *config.L
 		// the same for both.
 		profile.Harness, profile.Custom = "claude", nil
 		profile.Model = launch.DefaultModelFor("claude")
-		profile.Effort = launch.EffortForModel(profile.Model)
+		profile.SetEffort("")
 	}
 	// claude inherits this stdout through the exec. Off a terminal it runs as
 	// if given --print, so `echo task | forgectl resume <filter> | tee log`
