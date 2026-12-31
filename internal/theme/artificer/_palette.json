@@ -1,6 +1,6 @@
 {
   "$description": "Artificer · canonical palette source-of-truth. Edit a hex here and run `node themes/build.mjs` to regenerate Claude Code, Ghostty, and VS Code. Obsidian is hand-authored — manually re-check obsidian/Artificer/theme.css `--art-*` tokens after a palette change.",
-  "$version": "0.25.0",
+  "$version": "2.0.0",
   "$lockedDate": "2024-11",
 
   "$roles": {
@@ -41,12 +41,12 @@
     "fgSecondary":  "#c5c8c6",
     "fgMuted":      "#5a7a8a",
     "fgDisabled":   "#666666",
-    "border":       "#4a4f5c",
-    "borderLifted": "#5a606e",
+    "border":       "#665a48",
+    "borderLifted": "#9c8658",
 
     "accent":       "#dbbb6f",
     "accentBright": "#e3c885",
-    "accentFill":   "#c4932a",
+    "accentFill":   "#dbbb6f",
     "selectionFill":"#7a5a10",
 
     "attention":    "#c4808a",
@@ -63,7 +63,7 @@
 
     "steel":        "#b8cad4",
     "steelBright":  "#9fb6c4",
-    "steelFill":    "#5a7a8a",
+    "steelFill":    "#4a6878",
 
     "brandPurple":     "#9070d0",
     "brandPurpleDeep": "#331567",
@@ -74,81 +74,84 @@
 
     "diffAddBg":    "#1f3a28",
     "diffAddDim":   "#1a2a20",
-    "diffAddWord":  "#2d5a3a",
+    "diffAddWord":  "#4b8c5d",
 
     "diffDelBg":    "#3a1f1d",
     "diffDelDim":   "#2a1816",
-    "diffDelWord":  "#5a2e2a",
+    "diffDelWord":  "#b86660",
 
     "ink":          "#20203e",
-    "ivory":        "#f5ead0"
+    "ivory":        "#f5ead0",
+    "ivoryRaised":  "#eddcc0"
   },
 
   "light": {
-    "bg":           "#f5ead0",
-    "terminalBg":   "#f5ead0",
-    "bgRaised":     "#eddcc0",
-    "bgOverlay":    "#e4d4b0",
-    "bgFloat":      "#dbcca0",
-    "bgFloatHover": "#d0bd8c",
-    "bgInactive":   "#dcc99c",
-    "ansiBlack":    "#f5ead0",
+    "bg":           "#f0e2cd",
+    "terminalBg":   "#f0e2cd",
+    "bgRaised":     "#f7eddd",
+    "bgOverlay":    "#fdfaf3",
+    "bgFloat":      "#d9c5a2",
+    "bgFloatHover": "#cdb68c",
+    "bgInactive":   "#dfccae",
+    "ansiBlack":    "#f0e2cd",
     "ansiBrightBlack":"#8a8070",
     "ansiRose":     "#924753",
     "ansiBrightRose":"#74303c",
     "ansiRed":      "#8a2418",
     "ansiBrightRed":"#a04540",
     "ansiGreen":    "#2a5a3a",
-    "ansiBrightGreen":"#3a7050",
+    "ansiBrightGreen":"#2f6545",
 
     "fg":           "#20203e",
-    "fgSecondary":  "#4a3f2a",
-    "fgMuted":      "#5a7a8a",
+    "fgSecondary":  "#4a3d30",
+    "fgMuted":      "#4a5c69",
     "fgDisabled":   "#8a8070",
-    "border":       "#cbb88a",
-    "borderLifted": "#b8a674",
+    "border":       "#ceb27e",
+    "borderLifted": "#a78652",
 
-    "accent":       "#7a5a10",
-    "accentBright": "#866010",
-    "accentFill":   "#c4932a",
-    "selectionFill":"#c4932a",
+    "accent":       "#714b14",
+    "accentBright": "#573606",
+    "accentFill":   "#dbbb6f",
+    "selectionFill":"#dbbb6f",
 
-    "attention":    "#8a6618",
+    "attention":    "#8f3450",
     "attentionAlt": "#a04500",
-    "attentionFill":"#dbbb6f",
+    "attentionFill":"#e0a5ab",
 
     "urgent":       "#8a2418",
     "urgentBright": "#a04540",
     "urgentText":   "#8a2418",
 
     "success":      "#2a5a3a",
-    "successBright":"#3a7050",
+    "successBright":"#2f6545",
     "successFill":  "#2a5a3a",
 
     "steel":        "#2e4a5a",
     "steelBright":  "#406278",
-    "steelFill":    "#5a7a8a",
+    "steelFill":    "#4a6878",
 
     "brandPurple":     "#4a25a0",
     "brandPurpleDeep": "#331567",
     "brandPurpleBright":"#5a35b0",
 
-    "cyan":         "#3a6a68",
-    "cyanBright":   "#4a8280",
+    "cyan":         "#2f5f5d",
+    "cyanBright":   "#3a6a68",
 
     "diffAddBg":    "#d8e4cc",
     "diffAddDim":   "#e4ecdc",
-    "diffAddWord":  "#b0c8a0",
+    "diffAddWord":  "#6f9462",
 
     "diffDelBg":    "#ecd6d4",
     "diffDelDim":   "#f0dedc",
-    "diffDelWord":  "#d8a8a4",
+    "diffDelWord":  "#b87a74",
 
     "ink":          "#20203e",
-    "ivory":        "#f5ead0"
+    "ivory":        "#f5ead0",
+    "ivoryRaised":  "#eddcc0"
   },
 
   "$notes": {
+    "brassRoom": "Owner pick 2026-12-25 (#608, ADR 0049): Champagne room, brass. Light moves from ivory to champagne and what is raised is now LIGHTER than the page. Every light text token clears 4.5:1 on bg, bgRaised and bgOverlay (lowest: cyanBright 4.78, fgMuted 5.44, attention 5.93, accent 6.06 on bg #f0e2cd). Light attention is rose #8f3450, no longer the accent's gold, so the two tiers read apart. accentFill is one gold in both modes, #dbbb6f (ink on it 8.49). Dark changes three values: border and borderLifted turn from grey to brass, and accentFill. The dark page stays #292c33 and dark text stays bone.",
     "warmDarkFgTrial": "CONCLUDED — bone #e8e6e1 stands. Owner trial 2026-08-31 (PR #446, reverted same day): dark fg was warmed toward ivory to fix text reading stark/cool. Full ivory #f5ead0 was rejected at preview (too yellow); the minted 50% OKLab midpoint #eee8d9 (parchment, 11.44:1 on bg) shipped for a live beta and was ALSO rejected as too yellow in use. Ruling: dark fg stays bone. Do not re-propose a yellow-warm fg; if stark-reading recurs, investigate the fg ramp temperature (fgSecondary #c5c8c6) or vault-side overrides (an italic-color #FFFFFF Style Settings override was live during the original complaint) before touching fg. No Lane 1 ratification owed — the palette override was withdrawn; the gold-heading Obsidian default from the same PR STANDS and still rides the Lane 2 catch-up.",
     "v0.6": "Palette locked Nov 2024. Apothecary green replaces olive; brick replaces vermillion; lifted/deep purple replaces lilac; midnight indigo replaces navy.",
     "v0.6.1": "Dark brandPurple+Bright lifted to pass AA on bg (#9070d0 ~3.6:1, #b095e0 ~5.5:1). Light brandPurpleBright deepened via chroma not lightness (#6a30d0 ~6:1). Adopted from Lane 1 design session 2026-05-13.",
@@ -182,13 +185,13 @@
     "terminalBg": "THE TERMINAL IS A RAISED SURFACE. Ghostty / Claude Code / every TUI is an application running ON the desktop, not the desktop itself — so the terminal canvas is NOT the substrate. Dark #313540 (one rung above bg; equal to bgRaised TODAY but semantically distinct: bgRaised = 'GUI cards and panels', terminalBg = 'the elevation the terminal lives at'. If the GUI elevation retunes, the terminal must not silently follow). Light = bg #f5ead0, unchanged — light INVERTS elevation (its bgRaised is darker than bg), so it needs its own reasoning; deferred. Consumed by Ghostty background + cursor-text, tmux status/message, Claude Code clawd_background. NOT by VS Code editor.background or Obsidian — those are true substrate. Do NOT 'fix' this back to P.bg. (ADR 0036)",
     "bgFloat": "Fourth elevation rung, minted at ADR 0036 because the terminal canvas rose to terminalBg and pushed the Claude Code user-message chip up to bgOverlay — leaving its hover with nowhere to go. Dark #474d60 continues the existing ramp (+8,+9,+13 → +11,+12,+16). Light #dbcca0 continues the light ramp — LIVE since v0.21.0 (#332): the chip binds to bgFloat in BOTH modes (the dark-only guard dropped; see userMessageBandSeparation), so light bgFloat has a real consumer. Hover partner: bgFloatHover. (ADR 0036, amended v0.21.0)",
     "ansiBrightBlack": "Lifted #737a8d → #9aa2b3 at ADR 0042 (2026-09-02): 2.86:1 was a hard AA fail for the comments, quote bars, and Claude Code `subtle` text it paints; #9aa2b3 = 4.8:1 on terminalBg. Slot 0 #5f6576 stays, so ADR 0001's 0<8 ordering holds with a wider gap. Also now binds Claude Code promptBorder (was border #4a4f5c, 1.5:1, invisible). Prior derivation kept below. — Terminal ANSI-8, split off fgDisabled at ADR 0036. The lifted canvas dropped BOTH slot 0 and slot 8: re-deriving slot 0 alone to #5f6576 (2.11:1) put it ABOVE fgDisabled #666666 (2.13:1) — a 0.02 gap that inverts ADR 0001's 0<8 brightness ordering. fgDisabled is NOT terminal-only (VS Code, gh-dash, lazygit, tokens.json), so lifting it would reach the web. Dark #737a8d = 2.86:1 on terminalBg, restoring a real 0<8 gap (2.11 / 2.86, comparable to the old 2.06 / 2.43) with zero web blast radius. Light #8a8070 (= fgDisabled) — preserves today's binding exactly. Owner-selected from a truecolor playground on the real canvas, same method as ADR 0001. (ADR 0036)",
-    "ansiRose": "Terminal ANSI-4 (normal blue SLOT, rose VALUE). Dark #c4808a = dark.attention byte-for-byte — Pi's syntax rose, the literal ask of #444; 4.53:1 on bg, 3.97:1 on terminalBg (the canvas Claude Code actually paints on, ADR 0036). The sub-AA 3.97 is RECORDED, NOT HIDDEN: ANSI foreground slots carry no repo text floor (ruleUsageSetsRatio; same lens as ADR 0001's ansiBlack). Light #924753, 5.41:1 on ivory. Bright member is lighter on dark and darker on light per ANSI light-theme convention — direction lives in the hexes, never a mode conditional. Naming is slot-role (ansiBlack/ansiBrightBlack precedent) — the declined alternative was a bare rose/roseBright pair, which would have recreated the slot-inversion steel/steelBright carried in these slots. Terminal-only (PALETTE_ONLY): no CSS var, no tokens.json leaf, $roles.syntax untouched (parameter stays steel; every truecolor steel use is unaffected). Shipped repo-side #444/PR #449, owner-approved live; retro-ratified BLESSED AS-IS by Lane 1 v0.21.0 under the #251/ADR 0001 precedent.",
-    "ansiBrightRose": "Terminal ANSI-12 (bright blue SLOT, rose VALUE). Dark #d9a6ae — 6.67:1 on bg, 5.84:1 on terminalBg (AA on both). Light #74303c — 7.87:1 on ivory. One 349–351° rose band with ansiRose. Blessed as-is v0.21.0 with its pair. (#444)",
+    "ansiRose": "Terminal ANSI-4 (normal blue SLOT, rose VALUE). Dark #c4808a = dark.attention byte-for-byte — Pi's syntax rose, the literal ask of #444; 4.53:1 on bg, 3.97:1 on terminalBg (the canvas Claude Code actually paints on, ADR 0036). The sub-AA 3.97 is RECORDED, NOT HIDDEN: ANSI foreground slots carry no repo text floor (ruleUsageSetsRatio; same lens as ADR 0001's ansiBlack). Light #924753, 5.41:1 on ivory. Bright member is lighter on dark and darker on light per ANSI light-theme convention — direction lives in the hexes, never a mode conditional. Naming is slot-role (ansiBlack/ansiBrightBlack precedent) — the declined alternative was a bare rose/roseBright pair, which would have recreated the slot-inversion steel/steelBright carried in these slots. No CSS var and no tokens.json leaf (PALETTE_ONLY), but no longer only an ANSI slot: since #617 the Claude Code theme also binds it to `permissionShimmer`. $roles.syntax untouched (parameter stays steel; every truecolor steel use is unaffected). Shipped repo-side #444/PR #449, owner-approved live; retro-ratified BLESSED AS-IS by Lane 1 v0.21.0 under the #251/ADR 0001 precedent.",
+    "ansiBrightRose": "Terminal ANSI-12 (bright blue SLOT, rose VALUE). Dark #d9a6ae — 6.67:1 on bg, 5.84:1 on terminalBg (AA on both). Light #74303c — 7.87:1 on ivory. One 349–351° rose band with ansiRose. Blessed as-is v0.21.0 with its pair. (#444) Since #617 the Claude Code theme also binds it to `permission`, which draws inline code and the borders of permission prompts and pickers. As that text: dark 5.84:1 on terminalBg and 4.85:1 on the user message band (bgOverlay); light 7.87:1 on terminalBg and 5.90:1 on the band (bgFloat). (#618)",
     "ansiRed": "Terminal ANSI-1 (ADR 0042, 2026-09-02). Dark #d07a72 = 3.9:1 on terminalBg — the dimmer member of the red pair, for fills and glyphs, not running text (no mid-red clears 4.5 on this canvas). Was urgent #a04540 at 2.0:1. Light #8a2418 = urgent, unchanged. urgent itself stays the web/VS Code/fill red; this key is terminal-only.",
     "ansiBrightRed": "Terminal ANSI-9 and Claude Code error/red text (ADR 0042). Dark #e6a8a2 = urgentText byte-for-byte (6.1:1 on terminalBg) — the palette already had a passing text red; the terminal just never used it. Was urgentBright #b85a55 at 2.7:1. Owner-confirmed on a live beta ('I like that brighter red 9'). Light #a04540 = urgentBright, unchanged. Distinct from the rose pair (slots 4/12, 349–351°) by hue: this is a true red at ~5°.",
     "ansiGreen": "Terminal ANSI-2 and Claude Code success/autoAccept/green text (ADR 0042). Dark #6fae82 = 4.7:1 on terminalBg; was success #4a8a5e at 3.0:1. Light #2a5a3a = success, unchanged. success stays the fill/web green and keeps its onSuccess pairing; this key is terminal-only.",
     "ansiBrightGreen": "Terminal ANSI-10 (ADR 0042). Dark #7ab88c = 5.3:1 on terminalBg, brighter pair of ansiGreen; was successBright #5fa073 at 3.9:1. Light #3a7050 = successBright, unchanged.",
-    "ansiRoseCollisionAccepted": "Lane-1 ruling v0.21.0 (#444): dark #c4808a is now the THIRD palette key at that hex (attention, attentionFill, ansiRose), and inside Claude Code the same hex also paints warning, fastMode, the subagent pink and rainbow_violet. ACCEPTED, not drift — the owner eyeballed the live surface and approved, and the numeric collision is exactly the brandPurpleSurfaceSplit shape: one hex, several jobs, each with its own lens. The split lever is ALREADY BUILT: ansiRose is its own terminal-only key, so a future divergence is a one-hex edit with zero blast radius on attention/attentionFill. No pre-emptive split is minted (nothing yet needs it). Trigger to revisit: a request to retune attention that would drag the terminal slot, or vice versa.",
+    "ansiRoseCollisionAccepted": "Lane-1 ruling v0.21.0 (#444): dark #c4808a is now the THIRD palette key at that hex (attention, attentionFill, ansiRose), and inside Claude Code the same hex also paints warning, fastMode, the subagent pink and rainbow_violet. ACCEPTED, not drift — the owner eyeballed the live surface and approved, and the numeric collision is exactly the brandPurpleSurfaceSplit shape: one hex, several jobs, each with its own lens. The split lever is ALREADY BUILT: ansiRose is its own terminal-only key, so a future divergence is a one-hex edit with zero blast radius on attention/attentionFill. No pre-emptive split is minted (nothing yet needs it). Trigger to revisit: a request to retune attention that would drag the terminal slot, or vice versa. Added after the ruling (#617, #618): the same dark hex now also paints Claude Code's `permissionShimmer` (so retuning ansiRose moves that too), and dark `permission` (#d9a6ae, ansiBrightRose) sits beside `warning` (#c4808a) in one hue family, 1.47:1 apart. That pair is ACCEPTED too (owner, 2026-12-24, #618): a permission prompt and a warning tell apart by lightness and wording, not hue. Inline code and permission prompts share one token, so moving prompts off rose would bring back the steel/rose flip on Claude Code before 2.1.353 (#617).",
     "ansiRoseAdjacency": "Recorded under #444 (v0.21.0), no action: (a) light ansiRose #924753 vs light urgentBright #a04540 measure 1.05:1 against EACH OTHER — slots 4 and 9 are near-indistinguishable in light mode. Slot-vs-slot separation is a legibility concern, not a WCAG floor, and it is a LIGHT-MODE defect only; docketed to the deferred light-elevation pass (lightElevationDeferral / #296) rather than amended, because amending light rose today would break the single-hue-band invariant #444 shipped for a mode with no user. (b) Zed's derived dim_blue (#c4808a at ~70% composited on the dark canvas = #966770) measures 2.98:1 — a derived dim lens, no floor. (c) AAA give-up vs the outgoing steel pair is ~1.4–1.6:1 per pairing (steel 7.26 / steelBright 5.81 on terminalBg); AAA is not the repo floor anywhere, so this is a cost, not a regression.",
     "notificationSoundPolicy": "Lane-1 ruling v0.20.0 (#93): SILENT BY DEFAULT. Notifications are visual-only — badge, dot, banner, tier color per attentionNotTextRole; no notification plays audio out of the box. Audible escalation exists only as a justified carve-out: it must (a) name the specific event class (e.g. urgent-tier build failure blocking the active task), (b) be opt-in or trivially disableable, and (c) never be the sole carrier of meaning — the visual tier signal must already be present (mirrors WCAG 1.4.1 logic: sound augments, never substitutes). A sound without a named event class and a visual twin is not a notification, it is noise.",
     "typeOpticalPass": "Lane-1 eyeball pass v0.20.0 (#214), post-re-true (~14% token-bound growth), rendered system reviewed 2026-07-11 (typography.html, components.html, both modes): NO REGRESSIONS. Headline scale (lg 28 / md 22) holds hierarchy; buttons, badges, status dots, inputs, accordion absorb the growth without wrapping or overflow; specimen and scan-hierarchy sections read correctly; small-caps section labels sit small relative to the grown body but legible and intentional. Ship as-is; details in themes/_research/lane1-278-ansiblack-ratification.md.",

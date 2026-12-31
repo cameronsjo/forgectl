@@ -59,6 +59,7 @@ deep-dive get a link here.
 | `workflow` | Run declarative workflows composing forgectl's other verbs (alias: `flow`) | [workflow](docs/commands/workflow.md) |
 | `sessions` | Drain local session ledgers into the cross-machine concordance | Usage below |
 | `env` | Safe `.env` management: key names visible, values never | [env](docs/commands/env.md) |
+| `creds` | See every credential in a repository's SOPS files by name, and replace one from start to finish | [creds](docs/commands/creds.md) |
 | `clean` | Reclaim dep/build directories under a project root (alias: `cln`) | Usage below |
 | `docker` | Build/run/shell images tagged from git repo/branch/sha | Usage below |
 | `docs` | Local markdown reader: render + serve an indexed doc set over loopback HTTP | [docs](docs/commands/docs.md) |
@@ -211,6 +212,13 @@ forgectl sessions sync --json             # the completeness receipt as JSON (mi
 forgectl sessions search "<query>"        # full-text search the concordance's runbook index from any machine
 forgectl sessions why "<path|topic>"      # recent sessions whose runbooks explain a path or topic, newest first
 forgectl sessions last <repo>             # the newest session in a repo + the artifacts it left behind
+
+# creds — every credential in a repository's SOPS files by name, never a value (see docs/commands/creds.md)
+forgectl creds                                               # a screen on a terminal, the table elsewhere
+forgectl creds list [--group you] [--json]                   # group, last change, expiry, what reads it
+forgectl creds show <name> [--json]                          # one credential
+forgectl creds replace <name> [--pr-only | --yes] [--clipboard] [--dry-run] [--json]
+#   new value, pull request, merge, deploy, then a test of the new value and the old one; asks once
 
 # env — safe .env management: key names visible, values never (see docs/commands/env.md)
 forgectl env keys [--file .env]                             # list KEY names only — never values
