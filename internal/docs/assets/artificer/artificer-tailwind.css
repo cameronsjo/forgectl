@@ -1,0 +1,93 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   ARTIFICER · Tailwind v4 @theme adapter
+   Import AFTER @import "tailwindcss"; (artificer.css may be imported either
+   before or after Tailwind — both declare @layer theme, base, components,
+   utilities and place Artificer in @layer components).
+
+     @import "tailwindcss";
+     @import "@cameronsjo/artificer/artificer.css";
+     @import "@cameronsjo/artificer/tailwind.css";
+
+   Static tokens live in `@theme`. Runtime CSS custom property references live
+   in `@theme inline` so Tailwind inlines `var(--...)` directly into utilities
+   without emitting duplicate or self-referential `:root` declarations.
+   Spacing tokens use the `s-*` prefix (`p-s-md`, `gap-s-lg`) so they never
+   collide with Tailwind v4's container widths (`max-w-xs`..`max-w-3xl`).
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+@theme {
+  /* Typography — bound to Artificer's bundled variable faces (ADR 0046) */
+  --font-mono:      'JetBrains Mono', 'Berkeley Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+  --font-body:      'Bricolage Grotesque', 'Bricolage Grotesque Fallback', 'Source Sans 3', system-ui, -apple-system, sans-serif;
+  --font-display:   'Poiret One', 'Poiret One Fallback', 'Bricolage Grotesque', system-ui, -apple-system, sans-serif;
+  --font-interface: 'Recursive', 'Recursive Fallback', 'Source Sans 3', system-ui, -apple-system, sans-serif;
+  --font-sans:      'Bricolage Grotesque', 'Bricolage Grotesque Fallback', 'Source Sans 3', system-ui, -apple-system, sans-serif;
+
+  /* Radius */
+  --radius-sm:   3px;
+  --radius-md:   4px;
+  --radius-lg:   6px;
+  --radius-pill: 999px;
+
+  /* Motion */
+  --ease-artificer: cubic-bezier(0.2, 0.7, 0.3, 1);
+
+  /* Breakpoints */
+  --breakpoint-mobile: 640px;
+  --breakpoint-tablet: 800px;
+  --breakpoint-wide:   1200px;
+}
+
+@theme inline {
+  /* Surfaces */
+  --color-bg:                  var(--bg);
+  --color-bg-raised:           var(--bg-raised);
+  --color-bg-overlay:          var(--bg-overlay);
+  --color-bg-inactive:         var(--bg-inactive);
+
+  /* Foreground & borders */
+  --color-fg:                  var(--fg);
+  --color-fg-secondary:        var(--fg-secondary);
+  --color-fg-muted:            var(--fg-muted);
+  --color-fg-disabled:         var(--fg-disabled);
+  --color-border:              var(--border);
+  --color-border-lifted:       var(--border-lifted);
+
+  /* Semantic */
+  --color-accent:              var(--accent);
+  --color-accent-bright:       var(--accent-bright);
+  --color-accent-fill:         var(--accent-fill);
+  --color-on-accent:           var(--on-accent);
+  --color-attention:           var(--attention);
+  --color-attention-fill:      var(--attention-fill);
+  --color-on-attention:        var(--on-attention);
+  --color-urgent:              var(--urgent);
+  --color-urgent-fill:         var(--urgent-fill);
+  --color-urgent-text:         var(--urgent-text);
+  --color-on-urgent:           var(--on-urgent);
+  --color-success:             var(--success);
+  --color-success-fill:        var(--success-fill);
+  --color-on-success:          var(--on-success);
+  --color-steel:               var(--steel);
+  --color-steel-fill:          var(--steel-fill);
+  --color-diff-add-bg:         var(--diff-add-bg);
+  --color-diff-del-bg:         var(--diff-del-bg);
+
+  /* Brand */
+  --color-brand-purple:        var(--brand-purple);
+  --color-brand-purple-bright: var(--brand-purple-bright);
+  --color-brand-purple-fill:   var(--brand-purple-fill);
+
+  /* Spacing (8px grid — s-* prefix avoids clobbering Tailwind's max-w-xs..3xl) */
+  --spacing-s-xs:  var(--s-xs);
+  --spacing-s-sm:  var(--s-sm);
+  --spacing-s-md:  var(--s-md);
+  --spacing-s-lg:  var(--s-lg);
+  --spacing-s-xl:  var(--s-xl);
+  --spacing-s-2xl: var(--s-2xl);
+  --spacing-s-3xl: var(--s-3xl);
+
+  /* Shadows (art-* prefix avoids self-referential --shadow-overlay cycles) */
+  --shadow-art-overlay: var(--shadow-overlay);
+  --shadow-art-popover: var(--shadow-popover);
+}

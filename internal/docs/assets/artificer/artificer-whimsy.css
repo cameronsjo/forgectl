@@ -15,7 +15,7 @@
        oklch at the palette's own lightness + chroma. The "normal RGB" look,
        kept in-family. Dial --whimsy-c up only when you mean it.
      • .whimsy--brand — cycles through Artificer's REAL semantic tokens
-       (gold → rose → brand-purple → steel → green → gold). It reads the live
+       (gold → rose → brand-purple-bright → steel → gold). It reads the live
        CSS vars, so it tracks light/dark for free and is unmistakably ours.
        More tonal variation than the spectrum by design — the brand colors
        aren't uniform lightness, so the brand cycle breathes.
@@ -32,15 +32,15 @@
 
 :root {
   /* The knobs. Override on a scope to retune locally. */
-  --whimsy-l:      0.80;    /* lightness of the spectrum (dark mode)   */
-  --whimsy-c:      0.115;   /* chroma — palette-muted. ~0.20 = vivid.  */
-  --whimsy-angle:  100deg;  /* gradient direction across the text      */
-  --whimsy-speed:  7s;      /* one full hue cycle. Calm, not frantic.  */
-  --whimsy-bob:    2.6s;    /* sine-wave bob period (wave variant)     */
-  --whimsy-rise:   0.16em;  /* sine-wave bob amplitude                 */
-  --whimsy-settle-speed: 150s; /* glacial rest cycle — ~2.5min, sub-perceptual */
-  --whimsy-dissolve-hold: 800ms;   /* graceful exit: fully-lit before receding */
-  --whimsy-dissolve-fade: 2000ms;  /* graceful exit: opacity fade-out duration  */
+  --whimsy-l:      0.80; /* @kind other */    /* lightness of the spectrum (dark mode)   */
+  --whimsy-c:      0.115; /* @kind other */   /* chroma — palette-muted. ~0.20 = vivid.  */
+  --whimsy-angle:  100deg; /* @kind other */  /* gradient direction across the text      */
+  --whimsy-speed:  7s; /* @kind other */      /* one full hue cycle. Calm, not frantic.  */
+  --whimsy-bob:    2.6s; /* @kind other */    /* sine-wave bob period (wave variant)     */
+  --whimsy-rise:   0.16em; /* @kind other */  /* sine-wave bob amplitude                 */
+  --whimsy-settle-speed: 150s; /* @kind other */ /* glacial rest cycle — ~2.5min, sub-perceptual */
+  --whimsy-dissolve-hold: 800ms; /* @kind other */   /* graceful exit: fully-lit before receding */
+  --whimsy-dissolve-fade: 2000ms; /* @kind other */  /* graceful exit: opacity fade-out duration  */
 
   /* Burnished spectrum — hue stops walk Artificer's own brand hues and loop
      (first == last so the flow is seamless). Built lazily from the knobs,
@@ -58,33 +58,55 @@
   );
 
   /* Brand palette — the system's real tokens in motion. Auto-tracks theme
-     because it references the live vars. First == last so the loop is seamless. */
+     because it references the live vars. First == last so the loop is seamless.
+     v0.28: the FOREGROUND purple (-bright) replaces the deep surface purple,
+     which sat near 2:1 on dark (1.67:1) and made the word go muddy mid-flow;
+     apothecary green (3.39:1) leaves the loop too: below the 4.5:1 text floor on dark. */
   --whimsy-gradient-brand: linear-gradient(
     var(--whimsy-angle),
-    var(--accent,       #dbbb6f),               /* gold        */
-    var(--attention,    #c4808a),               /* rose        */
-    var(--brand-purple, #5a3a9a),               /* purple      */
-    var(--steel,        #b8cad4),               /* steel       */
-    var(--success,      #4a8a5e),               /* apothecary  */
-    var(--accent,       #dbbb6f)                /* → gold      */
+    var(--accent,              #dbbb6f),        /* gold        */
+    var(--attention,           #c4808a),        /* rose        */
+    var(--brand-purple-bright, #b095e0),        /* purple      */
+    var(--steel,               #b8cad4),        /* steel       */
+    var(--accent,              #dbbb6f)         /* → gold      */
   );
 
+  /* Night ground for .whimsy-sky (#501) — derived from tokens, no new hex.
+     scripts/icon-recipe.mjs reads these two declarations and resolves them
+     (var() or an oklab color-mix) for the app icon, so keep them in one of
+     those two forms. A deep night at the zenith (--bg-inactive
+     with a touch of the deepest brand purple) that ends exactly on --bg, so
+     the band meets the page with no seam (owner ruling 2026-09-27, from the
+     Gatehouse header: the first, brighter purple read too loud). --fg holds
+     11.2:1 or better across the whole band. */
+  --whimsy-night-top:    color-mix(in oklab, var(--bg-inactive) 76%, var(--brand-purple-fill)); /* @kind color */
+  --whimsy-night-bottom: var(--bg); /* @kind color */
+  --whimsy-sky-speed:    40s; /* @kind other */    /* one sky cycle — slow drift, not a sweep */
+  --whimsy-sky-opacity:  0.1; /* @kind other */    /* flowing field over the ground — a faint tint, never a fill */
+  /* Dawn for .whimsy-sky--dawn: the sun's radius and where it sits on the
+     band's bottom edge. The rays reach 3.8 and 6.2 radii. --whimsy-dawn-x
+     takes a length or a percentage only: it also feeds a calc() in the
+     horizon mask, where a keyword such as `right` is invalid. */
+  --whimsy-dawn-r:       28px; /* @kind spacing */
+  --whimsy-dawn-x:       50%; /* @kind other */
+  --whimsy-dawn-a:       24%; /* @kind other */   /* ray ink at the root — the ceiling; rays fade from here */
+
   /* Sine-wave mask for the rainbow rule (one period = 64px). */
-  --whimsy-wave-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='64' height='22' viewBox='0 0 64 22'><path d='M0 11 Q 8 2 16 11 T 32 11 T 48 11 T 64 11' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round'/></svg>");
+  --whimsy-wave-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='64' height='22' viewBox='0 0 64 22'><path d='M0 11 Q 8 2 16 11 T 32 11 T 48 11 T 64 11' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round'/></svg>"); /* @kind other */
 }
 
 /* Light mode (ivory paper) — the spectrum must darken to read on cream.
    Same hues, lower lightness, a touch more chroma so it stays present. */
 :root[data-theme="light"],
 :root:not([data-theme]) {
-  --whimsy-l: 0.80;
+  --whimsy-l: 0.80; /* @kind other */
 }
 :root[data-theme="light"] {
-  --whimsy-l: 0.52;
-  --whimsy-c: 0.135;
+  --whimsy-l: 0.52; /* @kind other */
+  --whimsy-c: 0.135; /* @kind other */
 }
 @media (prefers-color-scheme: light) {
-  :root:not([data-theme]) { --whimsy-l: 0.52; --whimsy-c: 0.135; }
+  :root:not([data-theme]) { --whimsy-l: 0.52; /* @kind other */ --whimsy-c: 0.135; /* @kind other */ }
 }
 
 /* Silver inverts on cream: warm graphite/ink so it reads on the paper bg,
@@ -162,6 +184,13 @@
    Works on .whimsy text, .whimsy--wave, and .whimsy-rule alike (they all read
    --whimsy-gradient). Brand mode ignores --whimsy-c/l — it uses the tokens. */
 .whimsy--brand { --whimsy-gradient: var(--whimsy-gradient-brand); }
+/* Signature — gold + purple only, the pair the tokens call the personal
+   signature. Narrower than brand: reads as Cameron's mark, not a rainbow.
+   For the wordmark and the footer; same display-only rules as all whimsy. */
+.whimsy--signature {
+  --whimsy-gradient: linear-gradient(var(--whimsy-angle),
+    var(--accent), var(--brand-purple-bright), var(--accent));
+}
 
 /* ─── Silver: a near-neutral metal sheen — the most restrained whimsy ──────
    Black/white/grey/silver on dark; warm graphite on cream (text must contrast
@@ -240,13 +269,13 @@
 
 /* Flow off — freeze the hue on a held slice. Gradient stays, motion stops. */
 .whimsy--no-flow.whimsy,
-.whimsy--no-flow.whimsy-rule { animation: none; background-position: 30% 50%; }
+.whimsy--no-flow.whimsy-rule { animation: none; background-position: 150% 50%; }
 .whimsy--no-flow.whimsy--wave > .whimsy-char {
   animation-name: whimsy-bob;            /* keep the bob, drop the flow */
   animation-duration: var(--whimsy-bob);
   animation-timing-function: var(--ease);
   animation-iteration-count: infinite;
-  background-position: 30% 50%;
+  background-position: 150% 50%;
 }
 /* Bob off — wave chars hold still; the hue keeps flowing. */
 .whimsy--no-bob.whimsy--wave > .whimsy-char {
@@ -273,7 +302,7 @@
 .whimsy--settled.whimsy-rule,
 .whimsy--settled .whimsy-char {
   animation: none !important;
-  background-position: 30% 50% !important;
+  background-position: 150% 50% !important;
 }
 .whimsy--settled .whimsy-char { transform: none !important; }
 
@@ -301,7 +330,7 @@
   .whimsy--glacial.whimsy-rule,
   .whimsy--glacial .whimsy-char {
     animation: none !important;
-    background-position: 30% 50%;   /* hold a pleasant slice of spectrum */
+    background-position: 150% 50%;   /* hold the gold-centred slice (amber → gold → green) */
   }
   .whimsy--wave > .whimsy-char { transform: none !important; }
 }
@@ -317,6 +346,25 @@
 @media (prefers-reduced-motion: reduce) {
   .whimsy--dissolving { transition: none; } /* JS also collapses to instant clear */
 }
+
+
+/* ─── Counter-line — the greeting that finishes its sentence (#343) ─────────
+   greeting() builds this from data-whimsy-greeting-counter. A real button that
+   reads as text. The second line keeps its space before it shows, so nothing
+   moves, and it fades by opacity, so screen readers always have both lines. It
+   shows once and stays. Reduced motion collapses --dur-max to 0. */
+.whimsy-counter {
+  margin: 0; padding: 0; border: 0; background: none;
+  min-height: 24px;
+  font: inherit; letter-spacing: inherit; text-align: inherit; color: inherit;
+  cursor: pointer;
+}
+.whimsy-counter > span { display: block; }
+.colophon__spine .whimsy-counter { text-align: center; }  /* the sign-off slot is centred */
+.whimsy-counter__line { opacity: 0; transition: opacity var(--dur-max) var(--ease); }
+.whimsy-counter.is-finished { cursor: default; }
+.whimsy-counter.is-finished > .whimsy-counter__line { opacity: 1; }
+@media (pointer: coarse) { .whimsy-counter { min-height: 44px; } }
 
 
 /* ─── Whimsy focus ring (opt-in · explicit request only) ───────────────────
@@ -346,8 +394,8 @@
 }
 .whimsy-focus.whimsy--brand::after {
   background: conic-gradient(from var(--whimsy-spin),
-    var(--accent), var(--attention), var(--brand-purple),
-    var(--steel), var(--success), var(--accent));
+    var(--accent), var(--attention), var(--brand-purple-bright),
+    var(--steel), var(--accent));
 }
 .whimsy-focus:focus-visible::after,
 .whimsy-focus:hover::after {
@@ -371,7 +419,7 @@
 
 /* Tiling sine for rainbow underlines — one clean period per 40px; start/end at
    the same phase so repeat-x butts seamlessly. */
-:root { --whimsy-sine: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='10' viewBox='0 0 40 10'><path d='M0 5 Q 10 1.5 20 5 T 40 5' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'/></svg>"); }
+:root { --whimsy-sine: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='10' viewBox='0 0 40 10'><path d='M0 5 Q 10 1.5 20 5 T 40 5' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'/></svg>"); /* @kind other */ }
 
 /* .whimsy--gold — a metal palette, cousin of .whimsy--silver. Slow (16s) so it
    reads as near-static metal; add .whimsy--no-flow for a still gold fill. Metal
@@ -419,5 +467,287 @@
   to   { -webkit-mask-position: -40px center, center; mask-position: -40px center, center; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .whimsy-underline::after { animation: none !important; background-position: 30% 50% !important; }
+  .whimsy-underline::after { animation: none !important; background-position: 150% 50% !important; }
 }
+
+/* ═══ Night sky — the backdrop form of whimsy (#501) ══════════════════════════
+   A slow flowing brand field over a night ground, with a seeded starfield
+   (Whimsy.starfield / data-whimsy="sky"). Rule #5 ("display + bold only")
+   governs gradient TEXT; the sky is a non-text backdrop, so it lives by its
+   own bounds instead:
+     • only behind a header or hero band — never behind data, status, errors,
+       or body copy; foreground text stays on solid ground (--fg > 9:1)
+     • the sky and the wordmark it frames are ONE whimsy moment (rule #2) and
+       rest on one timer (rule #7 — Whimsy.starfield arms it)
+     • dark only: light mode hides the field and stars, leaving plain --bg
+     • never inside a small mark: at icon size stars turn to noise beside flat
+       chrome
+     • never stacked with a texture (texture rule #2); the one drawn mark a
+       sky may carry is its own dawn (.whimsy-sky--dawn, below)
+   Markup: <header data-whimsy="sky"> … <a class="wordmark whimsy whimsy--brand">
+   The stars layer is aria-hidden; the sky adds nothing to the a11y tree. */
+.whimsy-sky {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+.whimsy-sky::before,
+.whimsy-sky::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-base);
+  pointer-events: none;
+}
+/* The night ground. */
+.whimsy-sky::before {
+  background: linear-gradient(180deg, var(--whimsy-night-top), var(--whimsy-night-bottom));
+}
+/* The flowing field — the brand cycle, faded out toward the bottom so the
+   horizon stays quiet. Unlike text whimsy it drifts by TRANSFORM, not
+   background-position: the layer is two sky-widths wide with one gradient
+   tile per sky-width, and slides left by one tile per cycle. A transform
+   runs on the compositor; a background-position animation repaints this
+   whole band every frame, which is too much for a long-lived backdrop. */
+.whimsy-sky::after {
+  right: auto;
+  width: 200%;
+  background-image: var(--whimsy-gradient-brand);
+  background-size: 50% 100%;
+  background-repeat: repeat;
+  opacity: var(--whimsy-sky-opacity);
+  animation: whimsy-sky-drift var(--whimsy-sky-speed) linear infinite;
+  /* A mask reads alpha only; --fg is simply an opaque token. */
+  -webkit-mask-image: linear-gradient(180deg, var(--fg), transparent);
+          mask-image: linear-gradient(180deg, var(--fg), transparent);
+}
+/* Aurora — the same field in the cool half of the palette: green to steel to
+   purple and back, so the tile repeats without a seam (#539). Only the
+   gradient changes; ground, drift, rest and the dark-only rule are the sky's. */
+.whimsy-sky--aurora::after {
+  background-image: linear-gradient(var(--whimsy-angle),
+    var(--success), var(--steel), var(--brand-purple), var(--steel), var(--success));
+}
+@keyframes whimsy-sky-drift {
+  from { transform: translateX(0); }
+  to   { transform: translateX(-50%); }   /* exactly one tile → seamless loop */
+}
+.whimsy-sky__stars {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-base);
+  pointer-events: none;
+}
+/* Paint order at --z-base follows the box tree: ::before (ground), then the
+   stars layer, then ::after (field). The field washing over the stars is
+   deliberate — one tint unifies the sky. Content rides above all three. */
+.whimsy-sky > :not(.whimsy-sky__stars) {
+  position: relative;
+  z-index: var(--z-raised);
+}
+
+/* Dawn — a deco sunburst on the band's bottom edge (.whimsy-sky--dawn).
+   Static: a half-sun outline, a horizon rule, and seventeen rays, long and short by
+   turns, in --accent. It is the sky's own horizon, not a stacked texture, so
+   it draws on the stars layer and needs the starfield (data-whimsy="sky" or
+   Whimsy.starfield). Dark only with the rest of the sky, since the light
+   rules below hide that layer. One sunburst, on the one sky a view may hold.
+     ::before  the rays — one conic of 17 wedges; the mask keeps every ray to
+               3.8 radii and the nine long ones to 6.2, fading to the tip
+     ::after   the sun as linework (a rim and a fainter ring) and the
+               horizon rule
+   Under a dawn the stars go plain --fg and the sparkles sit out, so the
+   band holds one metal on one ground.
+   Text over a ray: at the ray root (24% --accent on --bg) --fg holds 6.6:1
+   and --fg-secondary 4.9:1, both AA, and the ink fades from there. That is
+   under the sky's own 9:1, so keep text off the fan where the layout
+   allows: pad the band's bottom, or move the sun with --whimsy-dawn-x. */
+.whimsy-sky--dawn > .whimsy-sky__stars::before,
+.whimsy-sky--dawn > .whimsy-sky__stars::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  --_r: var(--whimsy-dawn-r);
+  --_at: var(--whimsy-dawn-x) 100%;
+  --_ink: color-mix(in oklab, var(--accent) var(--whimsy-dawn-a), transparent);
+}
+.whimsy-sky--dawn > .whimsy-sky__stars::before {
+  background-image: repeating-conic-gradient(from -83.125deg at var(--_at),
+    var(--_ink) 0 .25deg, transparent 0 10.375deg);
+  -webkit-mask-image:
+    radial-gradient(circle at var(--_at),
+      transparent calc(var(--_r) * 1.3), #000 0, transparent calc(var(--_r) * 3.8)),
+    repeating-conic-gradient(from -83.125deg at var(--_at),
+      #000 0 .25deg, transparent 0 20.75deg),
+    radial-gradient(circle at var(--_at),
+      transparent calc(var(--_r) * 1.3), #000 0, transparent calc(var(--_r) * 6.2));
+          mask-image:
+    radial-gradient(circle at var(--_at),
+      transparent calc(var(--_r) * 1.3), #000 0, transparent calc(var(--_r) * 3.8)),
+    repeating-conic-gradient(from -83.125deg at var(--_at),
+      #000 0 .25deg, transparent 0 20.75deg),
+    radial-gradient(circle at var(--_at),
+      transparent calc(var(--_r) * 1.3), #000 0, transparent calc(var(--_r) * 6.2));
+  -webkit-mask-composite: source-over, source-in;
+          mask-composite: add, intersect;
+}
+/* The sun is linework, not a disc: a fine rim, a fainter hair ring outside
+   it, and a hair horizon that fades out 3.7 radii to each side. */
+.whimsy-sky--dawn > .whimsy-sky__stars::after {
+  --_rim: color-mix(in oklab, var(--accent) 70%, transparent);
+  --_ring: color-mix(in oklab, var(--accent) 26%, transparent);
+  background-image:
+    linear-gradient(to top, var(--_rim) var(--stroke-hair), transparent 0),
+    radial-gradient(circle at var(--_at),
+      transparent calc(var(--_r) - var(--stroke-fine)),
+      var(--_rim) 0 var(--_r),
+      transparent 0 calc(var(--_r) * 1.16 - var(--stroke-hair)),
+      var(--_ring) 0 calc(var(--_r) * 1.16),
+      transparent 0);
+  -webkit-mask-image: linear-gradient(to right,
+    transparent calc(var(--whimsy-dawn-x) - var(--_r) * 3.7), #000 calc(var(--whimsy-dawn-x) - var(--_r) * 1.2),
+    #000 calc(var(--whimsy-dawn-x) + var(--_r) * 1.2), transparent calc(var(--whimsy-dawn-x) + var(--_r) * 3.7));
+          mask-image: linear-gradient(to right,
+    transparent calc(var(--whimsy-dawn-x) - var(--_r) * 3.7), #000 calc(var(--whimsy-dawn-x) - var(--_r) * 1.2),
+    #000 calc(var(--whimsy-dawn-x) + var(--_r) * 1.2), transparent calc(var(--whimsy-dawn-x) + var(--_r) * 3.7));
+}
+/* A dawn sky is one metal on one ground: its stars drop their tints for
+   plain --fg, and the four-point sparkles sit out. */
+.whimsy-sky--dawn .whimsy-star::before { background: var(--fg); }
+.whimsy-sky--dawn .whimsy-star--sparkle { display: none; }
+
+/* A star — the element holds position and its base opacity; ::before draws
+   the tinted dot and twinkles. Tints are token roles softened toward --fg,
+   so the field reads as starlight, not as status colors. */
+.whimsy-star {
+  position: absolute;
+  width: calc(2 * var(--star-r, 1.7px));
+  height: calc(2 * var(--star-r, 1.7px));
+  transform: translate(-50%, -50%);
+  opacity: var(--star-o, 0.6);
+}
+.whimsy-star::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-pill);
+  background: color-mix(in oklab, var(--star-tint, var(--accent)) 70%, var(--fg));
+  animation: whimsy-twinkle var(--star-period, 6s) var(--ease) infinite;
+  animation-delay: var(--d, 0s);
+}
+/* A sparkle — a four-point star over a soft glow. The glow is the element's
+   own background; the star shape is ::before, clipped, so the clip never
+   cuts the glow. */
+.whimsy-star--sparkle {
+  background: radial-gradient(closest-side,
+    color-mix(in oklab, var(--star-tint, var(--accent)) 45%, transparent),
+    transparent);
+}
+.whimsy-star--sparkle::before {
+  inset: 1px;
+  border-radius: 0;
+  clip-path: polygon(50% 0, 57.7% 42.3%, 100% 50%, 57.7% 57.7%,
+                     50% 100%, 42.3% 57.7%, 0 50%, 42.3% 42.3%);
+}
+/* Twinkle — opacity only, dipping to 65% of the star's base (the element's
+   opacity multiplies in). Constant keyframes on purpose: a var() inside
+   @keyframes keeps 48 animations off the compositor, and on WebKit that
+   measurably stalls the main thread. */
+@keyframes whimsy-twinkle {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.65; }
+}
+
+/* Settle — the sky rests with its wordmark (Whimsy.starfield arms one timer
+   that adds these to the sky, every star, and every .whimsy inside).
+   Glacial: the field drifts at --whimsy-settle-speed; stars hold at base.
+   Static: everything freezes. Compound selectors, !important, and the
+   reduced-motion list below all mirror the #221 pattern above. */
+.whimsy-sky.whimsy--glacial::after {
+  animation-name: whimsy-sky-drift !important;
+  animation-duration: var(--whimsy-settle-speed) !important;
+  animation-timing-function: linear !important;
+  animation-iteration-count: infinite !important;
+}
+.whimsy-sky.whimsy--settled::after {
+  animation: none !important;
+}
+.whimsy-star.whimsy--glacial::before,
+.whimsy-star.whimsy--settled::before {
+  animation: none !important;
+}
+
+/* Reduced motion freezes the whole sky: no drift, no twinkle. Every settle
+   compound is listed so its !important longhands tie on specificity and
+   this later block wins (#221). */
+@media (prefers-reduced-motion: reduce) {
+  .whimsy-sky::after,
+  .whimsy-sky.whimsy--glacial::after,
+  .whimsy-sky.whimsy--settled::after,
+  .whimsy-star::before,
+  .whimsy-star.whimsy--glacial::before,
+  .whimsy-star.whimsy--settled::before {
+    animation: none !important;
+  }
+}
+
+/* Dark only — light mode hides the ground, the field, and the stars, and the
+   sky falls back to the plain page surface. Both light branches, mirroring
+   the light rules at the top of this file. */
+:root[data-theme="light"] .whimsy-sky::before,
+:root[data-theme="light"] .whimsy-sky::after,
+:root[data-theme="light"] .whimsy-sky__stars {
+  display: none;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) .whimsy-sky::before,
+  :root:not([data-theme]) .whimsy-sky::after,
+  :root:not([data-theme]) .whimsy-sky__stars {
+    display: none;
+  }
+}
+
+/* ── Decode ── Whimsy.decode(el): the real text holds the space unseen while
+   the noise is drawn over it, so nothing beside it moves. */
+.whimsy-decode { position: relative; }
+.whimsy-decode__text  { opacity: 0; }
+.whimsy-decode__noise { position: absolute; inset: 0; white-space: pre; overflow: hidden; }
+
+/* ── Whimsy moments ── each answers a press, then stops (openspec/). Gold only. */
+
+/* The gold stop hops: Whimsy.hop(). An inline pseudo ignores transforms. */
+.wordmark[data-whimsy~="hop"]::after { display: inline-block; }
+button.wordmark { padding: 0; border: 0; background: none; font-size: inherit; cursor: pointer; }
+
+/* A gilded finish: Whimsy.gild(). The line's space is always held. */
+.whimsy-gild { position: relative; padding-bottom: var(--s-md); }
+.whimsy-gild::after {
+  content: ""; position: absolute; inset: auto 0 0; height: var(--s-xs);
+  border-block: var(--stroke-hair) solid var(--accent);
+  transform: scaleX(0); transform-origin: 0 50%;
+}
+.whimsy-gild.is-gilded::after { transform: none; transition: transform var(--dur-max) var(--ease); }
+
+/* Draw a constellation: Whimsy.constellation(). */
+.whimsy-constellation {
+  position: relative; height: 180px; overflow: hidden;
+  background: var(--bg-well); border-radius: var(--radius-md);
+}
+.whimsy-constellation__lines { position: absolute; inset: 0; width: 100%; height: 100%; }
+.whimsy-constellation__lines line {
+  stroke: var(--accent); stroke-width: var(--stroke-hair); stroke-dasharray: 1;
+  animation: whimsy-join var(--dur-max) var(--ease);
+}
+@keyframes whimsy-join { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+.whimsy-constellation__star {
+  position: absolute; width: 44px; height: 44px; min-width: 0; min-height: 0;
+  margin: -22px; padding: 0; border: 0; background: none; cursor: pointer;
+}
+.whimsy-constellation__star::after {
+  content: ""; position: absolute; inset: 20px; border-radius: 50%;
+  background: var(--fg-secondary); transition: transform var(--dur-fast) var(--ease);
+}
+.whimsy-constellation__star:hover::after,
+.whimsy-constellation__star[aria-pressed="true"]::after { transform: scale(1.5); }
+.whimsy-constellation__star[aria-pressed="true"]::after { background: var(--accent); }

@@ -14,7 +14,62 @@
    ═══════════════════════════════════════════════════════════════════════════ */
 
 :root {
-  --editorial-measure: 66ch;   /* prose line-length cap — the one mint */
+  --editorial-measure: 60ch;   /* prose line-length cap */
+  /* How an article is set. Dark is tight, for focusing; light is bigger and
+     roomier, for reading, and opens with a large first letter (ADR 0050). */
+  --prose-size: 1rem;
+  --prose-lh: 1.6; /* @kind other */
+  --prose-gap: var(--s-md);
+  --prose-h2-size: 1.375rem;
+  --prose-h2-gap: var(--s-xl);
+  --prose-quote-size: 1.375rem;
+  --prose-rule: none; /* @kind other */
+  --prose-cap: none; /* @kind other */
+  --prose-cap-size: 1em;
+  --prose-cap-lh: inherit; /* @kind other */
+  --prose-cap-pad: 0;
+  --prose-cap-color: inherit;
+  --prose-cap-face: inherit;
+}
+:root[data-theme="light"] {
+  --editorial-measure: 62ch;
+  --prose-size: 1.1875rem;
+  --prose-lh: 1.75; /* @kind other */
+  --prose-gap: 1.75rem;
+  --prose-h2-size: 1.875rem;
+  --prose-h2-gap: 4rem;
+  --prose-quote-size: 1.75rem;
+  --prose-rule: block; /* @kind other */
+  --prose-cap: left; /* @kind other */
+  --prose-cap-size: 4.1em;
+  --prose-cap-lh: .78; /* @kind other */
+  --prose-cap-pad: .07em .1em 0 0;
+  --prose-cap-color: var(--metal);
+  --prose-cap-face: var(--font-display);
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    --editorial-measure: 62ch;
+    --prose-size: 1.1875rem;
+    --prose-lh: 1.75; /* @kind other */
+    --prose-gap: 1.75rem;
+    --prose-h2-size: 1.875rem;
+    --prose-h2-gap: 4rem;
+    --prose-quote-size: 1.75rem;
+    --prose-rule: block; /* @kind other */
+    --prose-cap: left; /* @kind other */
+    --prose-cap-size: 4.1em;
+    --prose-cap-lh: .78; /* @kind other */
+    --prose-cap-pad: .07em .1em 0 0;
+    --prose-cap-color: var(--metal);
+    --prose-cap-face: var(--font-display);
+  }
+}
+@media (max-width: 640px) {
+  :root[data-theme="light"] { --prose-size: 1.125rem; --prose-lh: 1.7; --prose-h2-size: 1.625rem; }
+}
+@media (max-width: 640px) and (prefers-color-scheme: light) {
+  :root:not([data-theme]) { --prose-size: 1.125rem; --prose-lh: 1.7; --prose-h2-size: 1.625rem; }
 }
 
 /* ─── Surface scope ────────────────────────────────────────────────────────
@@ -30,11 +85,11 @@
 /* ─── Masthead — the document-surface top nav ──────────────────────────────
    The document counterpart to the tool-surface .appbar (artificer.css). Quiet,
    NON-sticky, single-row site header for reading surfaces: brand + a few links
-   + optional meta (theme toggle). No border, no sticky chrome — it scrolls with
+   + optional meta (search, a feed link). No border, no sticky chrome — it scrolls with
    the page (the .appbar traits #131 called wrong over prose). Sans face; the
    .wordmark brand keeps mono by its own rule. Compose the brand with
-   .wordmark--stop-none for a period-bearing mark, and the toggle with
-   .theme-toggle--inline. One <nav aria-label> landmark. Fixes #131. */
+   .wordmark--stop-none for a period-bearing mark,. The theme
+   switch goes at the foot of the page, not here. One <nav aria-label> landmark. Fixes #131. */
 .masthead {
   display: flex; align-items: center; flex-wrap: wrap;
   gap: var(--s-md) var(--s-lg);
@@ -50,7 +105,9 @@
   color: var(--fg-secondary); text-decoration: none;
   transition: color var(--dur-fast) var(--ease);
 }
-.masthead__nav a:hover { color: var(--fg); }
+@media (hover: hover) {
+  .masthead__nav a:hover { color: var(--fg); }
+}
 .masthead__nav a[aria-current="page"] {
   color: var(--accent);
   box-shadow: inset 0 -2px 0 var(--accent);   /* active band — mirrors .sidenav's rail, rotated for a horizontal nav */
@@ -67,26 +124,43 @@
   }
 }
 
+/* ─── Reading progress — how far into the article (#523) ───────────────────
+   Opt-in. A fixed 3px accent bar on the top edge of the page. It is its own
+   element, never part of .masthead, which still scrolls away. It needs
+   artificer-reading.js and a call to ArtificerReading.observe(), which writes
+   --reading-progress (0 to 1); without them nothing shows. aria-hidden: the scrollbar already says this. No transition:
+   the bar moves with the reader's own scroll. */
+.reading-progress {
+  position: fixed; inset: env(safe-area-inset-top, 0px) 0 auto; z-index: var(--z-popover); /* over a sticky .appbar, under a modal */
+  height: var(--stroke-bold);
+  background: var(--accent);
+  transform: scaleX(var(--reading-progress, 0)); transform-origin: 0 50%;
+  pointer-events: none;
+}
+@media print { .reading-progress { display: none; } }
+
 /* ─── Prose — long-form vertical rhythm ────────────────────────────────────
    Block flow with a measured column and generous, even spacing. Drop .prose
    on the article body; children inherit the rhythm without per-element margins. */
 .prose {
   max-width: var(--editorial-measure);
-  font-size: var(--t-body-lg-size);
-  line-height: var(--t-body-lg-lh);
+  font-size: var(--prose-size);
+  line-height: var(--prose-lh);
   text-wrap: pretty;
 }
-.prose > * + * { margin-top: var(--s-lg); }
-.prose h2, .prose h3 { margin-top: var(--s-2xl); line-height: var(--t-headline-md-lh); color: var(--fg); }
-.prose h2 { font-size: var(--t-headline-md-size); font-weight: 700; }
-.prose h3 { font-size: var(--t-body-lg-size); font-weight: 700; letter-spacing: .01em; }
+.prose > * + * { margin-top: var(--prose-gap); }
+.prose h2, .prose h3 { margin-top: var(--prose-h2-gap); line-height: var(--t-headline-md-lh); color: var(--fg); }
+.prose h2 { font-size: var(--prose-h2-size); line-height: 1.2; font-weight: 500; letter-spacing: -0.015em; }
+.prose > h2::before { content: ""; display: var(--prose-rule); width: 96px; height: 10px; margin-bottom: var(--s-lg); background: linear-gradient(var(--rule-stepped)); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.prose > p:first-child::first-letter { float: var(--prose-cap); font-family: var(--prose-cap-face); font-size: var(--prose-cap-size); line-height: var(--prose-cap-lh); padding: var(--prose-cap-pad); color: var(--prose-cap-color); }
+.prose h3 { font-size: 1.0625em; font-weight: 700; letter-spacing: .01em; }
 .prose a { color: var(--accent); text-underline-offset: 2px; text-decoration-thickness: 1px; }
 .prose a:hover { color: var(--accent-bright); }
 .prose strong, .prose b { color: var(--fg); font-weight: 700; }
 .prose blockquote {
-  margin-left: 0; padding-left: var(--s-lg);
-  border-left: 2px solid var(--border);
-  color: var(--fg-secondary); font-style: italic;
+  margin-inline: 0; padding-block: var(--s-lg);
+  border: 0 double var(--border-lifted); border-block-width: 3px;
+  color: var(--fg); font-size: var(--prose-quote-size); line-height: 1.3; letter-spacing: -0.01em;
 }
 .prose code {
   font-family: var(--font-mono); font-size: 0.92em;
@@ -94,35 +168,79 @@
   padding: 1px 5px; border-radius: var(--radius-sm);
 }
 .prose hr { border: none; border-top: 1px solid var(--border); margin: var(--s-2xl) 0; }
+/* This sheet is unlayered, so the hr rule above beats the core dividers. */
+.prose .divider--end { border-top: 3px double var(--border-lifted); }
+.prose .divider--aside { border-top: 1px dotted var(--border-lifted); }
 .prose ul, .prose ol { padding-left: var(--s-lg); }
 .prose li + li { margin-top: var(--s-sm); }
 
+/* ─── Focus dimming in an article — dark only (ADR 0050) ───────────────────
+   .prose.focus-dim plus artificer-reading.js, which marks the block you are on
+   with data-reading-now. Without the script nothing dims. Links keep their
+   color, a callout keeps its title, and code blocks and figures never change. */
+@media screen and (not (prefers-contrast: more)) {
+  :root[data-theme="dark"] .prose.focus-dim > :is(p, h2, h3, h4, ul, ol, dl, blockquote, .callout),
+  :root[data-theme="dark"] .prose.focus-dim > * :is(b, strong) { transition: color var(--dur-max) var(--ease); }
+  :root[data-theme="dark"] .prose.focus-dim:has(> [data-reading-now]) > :is(p, h2, h3, h4, ul, ol, dl, blockquote, .callout):not([data-reading-now]),
+  :root[data-theme="dark"] .prose.focus-dim:has(> [data-reading-now]) > :is(p, h2, h3, h4, ul, ol, dl, blockquote, .callout):not([data-reading-now]) :is(b, strong) { color: var(--fg-quiet); }
+}
+
 /* ─── Editorial hero — the standfirst block at the top of a piece ───────────
    Namespaced so it never collides with a product .hero. Big display title +
-   a secondary standfirst line. */
+   a secondary standfirst line, closed by a stepped gold line. */
 .editorial-hero {
-  max-width: var(--editorial-measure);
-  margin-bottom: var(--s-2xl);
+  margin-bottom: var(--s-2xl); padding-bottom: var(--s-xl);
+  border-bottom: 10px solid var(--metal);
+  border-image: linear-gradient(to top, var(--rule-stepped-up)) 0 0 10 / 0 0 10px;
 }
 .editorial-hero__kicker {
-  font-family: var(--font-mono);
-  font-size: var(--t-label-xs-size);   /* from v0.9.0 micro tier */
-  letter-spacing: .14em; text-transform: uppercase;
+  font-family: var(--font-interface);
+  font-size: var(--t-label-md-size);
   color: var(--fg-secondary);
   margin-bottom: var(--s-md);
 }
 .editorial-hero__title {
-  font-family: var(--font-body); font-weight: 700;
-  font-size: var(--t-headline-lg-size);
-  line-height: var(--t-headline-lg-lh);
-  letter-spacing: var(--t-headline-lg-ls);
+  font-family: var(--font-display); font-weight: 400; -webkit-text-stroke: var(--t-display-stroke) currentColor;
+  font-size: clamp(2.5rem, 7vw, 4rem); /* tuned */
+  line-height: 1.02; text-wrap: balance;
   color: var(--fg); margin: 0;
 }
 .editorial-hero__standfirst {
-  font-size: var(--t-body-lg-size);
-  line-height: var(--t-body-lg-lh);
+  font-size: 1.25rem; /* tuned */ line-height: 1.45; max-width: 44ch;
   color: var(--fg-secondary);
   margin-top: var(--s-md);
+}
+
+/* Sunrise and moonrise (ADR 0049). One drawing with two faces: the same spot,
+   the same horizon, one metal. Light shows the sun, dark shows a thin moon and a
+   few stars. The drawing is a mask, so its color is the --metal token. It never
+   moves. One per view, on an article's title block only. */
+.editorial-hero--sky {
+  --editorial-sky: url('data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 240" preserveAspectRatio="xMaxYMax slice"%3E%3Cstyle%3E.l{fill:none;stroke:%23000}%3C/style%3E%3Ccircle cx="452" cy="40" r="1" opacity=".7"/%3E%3Ccircle cx="548" cy="26" r="1.3" opacity=".7"/%3E%3Ccircle cx="610" cy="92" r="1" opacity=".7"/%3E%3Ccircle cx="742" cy="44" r="1.4" opacity=".7"/%3E%3Ccircle cx="778" cy="118" r="1" opacity=".7"/%3E%3Ccircle cx="520" cy="132" r="1" opacity=".7"/%3E%3Cpath class="l" opacity="0.5" d="M632 226A58 58 0 0 1 748 226"/%3E%3Cpath class="l" opacity="0.24" d="M594 226A96 96 0 0 1 786 226"/%3E%3Cpath class="l" opacity="0.14" d="M536 226A154 154 0 0 1 844 226"/%3E%3Cg transform="rotate(-28 690 192)"%3E%3Cpath fill-opacity=".3" stroke="%23000" d="M690 166A26 26 0 0 1 690 218A34 34 0 0 0 690 166Z"/%3E%3C/g%3E%3Cpath class="l" opacity=".7" d="M0 226H800"/%3E%3Cpath class="l" opacity=".35" d="M520 231H800"/%3E%3Cpath class="l" opacity=".2" d="M580 235H800"/%3E%3C/svg%3E'); /* @kind other */
+  position: relative; isolation: isolate; overflow: hidden;
+  padding: var(--s-xl) var(--s-xl) var(--s-2xl);
+  background: linear-gradient(color-mix(in srgb, var(--brand-purple) 14%, var(--bg)), var(--bg) 92%);
+}
+.editorial-hero--sky::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: linear-gradient(90deg, transparent 42%, var(--metal) 80%);
+  -webkit-mask: var(--editorial-sky) 100% 100% / 100% 100% no-repeat;
+          mask: var(--editorial-sky) 100% 100% / 100% 100% no-repeat;
+}
+:root[data-theme="light"] .editorial-hero--sky {
+  --editorial-sky: url('data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 240" preserveAspectRatio="xMaxYMax slice"%3E%3Cstyle%3E.l{fill:none;stroke:%23000}%3C/style%3E%3Cpath opacity="0.11" d="M616 226L-29.9 239L-29.9 213ZM617.4 212L-18.6 98L-13.5 73ZM621.6 198L20 -38L29.9 -61ZM628.5 185L84.2 -163L98.6 -185ZM637.7 174L171.8 -274L190.1 -292ZM648.9 164L279.3 -365L300.8 -380ZM661.7 158L402.5 -434L426.5 -444ZM675.6 153L536.8 -478L562.3 -483ZM690 152L677 -494L703 -494ZM704.4 153L817.7 -483L843.2 -478ZM718.3 158L953.5 -444L977.5 -434ZM731.1 164L1079.2 -380L1100.7 -365ZM742.3 174L1189.9 -292L1208.2 -274ZM751.5 185L1281.4 -185L1295.8 -163ZM758.4 198L1350.1 -61L1360 -38ZM762.6 212L1393.5 73L1398.6 98ZM764 226L1409.9 213L1409.9 239Z"/%3E%3Cpath opacity="0.26" d="M616.4 219L566.3 218L567 210ZM619.2 205L570.3 194L572.5 186ZM624.7 191L578.9 171L582.4 164ZM632.8 179L591.8 150L596.5 144ZM643.1 169L608.5 133L614.2 128ZM655.1 161L628.3 118L634.9 115ZM668.5 155L650.5 108L657.6 106ZM682.7 152L674.1 103L681.6 102ZM697.3 152L698.4 102L705.9 103ZM711.5 155L722.4 106L729.5 108ZM724.9 161L745.1 115L751.7 118ZM736.9 169L765.8 128L771.5 133ZM747.2 179L783.5 144L788.2 150ZM755.3 191L797.6 164L801.1 171ZM760.8 205L807.5 186L809.7 194ZM763.6 219L813 210L813.7 218Z"/%3E%3Cpath opacity="0.6" d="M626 226L619 227L619 225ZM626.3 220L619.2 220L619.5 218ZM627.2 214L620.1 214L620.7 211ZM628.8 207L621.7 207L622.5 204ZM630.9 202L623.9 200L625 198ZM633.6 196L626.7 194L628.1 191ZM636.8 190L630.2 188L631.8 185ZM640.5 185L634.2 182L636 180ZM644.7 181L638.8 177L640.8 175ZM649.4 177L643.9 172L646.1 170ZM654.4 173L649.4 168L651.7 166ZM659.8 170L655.3 164L657.8 163ZM665.5 167L661.5 161L664.1 160ZM671.4 165L668 158L670.8 158ZM677.5 163L674.8 157L677.5 156ZM683.7 162L681.6 155L684.5 155ZM690 162L688.6 155L691.4 155ZM696.3 162L695.5 155L698.4 155ZM702.5 163L702.5 156L705.2 157ZM708.6 165L709.2 158L712 158ZM714.5 167L715.9 160L718.5 161ZM720.2 170L722.2 163L724.7 164ZM725.6 173L728.3 166L730.6 168ZM730.6 177L733.9 170L736.1 172ZM735.3 181L739.2 175L741.2 177ZM739.5 185L744 180L745.8 182ZM743.2 190L748.2 185L749.8 188ZM746.4 196L751.9 191L753.3 194ZM749.1 202L755 198L756.1 200ZM751.2 207L757.5 204L758.3 207ZM752.8 214L759.3 211L759.9 214ZM753.7 220L760.5 218L760.8 220ZM754 226L761 225L761 227Z"/%3E%3Cpath fill-opacity=".22" d="M638 226A52 52 0 0 1 742 226Z"/%3E%3Cpath class="l" opacity="0.3" d="M660 226A30 30 0 0 1 720 226"/%3E%3Cpath class="l" opacity="0.4" d="M649 226A41 41 0 0 1 731 226"/%3E%3Cpath class="l" opacity="0.85" d="M638 226A52 52 0 0 1 742 226"/%3E%3Cpath class="l" opacity="0.6" d="M632 226A58 58 0 0 1 748 226"/%3E%3Cpath class="l" opacity="0.3" d="M562 226A128 128 0 0 1 818 226"/%3E%3Cpath class="l" opacity=".7" d="M0 226H800"/%3E%3Cpath class="l" opacity=".35" d="M520 231H800"/%3E%3Cpath class="l" opacity=".2" d="M580 235H800"/%3E%3C/svg%3E'); /* @kind other */
+  background: var(--bg-raised);
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) .editorial-hero--sky {
+    --editorial-sky: url('data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 240" preserveAspectRatio="xMaxYMax slice"%3E%3Cstyle%3E.l{fill:none;stroke:%23000}%3C/style%3E%3Cpath opacity="0.11" d="M616 226L-29.9 239L-29.9 213ZM617.4 212L-18.6 98L-13.5 73ZM621.6 198L20 -38L29.9 -61ZM628.5 185L84.2 -163L98.6 -185ZM637.7 174L171.8 -274L190.1 -292ZM648.9 164L279.3 -365L300.8 -380ZM661.7 158L402.5 -434L426.5 -444ZM675.6 153L536.8 -478L562.3 -483ZM690 152L677 -494L703 -494ZM704.4 153L817.7 -483L843.2 -478ZM718.3 158L953.5 -444L977.5 -434ZM731.1 164L1079.2 -380L1100.7 -365ZM742.3 174L1189.9 -292L1208.2 -274ZM751.5 185L1281.4 -185L1295.8 -163ZM758.4 198L1350.1 -61L1360 -38ZM762.6 212L1393.5 73L1398.6 98ZM764 226L1409.9 213L1409.9 239Z"/%3E%3Cpath opacity="0.26" d="M616.4 219L566.3 218L567 210ZM619.2 205L570.3 194L572.5 186ZM624.7 191L578.9 171L582.4 164ZM632.8 179L591.8 150L596.5 144ZM643.1 169L608.5 133L614.2 128ZM655.1 161L628.3 118L634.9 115ZM668.5 155L650.5 108L657.6 106ZM682.7 152L674.1 103L681.6 102ZM697.3 152L698.4 102L705.9 103ZM711.5 155L722.4 106L729.5 108ZM724.9 161L745.1 115L751.7 118ZM736.9 169L765.8 128L771.5 133ZM747.2 179L783.5 144L788.2 150ZM755.3 191L797.6 164L801.1 171ZM760.8 205L807.5 186L809.7 194ZM763.6 219L813 210L813.7 218Z"/%3E%3Cpath opacity="0.6" d="M626 226L619 227L619 225ZM626.3 220L619.2 220L619.5 218ZM627.2 214L620.1 214L620.7 211ZM628.8 207L621.7 207L622.5 204ZM630.9 202L623.9 200L625 198ZM633.6 196L626.7 194L628.1 191ZM636.8 190L630.2 188L631.8 185ZM640.5 185L634.2 182L636 180ZM644.7 181L638.8 177L640.8 175ZM649.4 177L643.9 172L646.1 170ZM654.4 173L649.4 168L651.7 166ZM659.8 170L655.3 164L657.8 163ZM665.5 167L661.5 161L664.1 160ZM671.4 165L668 158L670.8 158ZM677.5 163L674.8 157L677.5 156ZM683.7 162L681.6 155L684.5 155ZM690 162L688.6 155L691.4 155ZM696.3 162L695.5 155L698.4 155ZM702.5 163L702.5 156L705.2 157ZM708.6 165L709.2 158L712 158ZM714.5 167L715.9 160L718.5 161ZM720.2 170L722.2 163L724.7 164ZM725.6 173L728.3 166L730.6 168ZM730.6 177L733.9 170L736.1 172ZM735.3 181L739.2 175L741.2 177ZM739.5 185L744 180L745.8 182ZM743.2 190L748.2 185L749.8 188ZM746.4 196L751.9 191L753.3 194ZM749.1 202L755 198L756.1 200ZM751.2 207L757.5 204L758.3 207ZM752.8 214L759.3 211L759.9 214ZM753.7 220L760.5 218L760.8 220ZM754 226L761 225L761 227Z"/%3E%3Cpath fill-opacity=".22" d="M638 226A52 52 0 0 1 742 226Z"/%3E%3Cpath class="l" opacity="0.3" d="M660 226A30 30 0 0 1 720 226"/%3E%3Cpath class="l" opacity="0.4" d="M649 226A41 41 0 0 1 731 226"/%3E%3Cpath class="l" opacity="0.85" d="M638 226A52 52 0 0 1 742 226"/%3E%3Cpath class="l" opacity="0.6" d="M632 226A58 58 0 0 1 748 226"/%3E%3Cpath class="l" opacity="0.3" d="M562 226A128 128 0 0 1 818 226"/%3E%3Cpath class="l" opacity=".7" d="M0 226H800"/%3E%3Cpath class="l" opacity=".35" d="M520 231H800"/%3E%3Cpath class="l" opacity=".2" d="M580 235H800"/%3E%3C/svg%3E'); /* @kind other */
+    background: var(--bg-raised);
+  }
+}
+/* On a phone the drawing sits under the words, not behind them. */
+@media (max-width: 640px) {
+  .editorial-hero--sky { padding: var(--s-lg) var(--s-lg) calc(var(--s-3xl) + var(--s-sm)); }
+  .editorial-hero--sky::before { inset: auto 0 0; height: var(--s-3xl); }
 }
 
 /* ─── Entry index — the article list (blog/essays archive) ─────────────────
@@ -130,14 +248,14 @@
 .entries { display: flex; flex-direction: column; gap: var(--s-2xl); max-width: var(--editorial-measure); }
 .entry { display: flex; flex-direction: column; gap: var(--s-sm); }
 .entry__title {
-  font-family: var(--font-body); font-weight: 700;
+  font-family: var(--font-body); font-weight: 500;
   font-size: var(--t-headline-md-size); line-height: var(--t-headline-md-lh);
   color: var(--fg); margin: 0; text-decoration: none;
 }
 a.entry__title:hover { color: var(--accent); }
 .entry__meta {
-  font-family: var(--font-mono); font-size: var(--t-label-xs-size);
-  letter-spacing: .04em; color: var(--fg-secondary);
+  font-family: var(--font-interface); font-size: var(--t-label-sm-size);
+  font-variant-numeric: tabular-nums; color: var(--fg-secondary);
   display: flex; gap: var(--s-sm); align-items: center;
 }
 .entry__excerpt { color: var(--fg-secondary); line-height: var(--t-body-md-lh); margin: 0; }
@@ -153,24 +271,3 @@ a.entry__title:hover { color: var(--accent); }
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 :root[data-theme="dark"] .grain::after { mix-blend-mode: screen; opacity: .025; }
-
-/* ─── Reveal — the ONE sanctioned arrival animation ────────────────────────
-   CARVE: breaks the global "never animate arrival" rule, scoped to editorial.
-   Doctrine in CLAUDE.md § Motion. Bounds: opacity + ≤8px rise, --dur-max
-   ceiling, single --ease curve, one per view, suppressed under reduced-motion,
-   NEVER on .surface-tool / errors / status / data. */
-@keyframes editorial-reveal {
-  from { opacity: 0; transform: translateY(8px); }
-  to   { opacity: 1; transform: none; }
-}
-.reveal { animation: editorial-reveal var(--dur-max) var(--ease) both; }
-
-/* Sunset condition for the carve: if a second arrival-animation need appears,
-   do not add a second keyframe — revisit whether editorial arrival motion
-   earns its exception at all. One reveal, or none. */
-
-@media (prefers-reduced-motion: reduce) {
-  .reveal { animation: none; }
-}
-/* Belt-and-braces: arrival motion never runs on tool surfaces. */
-.surface-tool .reveal { animation: none; }

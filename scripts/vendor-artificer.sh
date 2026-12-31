@@ -5,6 +5,10 @@
 #
 #   internal/docs/assets/artificer/  — the WEB assets (css/js/tokens.json),
 #       from the npm package, for `forgectl docs serve`.
+#   internal/artificerassets/        — artificer.css and the fonts it names,
+#       copied out of the directory above. This copy is the one the binaries
+#       embed and serve (docs and `forgectl desk serve` share it), so a
+#       re-vendor that skips it changes no page.
 #   internal/theme/artificer/        — the TERMINAL palette (_palette.json),
 #       from the design system's git repo, for internal/theme.
 #
@@ -27,12 +31,13 @@
 # $version, then re-run `go generate ./internal/theme`.
 set -euo pipefail
 
-PIN="0.25.0"
+PIN="2.0.0"
 DEST="internal/docs/assets/artificer"
+EMBED="internal/artificerassets"
 PKG="@cameronsjo/artificer"
 
 PALETTE_REPO="cameronsjo/artificer-design-system"
-PALETTE_REF="c5aa91b4b92826d931c21706b26764eb8b892f4d"
+PALETTE_REF="48847201c34ceb6fca0ef16d773cd0ea6c6e8065"
 PALETTE_PATH="themes/_palette.json"
 PALETTE_DEST="internal/theme/artificer/_palette.json"
 
@@ -44,6 +49,46 @@ fi
 
 repo_root="$(git rev-parse --show-toplevel)"
 cd "$repo_root"
+
+# css_fonts prints the woff2 file names a stylesheet loads.
+css_fonts() {
+	grep -oE 'assets/fonts/[A-Za-z0-9._-]+\.woff2' "$1" | sed 's#.*/##' | sort -u
+}
+
+# embed_drift prints one line for each way $EMBED differs from $DEST.
+embed_drift() {
+	local f
+	cmp -s "$DEST/artificer.css" "$EMBED/artificer.css" || echo "artificer.css differs"
+	while IFS= read -r f; do
+		cmp -s "$DEST/assets/fonts/$f" "$EMBED/assets/fonts/$f" || echo "assets/fonts/$f is missing or differs"
+	done < <(css_fonts "$DEST/artificer.css")
+	for f in "$EMBED"/assets/fonts/*.woff2; do
+		f="$(basename "$f")"
+		css_fonts "$DEST/artificer.css" | grep -qxF -- "$f" || echo "assets/fonts/$f is not used by artificer.css"
+	done
+}
+
+# sync_embed copies artificer.css and exactly the fonts it names from $DEST to
+# $EMBED. Both directories are committed: go:embed cannot reach outside its own
+# package, and it does not follow symlinks.
+sync_embed() {
+	local f
+	cp "$DEST/artificer.css" "$EMBED/artificer.css"
+	rm -f "$EMBED"/assets/fonts/*.woff2
+	while IFS= read -r f; do
+		cp "$DEST/assets/fonts/$f" "$EMBED/assets/fonts/$f"
+	done < <(css_fonts "$DEST/artificer.css")
+}
+
+# prune_vendored deletes fonts an older release left in $DEST. `artificer
+# vendor` writes the files of the new release and leaves the rest.
+prune_vendored() {
+	local f name
+	for f in "$DEST"/assets/fonts/*.woff2; do
+		name="assets/fonts/$(basename "$f")"
+		jq -e --arg n "$name" '.files | has($n)' "$DEST/provenance.json" >/dev/null || rm -f "$f"
+	done
+}
 
 # fetch_palette writes the pinned _palette.json to $1.
 #
@@ -77,6 +122,14 @@ if [ "${1:-}" = "--check" ]; then
 		exit 1
 	fi
 	echo "${GREEN}OK${RESET}: palette \$version $palette_version matches the npm pin"
+
+	drift="$(embed_drift)"
+	if [[ -n "$drift" ]]; then
+		echo "${RED}FAIL${RESET}: $EMBED does not match $DEST, so the served pages are not Artificer $vendored:"
+		echo "$drift"
+		exit 1
+	fi
+	echo "${GREEN}OK${RESET}: $EMBED matches the vendored stylesheet and fonts"
 	exit 0
 fi
 
@@ -94,6 +147,10 @@ if [ "$got" != "$PIN" ]; then
 	exit 1
 fi
 echo "${GREEN}OK${RESET}: vendored Artificer $PIN; provenance.json verified"
+
+prune_vendored
+sync_embed
+echo "${GREEN}OK${RESET}: copied artificer.css and its fonts into $EMBED"
 
 echo "Fetching $PALETTE_PATH from $PALETTE_REPO@${PALETTE_REF:0:12} ..."
 mkdir -p "$(dirname "$PALETTE_DEST")"
