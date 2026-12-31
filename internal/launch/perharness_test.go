@@ -88,9 +88,9 @@ func TestResolve_PerHarnessDefaults(t *testing.T) {
 			Agy:     &config.LaunchHarnessDefaults{Model: "Gemini Carbon (High)", Effort: "high", PermissionMode: "acceptEdits"},
 		}}
 		base := resolveAt(lc, cwd)
-		got, err := ApplyHarnessOverride(base, lc, "agy")
+		got, err := applyHarnessOverride(base, lc, nil, "agy")
 		if err != nil {
-			t.Fatalf("ApplyHarnessOverride: %v", err)
+			t.Fatalf("applyHarnessOverride: %v", err)
 		}
 		if got.Harness != "agy" || got.Model != "Gemini Carbon (High)" || got.Effort != "high" || got.PermissionMode != "acceptEdits" {
 			t.Errorf("override agy = {%q %q %q %q}, want agy/Gemini Carbon (High)/high/acceptEdits",

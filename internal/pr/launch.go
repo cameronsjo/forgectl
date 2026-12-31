@@ -544,7 +544,7 @@ func (c *Client) launchInline(ctx context.Context, sess Session, cfg config.Conf
 		profile.Harness = "claude"
 		profile.Custom = nil
 		profile.Model = launch.DefaultModelFor("claude")
-		profile.Effort = launch.EffortForModel(profile.Model)
+		profile.SetEffort("")
 	}
 	// Drop the operator's ambient add_dir. launch.Resolve returns
 	// [launch.defaults].add_dir plus any project block matching the workspace,
@@ -573,10 +573,10 @@ func (c *Client) launchInline(ctx context.Context, sess Session, cfg config.Conf
 	// pin a level that survives it.
 	if cfg.Pr.Model != "" {
 		profile.Model = cfg.Pr.Model
-		profile.Effort = launch.EffortForModel(cfg.Pr.Model)
+		profile.SetEffort("")
 	}
 	if cfg.Pr.Effort != "" {
-		profile.Effort = cfg.Pr.Effort
+		profile.SetEffort(cfg.Pr.Effort)
 	}
 
 	// Guard the FINAL values, not just the [pr]-sourced ones. Both land as the

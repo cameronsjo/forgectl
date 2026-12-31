@@ -77,6 +77,16 @@ Because derivation runs last, a project block overriding only `model` **re-deriv
 
 A command-line `--model` does *not* re-derive: `forgectl launch --model sonnet` keeps the profile's effort, and last-flag-wins gives you sonnet at that level. Switch models mid-session with `/model` if you want the matching effort.
 
+`forgectl launch which --json` says which of these happened in `effort_source`, beside `effort`:
+
+| `effort_source` | Meaning |
+|---|---|
+| `"configured"` | some layer of config set the level |
+| `"derived"` | nobody set one; this is the level forgectl picks for the model |
+| absent | `effort` is empty, so no `--effort` flag is passed |
+
+A script that copies the level elsewhere should copy it only when it is `"configured"`: a derived level is not a choice anyone made.
+
 An `effort` outside the five accepted levels is rejected before anything is launched — by `forgectl launch`, `forgectl launch doctor`, and the `forgectl pr` review dispatch. That last one is why the check exists: a review runs in a *detached* terminal, where nobody is watching when the agent rejects a value and exits. `forgectl pr list` reports each session's state for exactly this reason — see the [pr](pr.md) section.
 
 **Design invariants** (verified against `claude` v2.1.285):
@@ -303,7 +313,7 @@ forgectl launch default set agy effort high
 forgectl launch default set claude permission acceptEdits
 ```
 
-A `[launch.defaults.<harness>]` block overrides the top-level `[launch.defaults]` scalars for the harness that launches — the default harness, a `[[launch.project]]` harness, or a `--harness` override — and loses to a matched project block. Per-harness `permission` is `permission_mode` for claude and agy, `approval_policy` for codex; pi manages its own posture, so only `model` is settable there. A config with no per-harness block resolves exactly as before.
+A `[launch.defaults.<harness>]` block overrides the top-level `[launch.defaults]` scalars for the harness that launches — the default harness, a `[[launch.project]]` harness, or a `--harness` override — and loses to a matched project block. That holds under `--harness` too: the block's `model` and `effort` apply, but a permission mode, `allow_danger`, approval policy, sandbox or provider the matched project sets itself still wins. The project's own `model` and `effort` do not carry over to another harness. Per-harness `permission` is `permission_mode` for claude and agy, `approval_policy` for codex; pi manages its own posture, so only `model` is settable there. A config with no per-harness block resolves exactly as before.
 
 The whole resolved posture is validated before the write with the same rules `launch doctor` uses, so an unknown effort level, a Claude model id under an `agy`/`codex` default, or an unknown permission mode is refused with exit code 2 and **nothing is written** — a per-harness value is validated in its own harness's context. The edit is line-based: comments, commented-out keys, and every other table (`[[launch.project]]`, `[launch.worker]`, declared harnesses) are left untouched; a new `[launch.defaults.<harness>]` block is appended after the `[launch.defaults]` keys. `config.toml` is per-machine and is not synced between machines, so a default set here changes only the machine it runs on.
 

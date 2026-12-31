@@ -619,10 +619,16 @@ func ValidSessionName(name string) bool {
 	return true
 }
 
-// ApplyHarnessOverride exposes applyHarnessOverride for read-only previews
-// (`forgectl launch which --harness`).
-func ApplyHarnessOverride(p Profile, lc config.LaunchConfig, harness string) (Profile, error) {
-	return applyHarnessOverride(p, lc, harness)
+// ResolveHarness is Resolve with a `--harness` override applied, for read-only
+// previews (`forgectl launch which --harness`). It takes the same two steps as
+// BuildInvocation, so a preview reports the posture a launch would start with.
+// An empty harness is Resolve.
+func ResolveHarness(lc config.LaunchConfig, cwd, harness string) (Profile, error) {
+	p, proj, err := resolveMatched(lc, cwd, os.UserHomeDir)
+	if err != nil {
+		return Profile{}, err
+	}
+	return applyHarnessOverride(p, lc, proj, harness)
 }
 
 // applyYolo elevates an interactive launch to full bypass for the resolved
@@ -663,13 +669,20 @@ func applyYolo(p Profile, req InvocationRequest) (Profile, error) {
 	return p, nil
 }
 
-// applyHarnessOverride switches p to harness while keeping every posture field.
+// applyHarnessOverride switches p to harness. proj is the project block p was
+// resolved with, or nil.
+//
+// The posture is layered as resolveWithWin layers it: the top-level
+// [launch.defaults] scalars, then the target's [launch.defaults.<harness>]
+// block, then what proj sets itself. It starts from the top-level scalars and
+// not from p, because p may carry the block of the harness being switched away
+// from.
 //
 // The model is the one field that does not carry across: a model chosen for
 // the profile's own harness means nothing (or the wrong thing) to another, so a
 // switch takes the target harness's built-in model and re-derives effort from
 // it. An override naming the profile's own harness changes nothing at all.
-func applyHarnessOverride(p Profile, lc config.LaunchConfig, harness string) (Profile, error) {
+func applyHarnessOverride(p Profile, lc config.LaunchConfig, proj *config.LaunchProject, harness string) (Profile, error) {
 	if harness == "" {
 		return p, nil
 	}
@@ -682,16 +695,17 @@ func applyHarnessOverride(p Profile, lc config.LaunchConfig, harness string) (Pr
 	}
 	p.Harness = harness
 	p.Model = builtinModelForHarness(harness)
-	// A --harness override resets model/effort to the target's built-ins, then
-	// takes that harness's [launch.defaults.<harness>] block, so `launch
-	// --harness agy` honors the agy defaults just as a project block switching
-	// to agy does. nil (no block) keeps the pre-per-harness reset behavior.
+	top := defaultsProfile(lc.Defaults, "")
+	p.Provider = top.Provider
+	p.PermissionMode, p.AllowDanger = top.PermissionMode, top.AllowDanger
+	p.ApprovalPolicy, p.Sandbox = top.ApprovalPolicy, top.Sandbox
+	explicitEffort := ""
 	if hd := lc.Defaults.HarnessDefaults(harness); hd != nil {
 		p = overlayHarnessDefaults(p, hd)
-		p.Effort = firstNonEmpty(hd.Effort, EffortForModel(p.Model))
-	} else {
-		p.Effort = EffortForModel(p.Model)
+		explicitEffort = hd.Effort
 	}
+	p = overlayProjectPosture(p, proj)
+	p.SetEffort(explicitEffort)
 	p.Custom = custom
 	return p, nil
 }
@@ -749,7 +763,7 @@ func BuildInvocation(req InvocationRequest) (BuiltInvocation, error) {
 	if err != nil {
 		return BuiltInvocation{}, err
 	}
-	if profile, err = applyHarnessOverride(profile, req.Config, req.Harness); err != nil {
+	if profile, err = applyHarnessOverride(profile, req.Config, proj, req.Harness); err != nil {
 		return BuiltInvocation{}, err
 	}
 	if req.Model != "" {
@@ -760,7 +774,7 @@ func BuildInvocation(req InvocationRequest) (BuiltInvocation, error) {
 			return BuiltInvocation{}, fmt.Errorf("launch: model %s: %w", termsafe.QuoteArgMax(req.Model, 0), err)
 		}
 		profile.Model = req.Model
-		profile.Effort = EffortForModel(req.Model)
+		profile.SetEffort("")
 	}
 	if req.ConfigDir != "" && (!req.Worker || profile.Harness != "claude" || !filepath.IsAbs(req.ConfigDir)) {
 		return BuiltInvocation{}, fmt.Errorf("launch: a config dir is for a claude worker only, as an absolute path (got %s for harness %s)",
