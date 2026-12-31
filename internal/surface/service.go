@@ -171,6 +171,11 @@ type LaunchRequest struct {
 	// binary. Keeping the field lets a test override it.
 	Self string
 
+	// Tag is the ownership tag to create the surface under. The zero value
+	// draws a fresh one; a caller that must be able to find the surface after a
+	// crash draws its own and records it first.
+	Tag backend.RecoveryTag
+
 	invocation *launch.Invocation
 }
 
@@ -315,9 +320,11 @@ func (s *Service) Launch(ctx context.Context, req LaunchRequest) (Result, error)
 		return Result{}, &LaunchError{Phase: PhaseSetup, err: err}
 	}
 
-	tag, err := backend.NewRecoveryTag()
-	if err != nil {
-		return Result{}, &LaunchError{Phase: PhaseSetup, err: err}
+	tag := req.Tag
+	if !tag.Valid() {
+		if tag, err = backend.NewRecoveryTag(); err != nil {
+			return Result{}, &LaunchError{Phase: PhaseSetup, err: err}
+		}
 	}
 
 	self, err := resolveSelf(req.Self)

@@ -5,7 +5,7 @@ package pr
 // validateBreadcrumbRecord, v2 (Classification: hostile-input validator)
 //   [x] A version:2 record needs phase and revision; each absence refuses
 //   [x] An unknown phase refuses; an unknown version refuses
-//   [x] active requires windowId in the newDispatch spelling (tmux.FieldSep)
+//   [x] active requires windowId in a spelling some build wrote (tmuxIDSep here)
 //   [x] needs-repair requires repairReason; any other phase forbids it
 //   [x] queued and preparing allow an empty workspace; prepared does not
 //   [x] A legacy record (no version) still loads and lists unchanged
@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
-	"github.com/cameronsjo/forgectl/internal/tmux"
 )
 
 func v2Base() Breadcrumb {
@@ -33,7 +32,7 @@ func v2Base() Breadcrumb {
 }
 
 func TestValidateBreadcrumbRecord_V2Rules(t *testing.T) {
-	goodWindow := strings.Join([]string{"123", "456", "@7"}, tmux.FieldSep)
+	goodWindow := strings.Join([]string{"123", "456", "@7"}, tmuxIDSep)
 	cases := []struct {
 		name    string
 		mut     func(*Breadcrumb)
@@ -78,7 +77,7 @@ func TestValidateBreadcrumbRecord_V2Rules(t *testing.T) {
 func TestList_LegacyAndQueuedRecordsBothList(t *testing.T) {
 	c := testClient(t, &exec.FakeRunner{})
 	legacyRef := Ref{Owner: "o", Repo: "r", Number: 1}
-	seedSession(t, c, legacyRef, time.Now().UTC().Add(-time.Minute))
+	seedLegacySession(t, c, legacyRef)
 
 	queuedRef := Ref{Owner: "o", Repo: "r", Number: 2}
 	queued := Breadcrumb{Ref: queuedRef.String(), Agent: "claude", CreatedAt: time.Now().UTC(),

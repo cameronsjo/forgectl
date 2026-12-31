@@ -103,27 +103,6 @@ func TestScrubTOMLError_EverySurface(t *testing.T) {
 	check(t, "ValidatePath", ValidatePath(path))
 	_, rep := describeFile(path)
 	check(t, "Describe", rep.DecodeErr)
-
-	_, _, err = decodeLegacyLaunch([]byte("[defaults]\nmodel = " + secretish + "\n"))
-	if err == nil || strings.Contains(err.Error(), "AKIA") {
-		t.Errorf("decodeLegacyLaunch: err = %v, want a parse error without the value", err)
-	}
-	if !errors.Is(err, ErrLegacyMalformed) {
-		t.Errorf("decodeLegacyLaunch: err = %v, want ErrLegacyMalformed kept", err)
-	}
-
-	xdg := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", xdg)
-	if err := os.MkdirAll(filepath.Join(xdg, "claunch"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(xdg, "claunch", "claunch.conf"), []byte("[defaults]\nmodel = "+secretish+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, _, err = LoadLegacyLaunch()
-	if err == nil || strings.Contains(err.Error(), "AKIA") {
-		t.Errorf("LoadLegacyLaunch: err = %v, want a parse error without the value", err)
-	}
 }
 
 // TestScrubTOMLError_TypeMismatchKeyIsCapped: a decoder type mismatch names

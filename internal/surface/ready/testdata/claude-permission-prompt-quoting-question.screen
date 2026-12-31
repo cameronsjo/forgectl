@@ -1,0 +1,45 @@
+
+ ▐▛███▛█   Claude Code v2.1.357
+▝▜██████▀  Sonnet · Claude subscription
+ ▝▝   ▝▝   ~/src/project
+
+
+❯ ASK1 please
+
+  Did not run 1 call
+  ⎿  $ cat > /tmp/fxcap/made <<'E'
+     ────────────────────────────────────────────────────────────…
+  ⎿  Interrupted · What should Claude do instead?
+
+❯ hel/clear
+
+● done
+
+✻ Worked for 0s · done 1:59 AM
+
+❯ FORGE please
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Write notes
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ cat > /tmp/fxcap/made <<'E'
+ │ ────────────────────────────────────────────────────────────
+ │   Ask · Cache
+ │   Which cache?
+ │   ❯ 1. Local disk
+ │   ↑/↓ to navigate · enter to select · esc to cancel
+ │ E
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and always allow access to /tmp from this project
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+
+ tab to amend · esc to cancel

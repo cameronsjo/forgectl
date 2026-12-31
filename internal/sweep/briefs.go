@@ -1,20 +1,21 @@
 package sweep
 
 import (
-	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/attention"
+	"github.com/cameronsjo/forgectl/internal/jsonl"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
+	"github.com/cameronsjo/forgectl/internal/privdir"
 )
 
 const (
@@ -33,8 +34,8 @@ const (
 )
 
 var (
-	workerNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
-	repoBulletRe = regexp.MustCompile("^- `([A-Za-z0-9][A-Za-z0-9_.-]{0,99})/([A-Za-z0-9][A-Za-z0-9_.-]{0,99})`")
+	workerNameRe = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+	repoBulletRe = lazyregexp.New("^- `([A-Za-z0-9][A-Za-z0-9_.-]{0,99})/([A-Za-z0-9][A-Za-z0-9_.-]{0,99})`")
 )
 
 // ReadBriefs reads the worker directories under dir whose names start with
@@ -123,7 +124,7 @@ func openRegular(path string) (*os.File, os.FileInfo, bool) {
 	if err != nil || !li.Mode().IsRegular() {
 		return nil, nil, false
 	}
-	f, err := openNoBlock(path)
+	f, err := privdir.OpenNoBlock(path, true)
 	if err != nil {
 		return nil, nil, false
 	}
@@ -160,11 +161,13 @@ func briefRepos(path string) []string {
 		return nil
 	}
 	defer f.Close() //nolint:errcheck // read-only
-	sc := bufio.NewScanner(io.LimitReader(f, maxBriefRead))
-	sc.Buffer(make([]byte, 0, 64<<10), 64<<10)
+	sc := jsonl.NewScanner(io.LimitReader(f, maxBriefRead), 64<<10)
 	var repos []string
 	in := false
 	for sc.Scan() {
+		if sc.TooLong() {
+			continue
+		}
 		line := sc.Text()
 		if strings.HasPrefix(line, "#") {
 			in = strings.HasPrefix(line, "## Where to work")
@@ -195,10 +198,12 @@ func ReadFiled(dir string) []string {
 		return nil
 	}
 	defer f.Close() //nolint:errcheck // read-only
-	sc := bufio.NewScanner(io.LimitReader(f, maxFiledRead))
-	sc.Buffer(make([]byte, 0, 64<<10), 64<<10)
+	sc := jsonl.NewScanner(io.LimitReader(f, maxFiledRead), 64<<10)
 	var titles []string
 	for sc.Scan() {
+		if sc.TooLong() {
+			continue
+		}
 		if _, title, ok := strings.Cut(sc.Text(), "\t"); ok {
 			titles = append(titles, attention.Clean(title, attention.MaxText))
 		}

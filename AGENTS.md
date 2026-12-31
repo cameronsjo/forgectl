@@ -37,7 +37,7 @@ forgectl plans work with [OpenSpec](https://github.com/Fission-AI/OpenSpec) (#13
 - `docs/plans/` is frozen: `TestPlansIndex` rejects a plan dated after
   2026-10-20. The plans already there finish in place, frontmatter and all.
 - ADRs in `docs/adr/` stay. A spec says what the behavior is; an ADR says why.
-- Groups with no spec yet (`tmux`, `branch`, `clean`, `docker`, `net`,
+- Groups with no spec yet (`branch`, `clean`, `docker`, `net`,
   `ghostty`, `pip`, `quarantine`, `preflight`, `update`, `upgrade`, `y`,
   `sessions`) get one as an ADDED delta in the first change that touches them.
 

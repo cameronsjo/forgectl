@@ -533,6 +533,29 @@ func TestResolveReadTarget_SymlinkOutsideRepo_RefusalNamesResolved(t *testing.T)
 	}
 }
 
+// TestResolveReadTarget_SymlinkToDirectory_RefusalNamesResolved pins that the
+// not-a-regular-file refusal also names where an outside-repo read target
+// resolves, as the allowlist refusal does (forgectl#1572): a ".env"
+// symlinked to a directory must be refused naming that directory.
+func TestResolveReadTarget_SymlinkToDirectory_RefusalNamesResolved(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "sub.env"), 0o700); err != nil {
+		t.Fatalf("Mkdir: %v", err)
+	}
+	if err := os.Symlink("sub.env", filepath.Join(dir, ".env")); err != nil {
+		t.Fatalf("Symlink: %v", err)
+	}
+
+	target, err := ResolveReadTarget(".env", dir)
+	if err == nil {
+		target.Close()
+		t.Fatal("ResolveReadTarget accepted a .env symlinked to a directory, want a refusal")
+	}
+	if !strings.Contains(err.Error(), "not a regular file") || !strings.Contains(err.Error(), `(resolves to "sub.env")`) {
+		t.Errorf("refusal = %q, want the not-a-regular-file refusal naming the resolved sub.env", err.Error())
+	}
+}
+
 // TestReadOnlyTarget_WriteAndValueReadRefused pins that a ResolveReadTarget
 // target, which never passed the containment rail, cannot reach a write or a
 // value read: every exported entry point refuses it, even for a file inside

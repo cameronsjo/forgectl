@@ -269,8 +269,7 @@ func TestRealCloseStepsMarkClosedRecordsClosedAt(t *testing.T) {
 }
 
 // TestCloseWorkerLedgerWriteFailure pins that a close whose ledger write
-// fails says so in its note and marks the result, which the drain's closers
-// read to leave the queue row reported.
+// fails says so in its note.
 func TestCloseWorkerLedgerWriteFailure(t *testing.T) {
 	stashed := cleanFacts
 	stashed.Stashes = 1
@@ -280,14 +279,14 @@ func TestCloseWorkerLedgerWriteFailure(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			res := closeWorker(context.Background(), launchedRow(t), false, time.Now(), fake.steps())
-			if !res.Closed || !res.ledgerFailed || !strings.Contains(res.Note, "disk full") || res.Forgotten {
-				t.Fatalf("result %+v; want closed, ledgerFailed, the error in the note, not forgotten", res)
+			if !res.Closed || !strings.Contains(res.Note, "disk full") || res.Forgotten {
+				t.Fatalf("result %+v; want closed, the error in the note, not forgotten", res)
 			}
 		})
 	}
 	ok := fakeClose{result: backend.NewCloseClosed(), facts: cleanFacts}
-	if res := closeWorker(context.Background(), launchedRow(t), false, time.Now(), ok.steps()); res.ledgerFailed {
-		t.Fatalf("a clean close reported a ledger failure: %+v", res)
+	if res := closeWorker(context.Background(), launchedRow(t), false, time.Now(), ok.steps()); res.Note != "" || !res.Forgotten {
+		t.Fatalf("a clean close: %+v; want the row forgotten and no note", res)
 	}
 }
 
@@ -322,5 +321,34 @@ func TestRealCloseStepsRefuseARelaunchedRow(t *testing.T) {
 	}
 	if err := steps.remove(t.Context(), "/repo/relaunch/.claude/worktrees/w"); err == nil || !strings.Contains(err.Error(), "changed since") {
 		t.Fatalf("remove after a relaunch: %v, want a refusal", err)
+	}
+}
+
+type fakeLedgerRows []worker.Row
+
+func (f fakeLedgerRows) Rows() ([]worker.Row, error) { return f, nil }
+
+// A close checks the ledger row again right before closing: a relaunch (a new
+// start time) or a close by hand (a new stage) in the window refuses.
+func TestLedgerRowChanged(t *testing.T) {
+	started := time.Date(2026, 10, 8, 12, 0, 0, 0, time.UTC)
+	led := worker.Row{Name: "w", Stage: worker.StageLaunched, StartedAt: started}
+	relaunched := led
+	relaunched.StartedAt = started.Add(time.Minute)
+	closedByHand := led
+	closedByHand.Stage = worker.StageClosed
+	for name, c := range map[string]struct {
+		rows fakeLedgerRows
+		want string
+	}{
+		"unchanged":      {fakeLedgerRows{led}, ""},
+		"relaunched":     {fakeLedgerRows{relaunched}, "changed"},
+		"closed by hand": {fakeLedgerRows{closedByHand}, "changed"},
+		"gone":           {fakeLedgerRows{}, "gone"},
+	} {
+		got := ledgerRowChanged(c.rows, led)
+		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
 	}
 }

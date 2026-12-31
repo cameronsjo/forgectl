@@ -1,17 +1,17 @@
 package workerwatch
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/cameronsjo/forgectl/internal/jsonl"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
 )
 
@@ -52,6 +52,22 @@ type Terminal struct {
 	// Turn is hc's count of the agent's turns. A lower turn at an address
 	// than seen before is another terminal there, or a restarted program.
 	Turn int64
+	// ExitCode and Signal say how a finished terminal's program ended; hc
+	// reports them in `hc get`.
+	ExitCode *int
+	Signal   *int
+}
+
+// Exit status 130 is Ctrl-C.
+const exitInterrupted = 130
+
+// CleanFinish reports a finished terminal whose program ended on its own:
+// exit 0 or 130 and no signal. Any other ending is a failure.
+func (t Terminal) CleanFinish() bool {
+	if t.State != "finished" || t.Signal != nil || t.ExitCode == nil {
+		return false
+	}
+	return *t.ExitCode == 0 || *t.ExitCode == exitInterrupted
 }
 
 // HC is the read-only part of hc the watch uses.
@@ -88,11 +104,11 @@ type CLI struct {
 }
 
 var (
-	addressRe       = regexp.MustCompile(`^(?:[A-Za-z0-9._-]{1,64}/)?t[0-9a-z]{1,12}$`)
-	modelRe         = regexp.MustCompile(`^[A-Za-z0-9._:\[\]-]{1,64}$`)
-	oscClaudeWorkRe = regexp.MustCompile("^[\u2800-\u28FF\u25D0-\u25D3] ")
-	oscCodexWorkRe  = regexp.MustCompile(`(?:^| )[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏](?: |$)`)
-	oscClaudeIdleRe = regexp.MustCompile("^\u2733 ")
+	addressRe       = lazyregexp.New(`^(?:[A-Za-z0-9._-]{1,64}/)?t[0-9a-z]{1,12}$`)
+	modelRe         = lazyregexp.New(`^[A-Za-z0-9._:\[\]-]{1,64}$`)
+	oscClaudeWorkRe = lazyregexp.New("^[\u2800-\u28FF\u25D0-\u25D3] ")
+	oscCodexWorkRe  = lazyregexp.New(`(?:^| )[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏](?: |$)`)
+	oscClaudeIdleRe = lazyregexp.New("^\u2733 ")
 )
 
 type hcGet struct {
@@ -103,6 +119,8 @@ type hcGet struct {
 	Status     json.RawMessage `json:"status"`
 	CreatedMS  int64           `json:"created_ms"`
 	Turn       int64           `json:"turn"`
+	ExitCode   *int            `json:"exit_code"`
+	Signal     *int            `json:"signal"`
 	Argv       []string        `json:"argv"`
 	Cwd        string          `json:"cwd"`
 	Foreground *struct {
@@ -118,7 +136,7 @@ func (g hcGet) terminal() (Terminal, bool) {
 	if !addressRe.MatchString(g.Address) {
 		return Terminal{}, false
 	}
-	t := Terminal{Address: g.Address, State: g.State, CreatedMS: g.CreatedMS, Cwd: g.Cwd, Turn: g.Turn}
+	t := Terminal{Address: g.Address, State: g.State, CreatedMS: g.CreatedMS, Cwd: g.Cwd, Turn: g.Turn, ExitCode: g.ExitCode, Signal: g.Signal}
 	if g.Name != nil && checkName(*g.Name) == "" {
 		t.Name = *g.Name
 	}
@@ -327,14 +345,17 @@ func (c CLI) Events(ctx context.Context) EventStream {
 
 // ScanEvents reads an hc events stream from r and signals wake (never
 // blocking) for each event whose type is in wakeEvents. The first line, a
-// snapshot, is skipped. It returns when r ends or a line is unusable.
+// snapshot, is skipped even if it exceeds maxEventLine, and an oversized event
+// line is drained and skipped rather than killing the stream.
 func ScanEvents(r io.Reader, wake chan<- struct{}) {
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64<<10), maxEventLine)
+	sc := jsonl.NewScanner(r, maxEventLine)
 	first := true
 	for sc.Scan() {
 		if first {
 			first = false
+			continue
+		}
+		if sc.TooLong() {
 			continue
 		}
 		var ev struct {

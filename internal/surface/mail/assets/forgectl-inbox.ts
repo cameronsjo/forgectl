@@ -5,7 +5,8 @@
  * only for pi workers it launches, passing
  *   FORGECTL_INBOX   absolute path of the unix socket to bind (in the 0700 ledger dir)
  *   FORGECTL_WORKER  this worker's roster name
- * Without both it does nothing, so it is inert in a normal pi session.
+ *   FORGECTL_BIN     absolute path of the forgectl that launched it
+ * Without the first two it does nothing, so it is inert in a normal pi session.
  *
  * Protocol: one request per connection, a JSON line in and a JSON line back.
  *   {"v":1,"type":"deliver","id":"...","text":"...","priority":"now|next|later"}
@@ -40,11 +41,16 @@ export default function forgectlInbox(pi: ExtensionAPI) {
   const worker = process.env.FORGECTL_WORKER;
   if (!socketPath || !worker || !isAbsolute(socketPath)) return;
 
+  // The launching forgectl, not whichever is first on PATH: an older one fails
+  // every report, and nothing shows it.
+  const launcher = process.env.FORGECTL_BIN;
+  const bin = launcher && isAbsolute(launcher) ? launcher : "forgectl";
+
   let idle = true;
 
   const report = (state: "idle" | "busy") => {
     execFile(
-      "forgectl",
+      bin,
       ["surface", "event", "--harness", "pi", `--state=${state}`],
       { env: process.env, timeout: 10_000 },
       () => {

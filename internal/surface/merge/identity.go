@@ -1,8 +1,7 @@
-// Package merge is the worker PR merge policy (ADR-0011, 2026-10-09
-// amendment): what forgectl reads from GitHub about one worker's pull
-// request, and the one pure function that decides whether the policy passes
-// for it. `surface status`, `surface merge` and the drain all call Evaluate;
-// nothing else decides.
+// Package merge is what forgectl reads from GitHub about one worker's pull
+// request: the repository's identity recorded at launch, the PR's facts
+// `surface status` shows, and the merged PR that lets `surface close` remove
+// a worktree. It only reads; nothing in forgectl merges a worker's PR.
 package merge
 
 import (
@@ -13,25 +12,20 @@ import (
 )
 
 // IdentityQuery reads a repository's canonical nameWithOwner and numeric
-// id, and whether a branch exists on it. A worker launch records the first
-// two on its ledger row, so the merge policy never re-derives the repository
+// id. A worker launch records both on its ledger row, so a later read never re-derives the repository
 // from a .git/config a worker can rewrite. GitHub follows a renamed
 // repository under its old name, and answers with the current one.
-const IdentityQuery = `query($owner: String!, $name: String!, $ref: String!) {
+const IdentityQuery = `query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     databaseId
     nameWithOwner
-    ref(qualifiedName: $ref) { name }
   }
 }`
 
-// Identity is a repository as GitHub names it, and whether the branch asked
-// about exists there.
+// Identity is a repository as GitHub names it.
 type Identity struct {
 	NameWithOwner string
 	DatabaseID    int64
-	// RefExists is true when the branch the query named exists on GitHub.
-	RefExists bool
 }
 
 // ErrIdentityResponse reports an identity response forgectl will not read.
@@ -66,9 +60,6 @@ func DecodeIdentity(data []byte) (Identity, error) {
 		Repository *struct {
 			DatabaseID    int64  `json:"databaseId"`
 			NameWithOwner string `json:"nameWithOwner"`
-			Ref           *struct {
-				Name string `json:"name"`
-			} `json:"ref"`
 		} `json:"repository"`
 	}
 	if err := graphQLEnvelope(data, &d); err != nil {
@@ -84,7 +75,7 @@ func DecodeIdentity(data []byte) (Identity, error) {
 	if !validNameWithOwner(r.NameWithOwner) {
 		return Identity{}, fmt.Errorf("%w: the repository's nameWithOwner is %q, expected owner/name", ErrIdentityResponse, r.NameWithOwner)
 	}
-	return Identity{NameWithOwner: r.NameWithOwner, DatabaseID: r.DatabaseID, RefExists: r.Ref != nil}, nil
+	return Identity{NameWithOwner: r.NameWithOwner, DatabaseID: r.DatabaseID}, nil
 }
 
 // validNameWithOwner reports an owner/name pair of GitHub's charset: two

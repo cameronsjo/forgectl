@@ -189,8 +189,13 @@ func handleLocate(store *Store) http.HandlerFunc {
 // it outermost as well.
 //
 // A nil events Broker disables live reload — the stream endpoint 404s and
-// nothing else changes.
-func NewHandler(store *Store, events *Broker) http.Handler {
+// nothing else changes. Full-text search is off without WithSearch: its route
+// 404s too, and the page's search box then only filters titles.
+func NewHandler(store *Store, events *Broker, opts ...HandlerOption) http.Handler {
+	var o handlerOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /assets/artificer.css", serveStaticCSS(artificerCSS))
@@ -201,6 +206,7 @@ func NewHandler(store *Store, events *Broker) http.Handler {
 	mux.HandleFunc("GET /assets/svg-panzoom.js", serveStaticJS(panZoomJS))
 	mux.HandleFunc("GET /assets/artificer-tree.js", serveStaticJS(artificerTreeJS))
 	mux.HandleFunc("GET /assets/sidenav-filter.js", serveStaticJS(sidenavFilterJS))
+	mux.HandleFunc("GET /assets/docs-search.js", serveStaticJS(docsSearchJS))
 	mux.HandleFunc("GET /assets/nav-toggle.js", serveStaticJS(navToggleJS))
 	mux.HandleFunc("GET /assets/chroma.css", serveStaticCSS(ChromaCSS()))
 	mux.HandleFunc("GET /assets/diagram.css", serveStaticCSS(diagramCSS))
@@ -216,6 +222,9 @@ func NewHandler(store *Store, events *Broker) http.Handler {
 
 	mux.HandleFunc("GET "+eventsPath, handleEvents(events))
 	mux.HandleFunc("GET "+locatePath, handleLocate(store))
+	if o.search != nil {
+		mux.HandleFunc("GET "+searchPath, o.search.handler(store))
+	}
 	mux.HandleFunc("GET /doc/{root}/{rest...}", handleDoc(store))
 	mux.HandleFunc("GET /{$}", handleIndexRoot(store))
 

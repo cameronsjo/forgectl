@@ -28,8 +28,6 @@ func rcPtr(rc int) *int { return &rc }
 func deskOpts() DeskFrameOptions {
 	th := theme.Default()
 	return DeskFrameOptions{
-		Host:    "host-a",
-		Version: "0.0.0-test",
 		Dir:     "~/.local/state/forgectl/desk",
 		Started: ago(4*time.Hour + 37*time.Minute),
 		Theme:   &th,
@@ -264,13 +262,14 @@ func TestDeskFrame_Queue(t *testing.T) {
 	snap, opts := busySnapshot()
 	out := ansi.Strip(RenderDeskFrame(snap, 120, 40, deskNow, opts))
 	for _, want := range []string{
-		"● 2 running  ◌ 3 waiting  ⌨ 1 tty", // the status strip
-		"▸ ◌ waiting  17 merge-feature-branch",
-		"needs you", "stale", "4/7 steps", "changed", "exit 1",
+		"desk ◌ 3 waiting",
+		"┤ ● 2 running  ⌨ 1 tty ├", // the status strip
+		"▸ ◌ waiting  17 merge-feature-branch   Merge the feature branch once checks pass",
+		"stale · Clear old caches", "4/7 steps", "changed", "exit 1",
 		"unchanged since queued 12m ago",
 		"what  Merge the feature branch once checks pass",
 		"┆ set -euo pipefail",
-		"┆ echo merged",
+		"┆ gh pr merge 42",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("frame lacks %q:\n%s", want, out)
@@ -286,18 +285,18 @@ func TestDeskFrame_RunningBars(t *testing.T) {
 	f := deskFrame{snap: snap, now: deskNow, opts: opts}
 	st := testStyles()
 	// 14-sync-mirror has a 2m history: 50s against it is a partial solid bar.
-	bar, _ := f.rowBar(st, queueRow{rowRunning, snap.Running[0]}, 16)
+	bar, _ := f.rowBar(st, queueRow{kind: rowRunning, item: snap.Running[0]}, 16)
 	if got := plain(bar); got != "━━━━━━━─────────" {
 		t.Errorf("sync bar = %q, want 50s of a 2m median", got)
 	}
 	// With no history the bar is the shimmer, a pure function of elapsed time.
 	snap.Done = nil
-	bar, _ = f.rowBar(st, queueRow{rowRunning, snap.Running[0]}, 16)
+	bar, _ = f.rowBar(st, queueRow{kind: rowRunning, item: snap.Running[0]}, 16)
 	if got, want := plain(bar), plain(BarShimmer(st, 16, 50)); got != want {
 		t.Errorf("no-history bar = %q, want the shimmer %q", got, want)
 	}
 	// The batch is segmented by its step states.
-	bar, detail := f.rowBar(st, queueRow{rowRunning, snap.Running[1]}, 7)
+	bar, detail := f.rowBar(st, queueRow{kind: rowRunning, item: snap.Running[1]}, 7)
 	if got := plain(bar); got != "███▓█░░" {
 		t.Errorf("batch bar = %q", got)
 	}
@@ -341,7 +340,7 @@ func TestDeskFrame_FocusShowsTheHashPrefix(t *testing.T) {
 	snap, opts := busySnapshot()
 	sha := snap.Pending[0].Meta.SHA256
 	out := ansi.Strip(RenderDeskFrame(snap, 120, 40, deskNow, opts))
-	if !strings.Contains(out, snap.Pending[0].Name[3:]+" · sha256 "+sha[:12]+" · unchanged since queued") {
+	if !strings.Contains(out, "│  sha256 "+sha[:12]+" · unchanged since queued 12m ago") {
 		t.Errorf("the focus head lacks the hash prefix %s:\n%s", sha[:12], out)
 	}
 	snap.Pending[0].Meta.SHA256 = "\x1b]0;PWNED\a" + sha[:50]
@@ -397,7 +396,7 @@ func hostileSnapshot() (*desk.Snapshot, DeskFrameOptions) {
 	batch := item(h("21-batch"), desk.KindBatch, desk.StateWaiting)
 	batch.Content, batch.What = manifest, h("what")
 	snap.Pending = append(snap.Pending, batch)
-	opts.Host, opts.Version, opts.Dir = h("host"), h("1.0"), h("~/desk")
+	opts.Dir = h("~/desk")
 	opts.Records = map[string][]byte{snap.Running[0].Name: script, snap.Running[1].Name: manifest}
 	opts.Steps = map[string][]desk.StepStatus{snap.Running[1].Name: {{ID: "fetch", State: desk.StepOK}}}
 	return snap, opts
@@ -518,7 +517,7 @@ func TestDeskFrame_LongFieldsWrapInFull(t *testing.T) {
 			t.Errorf("a field was cut:\n%s", out)
 		}
 	}
-	if strings.Contains(strings.SplitN(out, "why ", 2)[0], "…") {
+	if strings.Contains(strings.SplitN(body, "why ", 2)[0], "…") {
 		t.Errorf("what ends in an ellipsis though the panel has room:\n%s", out)
 	}
 	short, _ := longHeaderSnapshot()
@@ -750,7 +749,7 @@ func TestDeskFrame_NoLoneHistoryBorder(t *testing.T) {
 func TestDeskFrame_TooSmallHidesY(t *testing.T) {
 	snap, opts := twoWaitingSnapshot()
 	out := ansi.Strip(RenderDeskFrame(snap, 100, 7, deskNow, opts))
-	if strings.Contains(out, "y run") || !strings.Contains(out, "a all") {
+	if strings.Contains(out, "y run") || strings.Contains(out, "a all") {
 		t.Errorf("too-small hints:\n%s", out)
 	}
 }
@@ -774,7 +773,7 @@ func TestDeskFrame_LostAndChangedSayWhatToDo(t *testing.T) {
 		return strings.Join(strings.Fields(strings.ReplaceAll(out, "│", " ")), " ")
 	}
 	got := flat(0)
-	for _, want := range []string{"01 long · sha256 " + lost.Meta.SHA256[:12] + " · lost", "the desk stopped watching it mid-run, so it may have partly run", "s clears it", "l shows its output"} {
+	for _, want := range []string{"01 long sha256 " + lost.Meta.SHA256[:12] + " · lost", "the desk stopped watching it mid-run, so it may have partly run", "s clears it", "l shows its output"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("lost panel lacks %q:\n%s", want, got)
 		}
@@ -787,6 +786,17 @@ func TestDeskFrame_LostAndChangedSayWhatToDo(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("changed panel lacks %q:\n%s", want, got)
 		}
+	}
+	// With both line counts recorded, each hash says how long its bytes were
+	// (#1486). A meta that holds only one of them says neither.
+	lines, one := 4, 1
+	snap.Skipped[0].Meta.Lines = &lines
+	if got := flat(1); strings.Contains(got, "lines)") {
+		t.Errorf("one line count alone was drawn:\n%s", got)
+	}
+	snap.Skipped[0].Meta.ChangedLines = &one
+	if got, want := flat(1), "queued "+queued[:12]+" (4 lines), now "+now[:12]+" (1 line) · not run"; !strings.Contains(got, want) {
+		t.Errorf("changed panel lacks %q:\n%s", want, got)
 	}
 	// A forged hash read back from meta is never drawn.
 	snap.Skipped[0].Meta.ChangedSHA256 = "\x1b]0;x\a" + now[:40]
@@ -831,7 +841,7 @@ func TestDeskFrame_LostIsNotCountedRunning(t *testing.T) {
 	snap := &desk.Snapshot{Dir: "/d", Taken: deskNow, Running: []desk.Item{lost}}
 	_, opts := emptySnapshot()
 	out := ansi.Strip(RenderDeskFrame(snap, 100, 30, deskNow, opts))
-	if !strings.Contains(out, "● 0 running") || !strings.Contains(out, "? 1 lost") || !strings.Contains(out, "0 changed · 1 lost") {
+	if strings.Contains(out, "running") || !strings.Contains(out, "? 1 lost") || !strings.Contains(out, "0 changed · 1 lost") {
 		t.Errorf("lost counts:\n%s", out)
 	}
 }
@@ -845,7 +855,7 @@ func TestDeskFrame_EmptyStateSaysHowItFills(t *testing.T) {
 		t.Errorf("the empty queue does not say how it fills:\n%s", out)
 	}
 	footer := out[strings.LastIndex(out, "\n")+1:]
-	for _, k := range []string{"y run", "s skip", "v view", "a all", "j/k"} {
+	for _, k := range []string{"y run", "s skip", "v view", "j/k"} {
 		if strings.Contains(footer, k) {
 			t.Errorf("empty desk offers %q: %q", k, footer)
 		}
@@ -861,7 +871,7 @@ func TestDeskFrame_EmptyStateSaysHowItFills(t *testing.T) {
 func TestDeskFrame_IndicatorsAreLabelled(t *testing.T) {
 	snap, opts := busySnapshot()
 	out := ansi.Strip(deskFrame{snap: snap, width: 120, height: 40, now: deskNow, opts: opts, history: true}.render())
-	for _, want := range []string{"desk ● 3 waiting", "bar: run length, longest full", "started today"} {
+	for _, want := range []string{"desk ◌ 3 waiting", "bar: run length, longest full", "started today"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("busy frame lacks %q:\n%s", want, out)
 		}
@@ -922,7 +932,7 @@ func TestDeskFrame_HintsFollowTheSelection(t *testing.T) {
 	if f := footer(0, 120, 40); !strings.Contains(f, "y run") || !strings.Contains(f, "s skip") {
 		t.Errorf("waiting row: %q", f)
 	}
-	if f := footer(running, 120, 40); strings.Contains(f, "y run") || strings.Contains(f, "s skip") || !strings.Contains(f, "a all") {
+	if f := footer(running, 120, 40); strings.Contains(f, "y run") || strings.Contains(f, "s skip") || strings.Contains(f, "a all") {
 		t.Errorf("running row: %q", f)
 	}
 	empty, eopts := emptySnapshot()
@@ -1010,7 +1020,7 @@ func TestDeskFrame_HintsHideKeysWithNothingToActOn(t *testing.T) {
 	// The frame never draws under deskMinWidth, so go below it through
 	// deskKeys, where v drops before l does.
 	st := theme.Default().Styles()
-	ks := keyState{rows: true, waiting: true, logs: true, runs: true}
+	ks := keyState{rows: true, logs: true, runs: true}
 	for w := 20; w <= 70; w++ {
 		f := ansi.Strip(deskKeys(st, w, ks))
 		if strings.Contains(f, "v view") && !strings.Contains(f, "l log") {
@@ -1053,14 +1063,32 @@ func TestDeskFrame_LogHintFollowsTheSelection(t *testing.T) {
 	}
 }
 
-// rowHasLog is the timeline's hasRun for every row kind (#1584).
-func TestRowHasLogMatchesHasRun(t *testing.T) {
-	for k := rowWaiting; k <= rowHeld+1; k++ {
-		for _, reason := range []string{"", desk.SkipLost, desk.SkipChanged} {
-			r := queueRow{kind: k, item: desk.Item{Meta: desk.Meta{SkipReason: reason}}}
-			if got, want := rowHasLog(r), (tlEntry{row: r}).hasRun(); got != want {
-				t.Errorf("kind %d reason %q: rowHasLog %v, hasRun %v", k, reason, got, want)
-			}
+// l opens a row's own log only for a row that ran: a running, lost, done
+// or failed row, or a skip that was a lost run. Each kind is listed, so the
+// test fails if a kind gains or loses its log (CAM-2520).
+func TestRowHasLogByKind(t *testing.T) {
+	cases := []struct {
+		kind   rowKind
+		reason string
+		want   bool
+	}{
+		{rowWaiting, "", false},
+		{rowRefused, "", false},
+		{rowRunning, "", true},
+		{rowLost, "", true},
+		{rowDone, "", true},
+		{rowFailed, "", true},
+		{rowChanged, "", false},
+		{rowChanged, desk.SkipChanged, false},
+		{rowSkipped, "", false},
+		{rowSkipped, desk.SkipChanged, false},
+		{rowSkipped, desk.SkipLost, true},
+		{rowHeld, "", false},
+	}
+	for _, c := range cases {
+		r := queueRow{kind: c.kind, item: desk.Item{Meta: desk.Meta{SkipReason: c.reason}}}
+		if got := rowHasLog(r); got != c.want {
+			t.Errorf("kind %d reason %q: rowHasLog = %v, want %v", c.kind, c.reason, got, c.want)
 		}
 	}
 }
@@ -1069,7 +1097,7 @@ func TestRowHasLogMatchesHasRun(t *testing.T) {
 // first, then the desk by day, newest first. The history is behind h.
 func TestDeskFrame_TimelineIsTheDefaultPanel(t *testing.T) {
 	snap, opts := busySnapshot()
-	out := ansi.Strip(RenderDeskFrame(snap, 120, 60, deskNow, opts))
+	out := ansi.Strip(RenderDeskFrame(snap, 120, 64, deskNow, opts))
 	for _, want := range []string{"╭ timeline", "Needs you", "waiting for you · queued 12m ago", "Today", "ran ok"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the default frame lacks %q:\n%s", want, out)
@@ -1123,7 +1151,7 @@ func TestDeskFrame_ShortWindowTimelineIsOneLine(t *testing.T) {
 	if strings.Contains(out, "╭ timeline") {
 		t.Errorf("a 20-line window has no room for the timeline panel:\n%s", out)
 	}
-	if !strings.Contains(out, "timeline · 3 need you") || !strings.Contains(out, "t to open") {
+	if !strings.Contains(out, "timeline · 9 items") || !strings.Contains(out, "t to open") {
 		t.Errorf("the summary line is missing:\n%s", out)
 	}
 	if !strings.Contains(out, "╭ queue") || !strings.Contains(out, "╭ focus") || !f.focusShown() {
@@ -1197,7 +1225,7 @@ func TestDeskFrame_BreathesOnlyWhenTall(t *testing.T) {
 		if len(lines) != sz.height {
 			t.Fatalf("%s: %d lines, want %d", sz.name, len(lines), sz.height)
 		}
-		for _, fact := range []string{"forgectl " + opts.Version, opts.Host, "up 4h37m", opts.Dir} {
+		for _, fact := range []string{"up 4h37m", opts.Dir} {
 			if !strings.Contains(lines[0]+"\n"+lines[1], fact) {
 				t.Errorf("%s: the header lost %q:\n%s", sz.name, fact, out)
 			}
@@ -1208,14 +1236,14 @@ func TestDeskFrame_BreathesOnlyWhenTall(t *testing.T) {
 			if gaps < 3 {
 				t.Errorf("tall: %d blank lines before a panel, want at least 3:\n%s", gaps, out)
 			}
-			if strings.Contains(lines[0], "forgectl") {
+			if strings.Contains(lines[0], "up 4h37m") {
 				t.Errorf("tall: the title line carries the stats:\n%s", out)
 			}
 		default:
 			if gaps != 0 || strings.Contains(strings.Join(lines[:len(lines)-3], "\n"), "\n\n") {
 				t.Errorf("short: blank lines between panels:\n%s", out)
 			}
-			if !strings.Contains(lines[0], "forgectl") {
+			if !strings.Contains(lines[0], "up 4h37m") {
 				t.Errorf("short: the header is not one line:\n%s", out)
 			}
 		}
@@ -1333,29 +1361,24 @@ func TestDeskKeysHelpListsEveryBinding(t *testing.T) {
 	}
 }
 
-// A narrow footer drops a before s and v, which act on the selected row
-// (#1488), and r carries the name the key list uses. With y offered, 40
-// columns fit only one of s and v beside y, ? and q: skip survives and
-// run-all drops first; view returns from 44 columns.
-func TestDeskKeys_NarrowKeepsSkipAndViewOverAll(t *testing.T) {
+// A narrow footer keeps s and v, which act on the selected row (#1488), and
+// r carries the name the key list uses. There is no run-all key: y runs one
+// item at a time, each with its own hash on screen (#1482).
+func TestDeskKeys_NarrowKeepsSkipAndView(t *testing.T) {
 	st := theme.Default().Styles()
-	s := keyState{rows: true, run: true, skip: true, waiting: true, runs: true}
-	// At 40 columns the issue's frame kept "a all" and dropped both.
-	if f := ansi.Strip(deskKeys(st, 40, s)); !strings.Contains(f, "s skip") || strings.Contains(f, "a all") {
-		t.Errorf("40 columns kept a all over s skip: %q", f)
-	}
+	s := keyState{rows: true, run: true, skip: true, runs: true}
 	narrow := ansi.Strip(deskKeys(st, 44, s))
 	for _, k := range []string{"y run", "s skip", "v view", "q quit"} {
 		if !strings.Contains(narrow, k) {
 			t.Errorf("44 columns dropped %q: %q", k, narrow)
 		}
 	}
-	if strings.Contains(narrow, "a all") {
-		t.Errorf("44 columns kept a all over s and v: %q", narrow)
-	}
 	wide := ansi.Strip(deskKeys(st, 200, s))
 	if !strings.Contains(wide, "r run view") {
 		t.Errorf("r is not labelled as the key list names it: %q", wide)
+	}
+	if strings.Contains(wide, "a all") {
+		t.Errorf("the footer still offers run-all: %q", wide)
 	}
 }
 
@@ -1370,5 +1393,139 @@ func TestTimelineHeading_PanelOffersNoEnter(t *testing.T) {
 	full := tlFrame{now: deskNow}
 	if h := ansi.Strip(full.dayHeading(st, 80, tlNeedsYou, deskNow, 1)); !strings.Contains(h, "enter takes you to it") {
 		t.Errorf("the timeline's needs-you heading lost its enter hint: %q", h)
+	}
+}
+
+// A queue cut short says how many rows it hides, and the window keeps the
+// cursor on screen (#1487).
+func TestDeskFrame_QueueMarksHiddenRows(t *testing.T) {
+	snap, opts := busySnapshot()
+	f := deskFrame{snap: snap, width: 100, height: 40, now: deskNow, opts: opts}
+	rows := deskRows(snap, deskNow)
+	if len(rows) < 5 {
+		t.Fatalf("fixture has %d rows, want at least 5", len(rows))
+	}
+	st, _ := f.styles()
+	text := func(cursor, lines int) string {
+		return ansi.Strip(strings.Join(f.queuePanel(st, 100, rows, cursor, lines), "\n"))
+	}
+	top := text(0, 3)
+	if want := fmt.Sprintf("… %d more", len(rows)-2); !strings.Contains(top, want) {
+		t.Errorf("cut queue does not say %q:\n%s", want, top)
+	}
+	last := len(rows) - 1
+	bottom := text(last, 3)
+	shown := strings.Replace(rows[last].item.Name, "-", " ", 1)
+	if !strings.Contains(bottom, "▸ ! changed  "+shown) {
+		t.Errorf("cursor row %q is not on screen:\n%s", rows[last].item.Name, bottom)
+	}
+	if strings.Contains(text(0, len(rows)), "more") {
+		t.Errorf("a queue that fits shows an overflow line:\n%s", text(0, len(rows)))
+	}
+}
+
+// The dashboard counts what waits once, in the header, and gives waiting one
+// mark in the header and the rows; version and host are not on it (#1490).
+func TestDeskFrame_CountsWaitingOnce(t *testing.T) {
+	for _, w := range []int{40, 60, 66, 80, 120} {
+		snap, opts := busySnapshot()
+		out := ansi.Strip(RenderDeskFrame(snap, w, 40, deskNow, opts))
+		if n := strings.Count(out, "3 waiting"); n != 1 || !strings.HasPrefix(out, "desk ◌ 3 waiting") {
+			t.Errorf("width %d: \"3 waiting\" is drawn %d times, want once, in the header:\n%s", w, n, out)
+		}
+		if strings.Contains(out, "● 3") || strings.Contains(strings.SplitN(out, "\n", 2)[0], "forgectl 0") {
+			t.Errorf("width %d: the header still carries the old mark or the version:\n%s", w, out)
+		}
+	}
+}
+
+// At the default pane width the age after "unchanged since queued" is whole:
+// the hash has its own row, so no name pushes the state off (#1490).
+func TestDeskFrame_HashRowKeepsTheAge(t *testing.T) {
+	snap, opts := busySnapshot()
+	f := deskFrame{snap: snap, width: 66, height: 40, now: deskNow, opts: opts}
+	want := "│ sha256 " + snap.Pending[0].Meta.SHA256[:12] + " · unchanged since queued 12m ago "
+	if out := ansi.Strip(f.render()); !strings.Contains(out, want) || !f.focusShown() {
+		t.Errorf("frame lacks %q:\n%s", want, out)
+	}
+}
+
+// Every window size that let y run before the hash had its own row still
+// does: 10 rows is enough for a one-line what and why, 9 is not.
+func TestDeskFrame_HashRowCostsNoWindow(t *testing.T) {
+	for w := 40; w <= 120; w += 8 {
+		for h := 7; h <= 40; h++ {
+			snap, opts := twoWaitingSnapshot()
+			f := deskFrame{snap: snap, width: w, height: h, now: deskNow, opts: opts}
+			if got, want := f.focusShown(), h >= 10; got != want {
+				t.Errorf("%dx%d: focusShown = %v, want %v:\n%s", w, h, got, want, ansi.Strip(f.render()))
+			}
+			if shown := focusOnScreen(f.render(), snap.Pending[0]); shown != f.focusShown() {
+				t.Errorf("%dx%d: focusShown = %v but the frame shows the hash, what and why = %v", w, h, f.focusShown(), shown)
+			}
+		}
+	}
+}
+
+// With nothing finished or skipped the timeline panel would repeat the queue,
+// so it is one line, and the queue gets the room (#1490).
+func TestDeskFrame_TimelineIsOneLineUntilSomethingEnds(t *testing.T) {
+	_, opts := emptySnapshot()
+	snap := &desk.Snapshot{Dir: "/d", Taken: deskNow}
+	for i := range 12 {
+		it := item(fmt.Sprintf("%02d-step", i+1), desk.KindScript, desk.StateWaiting)
+		it.Headers = desk.Headers{What: "Do it", Why: "A test"}
+		it.Meta = desk.Meta{AddedAt: agoPtr(time.Minute), SHA256: desk.SHA256Hex([]byte(it.Name))}
+		snap.Pending = append(snap.Pending, it)
+	}
+	out := ansi.Strip(RenderDeskFrame(snap, 66, 40, deskNow, opts))
+	if strings.Contains(out, "╭ timeline") || !strings.Contains(out, " timeline · 12 items · t to open") {
+		t.Errorf("a waiting-only desk should draw the timeline as one line:\n%s", out)
+	}
+	if strings.Contains(out, " more · j/k to move") || !strings.Contains(out, "12 step") {
+		t.Errorf("the queue hides rows though the timeline left it room:\n%s", out)
+	}
+	done := item("13-done", desk.KindScript, desk.StateDone)
+	done.Started, done.Ended, done.ExitCode = ago(3*time.Minute), ago(2*time.Minute), rcPtr(0)
+	snap.Pending, snap.Done = snap.Pending[:2], []desk.Item{done}
+	if out := ansi.Strip(RenderDeskFrame(snap, 66, 40, deskNow, opts)); !strings.Contains(out, "╭ timeline") {
+		t.Errorf("a finished run should bring the timeline panel back:\n%s", out)
+	}
+}
+
+// A row that has not run ends in its WHAT; without one it keeps the bar and
+// the word (#1490).
+func TestDeskFrame_QueueRowShowsTheWhat(t *testing.T) {
+	snap, opts := twoWaitingSnapshot()
+	snap.Pending[1].What = ""
+	out := ansi.Strip(RenderDeskFrame(snap, 66, 30, deskNow, opts))
+	if !strings.Contains(out, "▸ ◌ waiting  01 s1      Print step 01-s1") {
+		t.Errorf("the waiting row lacks its what:\n%s", out)
+	}
+	if !strings.Contains(out, "◌ waiting  02 s2      ────────  needs you") {
+		t.Errorf("a row with no what lost its bar:\n%s", out)
+	}
+}
+
+// A long name never cuts a finished row's exit code or a running row's
+// length, at every width from the first that has room for both.
+func TestDeskFrame_LongNameKeepsTheExitCode(t *testing.T) {
+	failed := item("01-"+strings.Repeat("long-name-", 6), desk.KindScript, desk.StateDone)
+	failed.Started, failed.Ended, failed.ExitCode = ago(3*time.Minute), ago(2*time.Minute), rcPtr(137)
+	run := item("02-"+strings.Repeat("other-name-", 5), desk.KindScript, desk.StateRunning)
+	run.Started = ago(12*time.Minute + 34*time.Second)
+	_, opts := emptySnapshot()
+	for w := 46; w <= 130; w++ {
+		snap := &desk.Snapshot{Dir: "/d", Taken: deskNow, Running: []desk.Item{run}, Done: []desk.Item{failed}}
+		f := deskFrame{snap: snap, width: w, height: 40, now: deskNow, opts: opts}
+		st, _ := f.styles()
+		out := ansi.Strip(strings.Join(f.queuePanel(st, w, deskRows(snap, deskNow), 0, 2), "\n"))
+		want := "12:34 "
+		if w >= deskWideMin {
+			want = "12:34 so far"
+		}
+		if !strings.Contains(out, "exit 137") || !strings.Contains(out, want) {
+			t.Errorf("width %d cut a detail:\n%s", w, out)
+		}
 	}
 }

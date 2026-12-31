@@ -81,7 +81,7 @@ func newReducer(spec *Spec, defs []StepDef) *reducer {
 	}
 	for i, d := range defs {
 		r.steps[d.ID] = i
-		r.state.Steps[i] = StepState{ID: d.ID, Note: d.Note, Status: StepPending}
+		r.state.Steps[i] = StepState{ID: d.ID, Note: d.Note, Label: d.Label, Check: d.Check, Retry: d.Retry, Status: StepPending}
 	}
 	return r
 }
@@ -121,10 +121,15 @@ func (r *reducer) apply(e Event) {
 			// A lens's log went on past an end: the app started again, so
 			// the run is live again, its new exit not known yet.
 			r.ended, r.lost, r.state.Exit = false, false, nil
+			// A step the new run starts is not a retry of the old run's.
+			for i := range r.state.Steps {
+				r.state.Steps[i].Tries = 0
+			}
 		}
 		if i, ok := r.step(e); ok {
 			s := &r.state.Steps[i]
 			s.Status, s.Start, s.End = StepRunning, e.Time, time.Time{}
+			s.Tries++
 		}
 	case ActionClose:
 		if i, ok := r.step(e); ok && r.state.Steps[i].Status == StepRunning {

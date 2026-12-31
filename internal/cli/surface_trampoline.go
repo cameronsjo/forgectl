@@ -50,8 +50,9 @@ import (
 // building the command is not commit; a live socket is not commit.
 //
 // After acknowledgement it is a transparent reaper and nothing more: it waits
-// for the harness, mirrors its exit status, and performs no restart, health
-// polling, or supervision of any kind. Staying alive long enough to do that is
+// for the harness, mirrors its exit status, writes a worker's exit to its
+// coordinator's event feed (noteWorkerExit, which prints nothing), and performs
+// no restart, health polling, or supervision of any kind. Staying alive long enough to do that is
 // itself work — see the signal handling in Run.
 
 // reaperSignalSeen is called with each terminal signal Run's handling took.
@@ -195,7 +196,9 @@ func (productionTrampoline) Run(ctx context.Context, req bootstrapRequest) error
 	// session that may run for hours.
 	_ = boot.Close()
 
-	return reap(cmd)
+	err = reap(cmd)
+	noteWorkerExit(invocation.Env, err)
+	return err
 }
 
 // harnessCommand validates a received invocation and builds the command.

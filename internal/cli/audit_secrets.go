@@ -68,7 +68,8 @@ func newAuditSecretsCmd(d auditSecretsDeps) *cobra.Command {
 		Short: "Find stray .env files, private keys and committed secrets",
 		Long: `secrets walks the projects root for secret-hygiene problems. Native checks
 always run and read only metadata (one exception: a *.pem or *.key file has its
-first 4 KiB checked for a private-key header, and only a yes/no is kept):
+first 4 KiB checked for a private-key header, read on up to 1 MiB when those
+4 KiB hold only certificates, and only a yes/no is kept):
 
   env              .env, .env.*, .envrc (not .example/.sample/.template/.tmpl/.dist)
   key              id_rsa and the other ssh identities, *.p12, *.pfx, *.keystore,

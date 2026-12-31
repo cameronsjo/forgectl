@@ -59,12 +59,15 @@ type deskRunView struct {
 	want string
 	// ascii draws the run view with runview's ASCII legend (--no-icons).
 	ascii bool
-	// raw shows each line as the log wrote it rather than as a lens's say
-	// rewrote it (o); rewrites is set once any event was rewritten.
+	// raw shows each event as the log wrote it rather than in plain words
+	// (o); rewrites is set once any event has them: a desk run's own, or
+	// those a lens's say gave a log's line.
 	raw, rewrites bool
 	// flowchart draws the steps as a top-down flowchart beside the
 	// timeline (desk show --live --layout flow) rather than the flow above it.
 	flowchart bool
+	// lensLayout draws the flowchart when the run's lens asks for it.
+	lensLayout bool
 	// clock is the time a running step is counted from; nil is time.Now.
 	clock func() time.Time
 	err   error
@@ -244,8 +247,9 @@ func (m deskModel) applyRunLoad(t deskRunLoadMsg) (tea.Model, tea.Cmd) {
 	}
 	v.folder.Append(t.delta.Events...)
 	for _, e := range t.delta.Events {
-		if !v.rewrites && slices.ContainsFunc(e.Fields, func(f runview.Field) bool { return f.Key == runview.LensLineField }) {
+		if t.ref.Kind == runview.KindDesk || slices.ContainsFunc(e.Fields, func(f runview.Field) bool { return f.Key == runview.LensLineField }) {
 			v.rewrites = true
+			break
 		}
 	}
 	v.delta = t.delta
@@ -304,7 +308,7 @@ func (m deskModel) switchRun(step int) (tea.Model, tea.Cmd) {
 	}
 	idx := (v.idx + step + len(v.refs)) % len(v.refs)
 	m.runGen++
-	m.rv = &deskRunView{refs: v.refs, idx: idx, gen: m.runGen, follow: true, loading: true, ascii: v.ascii, flowchart: v.flowchart}
+	m.rv = &deskRunView{refs: v.refs, idx: idx, gen: m.runGen, follow: true, loading: true, ascii: v.ascii, flowchart: v.flowchart, lensLayout: v.lensLayout}
 	return m, loadRunCmd(m.runs, m.rv.gen, "", m.rv.ref(), nil)
 }
 
@@ -361,7 +365,7 @@ func (m deskModel) runViewKey(key string) (tea.Model, tea.Cmd) {
 		// The run view's own key list, from the table its hints are drawn
 		// from (#1158). Closing it returns here, since rv stays open.
 		v.stopPlay()
-		m.pager = &deskPager{title: "keys", lines: runKeyLines(), keys: true}
+		m.pager = &deskPager{title: "keys", lines: runKeyLines(), keys: true, indent: 7}
 	}
 	return m, nil
 }
@@ -469,7 +473,7 @@ func (v *deskRunView) render(st theme.Styles, width, height int) string {
 		lines = append(lines, st.Muted.Render(" loading…"))
 	case v.err != nil && !v.loaded:
 		lines = append(lines, cut(" "+st.Danger.Render(safeMessage(v.err.Error())), width))
-	case v.flowchart:
+	case v.flowchart || v.lensLayout && v.delta.Layout == runview.LayoutFlow:
 		lines = append(lines, v.flowchartBody(st, g, s, width, max(body, 1))...)
 	default:
 		flowRows := max(min(body/2, 12), 1)
@@ -483,7 +487,7 @@ func (v *deskRunView) render(st theme.Styles, width, height int) string {
 			rule += " · " + safeMessage(v.err.Error())
 		}
 		lines = append(lines, cut(st.Muted.Render(" "+rule), width))
-		events := runEvents(st, v.folder, v.at, width, max(body-len(flow), 1), v.raw)
+		events := runEvents(st, v.folder, v.at, width, max(body-len(flow), 1), v.eventText)
 		if n == 0 {
 			events = []string{st.Muted.Render(" " + noEventsText(v.delta.Live))}
 		}
@@ -557,7 +561,7 @@ var runBindings = []runBinding{
 	{"g/G", "start/live", "jump to the run's first event, or to its last (back to live while it runs)", 3},
 	{"space", "play", "play the replay forward one event at a time; space again pauses", 4},
 	{"n/p", "run", "show the next or the previous run", 5},
-	{"o", "as written", "show each line as the log wrote it, or in plain words again (when a lens rewrote lines)", 7},
+	{"o", "as written", "show each event as the log wrote it, or in plain words again", 7},
 	{"?", "help", "show these keys", 1},
 	{"q", "close", "close the run view", 0},
 }
@@ -565,7 +569,7 @@ var runBindings = []runBinding{
 // runHintsFor is the run view's key-hint line from runBindings, fitted to
 // width with the shared fitHints: q close always stays, and ? help until the
 // window is very narrow. G goes to a finished run's end, or back to a live
-// run's newest event. o shows only when a lens rewrote a line.
+// run's newest event. o shows only when an event has plain words.
 func runHintsFor(width int, finished, rewrites, raw bool) string {
 	var hints []string
 	var shown []runBinding
@@ -749,7 +753,7 @@ func stepDepths(s runview.RunState) []int {
 
 // runEvents draws the events around the replay point: the folded ones in the
 // normal color with the newest marked, the ones after it dimmed.
-func runEvents(st theme.Styles, f *runview.Folder, at, width, rows int, raw bool) []string {
+func runEvents(st theme.Styles, f *runview.Folder, at, width, rows int, text func(runview.Event) string) []string {
 	if f == nil || f.Len() == 0 {
 		return []string{st.Muted.Render(" no events yet")}
 	}
@@ -766,9 +770,20 @@ func runEvents(st theme.Styles, f *runview.Folder, at, width, rows int, raw bool
 		case i >= at:
 			style = st.Dim
 		}
-		out = append(out, cut(" "+mark+style.Render(runEventText(e, raw)), width))
+		out = append(out, cut(" "+mark+style.Render(text(e)), width))
 	}
 	return out
+}
+
+// eventText is one event as this view draws it: a desk run's in plain words
+// unless o asked for them as written, a log's through runEventText.
+func (v *deskRunView) eventText(e runview.Event) string {
+	if !v.raw && v.ref().Kind == runview.KindDesk {
+		if words := runview.DeskWords(e); words != "" {
+			return fmt.Sprintf("#%-4d %s", e.Seq, words)
+		}
+	}
+	return runEventText(e, v.raw)
 }
 
 // runEventText is one event as a timeline row. Every value was made inert

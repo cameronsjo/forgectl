@@ -3,10 +3,10 @@ package mail
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"time"
 
 	fexec "github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // Runner is the one method CodexAdapter needs from forgectl's execution seam.
@@ -30,17 +30,21 @@ type CodexAdapter struct {
 	Timeout time.Duration
 }
 
-var threadPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`)
+var threadPattern = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`)
 
 // Deliver queues text on the worker's thread. The thread id is learned from
 // the worker's first turn-complete notify, so a message sent before that stays
-// queued rather than failing.
+// queued rather than failing. So does one for a worker whose TUI may have left
+// that thread (DetachedTo).
 func (a CodexAdapter) Deliver(ctx context.Context, w Worker, m Message, text string) (string, error) {
 	if w.ThreadID == "" {
 		return "", NotReady("codex thread for %s is not known yet; forgectl records it from the first turn-complete notify", w.Name)
 	}
 	if !threadPattern.MatchString(w.ThreadID) {
 		return "", fmt.Errorf("codex thread id %s has unexpected characters", quoteTrunc(w.ThreadID))
+	}
+	if w.DetachedTo != "" {
+		return "", NotReady("%s may have left its codex thread %s (/new?): thread %s finished a turn since. Waiting for a turn on the first; if it moved, relaunch the worker and resend", w.Name, w.ThreadID, w.DetachedTo)
 	}
 	if a.Runner == nil {
 		return "", fmt.Errorf("codex adapter has no runner")
@@ -64,7 +68,9 @@ func (a CodexAdapter) Deliver(ctx context.Context, w Worker, m Message, text str
 	if _, err := a.Runner.Run(ctx, bin, "queue", "--thread="+w.ThreadID, message); err != nil {
 		return "", NotReady("codex queue: %s", oneLine([]byte(err.Error()), 300))
 	}
-	return "queued on codex thread " + w.ThreadID, nil
+	// Codex takes a message for a thread whose TUI has quit, and delivers it
+	// when the thread is resumed (forgectl#1194).
+	return "codex stored it for thread " + w.ThreadID + "; if its TUI has quit, codex delivers it when the thread is resumed", nil
 }
 
 // State is the last state a notify event recorded; Codex has no registry

@@ -3,9 +3,9 @@
 // Every non-interactive shell-out goes through one of this package's seams:
 // Runner, StreamingRunner, or SensitiveRunner. Production
 // uses OSRunner; tests inject a fake (see exec_test helpers / FakeRunner) so
-// command construction and branching can be asserted without a live tmux server.
+// command construction and branching can be asserted without a live child program.
 //
-// Trust model for child binaries: OSRunner passes bare names (gh, git, tmux, …)
+// Trust model for child binaries: OSRunner passes bare names (gh, git, hc, …)
 // to os/exec, so they resolve through the inherited PATH, and PATH is trusted
 // (a PATH pin would move the trust, not remove it). Two exceptions are
 // deliberate: sops is resolved once with LookPath and its absolute path is what
@@ -23,7 +23,6 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -33,9 +32,9 @@ import (
 
 // Runner abstracts running an external command. Five modes:
 //
-//   - Run captures stdout for parsing (list-sessions, has-session, …).
+//   - Run captures stdout for parsing (git status, hc ls, …).
 //   - RunInteractive hands the controlling tty to the child process, required
-//     by attach-session and `sesh connect`, which take over the terminal.
+//     by programs such as hc attach, which take over the terminal.
 //   - RunWithInput pipes a string into the child's stdin and captures stdout,
 //     for commands that read from stdin rather than argv (pbcopy).
 //   - RunWithEnv captures stdout like Run, with extra environment variables
@@ -134,20 +133,6 @@ type DiscardingRunner interface {
 	RunDiscardingStdout(ctx context.Context, name string, args ...string) error
 }
 
-// DirRunner is the optional seam for a caller that must run a command in a
-// chosen working directory instead of the process's own. It behaves like
-// Runner.RunWithEnvFiltered with the child's working directory set to dir,
-// which must be an absolute path (ErrRelativeDir otherwise). `forgectl
-// surface merge` runs `gh pr merge` through it from a fresh temporary
-// directory, so gh never reads a worker's checkout. A caller type-asserts
-// for it and refuses when the runner does not implement it.
-type DirRunner interface {
-	RunWithEnvFilteredInDir(ctx context.Context, dir string, env map[string]string, unset []string, name string, args ...string) (string, error)
-}
-
-// ErrRelativeDir reports a DirRunner call whose directory is not absolute.
-var ErrRelativeDir = errors.New("exec: the working directory must be an absolute path")
-
 // HomebrewNoAutoUpdate disables Homebrew's own implicit "auto-update and
 // refresh taps" behavior: several brew subcommands beyond `update` itself —
 // `outdated`, `upgrade`, `install`, `list --versions`, … — silently trigger
@@ -227,18 +212,6 @@ func (r OSRunner) RunWithEnvFiltered(ctx context.Context, env map[string]string,
 	return runAndWrap(ctx, cmd, r.ceiling(), "Preparing to run command with a filtered environment.", "Successfully ran command with a filtered environment.", "Failed to run command with a filtered environment.", args, name)
 }
 
-// RunWithEnvFilteredInDir is RunWithEnvFiltered with the child's working
-// directory set to dir, which must be absolute.
-func (r OSRunner) RunWithEnvFilteredInDir(ctx context.Context, dir string, env map[string]string, unset []string, name string, args ...string) (string, error) {
-	if !filepath.IsAbs(dir) {
-		return "", ErrRelativeDir
-	}
-	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // structural argv is the purpose of this execution seam
-	cmd.Env = filteredEnvironment(env, unset)
-	cmd.Dir = dir
-	return runAndWrap(ctx, cmd, r.ceiling(), "Preparing to run command in a chosen directory.", "Successfully ran command in a chosen directory.", "Failed to run command in a chosen directory.", args, name)
-}
-
 func filteredEnvironment(overrides map[string]string, unset []string) []string {
 	replaced := make(map[string]struct{}, len(overrides)+len(unset))
 	for _, key := range unset {
@@ -270,7 +243,7 @@ func filteredEnvironment(overrides map[string]string, unset []string) []string {
 // inherits stdout/stderr (a script's `sleep 30 &`) keeps the pipe open, so
 // CommandContext's SIGKILL of the direct child does not end the call: Wait
 // blocks until the grandchild lets go. That defeats every context deadline
-// callers rely on, including the lifecycle-lock-held tmux budget in
+// callers rely on, including the lifecycle-lock-held host budget in
 // internal/pr (#556). 500 ms is ample for a live child to flush what it already
 // wrote and short enough not to matter against the seconds-scale deadlines
 // above it.
@@ -342,6 +315,21 @@ func runAndWrap(ctx context.Context, cmd *exec.Cmd, ceiling int, preparingMsg, s
 func (OSRunner) RunInteractive(ctx context.Context, name string, args ...string) error {
 	slog.Debug("Preparing to run interactive command.", "cmd", name, "args", renderArgs(shownArgs(ctx, args), spanFor(ctx, len(args))))
 	cmd := exec.CommandContext(ctx, name, args...)
+	return runInteractive(cmd, name)
+}
+
+// RunInteractiveScrubbed is RunInteractive with the launching session's handles
+// and every REX_ variable removed from the inherited environment, as in
+// RunStreamingScrubbed. It serves hc only.
+func (OSRunner) RunInteractiveScrubbed(ctx context.Context, name string, args ...string) error {
+	slog.Debug("Preparing to run interactive command.", "cmd", name, "args", renderArgs(shownArgs(ctx, args), spanFor(ctx, len(args))))
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // structural argv is the purpose of this execution seam
+	cmd.Env = withoutLauncherSessionHandles(os.Environ())
+	return runInteractive(cmd, name)
+}
+
+// runInteractive runs cmd on this process's own stdio.
+func runInteractive(cmd *exec.Cmd, name string) error {
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -357,7 +345,7 @@ type CommandError struct {
 
 	// Args is argv as WithMaskedAssignments and WithOpaqueArgs allow it to
 	// be rendered, with any URL credential still in it: callers compare it
-	// with the argv they passed (internal/tmux). Error() redacts it (#734).
+	// with the argv they passed. Error() redacts it (#734).
 	Args []string
 
 	// Stderr is the child's stderr, masked and trimmed. It is a tail, not

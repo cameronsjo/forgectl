@@ -8,23 +8,22 @@ import (
 
 	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/ghcache"
 	"github.com/cameronsjo/forgectl/internal/launch"
 	"github.com/cameronsjo/forgectl/internal/sandbox"
 	"github.com/cameronsjo/forgectl/internal/theme"
-	"github.com/cameronsjo/forgectl/internal/tmux"
 )
 
-// defaultTmuxSession is the tmux session the review windows live under. A
-// window is targeted as "<session>:pr-<owner>-<N>". Overridable for tests via
-// WithTmuxSession.
-const defaultTmuxSession = "forgectl"
-
-// Client is the ops-layer entry point for `forgectl pr`. It drives gh, git,
-// and tmux through the exec.Runner seam and gates every review-post behind an
-// injectable human approval function.
+// Client is the ops-layer entry point for `forgectl pr`. It drives gh and git
+// through the exec.Runner seam, runs reviews on a ReviewHost, and gates every
+// review-post behind an injectable human approval function.
 type Client struct {
-	run        exec.Runner
-	tmuxClient *tmux.Client
+	run exec.Runner
+
+	// host is where reviews run (host.go), WithReviewHost's. A client built
+	// without one can read records but answers "could not tell" about every
+	// review and starts none. Only this package's tests build one that way.
+	host ReviewHost
 
 	// githubHost is the configured [github] host: what an empty Ref.Host
 	// means, and the host the @me searches (which name no repository) run
@@ -36,6 +35,10 @@ type Client struct {
 	// an identity pin, which only tests rely on.
 	githubHost string
 	pin        func(host string) exec.Runner
+
+	// dashCache is what Dash's searches read through; nil asks GitHub every
+	// time (WithDashCache).
+	dashCache *ghcache.Cache
 
 	// sessionsDir is the forgectl-owned breadcrumb directory
 	// (config.PrSessionsDir); the breadcrumb location check enforces that a
@@ -55,13 +58,10 @@ type Client struct {
 	// writer — see the residual note on discardStale.
 	lockWait time.Duration
 
-	// tmuxBudget, when positive, replaces lockedTmuxBudget as the bound on
-	// each unit of tmux work done under the lifecycle lock (tmuxbudget.go).
-	// Zero means the default. It exists for integration tests that run the
-	// REAL tmux on a loaded machine, where one fork and exec can take longer
-	// than the production bound and the test would then assert on the budget
-	// instead of on the behavior it is about (forgectl#1120).
-	tmuxBudget time.Duration
+	// hostBudget, when positive, replaces lockedHostBudget as the bound on
+	// each unit of host work done under the lifecycle lock (hostbudget.go).
+	// Zero means the default.
+	hostBudget time.Duration
 
 	// onLock, when non-nil, is called with ("acquire"|"release") around every
 	// successful lifecycle-lock hold. It exists so an in-package test can prove
@@ -83,28 +83,15 @@ type Client struct {
 	// Injectable for tests.
 	findingsDir string
 
-	// tmuxSession is the session under which review windows are created.
-	tmuxSession string
-
-	// approve is the human approval gate. It receives the drafted review and
-	// returns whether a post is authorized. No review-post argv reaches the
-	// Runner unless approve returns true. Defaults to a huh confirm; tests
-	// inject a deterministic decision.
-	approve func(review string) (bool, error)
-
-	// confirmRemoval is the gate on a DESTRUCTIVE repair. It is a separate seam
-	// from approve on purpose: approve authorizes posting a review, and its huh
-	// form asks "Post this review to the PR?" — a question whose yes must never
-	// have meant "delete this clean room". Sharing one field also meant a caller
-	// wiring an auto-approver for posting silently auto-approved deletions.
-	// Defaults to a huh confirm naming the removal; tests inject a decision.
+	// confirmRemoval is the gate on a DESTRUCTIVE repair. Defaults to a huh
+	// confirm naming the removal; tests inject a decision.
 	confirmRemoval func(prompt string) (bool, error)
 
 	// approvalTheme styles the default gate's huh form. It is a separate field
-	// rather than a captured value because New installs the default approver
-	// before options run, so a theme supplied by an option would arrive too
-	// late to be closed over. Zero value is Artificer dark, which is what the
-	// gate rendered before it was themed at all.
+	// rather than a captured value because New installs the default gate
+	// after options run, so a theme supplied by an option reaches it. Zero
+	// value is Artificer dark, which is what the gate rendered before it was
+	// themed at all.
 	approvalTheme theme.Theme
 
 	// isTTY reports whether an interactive gate can be shown. When false (or
@@ -133,19 +120,10 @@ type Client struct {
 	//     harness. Resolving at construction would make `pr list` and
 	//     `pr teardown` fail on a config neither one reads.
 	//
-	// nil means the window inherits the tmux SERVER's environment, which is the
-	// behaviour of every release before this field existed. A review on a
-	// proxy-only network fails at its first request under that default, which
-	// is what this field exists to fix.
+	// nil means the review gets only what its host supplies (ReviewSpec.Env). A
+	// review on a proxy-only network fails at its first request under that
+	// default, which is what this field exists to fix.
 	windowEnv func() ([]string, error)
-
-	// notifier posts the desktop notification the drainer sends when it
-	// launches a queued review. nil — the default — sends nothing. It is an
-	// interface rather than *notify.Client so this package need not import
-	// the notification sink at all; internal/cli wires the real one.
-	notifier interface {
-		Notify(ctx context.Context, title, body string) error
-	}
 }
 
 // resolveWindowEnv is the single reader of windowEnv, so the nil default and
@@ -173,13 +151,12 @@ func WithFindingsDir(dir string) Option {
 }
 
 // WithWindowEnv supplies the resolver for the environment every review window
-// is created with — see Client.windowEnv for why it is a function. Entries are
-// validated by the tmux boundary, not here, so one refusal covers every caller.
+// is created with — see Client.windowEnv for why it is a function.
 //
-// DISCLOSURE: these reach the tmux command line, and process command lines are
-// readable by other accounts on the machine. This package does not inspect
-// values; the production resolver (internal/cli's injectedWindowEnv) refuses
-// a URL carrying user:pass@ before it gets here.
+// This package does not inspect values; the production resolver
+// (internal/cli's injectedWindowEnv) refuses a URL carrying user:pass@ before
+// it gets here. herdr-core never sees the entries at all: they reach the
+// reviewer over a private socket, not on a command line.
 func WithWindowEnv(resolve func() ([]string, error)) Option {
 	return func(c *Client) { c.windowEnv = resolve }
 }
@@ -190,6 +167,13 @@ func WithWindowEnv(resolve func() ([]string, error)) Option {
 // failing construction for verbs that never reach gh.
 func WithGitHubHost(host string, pin func(host string) exec.Runner) Option {
 	return func(c *Client) { c.githubHost, c.pin = host, pin }
+}
+
+// WithDashCache gives Dash a cache for its two searches. Nothing else reads
+// through it: PRs feeds the picker and the reviewed-store prune, and every
+// review verb acts on what it reads, so those always ask GitHub.
+func WithDashCache(cache *ghcache.Cache) Option {
+	return func(c *Client) { c.dashCache = cache }
 }
 
 // GitHubHost is the configured [github] host: what an empty Ref.Host means,
@@ -226,51 +210,20 @@ func (c *Client) prHost(ref Ref) (string, exec.Runner, error) {
 	return host, c.pin(host), nil
 }
 
-// WithTmuxSession overrides the tmux session review windows are created under.
-//
-// The name is stored as tmux stores it (tmux.StoredSessionName): tmux lists a
-// session created as "x.y" as "x_y", and every comparison below is against a
-// listed name, so a raw "x.y" would never match its own session's windows
-// (forgectl#815).
-func WithTmuxSession(name string) Option {
-	return func(c *Client) { c.tmuxSession = tmux.StoredSessionName(name) }
-}
-
-// WithTmuxClient supplies the tmux boundary used by every pr operation. It is
-// primarily the injection point for a socket-pinned client; nil leaves the
-// runner-backed environmental client in place.
-func WithTmuxClient(client *tmux.Client) Option {
-	return func(c *Client) {
-		if client != nil {
-			c.tmuxClient = client
-		}
-	}
-}
-
-// WithApprover overrides the human approval gate — used in tests to supply a
-// deterministic approve/deny without a TTY.
-func WithApprover(fn func(review string) (bool, error)) Option {
-	return func(c *Client) { c.approve = fn }
+// WithReviewHost supplies the herdr-core host reviews run on.
+func WithReviewHost(host ReviewHost) Option {
+	return func(c *Client) { c.host = host }
 }
 
 // WithRemovalConfirmer overrides the destructive-repair confirmation gate —
 // used in tests to drive the interactive path without a TTY.
-//
-// Deliberately NOT the same option as WithApprover: a caller that wants
-// unattended review posting must not thereby consent to unattended deletion of
-// a clean room, so the two decisions are wired separately or not at all.
 func WithRemovalConfirmer(fn func(prompt string) (bool, error)) Option {
 	return func(c *Client) { c.confirmRemoval = fn }
 }
 
-// WithApprovalTheme supplies the resolved theme the default approval gate
-// renders with, so `[theme]` preset, mode, and colour overrides reach the one
-// form that decides whether a review gets posted. It styles the gate; it never
-// changes what the gate decides.
-//
-// A no-op when WithApprover replaced the gate — an injected approver owns its
-// own presentation, and silently restyling someone else's function would be
-// the wrong kind of helpful.
+// WithApprovalTheme supplies the resolved theme the default confirmation gate
+// renders with, so `[theme]` preset, mode, and colour overrides reach the
+// interactive form. It styles the gate; it never changes what the gate decides.
 func WithApprovalTheme(th theme.Theme) Option {
 	return func(c *Client) { c.approvalTheme = th }
 }
@@ -302,23 +255,13 @@ func WithLockWait(d time.Duration) Option {
 	return func(c *Client) { c.lockWait = d }
 }
 
-// WithLockedTmuxBudget overrides how long each unit of tmux work under the
-// lifecycle lock may take before it counts as unanswered — used by tests that
-// drive a real tmux, so a slow fork on a loaded machine is not read as a hung
-// server. Zero or less keeps the default. The default stays under the lock
-// wait so a verb queued behind a holder whose tmux hung still gets the lock;
-// a client that raises this past its lock wait gives that up, so raise
-// WithLockWait with it if a test runs verbs concurrently.
-func WithLockedTmuxBudget(d time.Duration) Option {
-	return func(c *Client) { c.tmuxBudget = d }
-}
-
-// WithNotifier supplies the notifier the drainer calls once per successful
-// launch. nil leaves notifications off, which is the default.
-func WithNotifier(n interface {
-	Notify(ctx context.Context, title, body string) error
-}) Option {
-	return func(c *Client) { c.notifier = n }
+// WithLockedHostBudget overrides how long each unit of host work under the
+// lifecycle lock may take before it counts as unanswered. Zero or less keeps
+// the default. The default stays under the lock wait so a verb queued behind a
+// holder whose host hung still gets the lock; a client that raises this past
+// its lock wait gives that up.
+func WithLockedHostBudget(d time.Duration) Option {
+	return func(c *Client) { c.hostBudget = d }
 }
 
 // New builds a Client over the given Runner.
@@ -327,8 +270,7 @@ func New(run exec.Runner, opts ...Option) *Client {
 		run:              run,
 		githubHost:       defaultGitHubHost,
 		pin:              func(string) exec.Runner { return run },
-		tmuxClient:       tmux.New(run),
-		tmuxSession:      defaultTmuxSession,
+		host:             unseenHost{err: errNoReviewHost},
 		fs:               osRecordFS{},
 		isTTY:            launch.IsInteractiveTTY,
 		sandboxSupported: claudeSandboxSupported,
@@ -352,16 +294,61 @@ func New(run exec.Runner, opts ...Option) *Client {
 	for _, opt := range opts {
 		opt(c)
 	}
-	// The default gate is installed after options so it can read the theme one
-	// of them may have supplied. WithApprover still wins: an approver it set is
-	// non-nil here and is left alone.
-	if c.approve == nil {
-		c.approve = func(review string) (bool, error) { return confirmReview(review, c.approvalTheme) }
-	}
 	if c.confirmRemoval == nil {
 		c.confirmRemoval = func(prompt string) (bool, error) { return confirmRemoval(prompt, c.approvalTheme) }
 	}
 	return c
+}
+
+// hostFor is the host that holds the review a record describes.
+func (c *Client) hostFor(terminalHost string) ReviewHost {
+	switch terminalHost {
+	case terminalHostHc:
+		return c.host
+	case "":
+		return unseenHost{err: ErrOlderReview}
+	default:
+		return unseenHost{err: errReviewStateUnknown}
+	}
+}
+
+// ErrOlderReview is the answer for a review an older forgectl started in tmux.
+// This build cannot look at tmux, so it says neither running nor gone, and
+// removes nothing on its own.
+var ErrOlderReview = errors.New("an older forgectl started this review in tmux, which this build cannot see")
+
+// errNoReviewHost is the answer of a client built without WithReviewHost.
+var errNoReviewHost = errors.New("this client was given no review host")
+
+// unseenHost answers for reviews this client cannot look at. Every method
+// fails with err, which is never ErrReviewGone, so nothing is removed.
+type unseenHost struct{ err error }
+
+func (h unseenHost) Check(context.Context) error            { return h.err }
+func (h unseenHost) Target(context.Context) (string, error) { return "", h.err }
+
+func (h unseenHost) Start(context.Context, ReviewSpec) (HostedReview, error) {
+	return HostedReview{}, &hostError{ErrReviewNotStarted, h.err}
+}
+
+func (h unseenHost) OpenShell(context.Context, string, string) error { return h.err }
+
+func (h unseenHost) List(context.Context, []ReviewKey) ([]HostedReview, error) { return nil, h.err }
+
+func (h unseenHost) Find(context.Context, ReviewKey) (HostedReview, error) {
+	return HostedReview{}, h.err
+}
+
+func (h unseenHost) Focus(context.Context, HostedReview) error { return h.err }
+func (h unseenHost) End(context.Context, HostedReview) error   { return h.err }
+
+// unknownRows says "could not tell" about every key.
+func unknownRows(known []ReviewKey) []HostedReview {
+	rows := make([]HostedReview, 0, len(known))
+	for _, key := range known {
+		rows = append(rows, HostedReview{ID: key.ID, Name: key.Name, State: StateUnknown})
+	}
+	return rows
 }
 
 // SessionsDir returns the resolved breadcrumb directory.

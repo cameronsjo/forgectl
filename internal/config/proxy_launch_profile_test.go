@@ -114,9 +114,8 @@ func TestResolveLaunchProfile_RefusesAProxyWithNoBypassList(t *testing.T) {
 }
 
 // TestResolveLaunchProfile_RefusesCredentialsInAProxyURL pins the refusal of
-// userinfo in a launch profile. The `pr` window path hands the launch
-// environment to tmux as `-e KEY=VAL` arguments, so a password in a proxy URL
-// would sit on argv, readable by every local user through ps. The shell
+// userinfo in a launch profile. The launch environment reaches every
+// launch, a review of someone else's code included. The shell
 // protocol (`proxy use`) does not resolve a launch profile and is unaffected.
 func TestResolveLaunchProfile_RefusesCredentialsInAProxyURL(t *testing.T) {
 	for _, tc := range []struct {

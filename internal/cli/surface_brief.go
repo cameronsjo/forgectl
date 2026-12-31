@@ -12,10 +12,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/cameronsjo/forgectl/internal/herdr/ready"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/resume"
 	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
+	"github.com/cameronsjo/forgectl/internal/surface/ready"
 	"github.com/cameronsjo/forgectl/internal/surface/worker"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
@@ -60,7 +60,7 @@ type briefResult struct {
 
 type briefOptions struct {
 	Repo string
-	// Surface is the worker surface: herdr (the default) or hc.
+	// Surface is the worker surface: hc, the default and the only one accepted.
 	Surface  string
 	Name     string
 	Text     string
@@ -80,16 +80,8 @@ A worker's first brief belongs on its launch (surface launch --brief), which
 passes it as the harness's prompt argument so nothing is typed. brief is for
 the briefs after that.
 
-It sends in two steps and never answers a dialog: it types the text without
-Enter, reads the screen back until the text sits in the input box with no
-dialog showing, records the brief in the ledger, and only then sends Enter as
-its own call. It then waits for herdr to report the turn working. A dialog
-can still appear between the read-back and Enter; the readiness checks read
-signals the worker itself can set, so they guard against accidents, not a
-worker trying to look ready. A brief must never carry an approval.
-
-With --surface hc there is no read-back: hc send pastes and submits in one
-call, and hc cannot type without submitting. brief refuses unless hc reports
+A brief must never carry an approval. hc send pastes and submits in one call,
+and hc cannot type without submitting, so there is no read-back. brief refuses unless hc reports
 the worker idle or done and the screen shows the harness's input prompt,
 empty, with no dialog. Both checks read the worker's own terminal output,
 so they catch an honest dialog but not a forged screen. So, right before it
@@ -116,7 +108,7 @@ forgectl adds the report instruction and its envelope to fit the ` + strconv.Ito
 characters Claude Code types literally (longer becomes a paste placeholder),
 and a newline would be Enter. Put a long brief in a file in the worktree and
 brief the worker to read it. @file reads the brief from a file. A typed brief
-may not start with - / ! # ? @ or &, which herdr reads as an option or the
+may not start with - / ! # ? @ or &, which hc reads as an option or the
 harness reads as a mode or menu.
 
 brief refuses inside a drain worker (FORGECTL_DRAIN_WORKER set), so one
@@ -175,8 +167,7 @@ func runSurfaceBrief(cmd *cobra.Command, deps module.Deps, opts briefOptions) er
 	res := hcBriefLocked(ctx, w.led.LockBrief, w.row, hcBriefSteps{
 		status: func(ctx context.Context) (hcadapter.Worker, error) { return w.hc.WorkerStatus(ctx, w.ref) },
 		screen: func(ctx context.Context) (string, error) {
-			s, err := w.hc.WorkerScreen(ctx, w.ref)
-			return s.Text, err
+			return liveScreenText(w.hc.WorkerPromptScreen(ctx, w.ref))
 		},
 		promptShown: func(text string) ready.Verdict { return w.table.EvaluateText(w.row.Harness, text) },
 		escape: func(ctx context.Context, checked hcadapter.Worker) error {
@@ -185,11 +176,10 @@ func runSurfaceBrief(cmd *cobra.Command, deps module.Deps, opts briefOptions) er
 		send: func(ctx context.Context, s string, checked hcadapter.Worker) (hcadapter.SendResult, error) {
 			return w.hc.SendBrief(ctx, w.ref, s, checked)
 		},
-		record:  w.recordBrief,
-		now:     time.Now,
-		sleep:   resume.SleepContext,
-		start:   opts.Start,
-		compose: briefComposer(),
+		record: w.recordBrief,
+		now:    time.Now,
+		sleep:  resume.SleepContext,
+		start:  opts.Start,
 		// --readback-timeout has no step under hc: hc's send pastes and
 		// submits in one call.
 		interval: briefPollInterval,
@@ -339,9 +329,10 @@ func reportBrief(cmd *cobra.Command, r briefResult, asJSON bool) error {
 }
 
 // briefComposer is the line a brief types or sends on either surface:
-// worker.BriefLine over forgectl's own environment.
-func briefComposer() func(text, marker string) string {
-	return func(text, marker string) string { return worker.BriefLine(text, marker, briefGetenv) }
+// worker.BriefLine over forgectl's own environment, for a worker that is
+// readOnly or not.
+func briefComposer(readOnly bool) func(text, marker string) string {
+	return func(text, marker string) string { return worker.BriefLine(text, marker, readOnly, briefGetenv) }
 }
 
 // briefGetenv reads the environment that names forgectl's own terminal for
@@ -405,6 +396,7 @@ func hcBriefLocked(ctx context.Context, lock func(context.Context, string) (func
 	}
 	s.lastTyped = lastTypedBrief(row)
 	s.name = row.Name
+	s.compose = briefComposer(row.ReadOnly)
 	return sendBriefHC(ctx, s, text, marker)
 }
 

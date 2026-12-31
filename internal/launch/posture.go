@@ -104,12 +104,14 @@ func (r postureRank) stricter(a, b string) (string, error) {
 	return a, nil
 }
 
-// The built-in worker posture: the coordinator plan's v1 worker, which can
-// edit its worktree and whose shell commands still prompt. Separate from the
-// floor caps in invocation.go, which they must never exceed
-// (TestWorkerDefaultsWithinCaps).
+// The built-in worker posture. A claude worker runs in auto: its tool calls
+// go to Claude Code's classifier instead of a prompt nobody watches, and its
+// --settings carry autoMode.classifyAllShell so every shell command does,
+// the operator's allow rules included (workerClaudeSettings; ADR-0010,
+// 2026-12-18 amendment). Separate from the floor caps in invocation.go, which
+// they must never exceed (TestWorkerDefaultsWithinCaps).
 const (
-	workerDefaultPermissionMode = "acceptEdits"
+	workerDefaultPermissionMode = "auto"
 	workerDefaultSandbox        = "workspace-write"
 	workerDefaultApproval       = "on-request"
 )
@@ -127,6 +129,9 @@ const (
 	// (--inherit-mode): it capped the value from every other source, or, with
 	// [launch.worker] inherit_launcher_mode, replaced the built-in value.
 	PostureFromLauncher = "launcher"
+	// PostureFromReadOnly is the read-only launch's cap (`surface launch
+	// --read-only`), which lowered the value from every other source.
+	PostureFromReadOnly = "read-only"
 )
 
 // launcherModeCap is the loosest mode a launcher's mode passes to a worker.

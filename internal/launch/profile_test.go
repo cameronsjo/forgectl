@@ -222,7 +222,7 @@ func TestProfileValidate_UnsupportedHarness(t *testing.T) {
 			t.Errorf("Validate() accepted unsupported harness %q", harness)
 			continue
 		}
-		if !strings.Contains(err.Error(), "want claude, codex, or pi") {
+		if !strings.Contains(err.Error(), "want claude, codex, pi, or agy") {
 			t.Errorf("Validate() for %q = %v, want the message to name the supported harnesses", harness, err)
 		}
 	}

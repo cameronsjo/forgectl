@@ -1,3 +1,5 @@
+> 2026-12-22: the work queue was removed (`remove-work-queue`), and the drain banners this design describes went with it.
+
 ## Context
 
 `internal/notify` posted every macOS notification through osascript. macOS credits a banner to the posting app, and osascript's belong to Script Editor, so a click opens Script Editor's file panel. Three other asks were routed elsewhere the same day: a desk UX deep dive and a notch surface for notifications, each in its own session. The notch work may later replace this sender with a native app.

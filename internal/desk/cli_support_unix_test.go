@@ -4,6 +4,7 @@ package desk
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -295,5 +296,100 @@ func TestLegacyDoneNamesShowButNeverAct(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(d.Path(), DirDone, "07b-cleanup.sh")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("prune left 07b-cleanup.sh: %v", err)
+	}
+}
+
+// dropRunEnd rewrites done/NAME.events without its RUN-END line: the window
+// between Run.Finish's move to done/ and the RUN-END write.
+func dropRunEnd(t *testing.T, d *Desk, name string) {
+	t.Helper()
+	p := d.EventsPath(name)
+	data, err := os.ReadFile(p) //nolint:gosec // G304: a test desk under t.TempDir
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keep []string
+	for _, l := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+		if !strings.HasPrefix(l, EventRunEnd+" ") {
+			keep = append(keep, l)
+		}
+	}
+	if len(keep) == len(strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")) {
+		t.Fatal("no RUN-END line to drop")
+	}
+	if err := os.WriteFile(p, []byte(strings.Join(keep, "\n")+"\n"), 0o600); err != nil { //nolint:gosec // G703: test fixtures under t.TempDir
+		t.Fatal(err)
+	}
+}
+
+// The verdict for an item in done/ with no RUN-END read.
+func TestDoneVerdict(t *testing.T) {
+	rc := 0
+	for _, tc := range []struct {
+		name        string
+		eventsExist bool
+		meta        Meta
+		want        WatchState
+	}{
+		{"legacy: no events file", false, Meta{}, WatchEnded},
+		{"exit code recorded, no RUN-END yet", true, Meta{ExitCode: &rc}, WatchEnded},
+		{"events but no exit code", true, Meta{}, WatchLost},
+	} {
+		if got := doneVerdict(tc.eventsExist, tc.meta); got != tc.want {
+			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A finished run whose RUN-END has not landed is ended, with its meta's rc
+// on record, never lost; a done item with no recorded exit is still lost.
+func TestWatchDoneWithoutRunEnd(t *testing.T) {
+	d := openDesk(t)
+	c := queue(t, d, "done.sh", "echo hi\n")
+	run, err := d.BeginRun(c.Name, deadPIDForWatch(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run.Finish(0, "ok"); err != nil {
+		t.Fatal(err)
+	}
+	dropRunEnd(t, d, c.Name)
+	w, err := d.NewWatcher(c.Name, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, state, err := w.Poll()
+	if err != nil || state != WatchEnded {
+		t.Fatalf("poll: %q %s %v, want ended", lines, state, err)
+	}
+	for _, l := range lines {
+		if strings.HasPrefix(l, EventRunLost+" ") {
+			t.Errorf("lines %q hold RUN-LOST", lines)
+		}
+	}
+
+	// The same item with its exit code gone from meta is lost.
+	p := filepath.Join(d.Path(), DirDone, c.Name+".meta.json")
+	data, err := os.ReadFile(p) //nolint:gosec // G304: a test desk under t.TempDir
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m Meta
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatal(err)
+	}
+	m.ExitCode = nil
+	if data, err = json.Marshal(m); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w, err = d.NewWatcher(c.Name, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines, state, err = w.Poll(); err != nil || state != WatchLost {
+		t.Fatalf("no exit code: %q %s %v, want lost", lines, state, err)
 	}
 }

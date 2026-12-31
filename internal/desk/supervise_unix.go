@@ -152,8 +152,8 @@ func (d *Desk) supervise(name, sha string, want Kind) (int, error) {
 	}
 	// sha is the queue-time hash (checked above), so a mismatch here means
 	// the bytes changed after the claim.
-	if found := SHA256Hex(data); found != sha {
-		if err := d.skipChanged(DirRunning, name, kind, meta, found); err != nil {
+	if SHA256Hex(data) != sha {
+		if err := d.skipChanged(DirRunning, name, kind, meta, data); err != nil {
 			return 2, err
 		}
 		return 2, fmt.Errorf("%w: %s", ErrChanged, describe(name))
@@ -354,6 +354,8 @@ func (d *Desk) superviseBatch(name string, data []byte, sigs <-chan os.Signal) (
 		ID:  name,
 		Dir: d.abs(dir),
 		Log: logF,
+		// A step's orphans come here, not to a PID 1 that may never reap.
+		ReapOrphans: d.reapsOrphans && adoptOrphans(),
 		Event: func(line string) {
 			_ = run.Events.Emit(line) // the combined log carries the same line
 		},

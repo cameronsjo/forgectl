@@ -18,6 +18,7 @@ import (
 
 	"github.com/cameronsjo/forgectl/internal/config"
 	docspkg "github.com/cameronsjo/forgectl/internal/docs"
+	forgexec "github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/httpsrv"
 	"github.com/cameronsjo/forgectl/internal/module"
 )
@@ -382,8 +383,12 @@ func runDocsServeOpening(
 	if token != "" {
 		middleware = append(middleware, httpsrv.BearerToken(token))
 	}
+	var handlerOpts []docspkg.HandlerOption
+	if streamer, ok := deps.Runner.(forgexec.StreamingRunner); ok {
+		handlerOpts = append(handlerOpts, docspkg.WithSearch(docspkg.Searcher{Runner: streamer, LookPath: docsSearchLookPath}))
+	}
 	srv := &http.Server{
-		Handler: httpsrv.Chain(docspkg.NewHandler(store, events), middleware...),
+		Handler: httpsrv.Chain(docspkg.NewHandler(store, events, handlerOpts...), middleware...),
 
 		// ReadHeaderTimeout bounds the slowloris shape (a client that opens a
 		// connection and dribbles headers forever). Safe for SSE: it covers

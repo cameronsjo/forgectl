@@ -116,16 +116,15 @@ func TestLaunchEnvRefusesAnUnknownProfile(t *testing.T) {
 	}
 }
 
-// TestLaunchEnvRefusesAnEmptyProfile also pins which sentinel it refuses with:
-// ErrEmptyProfile's message directs the operator to `proxy off`, which is
-// advice about the shell protocol and would not fix an empty launch profile.
+// TestLaunchEnvRefusesAnEmptyProfile pins that an empty launch profile refuses
+// with config.ErrEmptyLaunchProfile rather than advising `proxy off`.
 func TestLaunchEnvRefusesAnEmptyProfile(t *testing.T) {
 	_, _, err := LaunchEnv(launchFixture(config.ProxyProfile{}))
 	if !errors.Is(err, config.ErrEmptyLaunchProfile) {
 		t.Fatalf("err = %v, want config.ErrEmptyLaunchProfile", err)
 	}
-	if errors.Is(err, ErrEmptyProfile) {
-		t.Errorf("err = %q, which sends the operator to the shell protocol's `proxy off`", err)
+	if strings.Contains(err.Error(), "proxy off") {
+		t.Errorf("err = %q, which sends the operator to `proxy off`", err)
 	}
 	if got := err.Error(); !strings.Contains(got, `"work"`) {
 		t.Errorf("err = %q, want it to name the profile", got)

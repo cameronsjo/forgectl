@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cameronsjo/forgectl/internal/jsonl"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -331,42 +332,27 @@ func (p *repairLogPlan) drops(line []byte) bool {
 // stripped: a '\r' before it is content. A final line with no '\n' is
 // delivered like any other.
 func walkRepairLog(r io.Reader, line func([]byte) error, long func(chunk []byte, end bool) error) (int64, error) {
-	br := bufio.NewReaderSize(r, maxRepairLogLineBytes)
-	var n int64
-	for {
-		b, err := br.ReadSlice('\n')
-		n += int64(len(b))
-		if errors.Is(err, bufio.ErrBufferFull) {
-			for errors.Is(err, bufio.ErrBufferFull) {
-				if lerr := long(b, false); lerr != nil {
-					return n, lerr
-				}
-				b, err = br.ReadSlice('\n')
-				n += int64(len(b))
-			}
-			if err != nil && !errors.Is(err, io.EOF) {
-				return n, fmt.Errorf("read repair audit log: %w", err)
-			}
-			if lerr := long(bytes.TrimSuffix(b, []byte("\n")), true); lerr != nil {
-				return n, lerr
-			}
-			if err != nil {
-				return n, nil // io.EOF, after an over-long final line with no '\n'
-			}
-			continue
+	var callbackErr error
+	n, err := jsonl.WalkRaw(r, maxRepairLogLineBytes-1, func(b []byte) error {
+		if lerr := line(b); lerr != nil {
+			callbackErr = lerr
+			return lerr
 		}
-		if err != nil && !errors.Is(err, io.EOF) {
-			return n, fmt.Errorf("read repair audit log: %w", err)
+		return nil
+	}, func(chunk []byte, end bool) error {
+		if lerr := long(chunk, end); lerr != nil {
+			callbackErr = lerr
+			return lerr
 		}
-		if b = bytes.TrimSuffix(b, []byte("\n")); len(b) > 0 {
-			if lerr := line(b); lerr != nil {
-				return n, lerr
-			}
+		return nil
+	})
+	if err != nil {
+		if callbackErr != nil && errors.Is(err, callbackErr) {
+			return n, err
 		}
-		if err != nil {
-			return n, nil // io.EOF, after a final line with no '\n'
-		}
+		return n, fmt.Errorf("read repair audit log: %w", err)
 	}
+	return n, nil
 }
 
 // scanRepairLog is pass one: it classifies every id in r and counts what the
@@ -721,7 +707,7 @@ func pinAsideCandidate(root *os.Root, cand *asideCandidate) error {
 	return nil
 }
 
-// screenLiveWindows asks tmux ONCE about every ref the candidates carry, and
+// screenLiveWindows asks each host ONCE about every ref the candidates carry, and
 // returns the ones still eligible for removal.
 //
 // Two refusals, and neither is allowed to widen past the file it is about. A
@@ -733,6 +719,7 @@ func pinAsideCandidate(root *os.Root, cand *asideCandidate) error {
 func (c *Client) screenLiveWindows(ctx context.Context, candidates []*asideCandidate) []*asideCandidate {
 	var eligible []*asideCandidate
 	var refs []Ref
+	recorded := make(map[string][]reviewAt)
 	for _, cand := range candidates {
 		if cand.item.Outcome != "" {
 			continue
@@ -740,25 +727,33 @@ func (c *Client) screenLiveWindows(ctx context.Context, candidates []*asideCandi
 		eligible = append(eligible, cand)
 		if cand.hasRef {
 			refs = append(refs, cand.ref)
+			ats := placesFromRawRecord(cand.bytes)
+			if name, err := ReviewWindowName(cand.ref); err == nil {
+				recorded[name] = append(recorded[name], ats...)
+			}
 		}
 	}
 	if len(refs) == 0 {
 		return eligible
 	}
-	// The same strict read as WindowsLive, with the error kept so the refusal
-	// can name its remedy (forgectl#805).
-	live, listErr := c.windowsLive(ctx, refs, c.tmuxClient.ListWindows)
+	// The error is kept so the refusal can name its remedy (forgectl#805).
+	views := c.reviewViews(ctx, refs, recorded)
 	var out []*asideCandidate
 	for _, cand := range eligible {
-		switch {
-		case !cand.hasRef:
+		if !cand.hasRef {
 			out = append(out, cand)
-		case listErr != nil:
+			continue
+		}
+		switch view := views[cand.ref]; view.state {
+		case StateUnknown:
 			cand.item.Outcome = pruneOutcomeRefused
-			cand.item.Reason = windowListUnreadable(listErr)
-		case live[cand.ref]:
+			cand.item.Reason = windowListUnreadable(cand.path, view.err)
+		case StateFinished:
 			cand.item.Outcome = pruneOutcomeRefused
-			cand.item.Reason = fmt.Sprintf("it names %s, whose review window is still live — "+
+			cand.item.Reason = fmt.Sprintf("it names %s, and %s", cand.refString(), finishedTerminalRemains)
+		case StateLive:
+			cand.item.Outcome = pruneOutcomeRefused
+			cand.item.Reason = fmt.Sprintf("it names %s, whose review terminal is still live — "+
 				"the build that can read this record is the one that should settle it", cand.refString())
 		default:
 			out = append(out, cand)

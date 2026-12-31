@@ -1,4 +1,4 @@
-# forgectl launch — per-project Claude Code, Codex, and Pi profiles
+# forgectl launch — per-project Claude Code, Codex, Pi, and Antigravity CLI profiles
 
 > Part of [forgectl](../../README.md) — see the [command roster](../../README.md#command-groups).
 
@@ -11,17 +11,18 @@ forgectl launch agents --json      # pure passthrough (byte-clean); posture inje
 forgectl launch mcp list           # Claude subcommands, -- --help, --version: byte-clean, no posture
 forgectl launch -p "<prompt>"      # print mode: only the profile's --permission-mode is injected
 forgectl launch -- <harness args…> # `--` ends launch verbs: `-- doctor` is claude's, not forgectl's
+forgectl launch --harness <name>  # override the resolved harness for this launch
+forgectl launch --yolo [args…]     # elevate an interactive launch to full bypass
+forgectl launch --agy-skip-permissions [args…] # enable --dangerously-skip-permissions alongside --mode on interactive agy launches
 forgectl launch --here [args…]     # from a repo subfolder: start claude here, not at the repo root
 forgectl launch which              # show the profile resolved for the current directory (alias: config)
 forgectl launch init               # scaffold the [launch] section into config.toml
-forgectl launch migrate            # explicitly import an existing claunch.conf without retiring it
-forgectl launch init --from-claunch # deprecated alias for `launch migrate`
 forgectl launch edit               # open config.toml in $EDITOR
 forgectl launch doctor             # check harness availability + launch config validity
 ```
 
 `forgectl launch` resolves a posture from the `[launch]` section of the same
-`config.toml`, then **execs** Claude Code, Codex CLI, or Pi in place (via
+`config.toml`, then **execs** Claude Code, Codex CLI, Pi, or Antigravity CLI (`agy`) in place (via
 `syscall.Exec`, so Ctrl-C, the TTY, and the exit code pass through untouched).
 There is no prompt — a bare `forgectl launch` drops straight into the resolved
 profile. To resume or fork an earlier session, use `forgectl resume`, which
@@ -30,8 +31,8 @@ tasks. Claude remains the compatibility default.
 
 ```toml
 [launch.defaults]
-harness         = "claude"   # or "codex" / "pi"
-model           = "opus"     # remove or replace for Codex/Pi
+harness         = "claude"   # or "codex" / "pi" / "agy"
+model           = "opus"     # remove or replace for Codex/Pi/Agy
 # effort        = "medium"   # low|medium|high|xhigh|max; unset = derived from model
 permission_mode = "plan"     # Claude starts in plan; plan|default|manual|acceptEdits|auto|dontAsk|bypassPermissions, anything else is refused
 allow_danger    = true       # adds --allow-dangerously-skip-permissions (reachable, not on)
@@ -43,6 +44,9 @@ allow_danger    = true       # adds --allow-dangerously-skip-permissions (reacha
 # Pi settings when harness = "pi":
 # provider       = "lm-studio" # optional; unset = Pi's configured/default provider
 # pi_binary_path = ""          # $FORGECTL_PI_BIN overrides this
+# Antigravity CLI settings when harness = "agy":
+# agy_binary_path = ""         # $FORGECTL_AGY_BIN overrides this
+# agy_skip_permissions = false # interactive TTY agy launches replace --sandbox with --dangerously-skip-permissions alongside --mode
 
 [[launch.project]]
 match           = "~/Projects/minute"
@@ -54,7 +58,7 @@ add_dir         = ["~/Projects/minute/shared"]
 
 Resolution expands `~`, picks the `[[launch.project]]` whose `match` is the **longest path-prefix** of the real working directory, and merges it over `[launch.defaults]` — scalars: project wins when set; `env`: merged, project wins on collisions; `add_dir`: concatenated and de-duplicated. No match falls back to defaults alone. Inspect the result with `forgectl launch which`.
 
-A `match` written through a symlink resolves to its target when the symlink sits outside every git worktree, so a block for `~/src/foo` still applies after `~/src` becomes a link to `/Volumes/x/src`. A symlink inside a git worktree (a `.git` directory or file at or above the directory holding it) is never followed: content a repository can commit must not choose what a block covers. A block whose `match` goes through one does not apply, and a warning names the symlink. A `match` that cannot be resolved (it does not exist yet) is compared as written, with a warning. The working directory is always compared physically.
+A `match` written through a symlink resolves to its target when the symlink sits outside every git worktree, so a block for `~/src/foo` still applies after `~/src` becomes a link to `/Volumes/x/src`. A symlink inside a git worktree (a `.git` directory or file at or above the directory holding it) is never followed: content a repository can commit must not choose what a block covers. A block whose `match` goes through one does not apply. A warning names the symlink only when following it would have put the working directory under the block, or when the followed path cannot be resolved; a launch from anywhere else stays quiet. A `match` that cannot be resolved (it does not exist yet) is compared as written, with a warning. The working directory is always compared physically. This counts the directory that holds the symlink, so when `~` is itself a git worktree (a dotfiles repository checked out in your home), `~/src -> /Volumes/x/src` is refused too, and so is a symlink in the root of a meta-repository; write such a `match` with the real path (`/Volumes/x/src/foo`). `launch which` shows each block refused for the current directory in a `refused` row, and `--json` lists them as `refused_matches`, each with its `match`, `symlink` and `worktree` (or `error`, when the check for a worktree failed); the key is absent when there are none. Only git is detected: a symlink in a Mercurial, Jujutsu or Sapling repository with no `.git`, or in a home directory tracked by a bare git repository, is followed.
 
 **Effort is the exception to "scalars merge like the others."** It resolves *last*, against the **final** model:
 
@@ -71,7 +75,7 @@ Because derivation runs last, a project block overriding only `model` **re-deriv
 
 A command-line `--model` does *not* re-derive: `forgectl launch --model sonnet` keeps the profile's effort, and last-flag-wins gives you sonnet at that level. Switch models mid-session with `/model` if you want the matching effort.
 
-An `effort` outside the five accepted levels is rejected before anything is launched — by `forgectl launch`, `forgectl launch doctor`, and the `forgectl pr` review dispatch. That last one is why the check exists: a review runs in a *detached* tmux window, and `tmux new-window` returns 0 the instant the window exists — it never observes the child. When the agent then rejects a value and exits, tmux **destroys the window** (`remain-on-exit` is off by default), taking the error message with it. Nothing is left to read. `forgectl pr list` reports each session's window liveness for exactly this reason — see the [pr](pr.md) section.
+An `effort` outside the five accepted levels is rejected before anything is launched — by `forgectl launch`, `forgectl launch doctor`, and the `forgectl pr` review dispatch. That last one is why the check exists: a review runs in a *detached* terminal, where nobody is watching when the agent rejects a value and exits. `forgectl pr list` reports each session's state for exactly this reason — see the [pr](pr.md) section.
 
 **Design invariants** (verified against `claude` v2.1.285):
 
@@ -113,6 +117,23 @@ An `effort` outside the five accepted levels is rejected before anything is laun
   `forgectl resume`. `allow_danger` never makes bypass reachable in an
   unattended run. A flag you type into the arguments yourself still reaches
   claude.
+- **`--no-danger` turns `allow_danger` off for one launch** — `forgectl
+  launch --no-danger [args…]`, or `FORGECTL_LAUNCH_NO_DANGER=1` in the
+  environment, drops `--allow-dangerously-skip-permissions` from every
+  posture whatever `allow_danger` says, and prints one stderr note when it
+  did. It only removes: with `allow_danger` off the argv is unchanged. It
+  fails closed: the launch is refused when it would still reach
+  `bypassPermissions`, because the profile's `permission_mode` is
+  `bypassPermissions` or the arguments carry `--allow-dangerously-skip-permissions`,
+  `--dangerously-skip-permissions`, or `--permission-mode bypassPermissions`.
+  The variable reads `1`/`true`/`yes`/`on` as on and `0`/`false`/`no`/`off`
+  or empty as off; any other value counts as on, with a warning. Like
+  `--here`, the flag is forgectl's, counts only before `--` or the first
+  harness argument, and never reaches the harness. `forgectl resume
+  --no-danger` and `forgectl surface launch --no-danger` take the same switch
+  and read the same variable; a `resume --keep-permission-mode` under it never
+  carries `bypassPermissions`. A `settings.json` whose `defaultMode` is
+  `bypassPermissions` is outside it.
 - **One leading `--` belongs to forgectl, for every harness** — `forgectl
   launch -- <args>` skips launch's own verbs (`which`, `doctor`, `edit`, …) and
   drops the separator, so Claude, Codex, and Pi never see it. A shell wrapper
@@ -191,15 +212,18 @@ as an ordinary flag, `--here`.
 **Choosing the binary** uses env → config → PATH:
 `FORGECTL_CLAUDE_BIN` / `binary_path` / `claude`, or
 `FORGECTL_CODEX_BIN` / `codex_binary_path` / `codex`, or
-`FORGECTL_PI_BIN` / `pi_binary_path` / `pi`.
+`FORGECTL_PI_BIN` / `pi_binary_path` / `pi`, or
+`FORGECTL_AGY_BIN` / `agy_binary_path` / `agy`. A declared harness uses its own
+[`bin`](#other-agent-clis-launchharnessesname), then `PATH`.
 
-A config key is refused when `config.toml` is owned by someone other than you or root, or is writable by group or other; the environment variable still wins, and a key you did not set is never refused over the file. A binary path read from the legacy `claunch.conf` is refused, and neither migration copies it into `config.toml`: the automatic migration leaves it in the backup (`claunch.conf.bak`, or the suffixed name the notice prints when that already exists), `launch migrate` leaves it in `claunch.conf`, and each names the key it left out. Set it in `[launch.defaults]` in `config.toml`. The verdict comes from the file as it was read; ACLs are not read and the parent directory is not judged.
+A config key is refused when `config.toml` is owned by someone other than you or root, or is writable by group or other; the environment variable still wins, and a key you did not set is never refused over the file. Set it in `[launch.defaults]` in `config.toml`. The verdict comes from the file as it was read; ACLs are not read and the parent directory is not judged.
 
 **On a network that requires a proxy**, set `[proxy] launch_profile` and
 `launch`, `resume`, `surface launch`, and the `forgectl pr` reviewer all inject
-that profile's variables into the harness environment — see [proxy](proxy.md),
-which covers the two ways the `pr` path differs. A profile's `env` still wins
-over the injected values.
+that profile's variables into the harness environment (see
+[configuration.md](../configuration.md)). On `forgectl pr`, a proxy URL carrying
+`user:pass@` is refused (exit 2) so credentials do not enter the reviewer window.
+A profile's `env` still wins over the injected values.
 
 **`launch which` names what gets injected.** An `injected` row (and
 `injected_env_keys` under `--json`) lists the variable names forgectl adds on
@@ -213,7 +237,7 @@ and `codex exec`. Clean-room reviews accept `--agent codex` only for
 Pi launches as `pi [--provider <name>] [--model <pattern>]`, with operator
 arguments appended last so an explicit command-line selector wins. Surface
 placement stays separate: use `forgectl surface launch <target> --surface
-tmux|cmux|herdr`; forgectl does not add Pi-specific pane management or start,
+hc`; forgectl does not add Pi-specific pane management or start,
 probe, or supervise a local model server.
 
 > **`--agent codex` requires you to assert authorship, by design.** The Claude
@@ -258,27 +282,13 @@ per file and trailing content means something else has written there. This
 changes nothing for a file forgectl wrote — its own terminating newline is
 whitespace — so there is no migration.
 
-**Legacy `claunch.conf` migration** — on Darwin and Linux, a launch command captures the legacy file once, decodes that exact byte slice, and uses those same bytes for a no-clobber backup before retiring the named source. An existing `claunch.conf.bak` is never overwritten; forgectl allocates an exclusive `claunch.conf.bak.<random>` name instead. A hardlinked source is allowed, but retirement removes only the `claunch.conf` directory entry and leaves sibling links unchanged. `launch migrate` is the explicit import-only form: it refuses an existing `[launch]` table and does not back up or retire the source.
-
-Migration is refused outright when the captured file carries keys forgectl's launch schema has no field for. Such a file was only partly decoded, so rendering `[launch]` from that decode would drop the remainder and retirement would delete the one copy that still held it. Automatic migration reports the offending keys and leaves the source in place; `launch migrate` names them and exits non-zero. The read-only fallback stays lenient, so the fields forgectl does model still resolve a profile for that invocation. A `config.toml` sitting in the legacy directory is named as unmigratable rather than reported absent—it is probed for existence only, never opened, since forgectl migrates the historical `claunch.conf` format alone.
-
-The path policy is lexical and fail-closed. An explicit `XDG_CONFIG_HOME` must be absolute, and both `<xdg>/forgectl/config.toml` and `<xdg>/claunch/claunch.conf` must be the exact cleaned children of that same root—prefix lookalikes and cross-root Darwin pairs are refused. With no explicit XDG value, Darwin keeps the historical native-config/`~/.config/claunch` pair. Symlinks, directories, FIFOs, sockets, devices, malformed TOML, unrepresentable keys, unstable reads, and identity drift are never migration sources. A legacy leaf symlink may still be followed only by the nonblocking read-only compatibility fallback when it resolves to a regular file.
-
-On an automatic refusal, a missing native `[launch]` uses a safely decoded read-only legacy profile for that invocation; a present `[launch]`—even an empty table—remains authoritative. `FORGECTL_SKIP_LEGACY_MIGRATE=1` always selects that non-mutating behavior. No pre-capture refusal creates the config directory, writer lock, config temp, config file, or backup.
-
-Config replacement, backup creation, and source retirement are separate reported phases. The config temp remains pinned by an attempt-owned descriptor: its name is identity-checked immediately before rename, and the renamed identity, exact bytes, and private mode are checked again before directory durability can be claimed. Cleanup immediately identity-validates the name and live descriptor before removal, preserving any replacement already visible at that check. The backup allocation likewise retains an attempt-owned identity descriptor through cleanup, so immediate inode reuse cannot make a replacement appear owned. The config file and its directory entry must be durable in the current attempt before backup begins; an added-zero retry reopens the current bytes, syncs the file, and syncs its parent before retirement can resume. If a config rename is visible but its identity/content/mode proof or directory sync fails, the source is retained. Any later backup or identity failure likewise retains the source; a failure syncing the legacy directory after unlink is reported as durability-unknown and keeps the verified backup.
-
-A captured legacy name disappearing while a process waits for the writer lock is a successful peer no-op only when the locked `[launch]` config already supersedes every captured legacy addition. Otherwise the disappearance is reported as drift/refusal, the source is not claimed as cooperatively retired, and fallback uses the captured profile when no native `[launch]` is authoritative.
-
-New config and backup files are owner-only and no broader than `0600`; a restrictive umask may narrow them further, and an existing config mode such as `0400`, `0200`, or `0000` is not broadened. Every cooperating launch/top-level init writer shares the same Unix sibling lock and atomic replacement path. Secure legacy mutation and directory-durability claims apply to Unix builds (the shipped Darwin/Linux targets); non-Unix builds refuse automatic and explicit legacy mutation before writer activity. Their developer-only normal init may make a replacement visible, but reports that directory durability and cross-process serialization are unavailable.
-
 ### Worker posture: `[launch.worker]`
 
 A coordinator worker (`forgectl surface launch --worktree`) does not take its posture from `[launch.defaults]`. Those are your interactive defaults, and their built-in `plan` would leave every worker unable to write. Each worker posture field comes from `[launch.worker]`, or the built-in worker value when it is unset. When the matched `[[launch.project]]` block sets the same field itself, the worker takes the stricter of the two:
 
 ```toml
 [launch.worker]
-permission_mode = "acceptEdits"   # claude workers; built-in value acceptEdits
+permission_mode = "auto"          # claude workers; built-in value auto
 sandbox         = "workspace-write" # codex workers; built-in value workspace-write
 approval_policy = "on-request"    # codex workers; built-in value on-request
 ```
@@ -292,7 +302,7 @@ approval_policy = "on-request"    # codex workers; built-in value on-request
 inherit_launcher_mode = true   # replaces an existing permission_mode line: a worker takes its mode from one or the other
 ```
 
-Then a worker takes the launcher's mode, capped at `auto`: a coordinator in `auto` starts `auto` workers, and one in `bypassPermissions` or `dontAsk` still starts `auto` ones. The opt-in does nothing on its own: the coordinator must pass `--inherit-mode <its mode>` on every `surface launch --worktree` (in its launch command or wrapper), and a launch that omits it gets the built-in `acceptEdits` and prints a note saying so. Know what the opt-in grants: any caller that can run `forgectl surface launch` and passes `--inherit-mode auto` gets `auto` workers, including a worker launching its own sub-worker. That is no looser than `permission_mode = "auto"`, and the worker floor still caps it. Setting both `inherit_launcher_mode` and `permission_mode` refuses every worker launch, with an error naming both ways out; `launch which` and `forgectl config` show the conflict and the `permission_mode` value. `launch which` previews with no launcher mode, so under the opt-in it shows `acceptEdits` plus a note that a launch passing `--inherit-mode` gets that mode, up to `auto`. A stricter matched project block still wins. The preview names the source `launcher` when the flag set or capped the mode. Codex and pi workers ignore the flag, and the launch prints a note saying so.
+Then a worker takes the launcher's mode, capped at `auto`: a coordinator in `auto` starts `auto` workers, and one in `bypassPermissions` or `dontAsk` still starts `auto` ones. The opt-in does nothing on its own: the coordinator must pass `--inherit-mode <its mode>` on every `surface launch --worktree` (in its launch command or wrapper), and a launch that omits it gets the built-in `auto` and prints a note saying so. Know what the opt-in grants: any caller that can run `forgectl surface launch` and passes `--inherit-mode auto` gets `auto` workers, including a worker launching its own sub-worker. That is no looser than `permission_mode = "auto"`, and the worker floor still caps it. Setting both `inherit_launcher_mode` and `permission_mode` refuses every worker launch, with an error naming both ways out; `launch which` and `forgectl config` show the conflict and the `permission_mode` value. `launch which` previews with no launcher mode, so under the opt-in it shows `auto` plus a note that a launch passing `--inherit-mode` gets that mode, up to `auto`. A stricter matched project block still wins. The preview names the source `launcher` when the flag set or capped the mode. Codex and pi workers ignore the flag, and the launch prints a note saying so.
 
 Claude Code does not expose a session's live permission mode to the processes it starts: no environment variable carries it, the session's own argv shows only the starting mode, and the transcript's per-message `permissionMode` is an undocumented format. So the launcher states its mode; a coordinator in auto passes `--inherit-mode auto`.
 
@@ -324,9 +334,77 @@ tools = ["Bash", "Read", "Edit", "Write", "Grep", "Glob", "Skill", "Agent"]
 
 Names are Claude Code's built-in tool names, case and all. Claude Code drops a name it does not know without a word, and `--tools read,bash` started a session with no tools at all, so forgectl refuses any entry that is not a capitalized name (`Read`, `WebFetch`). It does not check names against a list, because the built-in set differs between versions and machines; a misspelled capitalized name still drops silently. An empty list and `"default"` refuse the launch: leave the key out to keep every built-in tool. MCP tools are not built-ins and are not named here. A worker loses any tool you leave out, so a worker that fetches pages needs `WebFetch`, and one that waits on a process needs `Monitor`. Codex and pi workers ignore the list. `forgectl launch which` shows it on a `tools:` line under the worker row (`worker.tools` under `--json`).
 
-A pi worker takes none of these fields: pi has no permission or sandbox flag, so it runs with pi's own config and extensions, as a claude worker runs with your settings (ADR-0010, 2026-10-08 amendment). It still takes no harness args, and `allow_danger` and `add_dir` are cleared.
+**A worker that only reads: `--read-only`.** `forgectl surface launch . --surface hc --read-only --name watch --brief @watch.md` starts a claude worker with no worktree and no branch, for an agent that watches something and says whether it needs attention. It runs in the repository root, so what keeps it from writing is the tools it has:
 
-A repo block can only make a worker stricter. Its `plan` wins over `acceptEdits`, and its `bypassPermissions` loses to it. A worker floor then caps every field at `auto`, `workspace-write` and `on-request`. Setting `dontAsk`, `bypassPermissions`, `danger-full-access` or `never` in `[launch.worker]` refuses the launch. `auto` is allowed (ADR-0010, 2026-10-07): set `permission_mode = "auto"` in `[launch.worker]` to send a worker's tool calls to Claude Code's classifier instead of prompting; a project block that sets `acceptEdits` or stricter still wins. The same values in a project block are not refused, but they lose to the stricter worker value. A value the tables do not rank is refused wherever a worker reads it: in `[launch.worker]`, and in a project block field for the worker's harness.
+- `--tools` is `Read`, `Grep` and `Glob`, or the part of that list `[launch.worker] tools` also names. There is no shell, no `Write` or `Edit`, and no `WebFetch` or `WebSearch`, whose arguments leave the machine.
+- `--strict-mcp-config` and a `mcp__*` deny rule, because `--tools` does not cover MCP tools. The rule also covers the server of an open editor, which an interactive session can connect to by itself. forgectl turns that connection off too (`CLAUDE_CODE_AUTO_CONNECT_IDE=false`).
+- `permission_mode` is at most `default`, whatever `[launch.worker]` says. The preview names that cap's source as `read-only`.
+
+It therefore cannot fetch what it watches or run `surface send`. Give it the text with `--brief` or `surface brief`, or in a file it can read, and take its answer with `surface read --report`. `forgectl resume` refuses its session with exit 2, `--fork` and `--dry-run` included, and `resume restart` leaves it running: a resumed session takes its flags from your launch profile, so it would have every tool again, in your checkout, with the outside text already in its transcript. The launch records the session id in a file of its own beside the ledgers, so this holds after `surface close` too. Claude Code itself knows nothing of that record: `claude --resume` or `--continue`, run directly or through `forgectl launch`, still reopens the session with every tool, and a session the worker gets from `/clear` has a new id that is not recorded. From inside a linked worktree, the repository root is the main checkout, so that is what it reads. Where an enterprise `managed-mcp.json` is installed, Claude Code refuses `--strict-mcp-config` and the worker does not start.
+
+Its hooks are still yours: a hook in your settings runs as it does in any session and can write. codex and pi are refused, because forgectl cannot take every tool that writes away from them. The ledger row carries `read_only`, which a forgectl from before this flag refuses to read, so upgrade every forgectl on the machine first. `list`, `read`, `ready`, `wait`, `brief`, `usage`, `close` and `forget` work on it. `surface status` exits 2, because it has no pull request.
+
+`FORGECTL_LIVE_CLAUDE=1 go test ./internal/launch -run LiveReadOnly` checks the installed claude: a local stub API asks it to write through `Write`, `Bash` and an MCP tool that your settings allow, and no file may appear.
+
+A pi worker takes none of the `[launch.worker]` fields: pi has no permission or sandbox flag, so it runs with pi's own config and extensions, as a claude worker runs with your settings (ADR-0010, 2026-10-08 amendment). It still takes no harness args, and `allow_danger` and `add_dir` are cleared.
+
+A repo block can only make a worker stricter. Its `plan` wins over `acceptEdits`, and its `bypassPermissions` loses to it. A worker floor then caps every field at `auto`, `workspace-write` and `on-request`. Setting `dontAsk`, `bypassPermissions`, `danger-full-access` or `never` in `[launch.worker]` refuses the launch. `auto` is the built-in value (ADR-0010, 2026-12-18 amendment): a worker's tool calls go to Claude Code's classifier instead of a prompt, and its `--settings` carry `autoMode.classifyAllShell: true`, so every shell command does, even one your allow rules match. That key covers shell commands only: a non-shell allow rule (`WebFetch`, an `mcp__…` tool, a `Write` or `Edit` path) in your settings or the worktree's `.claude/settings.json` still approves its call without the classifier. Set `permission_mode = "acceptEdits"` in `[launch.worker]` to have shell commands off the allow lists wait at a prompt instead; a project block that sets `acceptEdits` or stricter also wins. The same values in a project block are not refused, but they lose to the stricter worker value. A value the tables do not rank is refused wherever a worker reads it: in `[launch.worker]`, and in a project block field for the worker's harness.
+
+Antigravity CLI (`agy`) is built in: `permission_mode` maps to `--sandbox` with
+`--mode plan`, `--mode accept-edits`, or `--mode auto`, `--sandbox` alone for
+`default`/`manual`, and `--dangerously-skip-permissions` (without `--sandbox`)
+for `bypassPermissions`. Setting `agy_skip_permissions = true` in
+`[launch.defaults]` or `[[launch.project]]` (or passing leading
+`--agy-skip-permissions` when config does not set `agy_skip_permissions = false`)
+replaces `--sandbox` with `--dangerously-skip-permissions` on interactive
+terminal `agy` launches while keeping `--mode` (`plan`, `accept-edits`, `auto`)
+intact for mid-session `Shift+Tab` mode cycling; it is withheld under
+`allow_danger = false`, `--no-danger`, `FORGECTL_LAUNCH_NO_DANGER`, non-terminal
+stdout, and print mode. `dontAsk` and Claude shorthand model aliases (`opus`,
+`sonnet`, `haiku`, `fable`, `opusplan`) are refused. Administrative subcommands
+and `-h`/`--help`/`-v`/`--version` pass through byte-clean; print mode (`-p`,
+`--print`, `--prompt`) passes only the mode flags and operator arguments.
+Pass `--harness agy` to override a Claude default profile, and `--yolo` on any
+interactive launch to elevate to full bypass (failing closed under `--no-danger`,
+`FORGECTL_LAUNCH_NO_DANGER`, `allow_danger = false`, workers, or handoffs).
+
+### Other agent CLIs: `[launch.harnesses.<name>]`
+
+A harness forgectl has no adapter for is declared in `config.toml`, then selected like a built-in one: `harness = "<name>"` in `[launch.defaults]` or a `[[launch.project]]` block, or `surface launch --harness <name>`. For example:
+
+```toml
+[launch.harnesses.my-agent]
+bin                     = "~/.local/bin/my-agent"   # absolute or ~/; unset = `my-agent` on $PATH
+default_args            = []                        # first in every session's arguments
+passthrough_subcommands = ["mcp", "plugin", "update"]
+print_flags             = ["-p", "--print"]
+model_args              = ["--model", "{value}"]
+effort_args             = ["--effort", "{value}"]
+add_dir_args            = ["--add-dir", "{value}"]
+
+[launch.harnesses.my-agent.permission_modes]
+plan              = ["--mode", "plan"]
+acceptEdits       = ["--mode", "accept-edits"]
+auto              = ["--mode", "auto"]
+bypassPermissions = ["--dangerously-skip-permissions"]
+
+[[launch.project]]
+match           = "~/Projects/minute"
+harness         = "my-agent"
+permission_mode = "acceptEdits"
+```
+
+Check any declared CLI's flags against its `--help`.
+
+- **Arguments, in order:** `default_args`, `add_dir_args` once per directory, the mode's arguments, `model_args`, `effort_args`, then yours. `{value}` is the profile's value; a field with no value or no template adds nothing. If the CLI's directory flag takes several values and nothing follows it, a prompt can be read as one more directory.
+- **Permission modes use forgectl's names.** `permission_modes` maps `plan`, `default`, `manual`, `acceptEdits`, `auto`, `dontAsk` and `bypassPermissions` to the harness's own arguments. The profile default is `plan`. A mode with no entry refuses the launch, and `launch which` says so. For a CLI with no flag for a mode, write `plan = []`: it then starts in its own mode, and `which` lists `permission_mode` as not passed. `sandbox`, `approval_policy` and `provider` are for Codex and Pi, and a declared harness never gets them.
+- **Bypass has to be asked for.** `allow_danger` adds nothing here. `--dangerously-skip-permissions`, its known spellings, and whatever `permission_modes.bypassPermissions` holds are refused anywhere else in the table. A profile selects them with `permission_mode = "bypassPermissions"`. `--no-danger` refuses that mode, and the same arguments typed by hand in the order they are declared. Declare another CLI's own spelling (`--yolo`) under that key, since forgectl cannot know it otherwise.
+- **Effort is not derived** from the model; set `effort` to pass one.
+- **Subcommands and print.** A first argument in `passthrough_subcommands`, or `--help`, `-h` or `--version`, runs with nothing added. A `print_flags` flag before `--` gets only `default_args` and the mode's arguments.
+- **Trust.** The table chooses a program and its arguments, so a launch refuses it when `config.toml` is owned by someone other than you or root, or is writable by group or other, even with no `bin`, and forgectl will not rewrite such a file. There is no environment override for the binary.
+- **Not available:** coordinator workers, `--brief` handoffs, and the Claude-only role options. `forgectl resume` always runs claude, with claude's default model in a directory whose profile names a declared harness.
+
+`launch doctor` fails on every invalid table. A launch checks only the one it uses.
 
 ### Declarative role profiles: `[launch.roles.<name>]`
 
@@ -358,8 +436,7 @@ ask it to. Collection is off unless `config.toml` says otherwise:
 usage_stats = true
 ```
 
-Nothing but that key turns it on — no upgrade, migration, or environment
-variable does, and a `usage_stats` in a legacy `claunch.conf` is ignored.
+Nothing but that key turns it on — no upgrade or environment variable does.
 
 When on, one line is appended to
 `${XDG_STATE_HOME:-~/.local/state}/forgectl/launch-usage.jsonl` immediately
@@ -368,6 +445,8 @@ before each harness exec forgectl attempts:
 ```json
 {"schema_version":1,"ts":"2026-08-13T19:42:17Z","event":"exec_attempt","harness":"claude","model":"opus","session_mode":"new","posture":"default"}
 ```
+
+`harness` is `custom` for one declared in `[launch.harnesses]`, never its name.
 
 Those seven fields are the whole record. There is no directory, project,
 repository, branch, session id, harness argument, prompt, environment variable,

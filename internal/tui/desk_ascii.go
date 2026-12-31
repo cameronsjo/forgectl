@@ -13,12 +13,14 @@ import "strings"
 // That is display only; v shows a script's bytes unchanged.
 var deskASCII = strings.NewReplacer(
 	// row and step marks
-	"◌", "o", "○", "o", "●", "*", "◐", "*", "✓", "+", "✗", "x", "⊘", "/", "–", "-",
+	"◌", "o", "◇", "@", "○", "o", "●", "*", "◐", "*", "✓", "+", "✗", "x", "⊘", "/", "–", "-",
 	"▸", ">", "▶", ">", "⌨", "t", "┆", "|", "↳", ">", "→", ">", "←", "<", "↓", "v", "•", "*",
 	// panel borders
 	"╭", "+", "╮", "+", "╰", "+", "╯", "+", "─", "-", "│", "|", "┤", "|", "├", "|",
 	// flowchart boxes (desk show --live --layout flow)
 	"┌", "+", "┐", "+", "└", "+", "┘", "+", "┬", "+",
+	// flowchart checks
+	"◆", "?", "◀", "<",
 	// bars: fill, running, empty, shimmer
 	"█", "#", "▓", "=", "░", ".", "▒", "~", "━", "=",
 	// sparkline ramp, lowest first (█ is above)

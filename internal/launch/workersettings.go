@@ -8,10 +8,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // ErrWorkerSettings reports a [launch.worker] settings file forgectl will not
@@ -67,7 +68,7 @@ var workerDenyTools = []string{
 // whole --settings document, and one rule it rejects voids every key in it,
 // forgectl's own included (forgectl#694), so a rule outside the schema's
 // shape is refused here rather than passed on.
-var workerDenyRule = regexp.MustCompile(`^((` + strings.Join(workerDenyTools, "|") + `)(\([^)]+\))?|mcp__.*)$`)
+var workerDenyRule = lazyregexp.New(`^((` + strings.Join(workerDenyTools, "|") + `)(\([^)]+\))?|mcp__.*)$`)
 
 // readWorkerSettingsFor is readWorkerSettings with the home directory looked
 // up only when path needs it, so a launch with no file, or an absolute one,

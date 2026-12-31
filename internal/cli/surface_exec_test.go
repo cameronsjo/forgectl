@@ -190,7 +190,7 @@ func TestTrySurfaceExec_LeavesOrdinaryInvocationsAlone(t *testing.T) {
 		nil,
 		{},
 		{"--version"},
-		{"tmux", "list"},
+		{"projects", "list"},
 		{"launch"},
 		{"launch", "-p", "_exec"},
 		{"launch", "_exec"},

@@ -184,20 +184,33 @@ func TestFindReportCapsLength(t *testing.T) {
 	}
 }
 
+func TestFindReport_StaticMarkerWidthAndShortCircuit(t *testing.T) {
+	if 2*markerBytes != 12 {
+		t.Fatalf("2*markerBytes = %d, want 12 to match reportLine's hex quantifier", 2*markerBytes)
+	}
+	noReportScreen := strings.Repeat("⏺ Running go test ./...\n", 40)
+	allocs := testing.AllocsPerRun(50, func() {
+		if _, ok := FindReport(noReportScreen, testMarker); ok {
+			t.Fatal("unexpected report match")
+		}
+	})
+	if allocs != 0 {
+		t.Errorf("FindReport without marker allocated %.1f objects/call, want 0", allocs)
+	}
+}
+
 // TestComposeLaunchCarriesTheWorkerRules pins forgectl's rule in every launch
 // brief: never post a review marker, approve, or merge. It sits between the
-// task and the report instruction. That a worker echoing it posts no marker
-// mention is TestWorkerRulesMentionNoMarker's to say, in merge, which owns
-// the scan.
+// task and the report instruction.
 func TestComposeLaunchCarriesTheWorkerRules(t *testing.T) {
 	got := Compose("Fix the login bug.", testMarker, ViaLaunch)
-	for _, want := range []string{"Never post the merge policy's review marker", "Never approve or merge a pull request"} {
+	for _, want := range []string{"Never post a review marker", "Never approve or merge a pull request"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("launch brief lacks %q:\n%s", want, got)
 		}
 	}
 	instruction, ok := strings.CutPrefix(got, LaunchPreamble+"\n\nFix the login bug.\n\n"+WorkerRules+"\n\n")
-	if !ok || !strings.HasPrefix(instruction, "When you finish") {
+	if !ok || !strings.HasPrefix(instruction, "When done") {
 		t.Fatalf("launch brief shape:\n%s", got)
 	}
 	if err := CheckBrief(got, ViaLaunch); err != nil {
@@ -215,7 +228,7 @@ func TestComposeLaunchCarriesTheWorkerRules(t *testing.T) {
 // follow-up does not repeat it.
 func TestCommandRulesInEveryLaunchBrief(t *testing.T) {
 	got := Compose("Fix the login bug.", testMarker, ViaLaunch)
-	for _, want := range []string{"no $(...), backticks or heredocs", "nothing under /tmp", "--trailer", "file-writing tool inside this worktree"} {
+	for _, want := range []string{"no $(...), backticks or heredocs", "nothing written under /tmp", "--trailer", "file tool inside this worktree"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("launch brief lacks %q:\n%s", want, got)
 		}

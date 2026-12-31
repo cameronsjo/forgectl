@@ -13,8 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/sys/unix"
-
+	"github.com/cameronsjo/forgectl/internal/privdir"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -78,27 +77,27 @@ func readLockHolder(f *os.File) string {
 //     its own, so a nested acquisition from inside fn blocks until the bounded
 //     wait expires and then fails. Every verb that takes the lock is therefore
 //     split into a locked shell and an unlocked *Locked core, and a composite
-//     verb (repair, drain, cleanup) takes the lock ONCE and calls the cores.
+//     verb (repair, cleanup) takes the lock ONCE and calls the cores.
 //   - SHORT HOLDS ONLY. The lock covers record reads and writes and the
 //     admission decision. It is never held across network work (a clone, a gh
-//     call) or a tmux new-window; the phase record is what bridges those.
+//     call) or a review start; the phase record is what bridges those.
 //     ONE CARVE-OUT: an audited destructive verb may remove a local directory
 //     under the hold — teardown's sandbox removal and `pr findings cleanup`
 //     both do — because its intent row, the removal, and its completion row
 //     must be atomic with respect to `pr repair --prune`, which compacts the
 //     audit log by rename under this lock. The carve-out covers local removal
 //     only; it never licenses the network or dispatch work above.
-//     SECOND CARVE-OUT: tmux, bounded rather than excluded. Every tmux call
-//     made under the hold is bounded by a lockedTmuxBudget (tmuxbudget.go), so
-//     a hung tmux server holds the lock for the budget plus exec's
+//     SECOND CARVE-OUT: the review host, bounded rather than excluded. Every call
+//     made under the hold is bounded by a lockedHostBudget (hostbudget.go), so
+//     a hung host holds the lock for the budget plus exec's
 //     pipeWaitDelay (500 ms) per site, not indefinitely. The sites are
 //     teardown's window kill (killReviewWindow, through resolveReviewWindow),
 //     reached from `pr teardown`, from `pr cleanup` (where each teardown gets
 //     a full budget and the first actual timeout skips the remaining live
 //     sessions), and from `pr repair --rollback` and `--forget-if-absent`;
 //     the occupancy read (reviewWindowSnapshot) in
-//     admit, reserve, PrepareMany's batch reserve, and drain's claim; the
-//     liveness read (WindowsLive, WindowLive) in `pr repair`'s inspect,
+//     admit, reserve, PrepareMany's batch reserve; the
+//     liveness read (reviewStates) in `pr repair`'s inspect,
 //     undecodable set-aside, rollback and forget arms and in `pr repair
 //     --prune`'s screenLiveWindows; and `pr repair --adopt-window`'s
 //     resolveReviewWindow.
@@ -110,7 +109,7 @@ func readLockHolder(f *os.File) string {
 //     same-named window and the kill would hit it. The local removal that
 //     follows a kill (restore renames, os.RemoveAll) is os work with no
 //     subprocess and no context, so it is bounded by neither; that is why it
-//     is a carve-out rather than a budget. A tmux new-window is still never
+//     is a carve-out rather than a budget. A review start is still never
 //     issued under the hold.
 //   - BOUNDED WAIT. flock has no timeout, so acquisition polls LOCK_NB every
 //     lockPollInterval up to c.lockWait and then returns *lockBusyError.
@@ -155,19 +154,14 @@ func (c *Client) withLifecycleLock(ctx context.Context, verb string, fn func() e
 			termsafe.QuotePath(c.sessionsDir), perm)
 	}
 	lockPath := filepath.Join(c.sessionsDir, lifecycleLockName)
-	fd, err := unix.Open(lockPath, unix.O_CREAT|unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	f, err := privdir.OpenLockPath(lockPath, 0o600)
 	if err != nil {
+		if errors.Is(err, privdir.ErrNotRegular) {
+			return fmt.Errorf("lifecycle lock %s is not a regular file; refusing", termsafe.QuotePath(lockPath))
+		}
 		return fmt.Errorf("open lifecycle lock %s: %w", termsafe.QuotePath(lockPath), err)
 	}
-	f := os.NewFile(uintptr(fd), lockPath)
 	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil {
-		return fmt.Errorf("stat lifecycle lock %s: %w", termsafe.QuotePath(lockPath), err)
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("lifecycle lock %s is not a regular file; refusing", termsafe.QuotePath(lockPath))
-	}
 	if c.afterLockOpen != nil {
 		c.afterLockOpen()
 	}
@@ -176,25 +170,16 @@ func (c *Client) withLifecycleLock(ctx context.Context, verb string, fn func() e
 	if wait <= 0 {
 		wait = defaultLockWait
 	}
-	deadline := time.Now().Add(wait)
-	for {
-		err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, unix.EWOULDBLOCK) && !errors.Is(err, unix.EAGAIN) {
-			return fmt.Errorf("lock %s: %w", termsafe.QuotePath(lockPath), err)
-		}
-		if time.Now().After(deadline) {
+	if err := privdir.FlockFile(ctx, f, true, wait, lockPollInterval); err != nil {
+		if errors.Is(err, privdir.ErrLockBusy) {
 			return &lockBusyError{path: lockPath, holder: readLockHolder(f), waited: wait}
 		}
-		select {
-		case <-ctx.Done():
+		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 			return ctx.Err()
-		case <-time.After(lockPollInterval):
 		}
+		return fmt.Errorf("lock %s: %w", termsafe.QuotePath(lockPath), err)
 	}
-	defer func() { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN) }()
+	defer func() { _ = privdir.UnlockFile(f) }()
 	if c.onLock != nil {
 		c.onLock(verb, "acquire")
 		defer c.onLock(verb, "release")

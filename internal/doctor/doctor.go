@@ -22,6 +22,7 @@ import (
 	osexec "os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/cameronsjo/forgectl/internal/audit/gitleaks"
 	"github.com/cameronsjo/forgectl/internal/bench"
@@ -34,7 +35,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/notify"
 	"github.com/cameronsjo/forgectl/internal/projects"
 	"github.com/cameronsjo/forgectl/internal/redact"
-	"github.com/cameronsjo/forgectl/internal/resume"
+	"github.com/cameronsjo/forgectl/internal/schedule"
 	"github.com/cameronsjo/forgectl/internal/selfupdate"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
@@ -97,7 +98,7 @@ func (r Report) Failed() []string {
 
 // Deps carries the seams Run needs. NewDeps wires the real production
 // values; tests inject fakes for LookPath/TrustedStore/Prober so a check can
-// be exercised without a real claude/tmux/ghostty/brew on PATH or a real
+// be exercised without a real claude/ghostty/brew on PATH or a real
 // trust store on disk.
 type Deps struct {
 	Cfg          config.Config
@@ -110,10 +111,6 @@ type Deps struct {
 	// Nil means unknown, and an absent anchor then reads as a failure.
 	TrustStorePath func() (string, error)
 	Prober         bench.Prober
-	// ResumePaths resolves the session-record locations `forgectl resume`
-	// reads. Seamed so the task-dialect check can run against a fixture
-	// tree rather than the machine's real ~/.claude.
-	ResumePaths func() (resume.Paths, error)
 	// ProjectsRoot resolves the root `forgectl audit secrets` scans, so the
 	// gitleaks row refuses a binary inside it as the scan does. Nil skips
 	// that check.
@@ -121,6 +118,9 @@ type Deps struct {
 	// IdentityProbe reads the worker App key and asks GitHub for the
 	// installation, minting no token. Nil uses the keychain and GitHub.
 	IdentityProbe func(context.Context, config.IdentitySettings) error
+	// ScheduleAgent locates the schedule agent and its state. Nil uses this
+	// machine's.
+	ScheduleAgent func(exec.Runner) (schedule.Agent, error)
 	// GOOS is the platform the notifications check reports on; empty means
 	// runtime.GOOS. Tests set it so both platforms run on any host.
 	GOOS string
@@ -136,7 +136,6 @@ func NewDeps(cfg config.Config, runner exec.Runner) Deps {
 		TrustedStore:   bless.NewVerifier().TrustedStore,
 		TrustStorePath: config.TrustStorePath,
 		Prober:         bench.NewHTTPProber(),
-		ResumePaths:    resume.DefaultPaths,
 		ProjectsRoot:   projects.ResolveRoot,
 	}
 }
@@ -151,9 +150,7 @@ func Run(ctx context.Context, d Deps) Report {
 	checks = append(checks, checkClaude(d))
 	checks = append(checks, checkConfig(d))
 	checks = append(checks, checkLogPath(d))
-	checks = append(checks, checkBinary(d, "tmux", "tmux not found on PATH — install with `brew install tmux`"))
 	checks = append(checks, checkBinary(d, "ghostty", "ghostty not found on PATH — install from https://ghostty.org"))
-	checks = append(checks, checkBinary(d, "cmux", "cmux not found on PATH — see https://github.com/cameronsjo/cmux"))
 	checks = append(checks, checkMdroll(d))
 	checks = append(checks, checkNotifications(d))
 	checks = append(checks, checkSops(ctx, d))
@@ -162,7 +159,7 @@ func Run(ctx context.Context, d Deps) Report {
 	checks = append(checks, checkIdentity(ctx, d))
 	checks = append(checks, benchChecks(ctx, d)...)
 	checks = append(checks, checkTrustStore(d))
-	checks = append(checks, checkResumeTasks(d))
+	checks = append(checks, checkSchedule(ctx, d))
 	checks = append(checks, checkForgectlVersion(ctx, d))
 
 	return Report{Checks: checks}
@@ -226,8 +223,8 @@ func checkLogPath(d Deps) Check {
 }
 
 // checkBinary reports whether name resolves on PATH via d.LookPath — the
-// same seam internal/tmux and internal/ghostty already use for their own
-// presence checks, reused here rather than duplicated.
+// same seam internal/ghostty already uses for its own
+// presence check, reused here rather than duplicated.
 func checkBinary(d Deps, name, hint string) Check {
 	if p, err := d.LookPath(name); err == nil {
 		return Check{Name: name, State: StateOK, Detail: p}
@@ -239,9 +236,8 @@ func checkBinary(d Deps, name, hint string) Check {
 // notifications (internal/notify). terminal-notifier is the one whose
 // banners a click can act on; with only osascript, a click opens Script
 // Editor. It runs no sender: macOS reports a notification permission only to
-// the app asking, so whether terminal-notifier is allowed is left to
-// `forgectl surface drain notify-test`, which sends one and says which
-// sender posted it.
+// the app asking, so the check cannot say whether terminal-notifier is
+// allowed, and names the setting instead.
 func checkNotifications(d Deps) Check {
 	const name = "notifications"
 	opts := []notify.Option{notify.WithLookPath(d.LookPath)}
@@ -254,7 +250,7 @@ func checkNotifications(d Deps) Check {
 		return Check{Name: name, State: StateSkip, Detail: "macOS only"}
 	case notify.SenderTerminalNotifier:
 		p, _ := c.SenderPath()
-		return Check{Name: name, State: StateOK, Detail: "terminal-notifier (" + p + "); a click shows the herdr-app tab that raised it. If none arrive, allow terminal-notifier in System Settings > Notifications; `forgectl surface drain notify-test` sends one"}
+		return Check{Name: name, State: StateOK, Detail: "terminal-notifier (" + p + "); a click shows the herdr-app tab that raised it. If none arrive, allow terminal-notifier in System Settings > Notifications"}
 	}
 	return Check{
 		Name:   name,
@@ -262,6 +258,50 @@ func checkNotifications(d Deps) Check {
 		Detail: "osascript only: notifications post, but a click opens Script Editor's file panel",
 		Hint:   "brew install terminal-notifier, then allow it in System Settings > Notifications",
 	}
+}
+
+// checkSchedule reports the recurring jobs: a failed last run, a job past its
+// slot or never seen by the agent, or no agent to run them. It only reads.
+func checkSchedule(ctx context.Context, d Deps) Check {
+	const name = "schedule"
+	jobs, err := d.Cfg.ScheduleJobs()
+	if err != nil {
+		return Check{Name: name, State: StateFail, Detail: err.Error(), Hint: "fix [schedule] in config.toml; no job runs until it validates"}
+	}
+	if len(jobs) == 0 {
+		return Check{Name: name, State: StateSkip, Detail: "no [[schedule.job]] declared"}
+	}
+	if err := d.Cfg.ScheduleFileError(); err != nil {
+		return Check{Name: name, State: StateFail, Detail: err.Error(), Hint: "check the jobs in config.toml are yours before you change its mode"}
+	}
+	locate := d.ScheduleAgent
+	if locate == nil {
+		locate = schedule.DefaultAgent
+	}
+	var statuses []schedule.JobStatus
+	agent, err := locate(d.Runner)
+	if err == nil {
+		var states map[string]schedule.JobState
+		if states, err = agent.Store.Load(); err == nil {
+			statuses, err = schedule.Statuses(jobs, states, time.Now())
+		}
+	}
+	if err != nil {
+		return Check{Name: name, State: StateFail, Detail: err.Error(), Hint: "run `forgectl schedule list` to see the same error"}
+	}
+	status, settled := agent.Status(ctx), false
+	if path, err := config.ConfigPath(); err == nil {
+		settled = schedule.Settled(time.Now(), path, status)
+	}
+	v := schedule.Judge(statuses, status, settled)
+	state := StateOK
+	switch {
+	case v.Failed:
+		state = StateFail
+	case v.Warn:
+		state = StateWarn
+	}
+	return Check{Name: name, State: state, Detail: v.Detail, Hint: v.Hint}
 }
 
 // checkMdroll reports whether the optional mdroll terminal reader resolves on
@@ -497,63 +537,6 @@ func trustStoreAbsent(d Deps) bool {
 	return errors.Is(statErr, fs.ErrNotExist)
 }
 
-// checkResumeTasks is the tripwire for `forgectl resume`'s one version
-// coupling with Claude Code.
-//
-// Task rescue works by writing snapshotted task bodies into
-// ~/.claude/tasks/<session-id>/ before resuming, because that is the directory
-// a resumed session reads. That is verified behavior, not a guarantee: if a
-// future Claude Code stops keying per-session task directories on the session
-// id, restore would write where nothing reads and rescue nothing — silently,
-// since writing succeeds either way. This check compares what restore creates
-// against the dialects actually present on disk, so the drift surfaces here
-// rather than as tasks that quietly stop coming back.
-func checkResumeTasks(d Deps) Check {
-	const name = "resume tasks"
-	if d.ResumePaths == nil {
-		return Check{Name: name, State: StateSkip, Detail: "no session-record paths configured"}
-	}
-	paths, err := d.ResumePaths()
-	if err != nil {
-		return Check{Name: name, State: StateSkip, Detail: err.Error()}
-	}
-	// Capture wiring comes first, because it is the failure that actually
-	// costs data. `resume snapshot` is deliberately not auto-installed and
-	// always exits 0 (it runs on a Stop hook and must never fail a turn), so
-	// a hook that is missing, misspelled, or wired into the wrong settings
-	// file is INDISTINGUISHABLE from one that works — until a session exits
-	// and its tasks are gone. Live sessions with an empty store is the one
-	// machine-detectable signature of that, so it is reported here rather
-	// than discovered by losing something.
-	if live, store := resume.CaptureState(paths); live > 0 && store == 0 {
-		return Check{
-			Name: name, State: StateWarn,
-			Detail: fmt.Sprintf("%d live session(s) but no snapshots stored", live),
-			Hint:   "`forgectl resume` cannot restore tasks for a session it never captured — merge the Stop hook from `forgectl resume --help` into the \"hooks\" object of ~/.claude/settings.json",
-		}
-	}
-
-	drift := resume.DriftCheck(paths)
-	switch {
-	case !drift.Checked:
-		return Check{Name: name, State: StateSkip, Detail: "no task directories on disk yet"}
-	case drift.Drifted():
-		return Check{
-			Name: name, State: StateWarn,
-			// Quoted, not %s: drift.Dir is a raw directory name off disk, where
-			// every byte but '/' and NUL is legal. Quoting at construction
-			// preserves the directory boundaries in both human output (which
-			// also crosses SafeLine) and JSON output (which preserves values
-			// while escaping its syntax), and QuoteArgMax bounds its length
-			// (#716). Restores and Newest are resume's fixed dialect names.
-			Detail: fmt.Sprintf("restore writes the %q dialect, but every task directory on disk is %q (newest: %s)", drift.Restores, drift.Newest, termsafe.QuoteArgMax(drift.Dir, 0)),
-			Hint:   "Claude Code appears to have changed how it names task directories — `forgectl resume` would restore tasks where nothing reads them; please file this at github.com/cameronsjo/forgectl",
-		}
-	default:
-		return Check{Name: name, State: StateOK, Detail: fmt.Sprintf("restore target dialect %q is present on disk", drift.Restores)}
-	}
-}
-
 // checkForgectlVersion reports the Homebrew tap's reachability and forgectl's
 // own currency in one probe (internal/selfupdate.CheckOutdated) — a
 // successful call proves both the tap resolves and confirms whether a newer
@@ -579,7 +562,7 @@ func checkForgectlVersion(ctx context.Context, d Deps) Check {
 	return Check{Name: "forgectl version", State: StateOK, Detail: "up to date"}
 }
 
-// checkIdentity reports the drain workers' GitHub App identity
+// checkIdentity reports the workers' GitHub App identity
 // ([surface.identity]). It reads the App key and asks GitHub whether the
 // App, the installation, the bot login and the bot user id agree, minting no
 // token. It never prints key or token material.
@@ -593,7 +576,7 @@ func checkIdentity(ctx context.Context, d Deps) Check {
 		return Check{Name: name, State: StateFail, Detail: err.Error(), Hint: "fix [surface.identity] in config.toml, or remove the table to run workers as you"}
 	}
 	if !s.Configured {
-		return Check{Name: name, State: StateSkip, Detail: "[surface.identity] not set; drain workers act on GitHub as you"}
+		return Check{Name: name, State: StateSkip, Detail: "[surface.identity] not set; workers act on GitHub as you"}
 	}
 	probe := d.IdentityProbe
 	if probe == nil {

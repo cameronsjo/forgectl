@@ -63,19 +63,18 @@ type Row struct {
 	// for a codex worker.
 	SessionID  string `json:"session_id,omitempty"`
 	Transcript string `json:"transcript,omitempty"`
-	// LaunchID is the queue claim this row was launched for, written by
-	// Begin. It is empty for a CLI launch. `surface drain` acts only on a
-	// row whose LaunchID matches the queue row it claimed.
+	// LaunchID is the claim of the removed work queue a row was launched
+	// for. Nothing writes it now; it is kept so an old row is rewritten
+	// whole.
 	LaunchID string `json:"launch_id,omitempty"`
 	// BranchFrom is where the worktree's branch came from: BranchNew,
 	// BranchLocal or BranchOrigin. It is written with the worktree; a row
-	// from before the field existed has none, and the merge policy refuses
-	// it.
+	// from before the field existed has none.
 	BranchFrom string `json:"branch_from,omitempty"`
 	// GitHubRepo and GitHubRepoID are the repository's canonical
 	// nameWithOwner and numeric id, read from GitHub when the launch began
 	// (merge.IdentityQuery). Both are empty for a repository whose origin is
-	// not on github.com. The merge policy reads these, never the checkout's
+	// not on github.com. surface status and surface close read these, never the checkout's
 	// .git/config, which a worker can rewrite.
 	GitHubRepo   string `json:"github_repo,omitempty"`
 	GitHubRepoID int64  `json:"github_repo_id,omitempty"`
@@ -95,6 +94,15 @@ type Row struct {
 	// calls a changed core id a wiped core only when the digest is the same
 	// now. Empty for a herdr worker and for a row from before the field.
 	HcSelection string `json:"hc_selection,omitempty"`
+	// ReadOnly marks a worker launched with --read-only: it runs in the
+	// repository's own checkout, so it has no branch and no worktree, and
+	// one found under its name is not its own. Begin writes it.
+	ReadOnly bool `json:"read_only,omitempty"`
+	// HcSocket is the socket the worker's hc core listened on when the launch
+	// finished (hcadapter.ListeningSocket). The worker verbs check it before
+	// they run hc, which would start a core when none runs. Empty when no
+	// socket was found and for a row from before the field.
+	HcSocket string `json:"hc_socket,omitempty"`
 }
 
 // PostureSetting is one resolved worker posture field and its source.
@@ -164,7 +172,7 @@ func decodeLedger(data []byte, repo, session string) (ledgerFile, error) {
 		return ledgerFile{}, fmt.Errorf("%w: version %d, this build reads %d", ErrLedgerUnreadable, f.Version, ledgerVersion)
 	}
 	if f.Repo != repo || f.Session != session {
-		return ledgerFile{}, fmt.Errorf("%w: it belongs to another repo or herdr session", ErrLedgerUnreadable)
+		return ledgerFile{}, fmt.Errorf("%w: it belongs to another repo or session", ErrLedgerUnreadable)
 	}
 	return f, nil
 }

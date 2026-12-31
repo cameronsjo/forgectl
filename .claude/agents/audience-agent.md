@@ -22,7 +22,7 @@ adoption curve (off-curve, strictly), not a general reviewer.
 ## This project
 
 forgectl is a personal dev-experience CLI for a headless macOS workbench —
-tmux, projects, pr, launch, workflow, bench, sessions, env command groups. The
+projects, pr, launch, workflow, bench, sessions, env command groups. The
 env module ships an explicit agent threat model (write vs read/exfil authority,
 values piped never argv). Error messages teach next steps; structured logging
 exists but is off by default; blessing requires Touch ID — a human in the loop

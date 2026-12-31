@@ -12,7 +12,7 @@ package pr
 // Attach / Open (Classification: typed remediation, zero Runner calls)
 //   [x] A stale breadcrumb refuses with teardown guidance
 //   [x] An INVALID breadcrumb refuses WITHOUT teardown guidance
-//   [x] Both refuse before any tmux call — including Open's ensureSession
+//   [x] Both refuse before any host call
 
 import (
 	"context"
@@ -26,10 +26,19 @@ import (
 
 // seedStaleSession seeds a valid breadcrumb and then deletes its workspace,
 // producing exactly the state #212 exists to make recoverable: a well-formed
-// record pointing at a lexically absent directory whose parent still exists.
+// record pointing at a lexically absent directory whose parent still exists. Its
+// review never started, so no host is asked about it; the one that did start is
+// TestHcTeardown_EndsAReviewWhoseWorkspaceIsGone.
 func seedStaleSession(t *testing.T, c *Client, ref Ref, createdAt time.Time) (bcPath, workspace string) {
 	t.Helper()
-	bcPath, workspace = seedSession(t, c, ref, createdAt)
+	workspace = fakeWorkspace(t)
+	bcPath, err := writeBreadcrumb(c.SessionsDir(), ref, Breadcrumb{
+		Workspace: workspace, Ref: ref.String(), Agent: "claude", CreatedAt: createdAt,
+		Version: breadcrumbVersion, Phase: PhasePrepared, Revision: 1, TerminalHost: terminalHostHc,
+	})
+	if err != nil {
+		t.Fatalf("seed breadcrumb: %v", err)
+	}
 	if err := os.RemoveAll(workspace); err != nil {
 		t.Fatalf("remove workspace to stale the breadcrumb: %v", err)
 	}
@@ -47,6 +56,8 @@ func seedInvalidSession(t *testing.T, c *Client, ref Ref, createdAt time.Time) s
 		Workspace: t.TempDir(),
 		Ref:       ref.String(),
 		CreatedAt: createdAt,
+
+		Version: breadcrumbVersion, Phase: PhasePrepared, Revision: 1, TerminalHost: terminalHostHc,
 	})
 	if err != nil {
 		t.Fatalf("seed invalid breadcrumb: %v", err)
@@ -126,9 +137,7 @@ func TestAttachOpen_StaleBreadcrumbRefusesWithRemediation(t *testing.T) {
 			if !strings.Contains(err.Error(), "pr teardown") {
 				t.Errorf("%s error must point at teardown remediation, got: %v", name, err)
 			}
-			// Refusal precedes ensureSession, window targeting, and every
-			// tmux call — Open's ensureSession is the one that would
-			// otherwise run before the failure was noticed.
+			// Refusal precedes every host call.
 			if len(fake.Calls) != 0 {
 				t.Errorf("%s must refuse with ZERO Runner calls; got %+v", name, fake.Calls)
 			}

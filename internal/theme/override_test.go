@@ -9,7 +9,7 @@ import (
 
 // TestFromConfig_RejectsHostileOverride pins the boundary that actually runs.
 //
-// config.Load is deliberately tolerant and never calls ThemeConfig.Validate —
+// config.LoadPath is deliberately tolerant and never calls ThemeConfig.Validate —
 // only ValidatePath does, and that runs in doctor, not at startup. So
 // FromConfig is the only check between an operator's [theme.colors] value and
 // Theme.Hex, whose result `theme show` prints to a terminal. A TOML basic

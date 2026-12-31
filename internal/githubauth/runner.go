@@ -30,10 +30,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"regexp"
 	"strings"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/pr"
 )
 
@@ -59,7 +59,7 @@ const MaxHostBytes = 256
 //
 // The pattern is pr.HostnamePattern, so a Ref's host (validated in internal/pr,
 // which this package imports) and a configured host share one charset.
-var reHost = regexp.MustCompile(pr.HostnamePattern)
+var reHost = lazyregexp.New(pr.HostnamePattern)
 
 // ErrUnpinnableGhPath is returned when a `gh` command is routed through a
 // Runner method that cannot carry the host pin. exec.Runner's stdin and
@@ -187,6 +187,32 @@ func Runner(run exec.Runner, host string) exec.Runner {
 	return pinnedRunner{base: run, host: resolved}
 }
 
+// EnsurePinned guarantees run is wrapped by a host-pinned, token-scrubbing
+// Runner and reports its effective host ("" when fail-closed). When host is
+// empty and run was already wrapped by Runner, run's existing host pin is
+// preserved rather than overwritten with DefaultHost.
+func EnsurePinned(run exec.Runner, host string) (exec.Runner, string) {
+	if p, ok := run.(pinnedRunner); ok && strings.TrimSpace(host) == "" {
+		return p, p.host
+	}
+	pinned := Runner(run, host)
+	if p, ok := pinned.(pinnedRunner); ok {
+		return p, p.host
+	}
+	return pinned, ""
+}
+
+// GraphQLArgs returns the leading `gh api graphql` arguments pinned with
+// `--hostname <host>` when host is non-empty, followed by extra.
+func GraphQLArgs(host string, extra ...string) []string {
+	args := make([]string, 0, 4+len(extra))
+	args = append(args, "api", "graphql")
+	if host != "" {
+		args = append(args, "--hostname", host)
+	}
+	return append(args, extra...)
+}
+
 // pinEnv copies env (nil allowed) and applies the pin. On a non-default host,
 // caller-supplied token overrides are deleted so they cannot defeat the
 // filtered-environment removal; GH_HOST is set last so it beats any
@@ -279,29 +305,6 @@ func (p pinnedRunner) RunWithEnvFiltered(ctx context.Context, env map[string]str
 	return out, nil
 }
 
-// RunWithEnvFilteredInDir applies the same total pin to the chosen-directory
-// path. The base must implement exec.DirRunner; one that does not gets
-// ErrUnpinnableGhPath for gh and the same refusal for anything else, since
-// running in the caller's directory instead would defeat the point of asking
-// for another one.
-func (p pinnedRunner) RunWithEnvFilteredInDir(ctx context.Context, dir string, env map[string]string, unset []string, name string, args ...string) (string, error) {
-	base, ok := p.base.(exec.DirRunner)
-	if !ok {
-		return "", ErrUnpinnableGhPath
-	}
-	if name != "gh" {
-		return base.RunWithEnvFilteredInDir(ctx, dir, env, unset, name, args...)
-	}
-	if p.host == "" {
-		return "", ErrUnpinnableHost
-	}
-	out, err := base.RunWithEnvFilteredInDir(ctx, dir, p.pinEnv(env), p.pinUnset(unset), name, args...)
-	if err != nil {
-		return out, classifyContextFailure(ctx, err)
-	}
-	return out, nil
-}
-
 // RunWithInput refuses `gh` rather than running it unpinned: stdin mode carries
 // no environment, so the host pin cannot ride along. Everything else delegates
 // untouched — the pin is a GitHub-identity control, and pbcopy has no host.
@@ -317,8 +320,8 @@ func (p pinnedRunner) RunWithInput(ctx context.Context, stdin string, name strin
 
 // RunInteractive refuses `gh` for the same reason RunWithInput does: the
 // interactive mode takes no environment, so an interactive gh would reach the
-// tty on whatever host an ambient GH_HOST named. Non-gh commands (tmux attach,
-// `sesh connect`) delegate untouched.
+// tty on whatever host an ambient GH_HOST named. Non-gh commands (such as
+// `hc attach`) delegate untouched.
 func (p pinnedRunner) RunInteractive(ctx context.Context, name string, args ...string) error {
 	if name == "gh" {
 		if p.host == "" {

@@ -112,8 +112,8 @@ func (h *heldNotes) flush() {
 }
 
 // before prints what is still held, then runs act. Every verb that goes on to
-// open, clone, or add a worktree does it through here: those paths may replace
-// the process, so a deferred flush would never run and the notes would vanish.
+// print a path, clone, or add a worktree does it through here, so the notes come
+// before what the verb does rather than after it.
 func (h *heldNotes) before(act func() error) error {
 	h.flush()
 	return act()
@@ -127,7 +127,7 @@ func loadInventory(cmd *cobra.Command, client *projects.Client) ([]projects.Repo
 	// stderr redirected (2>log, | tee) neither belongs there: the log would
 	// collect erase sequences and the notes would never reach it.
 	stderr := cmd.ErrOrStderr()
-	interactive := isInteractiveTTY() && writerWidth(stderr) > 0
+	interactive := isPickerTTY() && writerWidth(stderr) > 0
 	return loadInventoryTo(cmd, client, stderr, interactive)
 }
 

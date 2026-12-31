@@ -31,54 +31,52 @@ func storeSnapshot(t *testing.T, dir string) string {
 	return strings.Join(rows, "\n")
 }
 
-// TestPeekCounts_WritesNothing pins the hub's read: counting a store that
+// TestPeekRunning_WritesNothing pins the hub's read: counting a store that
 // holds records creates, modifies, and locks nothing — the lifecycle lock
 // file included (forgectl#730).
-func TestPeekCounts_WritesNothing(t *testing.T) {
+func TestPeekRunning_WritesNothing(t *testing.T) {
 	c := testClient(t, ghViewRunner())
-	for _, n := range []int{41, 42} {
-		if _, err := c.Queue(context.Background(), Ref{Owner: "cameronsjo", Repo: "forgectl", Number: n}, PrepareOpts{Agent: "claude"}); err != nil {
-			t.Fatalf("Queue: %v", err)
-		}
+	// One record holds a slot; the queued one an older build left does not.
+	if _, err := c.Reserve(context.Background(), Ref{Owner: "cameronsjo", Repo: "forgectl", Number: 41}, 4, PrepareOpts{Agent: "claude"}); err != nil {
+		t.Fatalf("Reserve: %v", err)
 	}
+	seedPhaseRecord(t, c, Ref{Owner: "cameronsjo", Repo: "forgectl", Number: 42}, PhaseQueued, "")
 	// Setup took the lock; remove its file so the peek is shown not to make it.
 	if err := os.Remove(filepath.Join(c.SessionsDir(), lifecycleLockName)); err != nil {
 		t.Fatalf("remove setup lock: %v", err)
 	}
 	before := storeSnapshot(t, c.SessionsDir())
 
-	running, queued, err := c.PeekCounts()
-	if err != nil || running != 0 || queued != 2 {
-		t.Fatalf("PeekCounts = (%d, %d, %v), want (0, 2, nil)", running, queued, err)
+	running, err := c.PeekRunning()
+	if err != nil || running != 1 {
+		t.Fatalf("PeekRunning = (%d, %v), want (1, nil)", running, err)
 	}
 	if after := storeSnapshot(t, c.SessionsDir()); after != before {
-		t.Errorf("PeekCounts changed the store:\nbefore:\n%s\nafter:\n%s", before, after)
+		t.Errorf("PeekRunning changed the store:\nbefore:\n%s\nafter:\n%s", before, after)
 	}
 	if _, err := os.Lstat(filepath.Join(c.SessionsDir(), lifecycleLockName)); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("PeekCounts created the lifecycle lock file (lstat err = %v)", err)
+		t.Errorf("PeekRunning created the lifecycle lock file (lstat err = %v)", err)
 	}
 }
 
-// TestPeekCounts_UnavailableRatherThanShort pins the refusals: an absent
+// TestPeekRunning_UnavailableRatherThanShort pins the refusals: an absent
 // store is not created, and one unreadable record makes the count
 // unavailable instead of short.
-func TestPeekCounts_UnavailableRatherThanShort(t *testing.T) {
+func TestPeekRunning_UnavailableRatherThanShort(t *testing.T) {
 	absent := New(ghViewRunner(), WithSessionsDir(filepath.Join(t.TempDir(), "pr-sessions")))
-	if _, _, err := absent.PeekCounts(); !errors.Is(err, ErrPeekUnavailable) {
+	if _, err := absent.PeekRunning(); !errors.Is(err, ErrPeekUnavailable) {
 		t.Errorf("absent store: err = %v, want ErrPeekUnavailable", err)
 	}
 	if _, err := os.Lstat(absent.SessionsDir()); !errors.Is(err, os.ErrNotExist) {
-		t.Error("PeekCounts created an absent sessions dir")
+		t.Error("PeekRunning created an absent sessions dir")
 	}
 
 	c := testClient(t, ghViewRunner())
-	if _, err := c.Queue(context.Background(), Ref{Owner: "cameronsjo", Repo: "forgectl", Number: 7}, PrepareOpts{}); err != nil {
-		t.Fatal(err)
-	}
+	seedPhaseRecord(t, c, Ref{Owner: "cameronsjo", Repo: "forgectl", Number: 7}, PhaseQueued, "")
 	if err := os.WriteFile(filepath.Join(c.SessionsDir(), "torn.json"), []byte(`{"version":2,`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := c.PeekCounts(); !errors.Is(err, ErrPeekUnavailable) {
+	if _, err := c.PeekRunning(); !errors.Is(err, ErrPeekUnavailable) {
 		t.Errorf("torn record: err = %v, want ErrPeekUnavailable", err)
 	}
 }

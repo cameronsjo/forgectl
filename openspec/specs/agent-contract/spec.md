@@ -6,7 +6,7 @@ The agent contract makes every forgectl verb drivable without a TTY: honest exit
 ## Requirements
 
 ### Requirement: No interaction without a terminal
-A verb MUST NOT open a picker, prompt, or confirmation unless stdin and stdout are both terminals. When a choice would be needed and no terminal is present, the verb SHALL print the candidate set to stdout, one per line, and exit non-zero without acting on any candidate.
+A verb MUST NOT open a picker, prompt, or confirmation unless stdin and stdout are both terminals. When a choice would be needed and no terminal is present, the verb SHALL print the candidate set to stdout, one per line, and exit non-zero without acting on any candidate. One exception: `projects pick`, whose stdout is a path, SHALL use stderr in place of stdout for its picker and candidates.
 
 #### Scenario: Picker verb run from a pipe
 - **WHEN** `forgectl pr pick` finds two open PRs and stdout is not a terminal
@@ -36,7 +36,7 @@ Every verb SHALL map its outcome to one table: 0 ok (including already done and 
 - **THEN** it exits 2, including when `--help` is also passed
 
 ### Requirement: Codes outside the table
-Beyond the table, a verb SHALL exit only with: 75 when `desk watch` hits its deadline or `surface send` queues a message; 79 when `desk watch --responses ASK-ID` finds the ask withdrawn by its asker; 130 when interrupted or a pick is cancelled; 141 when stdout closes; or a child's code from a pass-through verb (`launch`, `surface _exec`, `docs read`, `k8s`, `desk watch`). Its own errors MUST NOT use 126, 127 or 128 and above, apart from 130 and 141.
+Beyond the table, a verb SHALL exit only with: 75 when `desk watch` hits its deadline, `surface send` queues a message or `slot run` gets no slot; 79 when `desk watch --responses ASK-ID` finds the ask withdrawn by its asker; 130 when interrupted or a pick is cancelled; 141 when stdout closes; or a child's code from a pass-through verb (`launch`, `surface _exec`, `docs read`, `k8s`, `desk watch`, `slot run`). Its own errors MUST NOT use 126, 127 or 128 and above, apart from 130 and 141.
 
 #### Scenario: Pass-through child code
 - **WHEN** `forgectl k8s logs` runs and kubectl exits 3
@@ -45,6 +45,10 @@ Beyond the table, a verb SHALL exit only with: 75 when `desk watch` hits its dea
 #### Scenario: Watched ask withdrawn
 - **WHEN** `forgectl desk watch --responses ASK-ID` runs and the ask was withdrawn
 - **THEN** forgectl exits 79
+
+#### Scenario: No slot in time
+- **WHEN** `forgectl slot run --wait 0 -- true` finds no free slot
+- **THEN** forgectl exits 75
 
 ### Requirement: Usage exceptions keep exit 1
 Where exit 2 already means something else in a verb, usage errors MUST exit 1 instead: `env check`, `k8s`, `resume snapshot` and `surface event`. `resume snapshot` and `surface event` are Claude Code hook verbs and MUST NOT exit 2 for a bad flag, an unresolvable `$HOME`, or an unparseable config.
@@ -72,7 +76,7 @@ A `--json` verb that reports a problem as its result SHALL write the full JSON v
 - **THEN** the full report is on stdout, nothing error-shaped is on stderr, and the exit status is 1
 
 ### Requirement: JSON failure object on stderr
-When a `--json` verb fails before emitting its verdict, stdout MUST stay empty and stderr MUST carry exactly one JSON object on one line, `{"error","code","path"}`, with all three keys present. `code` SHALL be `usage_error` when nothing was attempted (`unknown_command` when the verb named does not exist) and `failed` otherwise; `path` is `""` unless one resolved file is to blame.
+When a `--json` verb fails before emitting its verdict, stdout MUST stay empty and stderr MUST carry exactly one JSON object on one line, `{"error","code","path"}`, with all three keys present. `code` SHALL be `not_configured` or `unavailable` where the requirement for that code applies, else `usage_error` when nothing was attempted (`unknown_command` when the verb named does not exist), else `failed`; `path` is `""` unless one resolved file is to blame.
 
 #### Scenario: Bad flag with --json
 - **WHEN** `forgectl status --json --bogus` is run
@@ -82,6 +86,10 @@ When a `--json` verb fails before emitting its verdict, stdout MUST stay empty a
 #### Scenario: Bad flag before --json
 - **WHEN** `forgectl status --bogus --json` is run
 - **THEN** the failure is still reported as the JSON object, even though parsing stopped before `--json`
+
+#### Scenario: Missing setup found by the verb
+- **WHEN** `forgectl surface list --json` runs with no `hc` on `PATH`
+- **THEN** the object's `code` is `not_configured` and the exit status is 2
 
 ### Requirement: --json as another flag's value does not count
 When the token `--json` is consumed as the value of a flag that takes a value, the failure SHALL be reported as human text, not as the JSON object. A `--json` after a `--` terminator MUST NOT count either.
@@ -146,3 +154,25 @@ When `--json` is passed and the verb or subverb named does not exist, stderr MUS
 #### Scenario: Unknown top-level verb
 - **WHEN** `forgectl zzbogus --json` is run
 - **THEN** stderr is one object with `code` `unknown_command` naming `zzbogus`, and the exit status is 2
+
+### Requirement: not_configured for missing setup
+Under `--json`, a verb that fails because a required setting is unset or a program it runs is not on `PATH` SHALL report `code` `not_configured`. The exit status MUST be the one the same failure has without this code. `env check` and the `docs` verbs keep their own codes.
+
+#### Scenario: No DSN
+- **WHEN** `forgectl sessions last REPO --json` runs with no concordance DSN configured
+- **THEN** the object's `code` is `not_configured` and the exit status is 2
+
+#### Scenario: gh is not installed
+- **WHEN** `forgectl pr prs --json` runs with no `gh` on `PATH`
+- **THEN** the object's `code` is `not_configured` and the exit status is 1
+
+### Requirement: unavailable for a service that did not answer
+Under `--json`, a verb that fails because a configured service did not answer SHALL report `code` `unavailable` and MUST NOT use the reserved exit 5. A service that answered with a refusal (a rejected credential, a rate limit) and a failure with mixed causes MUST report `failed`.
+
+#### Scenario: Database down
+- **WHEN** `forgectl sessions last REPO --json` runs and the configured database refuses the connection
+- **THEN** the object's `code` is `unavailable` and the exit status is 1
+
+#### Scenario: gh is not signed in
+- **WHEN** `forgectl pr prs --json` runs and every query fails because `gh` is not signed in
+- **THEN** the object's `code` is `failed` and the exit status is 1

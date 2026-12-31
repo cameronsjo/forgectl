@@ -86,8 +86,10 @@ prompt.
                                          or --docker
 
 A project with a dirty (uncommitted) git tree is skipped unless --force —
-a stray uncommitted file inside dist/ shouldn't be nuked silently. .git is
-never a target, and a symlinked directory is never followed out of --root.
+a stray uncommitted file inside dist/ shouldn't be nuked silently. A
+directory holding git-tracked files (a committed vendor/ or build/) is
+always skipped, --force or not. .git is never a target, and a symlinked
+directory is never followed out of --root.
 
 --caches and --docker are OPT-IN passes that run independently of the
 dep/build-dir scan above and of each other — each gets its own dry-run

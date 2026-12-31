@@ -80,7 +80,7 @@ func TestLaunchRole_DryRunResumeAndWhich(t *testing.T) {
 	}
 
 	// macOS uses ~/Library/Application Support/forgectl/config.toml when HOME is set;
-	// write both XDG and macOS paths under our temp HOME so config.Load finds it on any OS.
+	// write both XDG and macOS paths under our temp HOME so config.LoadPath finds it on any OS.
 	macAppDir := filepath.Join(tmp, "Library", "Application Support", "forgectl")
 	if err := os.MkdirAll(macAppDir, 0o700); err != nil {
 		t.Fatal(err)

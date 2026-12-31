@@ -1,7 +1,6 @@
 package launch
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -47,6 +46,7 @@ func resolveLayered(l layered) (ResolvedBinary, error) {
 	// A failed layer returns the zero ResolvedBinary, never a source label over
 	// an empty path: a caller gating on Source must not see a category for a
 	// resolution that did not happen.
+	// A declared harness has no envKey, and Getenv("") is always empty.
 	if env := os.Getenv(l.envKey); env != "" {
 		if err := homeless(env, home, homeErr, l.envKey); err != nil {
 			return ResolvedBinary{}, err
@@ -59,10 +59,6 @@ func resolveLayered(l layered) (ResolvedBinary, error) {
 	}
 	if l.configPath != "" {
 		if l.configTrust != nil {
-			// A legacy-sourced path never came from the table the label names.
-			if errors.Is(l.configTrust, config.ErrLegacyBinaryPath) {
-				return ResolvedBinary{}, fmt.Errorf("the %s binary: %w", l.name, l.configTrust)
-			}
 			return ResolvedBinary{}, fmt.Errorf("%s is not trusted: %w", l.configLabel, l.configTrust)
 		}
 		if err := homeless(l.configPath, home, homeErr, l.configLabel); err != nil {
@@ -149,6 +145,12 @@ func CodexPath(defaults config.LaunchDefaults) (string, error) {
 // compatibility wrappers for callers that need only a path.
 func PiPath(defaults config.LaunchDefaults) (string, error) {
 	resolved, err := ResolveBinary("pi", defaults)
+	return resolved.Path, err
+}
+
+// AgyPath resolves Antigravity CLI in env-over-config-over-PATH order.
+func AgyPath(defaults config.LaunchDefaults) (string, error) {
+	resolved, err := ResolveBinary("agy", defaults)
 	return resolved.Path, err
 }
 

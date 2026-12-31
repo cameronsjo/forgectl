@@ -6,24 +6,45 @@ package cli
 
 import (
 	"fmt"
-	"io"
-	"net"
-	"os/signal"
+	"os"
+	osexec "os/exec"
+	"path/filepath"
 	"syscall"
 
 	"github.com/spf13/cobra"
 
-	"github.com/cameronsjo/forgectl/internal/desk/deskweb"
 	"github.com/cameronsjo/forgectl/internal/httpsrv"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
+
+const deskServeBinaryName = "forgectl-desk-serve"
 
 // deskServeOpts are `desk serve`'s flags.
 type deskServeOpts struct {
 	addr        string
 	allowHosts  []string
 	rotateToken bool
+}
+
+// deskServeRuntime is the process boundary for exec'ing forgectl-desk-serve.
+// Tests replace it so syscall.Exec never replaces the test binary.
+type deskServeRuntime struct {
+	executable   func() (string, error)
+	evalSymlinks func(string) (string, error)
+	lookPath     func(string) (string, error)
+	exec         func(string, []string, []string) error
+	environ      func() []string
+}
+
+var currentDeskServeRuntime = func() deskServeRuntime {
+	return deskServeRuntime{
+		executable:   os.Executable,
+		evalSymlinks: filepath.EvalSymlinks,
+		lookPath:     osexec.LookPath,
+		exec:         syscall.Exec,
+		environ:      os.Environ,
+	}
 }
 
 func newDeskServeCmd(dir *string, _ module.Deps) *cobra.Command {
@@ -41,6 +62,11 @@ prints the address to open, with a per-install key after the #. The key lives
 in <desk>/asks/web.token (mode 0600); --rotate-token replaces it and signs out
 every browser.
 
+A browser stays signed in for 7 days. Browsers send the page's cookie to every
+port on its host, so another server on 127.0.0.1 or the same ts.net name can
+see it. The page's Sign out button ends that browser's session on the server,
+and any copy of its cookie stops working too, also after a restart.
+
 From a phone, publish the port on your tailnet:
 
   tailscale serve --bg http://127.0.0.1:PORT
@@ -50,8 +76,8 @@ pass that host name with --allow-host so the page accepts it.`,
 		Example: `  forgectl desk serve
   forgectl desk serve --addr 127.0.0.1:8765 --allow-host mymac.example.ts.net`,
 		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runDeskServe(cmd, *dir, o)
+		RunE: func(_ *cobra.Command, _ []string) error {
+			return runDeskServe(*dir, o)
 		},
 	}
 	cmd.Flags().StringVar(&o.addr, "addr", httpsrv.LoopbackAddr, "loopback address to bind (127.0.0.1:PORT or [::1]:PORT)")
@@ -60,7 +86,7 @@ pass that host name with --allow-host so the page accepts it.`,
 	return cmd
 }
 
-func runDeskServe(cmd *cobra.Command, dirFlag string, o deskServeOpts) error {
+func runDeskServe(dirFlag string, o deskServeOpts) error {
 	if !httpsrv.IsLoopbackAddr(o.addr) {
 		return deskUsage("desk serve: --addr %q is not a loopback address; use tailscale serve for remote access", termsafe.SafeLineMax(o.addr, deskQuoteMax))
 	}
@@ -69,35 +95,56 @@ func runDeskServe(cmd *cobra.Command, dirFlag string, o deskServeOpts) error {
 			return deskUsage("desk serve: --allow-host %q is not a host name", termsafe.SafeLineMax(h, deskQuoteMax))
 		}
 	}
-	store, deskDir, err := openAskStore(dirFlag)
+
+	rt := currentDeskServeRuntime()
+	binPath, err := resolveDeskServeBinary(rt)
 	if err != nil {
 		return err
 	}
-	token, err := deskweb.LoadToken(deskDir, o.rotateToken)
-	if err != nil {
-		return err
+
+	argv := []string{binPath, "--addr", o.addr}
+	if dirFlag != "" {
+		argv = append(argv, "--dir", dirFlag)
 	}
-	ln, err := httpsrv.Listen(o.addr)
-	if err != nil {
-		return fmt.Errorf("desk serve: listen on %s: %w", termsafe.SafeLineMax(o.addr, deskQuoteMax), err)
+	for _, h := range o.allowHosts {
+		argv = append(argv, "--allow-host", h)
 	}
-	port := 0
-	if ta, ok := ln.Addr().(*net.TCPAddr); ok {
-		port = ta.Port
+	if o.rotateToken {
+		argv = append(argv, "--rotate-token")
 	}
-	srv, err := deskweb.New(deskweb.Options{Store: store, DeskDir: deskDir, Token: token, AllowHosts: o.allowHosts, Port: port})
-	if err != nil {
-		_ = ln.Close()
-		return err
+
+	environ := append([]string(nil), rt.environ()...)
+	if err := rt.exec(binPath, argv, environ); err != nil {
+		return fmt.Errorf("desk serve: exec %s: %w", termsafe.QuotePath(binPath), termsafe.Error(err))
 	}
-	banner := fmt.Sprintf("desk: %s\nopen: http://%s/#k=%s\nThe key after # is a password for this page; do not share the address. Ctrl+C stops.\n", termsafe.QuotePath(deskDir), ln.Addr().String(), token)
-	if _, err := io.WriteString(cmd.OutOrStdout(), banner); err != nil {
-		_ = ln.Close()
-		return err
+	return nil
+}
+
+func resolveDeskServeBinary(rt deskServeRuntime) (string, error) {
+	if self, err := rt.executable(); err == nil && filepath.IsAbs(self) {
+		if cand := filepath.Join(filepath.Dir(self), deskServeBinaryName); isExecutableFile(cand) {
+			return cand, nil
+		}
+		if rt.evalSymlinks != nil {
+			if realSelf, err := rt.evalSymlinks(self); err == nil && filepath.IsAbs(realSelf) {
+				if cand := filepath.Join(filepath.Dir(realSelf), deskServeBinaryName); isExecutableFile(cand) {
+					return cand, nil
+				}
+			}
+		}
 	}
-	ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	return deskweb.Serve(ctx, ln, srv.Handler())
+	if path, err := rt.lookPath(deskServeBinaryName); err == nil && filepath.IsAbs(path) && isExecutableFile(path) {
+		return path, nil
+	}
+	return "", fmt.Errorf("desk serve: %s is not installed alongside forgectl or on PATH (install the full forgectl archive/cask, or build ./cmd/%s)", deskServeBinaryName, deskServeBinaryName)
+}
+
+func isExecutableFile(path string) bool {
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	fi, err := os.Stat(path) //nolint:gosec // G703: path comes from os.Executable sibling or LookPath
+	return err == nil && !fi.IsDir() && fi.Mode().Perm()&0o111 != 0
 }
 
 // validHostName accepts a DNS name: labels of letters, digits and hyphens.

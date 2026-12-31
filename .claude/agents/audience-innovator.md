@@ -23,7 +23,7 @@ from, and leave the other archetypes' concerns to their seats.
 
 forgectl is a personal dev-experience CLI for a headless macOS workbench driven
 over SSH — grown in ~6 weeks from a tmux helper into a "workbench forge":
-composable modules (tmux, projects, pr, launch, workflow, bench, sessions, env)
+composable modules (projects, pr, launch, workflow, bench, sessions, env)
 with a declarative TOML workflow DSL as the composition layer. One operator
 authors every commit and issue; agents are the declared second user class. The
 interesting engineering lives in the Secure-Enclave blessing ceremony, the

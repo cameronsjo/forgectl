@@ -7,35 +7,6 @@ import (
 	"testing"
 )
 
-// TestMap_RunsTheTransformOnce pins that Map runs its transform exactly once,
-// at map time, however often the result is revealed, and that a zero Value or
-// a zero Transform maps to the zero Value.
-//
-// Mutation that turns it red: return Value{reveal: func() string { return
-// t.apply(v.reveal()) }} from Map (the transform runs on every reveal).
-func TestMap_RunsTheTransformOnce(t *testing.T) {
-	calls := 0
-	counting := Transform{apply: func(s string) string {
-		calls++
-		return s + "!"
-	}}
-	got := New("/w/x#(y);").Map(counting)
-	if !got.Equal(New("/w/x#(y);!")) {
-		t.Fatal("Map did not hold the transformed payload")
-	}
-	_ = got.reveal()
-	_ = got.reveal()
-	if calls != 1 {
-		t.Fatalf("the transform ran %d times, want exactly once", calls)
-	}
-	if (Value{}).Map(counting).Set() {
-		t.Error("the zero Value mapped to a set Value")
-	}
-	if New("x").Map(Transform{}).Set() {
-		t.Error("the zero Transform mapped to a set Value")
-	}
-}
-
 // TestPredicates pins the one-bit questions validation asks, including their
 // answer for the zero Value, which is false for every one rather than a panic.
 //
@@ -49,8 +20,8 @@ func TestPredicates(t *testing.T) {
 	}{
 		{"zero", Value{}, false, false, false, false},
 		{"empty", New(""), true, false, false, false},
-		{"absolute", New("/usr/bin/tmux"), true, true, true, false},
-		{"relative", New("bin/tmux"), true, true, false, false},
+		{"absolute", New("/usr/bin/tool"), true, true, true, false},
+		{"relative", New("bin/tool"), true, true, false, false},
 		{"dash", New("-rf"), true, true, false, true},
 	}
 	for _, tt := range tests {

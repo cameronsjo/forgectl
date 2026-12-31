@@ -3,9 +3,13 @@ package projects
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/gitenv/gitenvtest"
@@ -342,5 +346,64 @@ func TestClassifyPull_Table(t *testing.T) {
 				t.Errorf("classifyPull(%q, %v) = %v, want %v", tc.out, tc.err, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestPullAll_ConcurrentPullsPreserveDiscoveryOrder(t *testing.T) {
+	tmp := t.TempDir()
+	var wantNames []string
+	for i := range 8 {
+		name := fmt.Sprintf("repo-%02d", i)
+		wantNames = append(wantNames, name)
+		mkGitDir(t, tmp, name)
+	}
+
+	var active, maxActive atomic.Int32
+	fake := &exec.FakeRunner{RunFunc: func(name string, args []string) (string, error) {
+		args = gitenvtest.Strip(args)
+		if name != "git" || len(args) < 3 || args[0] != "-C" {
+			return "", nil
+		}
+		switch args[2] {
+		case "status":
+			return v2Branch(0, 0), nil
+		case "pull":
+			cur := active.Add(1)
+			for {
+				prev := maxActive.Load()
+				if cur <= prev || maxActive.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			// Reverse sleep duration by repo name so earlier repos finish after
+			// later ones while overlapping in flight.
+			if filepath.Base(args[1]) < "repo-04" {
+				time.Sleep(35 * time.Millisecond)
+			} else {
+				time.Sleep(15 * time.Millisecond)
+			}
+			active.Add(-1)
+			return "Fast-forward\n a.go | 1 +", nil
+		}
+		return "", nil
+	}}
+
+	c := &Client{Dir: tmp, run: fake, gitBin: "git"}
+	results, err := c.PullAll(context.Background(), "")
+	if err != nil {
+		t.Fatalf("PullAll: %v", err)
+	}
+	gotNames := make([]string, len(results))
+	for i, r := range results {
+		gotNames[i] = r.Name
+		if r.Status != PullUpdated {
+			t.Errorf("%s status = %v, want PullUpdated", r.Name, r.Status)
+		}
+	}
+	if !slices.Equal(gotNames, wantNames) {
+		t.Fatalf("PullAll order = %v, want %v", gotNames, wantNames)
+	}
+	if peak := maxActive.Load(); peak < 2 || peak > pullConcurrency {
+		t.Fatalf("peak concurrent pulls = %d, want in [2, %d]", peak, pullConcurrency)
 	}
 }

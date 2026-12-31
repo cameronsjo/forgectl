@@ -192,32 +192,22 @@ func TestWindowNameFailsClosedOnAnUnkeyableRef(t *testing.T) {
 	}
 }
 
-// tmuxMutations counts the tmux verbs that CHANGE server state. A refusal is
+// hostMutations counts the host calls that CHANGE something. A refusal is
 // only real if it is zero of these — an error return proves the caller was told,
 // not that nothing happened on the way to telling them.
-func tmuxMutations(calls []exec.Call) []string {
-	mutating := map[string]bool{
-		"new-window": true, "select-window": true, "kill-window": true,
-		"rename-window": true, "new-session": true, "kill-session": true,
-	}
-	var out []string
-	for _, call := range calls {
-		if verb := tmuxVerb(call.Args); call.Name == "tmux" && mutating[verb] {
-			out = append(out, verb)
-		}
-	}
-	return out
+func hostMutations(calls []exec.Call) int {
+	return callsTo(calls, "start") + callsTo(calls, "shell") + callsTo(calls, "focus") + callsTo(calls, "end")
 }
 
 // The fail-closed guarantee, counted rather than asserted in prose: a breadcrumb
-// whose ref yields no logical key must reach ZERO tmux mutations — no create, no
-// select, no rename, no kill — on every verb that acts on a window.
+// whose ref yields no logical key must reach ZERO host mutations — no start, no
+// focus, no kill — on every verb that acts on a window.
 //
 // The breadcrumb here is the realistic corrupt case: marked local, so the oid
 // lives in Repo, but carrying something no declared oid width accepts. Every
 // other seam validates the ref's charset, so this is what a key failure looks
 // like in production rather than a synthetic zero value.
-func TestUnkeyableRefReachesZeroTmuxMutations(t *testing.T) {
+func TestUnkeyableRefReachesZeroHostMutations(t *testing.T) {
 	ref, err := ParseRef("local/zzz#1")
 	if err != nil {
 		t.Fatalf("ParseRef: %v", err)
@@ -235,12 +225,13 @@ func TestUnkeyableRefReachesZeroTmuxMutations(t *testing.T) {
 		{"open", func(c *Client, path string) error { return c.Open(context.Background(), path) }},
 	} {
 		t.Run(tc.verb, func(t *testing.T) {
-			fake := reviewServer()
+			fake := &exec.FakeRunner{}
 			c := testClient(t, fake)
 			workspace := fakeWorkspace(t)
 			bc := Breadcrumb{
 				Workspace: workspace, Ref: ref.String(), Agent: "claude",
-				CreatedAt: time.Now().UTC(), Local: true,
+				CreatedAt: time.Now().UTC(), Local: true, TerminalHost: terminalHostHc,
+				Version: breadcrumbVersion, Phase: PhaseActive, Revision: 1, WindowID: testHcID(1, false),
 			}
 			path, err := writeBreadcrumb(c.SessionsDir(), ref, bc)
 			if err != nil {
@@ -250,21 +241,22 @@ func TestUnkeyableRefReachesZeroTmuxMutations(t *testing.T) {
 			if err := tc.call(c, path); err == nil {
 				t.Fatalf("%s accepted a ref with no derivable session identity", tc.verb)
 			}
-			if got := tmuxMutations(fake.Calls); len(got) != 0 {
-				t.Errorf("%s issued %d tmux mutation(s) %v before refusing; want zero", tc.verb, len(got), got)
+			if n := hostMutations(fake.Calls); n != 0 {
+				t.Errorf("%s made %d host mutation(s) before refusing; want zero", tc.verb, n)
 			}
 
 			// Positive control: the same verb on a KEYABLE ref must register a
-			// mutation. Without this, a tmuxMutations that silently matched
+			// mutation. Without this, a hostMutations that silently matched
 			// nothing — a renamed verb, a changed Call shape — would report the
 			// refusal above as airtight while counting exactly as many mutations
 			// as a broken counter counts.
 			good := Ref{Owner: "o", Repo: "r", Number: 7}
-			goodFake := reviewServer(mustWindowName(t, good))
+			goodFake := &exec.FakeRunner{}
 			goodClient := testClient(t, goodFake)
 			goodPath, _ := seedSession(t, goodClient, good, time.Now().UTC())
+			runReview(t, goodClient, goodPath)
 			_ = tc.call(goodClient, goodPath)
-			if got := tmuxMutations(goodFake.Calls); len(got) == 0 {
+			if hostMutations(goodFake.Calls) == 0 {
 				t.Errorf("%s on a keyable ref registered zero mutations — the counter is broken, "+
 					"so the zero above proves nothing; calls=%+v", tc.verb, goodFake.Calls)
 			}

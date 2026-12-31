@@ -11,7 +11,7 @@ import (
 )
 
 // newProjectsWorktreeCmd initializes a bare-repo worktree layout for a project
-// (absorbs git-smart-worktree), without opening it in tmux — the worktree
+// (absorbs git-smart-worktree) — the worktree
 // sibling of `clone`:
 //
 //   - A URL or "owner/repo" first arg: worktree that exact target directly,

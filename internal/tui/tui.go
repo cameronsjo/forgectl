@@ -3,15 +3,12 @@ package tui
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"os"
 	"strings"
 
 	"charm.land/bubbles/v2/list"
 	"charm.land/bubbles/v2/paginator"
-	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/term"
@@ -20,57 +17,22 @@ import (
 	"github.com/cameronsjo/forgectl/internal/meta"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 	"github.com/cameronsjo/forgectl/internal/theme"
-	"github.com/cameronsjo/forgectl/internal/tmux"
 )
 
-// errStatus renders a footer error. Every error surfaced here can carry text
-// forgectl never composed — a tmux session or window name, a sesh candidate, an
-// exec diagnostic quoting one — so it goes through termsafe.SafeLineMax
-// (statusMaxRunes) before any styling. Escape sequences in a name would
-// otherwise repaint the TUI's chrome.
+// errStatus renders a status-line error. An error can quote text forgectl
+// never composed, so it goes through termsafe.SafeLineMax (statusMaxRunes)
+// before any styling.
 func errStatus(prefix string, err error, s theme.Styles) string {
 	return s.Danger.Render(termsafe.SafeLineMax("✗ "+prefix+err.Error(), statusMaxRunes))
 }
 
-// unreadableStatus is the footer note for a listing that could not read some
-// of tmux's rows (forgectl#815), or "" when it read them all — so a screen
-// with a silently missing session or window does not read as a smaller
-// server. The note is forgectl's own text, but it goes through SafeLineMax like
-// every other footer.
-func unreadableStatus(u tmux.UnreadableRows, s theme.Styles) string {
-	note := u.Note()
-	if note == "" {
-		return ""
-	}
-	return s.Warn.Render(termsafe.SafeLineMax("! "+note, statusMaxRunes))
-}
-
-// noteUnreadable adds unreadableStatus to the footer. It appends rather than
-// replaces: a screen reload right after a kill or rename must keep that
-// mutation's result visible beside the note.
-func (m *model) noteUnreadable(u tmux.UnreadableRows) {
-	note := unreadableStatus(u, m.styles)
-	if note == "" {
-		return
-	}
-	if m.status != "" {
-		m.status += "  "
-	}
-	m.status += note
-}
-
-// ActionKind is the deferred jump the TUI selected. Jumps that need the tty
-// (attach/sesh connect) can't run while Bubble Tea owns the terminal, so the
-// TUI records the intent and quits; the caller performs it afterward. Mutations
-// (kill/rename) happen in-TUI and need no deferral.
+// ActionKind is what the hub selected. A command needs the terminal, which
+// Bubble Tea owns while the hub is open, so the hub records the choice and
+// quits; the caller performs it afterward.
 type ActionKind int
 
 const (
 	ActionNone ActionKind = iota
-	ActionAttachSession
-	ActionAttachWindow
-	ActionPick
-	ActionLast
 	// ActionRunVerb is a hub-selected command with a complete argv (no
 	// missing positional). The caller re-enters the same argv dispatch
 	// pipeline a typed invocation takes (execute.go's runAction), printing
@@ -85,17 +47,6 @@ const (
 
 // Action is what Run returns for the caller to execute post-teardown.
 //
-// Attach carries a typed, generation-qualified identity rather than a target
-// string. That matters here more than anywhere else in the program: an Action
-// crosses the whole Bubble Tea teardown before it is dispatched, which is
-// unbounded time for the server to restart or the object to move. The
-// identity's generation is what lets the dispatch prove the object it is about
-// to act on is still the one the operator selected.
-//
-// Pick is the exception, and deliberately so: it is a sesh candidate name
-// handed to `sesh connect`, not a tmux target, so there is no tmux object to
-// qualify.
-//
 // Argv is ActionRunVerb/ActionShowInvocation's payload: registry-derived
 // command/subcommand identifiers, plus — for a picker choice — exactly one
 // operator-typed or candidate argument that PickerArgv validated (ActionRunVerb),
@@ -103,11 +54,8 @@ const (
 // It is dispatched as argv, never through a shell; echo it with DisplayArgv,
 // which quotes the operator's element rather than trusting it.
 type Action struct {
-	Kind    ActionKind
-	Pick    string
-	Session tmux.SessionIdentity
-	Window  tmux.WindowIdentity
-	Argv    []string
+	Kind ActionKind
+	Argv []string
 }
 
 // HubEntry is one row of the hub's top screen. There are four shapes:
@@ -171,54 +119,33 @@ type HubLeaf struct {
 }
 
 // RunOptions configures Run. Hub is the full ordered row set buildHub
-// produced (cli.buildHub); StartInTmux skips the hub and opens directly in
-// the tmux jumper (menuMode) — bare `forgectl tmux`'s behavior. The menu is then
-// the quit level: q/esc leaves the program rather than opening the hub.
+// produced (cli.buildHub).
 //
 // Header is the hub's status line and ArgSources feeds the argument picker,
 // keyed by the space-joined argv before the argument ("projects clone").
 // BuildArgv turns a picker choice into argv against the live command tree;
 // nil falls back to the tree-blind PickerArgv.
 type RunOptions struct {
-	Hub         []HubEntry
-	Header      HubHeader
-	ArgSources  map[string]ArgSource
-	BuildArgv   ArgvBuilder
-	StartInTmux bool
-	NoIcons     bool
-	Theme       theme.Theme
+	Hub        []HubEntry
+	Header     HubHeader
+	ArgSources map[string]ArgSource
+	BuildArgv  ArgvBuilder
+	NoIcons    bool
+	Theme      theme.Theme
 }
 
 type mode int
 
 const (
-	menuMode mode = iota
-	pickMode
-	sessionsMode
-	windowsMode
-	treeMode
-	cheatMode
-	formMode
-	hubMode
+	hubMode mode = iota
 	leavesMode
 	// areaMode lists one hub area's module rows (HubEntry.Members).
 	areaMode
 )
 
-type opKind int
-
-const (
-	opNone opKind = iota
-	opKill
-	opKillOthers
-	opRename
-)
-
 type model struct {
-	ctx     context.Context
-	client  *tmux.Client
-	glyph   glyphSet
-	noIcons bool
+	ctx   context.Context
+	glyph glyphSet
 
 	// theme is the resolved palette; styles is its Styles() cached on the
 	// model so a hot render path (item delegate, footer) never recomputes it
@@ -230,21 +157,7 @@ type model struct {
 	mode          mode
 	title         string
 
-	l    list.Model
-	tree viewport.Model
-
-	form      *huh.Form
-	pendingOp opKind
-	// pendingSession is the identity the confirmed operation acts on. The
-	// confirmation prompt renders pendingSession.Name; the command targets its
-	// native id, revalidated at dispatch. Holding a name here instead is how a
-	// "yes" to "Kill session X?" could land on a different X.
-	pendingSession tmux.SessionIdentity
-
-	// status is a transient one-line result of the last mutation (kill/rename),
-	// shown in the footer — green on success, red on failure. Cleared when the
-	// user starts the next action.
-	status string
+	l list.Model
 
 	action Action
 
@@ -254,10 +167,6 @@ type model struct {
 	filterGen int
 	// hub is the full ordered row set from RunOptions.Hub — hubMode's list.
 	hub []HubEntry
-	// scoped is true when the menu was the entry point (`forgectl tmux`), so
-	// q/esc on it leaves the program instead of backing out to a hub the
-	// user never opened (forgectl#1100).
-	scoped bool
 	// nameCol is the hub lists' name column (hubNameColumn), recomputed
 	// when the list's items or size change.
 	nameCol int
@@ -291,8 +200,8 @@ type model struct {
 
 // Run drives the TUI and returns the deferred Action (if any). The caller
 // executes Action after Run returns, when the terminal is free again.
-func Run(ctx context.Context, client *tmux.Client, opts RunOptions) (Action, error) {
-	m := newModel(ctx, client, opts)
+func Run(ctx context.Context, opts RunOptions) (Action, error) {
+	m := newModel(ctx, opts)
 	// Bubble Tea v2 dropped WithAltScreen: the alt screen is a property of the
 	// View the model returns each frame, not a program-construction option.
 	// View() sets AltScreen instead.
@@ -307,10 +216,10 @@ func Run(ctx context.Context, client *tmux.Client, opts RunOptions) (Action, err
 	return Action{}, nil
 }
 
-func newModel(ctx context.Context, client *tmux.Client, opts RunOptions) model {
+func newModel(ctx context.Context, opts RunOptions) model {
 	g := pickGlyphs(opts.NoIcons)
 	st := opts.Theme.Styles()
-	l := list.New(nil, itemDelegate{g: g, styles: st}, 0, 0)
+	l := list.New(nil, itemDelegate{styles: st}, 0, 0)
 	l.Styles = opts.Theme.List()
 	l.SetShowTitle(false)
 	l.SetShowStatusBar(false)
@@ -323,28 +232,18 @@ func newModel(ctx context.Context, client *tmux.Client, opts RunOptions) model {
 	l.Filter = rankFilter
 
 	m := model{
-		ctx:     ctx,
-		client:  client,
-		glyph:   g,
-		noIcons: opts.NoIcons,
-		theme:   opts.Theme,
-		styles:  st,
-		l:       l,
-		tree:    viewport.New(),
-		mode:    hubMode,
-		title:   "hub",
-		hub:     opts.Hub,
+		ctx:    ctx,
+		glyph:  g,
+		theme:  opts.Theme,
+		styles: st,
+		l:      l,
+		mode:   hubMode,
+		title:  "hub",
+		hub:    opts.Hub,
 
 		header:     opts.Header,
 		argSources: opts.ArgSources,
 		buildArgv:  opts.BuildArgv,
-	}
-	if opts.StartInTmux {
-		m.title = "menu"
-		m.mode = menuMode
-		m.scoped = true
-		m.l.SetItems(m.menuItems())
-		return m
 	}
 	m.setList(hubItems(m.hub))
 	return m
@@ -386,17 +285,6 @@ func (m model) Init() tea.Cmd {
 	return nil
 }
 
-func (m model) menuItems() []list.Item {
-	return []list.Item{
-		menuItem{menuPick, "Pick", "connect or smart-create (sesh)", func(g glyphSet) string { return g.Pick }},
-		menuItem{menuSessions, "Sessions", "attach · rename · kill", func(g glyphSet) string { return g.Session }},
-		menuItem{menuWindows, "Windows", "jump to any window, any session", func(g glyphSet) string { return g.Window }},
-		menuItem{menuTree, "Tree", "the whole layout at a glance", func(g glyphSet) string { return g.Tree }},
-		menuItem{menuLast, "Last", "back to the last session", func(g glyphSet) string { return g.Last }},
-		menuItem{menuCheat, "Cheatsheet", "tmux terms + the keys that matter", func(g glyphSet) string { return g.Cheat }},
-	}
-}
-
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch t := msg.(type) {
 	// tea.KeyPressMsg, never tea.KeyMsg: in v2 KeyMsg is an interface that both
@@ -413,7 +301,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.BackgroundColorMsg:
 		// Bubble Tea v2 delivers this once, early — the one reply to Init's
 		// RequestBackgroundColor. Rebuild everything derived from the theme so
-		// list chrome, rows, and (on the next form) huh forms all agree.
+		// list chrome and rows agree.
 		//
 		// Guarded on ModeAuto even though Init only asks under ModeAuto: an
 		// answer nobody asked for must not silently override a configured
@@ -424,17 +312,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.theme = m.theme.WithDark(t.IsDark())
 			m.styles = m.theme.Styles()
 			m.l.Styles = m.theme.List()
-			// The cheatsheet is the one screen whose content is already
-			// rendered into a viewport and can be rebuilt from nothing but
-			// styles, so it is the one that must be. Nothing orders this
-			// message against a keypress: the terminal answers when it
-			// answers, and a slow reply arriving after `6` would otherwise
-			// leave dark-theme text on a light terminal until the user backed
-			// out and reopened. treeMode's content came from tmux and cannot
-			// be regenerated without re-running the query.
-			if m.mode == cheatMode {
-				m.tree.SetContent(Cheatsheet(m.noIcons, m.styles))
-			}
 			m.applySize()
 		}
 	}
@@ -455,28 +332,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.updatePicker(msg)
 	}
 
-	switch m.mode {
-	case formMode:
-		return m.updateForm(msg)
-	case treeMode, cheatMode:
-		return m.updateTree(msg)
-	default:
-		return m.updateList(msg)
-	}
+	return m.updateList(msg)
 }
 
 func (m *model) applySize() {
-	// The hub screens draw exactly a header, the list, the detail lines, and
-	// a footer (plus a status line when one is set); the other screens keep
-	// two lines of slack.
-	chrome := 4
-	if m.hubScreen() {
-		chrome = 2
-		if m.status != "" {
-			chrome++
-		}
-	}
-	body := m.height - chrome - m.extraChromeLines()
+	// Every screen draws exactly a header, the list, the detail lines, and a
+	// footer.
+	body := m.height - 2 - m.extraChromeLines()
 	if body < 3 {
 		body = 3
 	}
@@ -488,8 +350,6 @@ func (m *model) applySize() {
 	m.l.Paginator.SetTotalPages(1)
 	m.l.SetSize(m.width, body)
 	m.l.SetSize(m.width, body)
-	m.tree.SetWidth(m.width)
-	m.tree.SetHeight(body)
 	m.fitTopScreen()
 	m.refreshDelegate()
 }
@@ -548,10 +408,10 @@ func topEntries(hub []HubEntry, rows int) []HubEntry {
 }
 
 // refreshDelegate rebuilds the row delegate for the list's current items and
-// size: the narrow flag and the hub name column.
+// size: the hub name column.
 func (m *model) refreshDelegate() {
 	m.nameCol = hubNameColumn(m.l.Items(), m.width)
-	m.l.SetDelegate(itemDelegate{g: m.glyph, narrow: m.width < 60, col: m.nameCol, styles: m.styles})
+	m.l.SetDelegate(itemDelegate{col: m.nameCol, styles: m.styles})
 }
 
 // tooSmall reports whether the terminal is below the smallest size the
@@ -565,9 +425,6 @@ func (m model) tooSmall() bool {
 // shared header and footer: the detail lines ("$ forgectl …" and the
 // description the row could not fit), and the picker box while one is open.
 func (m model) extraChromeLines() int {
-	if !m.hubScreen() {
-		return 0
-	}
 	if m.picker != nil {
 		return 1 + pickerLines()
 	}
@@ -587,11 +444,6 @@ func (m model) detailLines() int {
 		return 1
 	}
 	return hubDetailLines
-}
-
-// hubScreen reports whether the current screen is one of the hub's lists.
-func (m model) hubScreen() bool {
-	return m.mode == hubMode || m.mode == areaMode || m.mode == leavesMode
 }
 
 // skipHeading moves the hub cursor off a section divider, continuing in the
@@ -652,7 +504,7 @@ func (m model) updateListMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		var cmd tea.Cmd
 		m.l, cmd = m.l.Update(msg)
-		if _, matches := msg.(list.FilterMatchesMsg); matches && m.hubScreen() {
+		if _, matches := msg.(list.FilterMatchesMsg); matches {
 			// Filter results arrive after the key that asked for them, and
 			// bubbles counts pages from the previous result set until the
 			// list is sized again; size it now so the page number is this
@@ -667,7 +519,7 @@ func (m model) updateListMsg(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// is handled.
 	before, prompt := m.l.FilterState(), m.l.FilterInput.Prompt
 	out, cmd := m.updateListKey(km)
-	if next, ok := out.(model); ok && next.hubScreen() &&
+	if next, ok := out.(model); ok &&
 		(next.l.FilterState() != before || next.l.FilterInput.Prompt != prompt) {
 		next.applySize()
 		return next, cmd
@@ -691,18 +543,15 @@ func (m model) updateListKey(km tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if key == "/" && m.l.FilterState() == list.Unfiltered {
 		// The list is shared by every screen, so each "/" sets the prompt
 		// for the screen it opens on: the hub's top screen searches every
-		// command, an area or subcommand list names what it filters, and
-		// every other screen keeps the plain prompt.
-		m.l.FilterInput.Prompt = filterPrompt
-		switch {
-		case m.mode == hubMode:
+		// command, and an area or subcommand list names what it filters.
+		if m.mode == hubMode {
 			m.flattenHub()
 			m.l.FilterInput.Prompt = fitPrompt(m.width, hubSearchPrompt, "Search: ")
-		case m.hubScreen():
+		} else {
 			m.l.FilterInput.Prompt = fitPrompt(m.width, "Filter "+fitWords(m.title, hubFilterTitleMax)+": ", filterPrompt)
 		}
 	}
-	if key == "esc" && m.l.FilterState() == list.FilterApplied && m.hubScreen() {
+	if key == "esc" && m.l.FilterState() == list.FilterApplied {
 		// esc clears an applied filter before it backs out of the screen,
 		// and leaves the cursor on the row it was on.
 		name := m.selectedName()
@@ -731,19 +580,6 @@ func (m model) updateListKey(km tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 			m.toHub()
 			return m, nil
-		case menuMode:
-			if m.scoped {
-				return m, tea.Quit
-			}
-			// The hub is the quit level: a bare invoke's tmux jumper and any
-			// module's leaf list both back out to the hub, not straight to
-			// the shell (Architecture: "q/esc in hubMode quits; in menuMode
-			// returns to the hub").
-			m.toHub()
-			return m, nil
-		default:
-			m.toMenu()
-			return m, nil
 		}
 	case "enter":
 		return m.activate()
@@ -754,8 +590,7 @@ func (m model) updateListKey(km tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	// area, so it opens a list or the argument picker and never runs a
 	// command. Every other list numbers its rows by position. In the hub's
 	// deeper lists (an area, a module's subcommands, the search-all list) a
-	// digit only moves the cursor, so a command runs only on enter; the tmux
-	// screens keep acting on a digit.
+	// digit only moves the cursor, so a command runs only on enter.
 	if len(key) == 1 && key[0] >= '1' && key[0] <= '9' && m.mode == hubMode && !m.hubFlat {
 		for i, it := range m.l.VisibleItems() {
 			if hi, ok := it.(hubItem); ok && hi.entry.Key == int(key[0]-'0') {
@@ -773,35 +608,9 @@ func (m model) updateListKey(km tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 				// row and wait for enter rather than run something the
 				// operator did not number.
 				m.skipHeading(false)
-				return m, nil
 			}
-			if m.hubScreen() {
-				return m, nil
-			}
-			return m.activate()
 		}
 		return m, nil
-	}
-
-	// Session-screen action keys.
-	if m.mode == sessionsMode {
-		if it, ok := m.l.SelectedItem().(sessionItem); ok {
-			switch key {
-			case "k":
-				return m.startConfirm(opKill, m.client.SessionIdentity(it.s), nil)
-			case "K":
-				// The names come from the last refresh; the kill itself
-				// runs against the live set.
-				others := m.otherSessionNames(it.s)
-				if len(others) == 0 {
-					m.status = "no other sessions to kill"
-					return m, nil
-				}
-				return m.startConfirm(opKillOthers, m.client.SessionIdentity(it.s), others)
-			case "r":
-				return m.startRename(m.client.SessionIdentity(it.s))
-			}
-		}
 	}
 
 	var cmd tea.Cmd
@@ -863,20 +672,9 @@ func (m model) activate() (tea.Model, tea.Cmd) {
 			m.action = Action{Kind: ActionShowInvocation, Argv: usage}
 			return m, tea.Quit
 		}
-		if entry.Name == "tmux" {
-			// tmux's hub row opens today's unchanged tmux jumper rather than
-			// a drill-down list (Architecture: "opens today's menuMode
-			// screen unchanged in content").
-			m.title = "menu"
-			m.setList(m.menuItems())
-			m.mode = menuMode
-			m.applySize()
-			return m, nil
-		}
 		if entry.Name == "status" {
-			// status's hub row opens the cockpit (forgectl#13 lane 2), as
-			// tmux's opens its jumper: the overview is a screen to stay on,
-			// not a report to print and exit.
+			// status's hub row opens the cockpit (forgectl#13 lane 2): the
+			// overview is a screen to stay on, not a report to print and exit.
 			m.action = Action{Kind: ActionRunVerb, Argv: statusCockpitArgv()}
 			return m, tea.Quit
 		}
@@ -918,91 +716,12 @@ func (m model) activate() (tea.Model, tea.Cmd) {
 		}
 		m.action = Action{Kind: ActionRunVerb, Argv: leafArgv(m.leavesPath, leaf)}
 		return m, tea.Quit
-	case menuMode:
-		// Same filter-aware SelectedItem() as hubMode above (#496).
-		it, ok := m.l.SelectedItem().(menuItem)
-		if !ok {
-			return m, nil
-		}
-		switch it.act {
-		case menuPick:
-			m.enterPick()
-		case menuSessions:
-			m.enterSessions()
-		case menuWindows:
-			m.enterWindows()
-		case menuTree:
-			m.enterTree()
-		case menuLast:
-			m.action = Action{Kind: ActionLast}
-			return m, tea.Quit
-		case menuCheat:
-			m.enterCheat()
-		}
-		return m, nil
-	case pickMode:
-		if it, ok := m.l.SelectedItem().(pickItem); ok {
-			m.action = Action{Kind: ActionPick, Pick: string(it)}
-			return m, tea.Quit
-		}
-	case sessionsMode:
-		if it, ok := m.l.SelectedItem().(sessionItem); ok {
-			m.action = Action{Kind: ActionAttachSession, Session: m.client.SessionIdentity(it.s)}
-			return m, tea.Quit
-		}
-	case windowsMode:
-		if it, ok := m.l.SelectedItem().(windowItem); ok {
-			m.action = Action{Kind: ActionAttachWindow, Window: m.client.WindowIdentity(it.w)}
-			return m, tea.Quit
-		}
 	}
 	return m, nil
 }
 
-func (m model) updateTree(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if km, ok := msg.(tea.KeyPressMsg); ok {
-		switch km.String() {
-		case "q", "esc", "backspace":
-			m.toMenu()
-			return m, nil
-		}
-	}
-	var cmd tea.Cmd
-	m.tree, cmd = m.tree.Update(msg)
-	return m, cmd
-}
-
-func (m model) updateForm(msg tea.Msg) (tea.Model, tea.Cmd) {
-	fm, cmd := m.form.Update(msg)
-	if f, ok := fm.(*huh.Form); ok {
-		m.form = f
-	}
-	switch m.form.State {
-	case huh.StateCompleted:
-		m.applyPending()
-		m.form = nil
-		m.enterSessions()
-		return m, nil
-	case huh.StateAborted:
-		m.form = nil
-		m.enterSessions()
-		return m, nil
-	}
-	return m, cmd
-}
-
-// --- screen transitions (synchronous loads; tmux calls are local + fast) ---
-
-func (m *model) toMenu() {
-	m.status = ""
-	m.title = "menu"
-	m.setList(m.menuItems())
-	m.mode = menuMode
-	m.applySize()
-}
-
 // toHub returns to the hub's top screen — the quit level every other screen
-// (menuMode, leavesMode) backs out to on q/esc.
+// (areaMode, leavesMode) backs out to on q/esc.
 func (m *model) toHub() {
 	back := ""
 	switch {
@@ -1010,10 +729,7 @@ func (m *model) toHub() {
 		back = m.area.Name
 	case m.mode == leavesMode && len(m.leavesPath) > 0:
 		back = m.leavesPath[0]
-	case m.mode == menuMode:
-		back = "tmux"
 	}
-	m.status = ""
 	m.title = "hub"
 	m.area = nil
 	m.hubFlat = false
@@ -1032,7 +748,6 @@ func (m *model) openArea(area HubEntry) {
 		e.Key = -1
 		members[i] = e
 	}
-	m.status = ""
 	m.title = area.Name
 	m.area = &area
 	m.hubFlat = false
@@ -1186,7 +901,6 @@ func (m *model) leaveGroup() {
 
 // showLeaves shows leaves as the drill-down list at m.leavesPath.
 func (m *model) showLeaves(leaves []HubLeaf) {
-	m.status = ""
 	m.hubFlat = false
 	m.title = strings.Join(m.leavesPath, " ")
 	if m.area != nil {
@@ -1219,175 +933,11 @@ func usageLine(path []string, leaf HubLeaf) string {
 	return strings.Join(append(argv[:len(argv)-1], leaf.Use), " ")
 }
 
-func (m *model) enterPick() {
-	names, err := m.client.SeshList(m.ctx)
-	if err != nil {
-		slog.Error("Failed to load sesh sessions.", "error", err)
-		m.status = errStatus("sesh: ", err, m.styles)
-	}
-	items := make([]list.Item, 0, len(names))
-	for _, n := range names {
-		items = append(items, pickItem(n))
-	}
-	m.title = "pick"
-	m.setList(items)
-	m.mode = pickMode
-}
-
-func (m *model) enterSessions() {
-	sessions, unreadable, err := m.client.DisplaySessionListing(m.ctx)
-	if err != nil {
-		slog.Error("Failed to load sessions.", "error", err)
-		m.status = errStatus("tmux: ", err, m.styles)
-	} else {
-		m.noteUnreadable(tmux.UnreadableRows{Sessions: unreadable})
-	}
-	items := make([]list.Item, 0, len(sessions))
-	for _, s := range sessions {
-		items = append(items, sessionItem{s})
-	}
-	m.title = "sessions"
-	m.setList(items)
-	m.mode = sessionsMode
-}
-
-func (m *model) enterWindows() {
-	windows, unreadable, err := m.client.DisplayWindowListing(m.ctx)
-	if err != nil {
-		slog.Error("Failed to load windows.", "error", err)
-		m.status = errStatus("tmux: ", err, m.styles)
-	} else {
-		m.noteUnreadable(tmux.UnreadableRows{Windows: unreadable})
-	}
-	items := make([]list.Item, 0, len(windows))
-	for _, w := range windows {
-		items = append(items, windowItem{w})
-	}
-	m.title = "windows"
-	m.setList(items)
-	m.mode = windowsMode
-}
-
-func (m *model) enterTree() {
-	out, unreadable, err := m.client.TreeListing(m.ctx, !m.noIcons)
-	if err != nil {
-		slog.Error("Failed to load tree.", "error", err)
-		m.status = errStatus("tmux: ", err, m.styles)
-	} else {
-		m.noteUnreadable(unreadable)
-	}
-	m.tree.SetContent(out)
-	m.tree.GotoTop()
-	m.title = "tree"
-	m.mode = treeMode
-}
-
-func (m *model) enterCheat() {
-	m.tree.SetContent(Cheatsheet(m.noIcons, m.styles))
-	m.tree.GotoTop()
-	m.title = "cheatsheet"
-	m.mode = cheatMode
-}
-
 func (m *model) setList(items []list.Item) {
 	m.l.ResetFilter()
 	m.l.SetItems(items)
 	m.l.Select(0)
 	m.refreshDelegate()
-}
-
-// otherSessionNames lists every session on screen except keep, for the
-// kill-others prompt to name.
-func (m model) otherSessionNames(keep tmux.Session) []string {
-	var names []string
-	for _, li := range m.l.Items() {
-		if it, ok := li.(sessionItem); ok && it.s.ID != keep.ID {
-			names = append(names, it.s.Name)
-		}
-	}
-	return names
-}
-
-func (m model) startConfirm(op opKind, session tmux.SessionIdentity, doomed []string) (tea.Model, tea.Cmd) {
-	m.status = ""
-	prompt := fmt.Sprintf("Kill session %q?", session.Name)
-	if op == opKillOthers {
-		prompt = termsafe.KillOthersPrompt(session.Name, doomed)
-	}
-	m.pendingOp = op
-	m.pendingSession = session
-	m.form = huh.NewForm(huh.NewGroup(
-		huh.NewConfirm().Key("ok").Title(prompt).Description("esc to cancel").Affirmative("Yes").Negative("No"),
-	)).WithWidth(m.formWidth()).WithShowHelp(false).WithKeyMap(keymap.Cancel()).
-		WithTheme(m.theme.Huh())
-	m.mode = formMode
-	return m, m.form.Init()
-}
-
-func (m model) startRename(session tmux.SessionIdentity) (tea.Model, tea.Cmd) {
-	m.status = ""
-	m.pendingOp = opRename
-	m.pendingSession = session
-	// %q is the text boundary here, not cosmetic quoting: session.Name comes
-	// from tmux, and strconv-style quoting keeps terminal controls and bidi
-	// overrides inert inside the huh prompt.
-	m.form = huh.NewForm(huh.NewGroup(
-		huh.NewInput().Key("name").Title(fmt.Sprintf("Rename %q to:", session.Name)),
-	)).WithWidth(m.formWidth()).WithShowHelp(false).WithKeyMap(keymap.Cancel()).
-		WithTheme(m.theme.Huh())
-	m.mode = formMode
-	return m, m.form.Init()
-}
-
-// applyPending runs the confirmed mutation. Each client call revalidates
-// m.pendingSession before issuing anything, so a session that was killed,
-// renamed, or replaced by a server restart while the confirmation was on screen
-// produces a refusal in the footer rather than a mutation somewhere else.
-func (m *model) applyPending() {
-	name := m.pendingSession.Name
-	switch m.pendingOp {
-	case opKill:
-		if m.form.GetBool("ok") {
-			m.setStatus(m.client.KillSession(m.ctx, m.pendingSession), "killed "+name)
-		}
-	case opKillOthers:
-		if m.form.GetBool("ok") {
-			m.setStatus(m.client.KillOthers(m.ctx, m.pendingSession), "kept only "+name)
-		}
-	case opRename:
-		if newName := m.form.GetString("name"); newName != "" {
-			m.setStatus(m.client.RenameSession(m.ctx, m.pendingSession, newName), "renamed "+name+" → "+newName)
-		}
-	}
-	m.pendingOp = opNone
-	m.pendingSession = tmux.SessionIdentity{}
-}
-
-// setStatus records a transient footer message: the error (red) if non-nil,
-// otherwise the success text (green).
-//
-// The success text needs the same boundary as the error text, and for the same
-// reason: every caller composes it around a session name ("killed <name>",
-// "renamed <old> → <new>"), which is text forgectl never wrote. Neutralizing
-// here rather than at the three call sites means a fourth mutation cannot
-// reintroduce the gap.
-func (m *model) setStatus(err error, ok string) {
-	if err != nil {
-		m.status = errStatus("", err, m.styles)
-		return
-	}
-	m.status = m.styles.OK.Render(termsafe.SafeLineMax("✓ "+ok, statusMaxRunes))
-}
-
-func (m model) formWidth() int {
-	w := m.width - 4
-	if w > 50 {
-		w = 50
-	}
-	if w < 20 {
-		w = 20
-	}
-	return w
 }
 
 // View returns a tea.View rather than a string: Bubble Tea v2 made the alt
@@ -1399,25 +949,13 @@ func (m model) View() tea.View {
 		return v
 	}
 	header := m.headerView()
-	var body string
-	switch m.mode {
-	case treeMode, cheatMode:
-		body = m.tree.View()
-	case formMode:
-		body = m.form.View()
-	default:
-		body = m.l.View()
-	}
-	parts := []string{header, body}
-	if m.hubScreen() {
-		// The list's blank padding is dropped so the detail lines sit right
-		// under its last row, next to the selection, not at the screen's foot.
-		parts[1] = trimBlankTail(body)
-		if m.picker != nil {
-			parts = append(parts, m.pickerView(), m.pickerDollar())
-		} else {
-			parts = append(parts, m.detailView())
-		}
+	// The list's blank padding is dropped so the detail lines sit right
+	// under its last row, next to the selection, not at the screen's foot.
+	parts := []string{header, trimBlankTail(m.l.View())}
+	if m.picker != nil {
+		parts = append(parts, m.pickerView(), m.pickerDollar())
+	} else {
+		parts = append(parts, m.detailView())
 	}
 	parts = append(parts, m.footerView())
 	v := tea.NewView(lipgloss.JoinVertical(lipgloss.Left, parts...))
@@ -1518,7 +1056,7 @@ func (m model) enterHint() string {
 	case hubItem:
 		e := it.entry
 		switch {
-		case e.Heading, e.Members != nil, e.Name == "tmux" && e.Argv == nil:
+		case e.Heading, e.Members != nil:
 		case e.Argv != nil:
 			if e.NeedsArgs {
 				return argHint(e.Use, e.NoPicker)
@@ -1627,8 +1165,6 @@ func (m model) selectedDollar() string {
 			argv, exact = e.Argv, true
 		case e.Argv != nil:
 			argv = append(append([]string(nil), e.Argv[:len(e.Argv)-1]...), strings.Fields(e.Use)...)
-		case e.Name == "tmux":
-			argv, exact = []string{e.Name}, true
 		case e.Name == "status":
 			argv, exact = statusCockpitArgv(), true
 		case moduleNeedsArg(e):
@@ -1682,7 +1218,7 @@ func (m model) footerView() string {
 	case m.l.FilterState() == list.Filtering:
 		hints = []string{"type to filter", "enter done", "esc clear"}
 		prio = []int{2, 0, 1}
-	case m.l.FilterState() == list.FilterApplied && m.hubScreen():
+	case m.l.FilterState() == list.FilterApplied:
 		hints = []string{"↑↓ move", "1-9 jump", m.enterHint(), "esc clear filter"}
 		prio = []int{3, 2, 0, 1}
 	}
@@ -1694,34 +1230,11 @@ func (m model) footerView() string {
 		case areaMode, leavesMode:
 			hints = []string{"↑↓ move", "1-9 jump", m.enterHint(), "/ filter", "q/esc back"}
 			prio = []int{4, 2, 3, 0, 1}
-		case menuMode:
-			back := "q/esc back"
-			if m.scoped {
-				back = "q/esc quit"
-			}
-			hints = []string{"1-6 / enter select", back}
-			prio = []int{0, 1}
-		case sessionsMode:
-			hints = []string{"↑↓ move", "1-9 jump", "enter attach", "k kill", "K kill-others", "r rename", "/ filter", "q/esc back"}
-			prio = []int{2, 7, 3, 5, 0, 4, 6, 1}
-		case pickMode, windowsMode:
-			hints = []string{"↑↓ move", "1-9 jump", "enter select", "/ filter", "q/esc back"}
-			prio = []int{2, 4, 0, 3, 1}
-		case treeMode, cheatMode:
-			hints = []string{"↑↓ scroll", "q/esc back"}
-			prio = []int{1, 0}
-		case formMode:
-			hints = []string{"enter confirm", "esc cancel"}
-			prio = []int{0, 1}
 		}
 	}
 	width := m.width
 	if width <= 0 {
 		width = 1 << 16
 	}
-	hint := m.styles.Muted.Render(fitHints(width, hints, prio))
-	if m.status != "" {
-		return m.status + "\n" + hint
-	}
-	return hint
+	return m.styles.Muted.Render(fitHints(width, hints, prio))
 }

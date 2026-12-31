@@ -143,7 +143,6 @@ func TestRowTier(t *testing.T) {
 	}{
 		{Row{Kind: RowDesk}, TierRaise},
 		{Row{Kind: RowWorker}, TierRaise},
-		{Row{Kind: RowDrain}, TierRaise},
 		{Row{Kind: RowPR}, TierCount},
 		{Row{Kind: RowAsk}, TierCount},
 		// An ask row never raises, whatever origin it claims.

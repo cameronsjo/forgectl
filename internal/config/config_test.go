@@ -193,58 +193,6 @@ func TestPruneOldLogs_MissingDirIsNoop(t *testing.T) {
 	pruneOldLogs(filepath.Join(t.TempDir(), "does-not-exist"))
 }
 
-func TestPruneUpdateLogs(t *testing.T) {
-	dir := t.TempDir()
-	now := time.Now()
-
-	logName := func(d time.Time) string {
-		return "update-" + d.Format("20060102-150405") + ".log"
-	}
-	write := func(name string) {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
-			t.Fatalf("seed %s: %v", name, err)
-		}
-	}
-
-	// Clearly older than the 7-day window → should be pruned.
-	oldA := logName(now.AddDate(0, 0, -10))
-	oldB := logName(now.AddDate(0, 0, -30))
-	// Within the window → should survive.
-	recent := logName(now.AddDate(0, 0, -2))
-	today := logName(now)
-	// Should never be touched, regardless of age.
-	keepers := []string{"other.log", "update-notadate.log", "update-.log", "README.md"}
-
-	write(oldA)
-	write(oldB)
-	write(recent)
-	write(today)
-	for _, k := range keepers {
-		write(k)
-	}
-
-	PruneUpdateLogs(dir)
-
-	gone := []string{oldA, oldB}
-	for _, name := range gone {
-		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
-			t.Errorf("expected %s to be pruned, but it survived (err=%v)", name, err)
-		}
-	}
-
-	survivors := append([]string{recent, today}, keepers...)
-	for _, name := range survivors {
-		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
-			t.Errorf("expected %s to survive, but it's gone: %v", name, err)
-		}
-	}
-}
-
-func TestPruneUpdateLogs_MissingDirIsNoop(t *testing.T) {
-	// Must not panic when the directory does not exist.
-	PruneUpdateLogs(filepath.Join(t.TempDir(), "does-not-exist"))
-}
-
 func TestOpenLogWriter(t *testing.T) {
 	t.Run("dash returns stderr and nop closer", func(t *testing.T) {
 		w, c := openLogWriter("-")
@@ -442,24 +390,12 @@ func TestPrReviewedPath(t *testing.T) {
 	}
 }
 
-func TestUpdateLogDir(t *testing.T) {
-	dir := redirectConfigDir(t)
-	got, err := UpdateLogDir()
-	if err != nil {
-		t.Fatalf("UpdateLogDir: %v", err)
-	}
-	want := filepath.Join(dir, "forgectl", "update-logs")
-	if got != want {
-		t.Errorf("UpdateLogDir() = %q, want %q", got, want)
-	}
-}
-
 func TestLoad(t *testing.T) {
 	t.Run("missing file returns defaults", func(t *testing.T) {
 		redirectConfigDir(t) // empty temp config dir → no config.toml
-		got := Load()
+		got := load(t)
 		if !reflect.DeepEqual(got, Config{}) {
-			t.Errorf("Load() with no file = %+v, want zero-value Config", got)
+			t.Errorf("LoadPath() with no file = %+v, want zero-value Config", got)
 		}
 	})
 
@@ -474,10 +410,10 @@ func TestLoad(t *testing.T) {
 			t.Fatalf("write config: %v", err)
 		}
 
-		got := Load()
+		got := load(t)
 		want := Config{NoIcons: true, LogLevel: "debug", LogFile: "-"}
 		if !reflect.DeepEqual(got, want) {
-			t.Errorf("Load() = %+v, want %+v", got, want)
+			t.Errorf("LoadPath() = %+v, want %+v", got, want)
 		}
 	})
 
@@ -491,19 +427,19 @@ func TestLoad(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte("this = = broken ["), 0o600); err != nil {
 			t.Fatalf("write config: %v", err)
 		}
-		got := Load()
+		got := load(t)
 		// The degraded marker is the ONLY thing set: a partially-decoded file
 		// must not silently pass for an absent one — a GHE deployment whose
 		// [github] host line was lost to a parse error would otherwise query
 		// public github.com. Host-sensitive seams (projects, review) read the
 		// marker and refuse loudly.
 		if !got.DecodeDegraded() {
-			t.Error("Load() with malformed file: DecodeDegraded() = false, want true")
+			t.Error("LoadPath() with malformed file: DecodeDegraded() = false, want true")
 		}
 		got.decodeDegraded = false
 		got.decodeErr = nil
 		if !reflect.DeepEqual(got, Config{}) {
-			t.Errorf("Load() with malformed file = %+v, want zero-value Config apart from the degraded marker", got)
+			t.Errorf("LoadPath() with malformed file = %+v, want zero-value Config apart from the degraded marker", got)
 		}
 	})
 
@@ -516,7 +452,7 @@ func TestLoad(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte("log_level = \"info\"\nthis = = broken\n"), 0o600); err != nil {
 			t.Fatalf("write config: %v", err)
 		}
-		derr := Load().DecodeError()
+		derr := load(t).DecodeError()
 		if derr == nil {
 			t.Fatal("DecodeError() = nil for a file that does not parse")
 		}
@@ -527,7 +463,7 @@ func TestLoad(t *testing.T) {
 
 	t.Run("absent and valid files have no DecodeError", func(t *testing.T) {
 		dir := redirectConfigDir(t)
-		if err := Load().DecodeError(); err != nil {
+		if err := load(t).DecodeError(); err != nil {
 			t.Errorf("absent file: DecodeError() = %v, want nil", err)
 		}
 		cfgDir := filepath.Join(dir, "forgectl")
@@ -537,7 +473,7 @@ func TestLoad(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte("log_level = \"info\"\n"), 0o600); err != nil {
 			t.Fatalf("write config: %v", err)
 		}
-		if err := Load().DecodeError(); err != nil {
+		if err := load(t).DecodeError(); err != nil {
 			t.Errorf("valid file: DecodeError() = %v, want nil", err)
 		}
 	})
@@ -551,9 +487,9 @@ func TestLoad(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte("[github]\nhost = \"github.example.com\"\n"), 0o600); err != nil {
 			t.Fatalf("write config: %v", err)
 		}
-		got := Load()
+		got := load(t)
 		if got.DecodeDegraded() {
-			t.Error("Load() with valid file: DecodeDegraded() = true, want false")
+			t.Error("LoadPath() with valid file: DecodeDegraded() = true, want false")
 		}
 		if got.Github.Host != "github.example.com" {
 			t.Errorf("Github.Host = %q, want github.example.com", got.Github.Host)
@@ -601,7 +537,7 @@ func TestReviewGiteaConfig_RoundTripAndIsZero(t *testing.T) {
 		t.Fatalf("write config: %v", err)
 	}
 
-	got := Load()
+	got := load(t)
 	want := ReviewConfig{
 		Owners: []string{"cameronsjo"},
 		Gitea: GiteaConfig{
@@ -612,7 +548,7 @@ func TestReviewGiteaConfig_RoundTripAndIsZero(t *testing.T) {
 		},
 	}
 	if !reflect.DeepEqual(got.Review, want) {
-		t.Errorf("Load().Review = %+v, want %+v", got.Review, want)
+		t.Errorf("LoadPath().Review = %+v, want %+v", got.Review, want)
 	}
 	if got.Review.Gitea.IsZero() {
 		t.Error("configured [review.gitea] must not report IsZero")
@@ -667,7 +603,7 @@ func TestSetupLogger(t *testing.T) {
 // dispatch, and nothing else in the suite guards the boundary:
 // TestModules_ConfigClaimsAreValidSubset validates the section NAME only and
 // never inspects a section struct's fields, BurntSushi/toml silently ignores
-// keys that bind to nothing, and Load() discards MetaData — so today a
+// keys that bind to nothing, and LoadPath discards MetaData — so today a
 // `[pr] permission_mode = "bypassPermissions"` is an invisible no-op.
 //
 // The failure this pins is a LATER change: adding a PermissionMode field here
@@ -799,20 +735,6 @@ func TestGithubConfig_DecodeAndIsZero(t *testing.T) {
 	}
 	if !(GithubConfig{}).IsZero() {
 		t.Error("zero GithubConfig.IsZero() = false, want true")
-	}
-}
-
-// TestLoad_UnresolvableConfigDirIsDecodeDegraded: when the config file cannot
-// even be located, any [github] host the operator wrote is unreadable — the
-// host-sensitive seams must refuse, not silently query github.com.
-func TestLoad_UnresolvableConfigDirIsDecodeDegraded(t *testing.T) {
-	t.Setenv("HOME", "")
-	t.Setenv("XDG_CONFIG_HOME", "")
-	if _, err := ConfigPath(); err == nil {
-		t.Skip("ConfigPath still resolves with HOME unset on this platform")
-	}
-	if got := Load(); !got.DecodeDegraded() {
-		t.Error("Load() with unresolvable config dir: DecodeDegraded() = false, want true")
 	}
 }
 

@@ -2,7 +2,7 @@
 
 Backing out of a prompt is not an error. Esc or Ctrl+C at a forgectl picker or
 confirm, and No at a Yes/No confirm, print `cancelled` and exit **130**
-(`resume`, `projects pick`, `pr pick`, `tmux kill`, `clean`, `branch --apply`,
+(`resume`, `projects pick`, `pr pick`, `clean`, `branch --apply`,
 `pr findings cleanup`). Nothing is styled as an
 error, and 130 is neither 0 (a script can tell "declined" from "done") nor the
 generic failure 1.

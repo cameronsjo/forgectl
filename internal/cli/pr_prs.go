@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/ghfail"
 	"github.com/cameronsjo/forgectl/internal/pr"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 	"github.com/cameronsjo/forgectl/internal/theme"
@@ -50,7 +51,7 @@ rather than show an empty list; under --json the failure object's error names
 each query's cause and fix.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			prs, notes, err := client.PRs(cmd.Context())
+			prs, notes, cause, err := client.PRsWithCause(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -60,7 +61,7 @@ each query's cause and fix.`,
 			// failure object.
 			allFailed := failedQueries(notes) == prQueryCount
 			if allFailed && asJSON {
-				return failureWithNotes(errEveryPRQueryFailed, notes)
+				return failureWithNotes(ghfail.WithCause(errEveryPRQueryFailed, cause), notes)
 			}
 			// Per-query degradation notes are diagnostics → stderr, never stdout,
 			// and escaped on the way.

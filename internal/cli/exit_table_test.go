@@ -4,8 +4,11 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -35,6 +38,20 @@ func TestExitTable_UsageErrors(t *testing.T) {
 		{"unknown subverb", []string{"desk", "zzbogus"}, 2},
 		{"config with a stray argument", []string{"config", "zzbogus"}, 2},
 		{"resume flag error", []string{"resume", "--zz-no-such-flag"}, 2},
+
+		// Values a verb refuses in RunE, before any source is read.
+		{"menu unknown group", []string{"menu", "zzbogus"}, 2},
+		{"review negative limit", []string{"review", "--limit", "-1"}, 2},
+		{"review unknown field", []string{"review", "--json", "--fields", "zzbogus"}, 2},
+		{"review fields without json", []string{"review", "--fields", "key"}, 2},
+		{"projects list negative limit", []string{"projects", "list", "--limit", "-1"}, 2},
+		{"projects list unknown field", []string{"projects", "list", "--json", "--fields", "zzbogus"}, 2},
+		{"projects list fields without json", []string{"projects", "list", "--fields", "name"}, 2},
+		{"status negative limit", []string{"status", "--limit", "-1"}, 2},
+		{"status zero timeout", []string{"status", "--timeout", "0s"}, 2},
+		{"status tui with limit", []string{"status", "--tui", "--limit", "3"}, 2},
+		{"status tui with json", []string{"status", "--tui", "--json"}, 2},
+		{"status tui with strict", []string{"status", "--tui", "--strict"}, 2},
 
 		{"env check flag error stays 1", []string{"env", "check", "--zz-no-such-flag"}, 1},
 		{"resume snapshot flag error stays 1", []string{"resume", "snapshot", "--zz-no-such-flag"}, 1},
@@ -187,8 +204,15 @@ func TestClassExit(t *testing.T) {
 // TestJSONUsageCode: a usage error raised inside RunE reports usage_error
 // without moving its exit status.
 func TestJSONUsageCode(t *testing.T) {
-	for _, args := range [][]string{{"desk", "show", "a/b", "--json"}} {
+	for _, args := range [][]string{
+		{"desk", "show", "a/b", "--json"},
+		{"desk", "runs", "--lens", "x", "--json"},
+		{"desk", "status", "--script", "--json"},
+		{"surface", "watch", "--interval", "1ms", "--json"},
+		{"audit", "secrets", "--gitleaks", "zz", "--json"},
+	} {
 		isolateJSONContractEnv(t)
+		t.Setenv("PATH", t.TempDir())
 		_, stderr, err := runJSONThroughFang(t, productionJSONRoot(&exec.FakeRunner{}), args...)
 		if err == nil {
 			t.Fatalf("%v: no error", args)
@@ -196,6 +220,64 @@ func TestJSONUsageCode(t *testing.T) {
 		obj := decodeOneStderrObject(t, stderr)
 		if obj["code"] != jsonCodeUsage {
 			t.Errorf("%v: code = %v, want %q", args, obj["code"], jsonCodeUsage)
+		}
+		if got := ExitCode(err); got != exitUsage {
+			t.Errorf("%v: exit = %d, want %d", args, got, exitUsage)
+		}
+	}
+}
+
+// TestSurfaceListGitFailureIsNotUsage: surface list keeps its legacy exit 2
+// when git worktree list fails, but git ran, so the code is failed.
+func TestSurfaceListGitFailureIsNotUsage(t *testing.T) {
+	isolateJSONContractEnv(t)
+	bin, top := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "hc"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil { //nolint:gosec // G306: a stub program must be executable
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	run := &exec.FakeRunner{RunFunc: func(_ string, args []string) (string, error) {
+		switch {
+		case slices.Contains(args, "--show-toplevel"):
+			return top, nil
+		case slices.Contains(args, "--git-common-dir"):
+			return filepath.Join(top, ".git"), nil
+		}
+		return "", errors.New("git worktree list: boom")
+	}}
+	_, stderr, err := runJSONThroughFang(t, productionJSONRoot(run), "surface", "list", "--json", "--repo", top)
+	obj := decodeOneStderrObject(t, stderr)
+	if msg, _ := obj["error"].(string); !strings.Contains(msg, "boom") {
+		t.Fatalf("error = %q, want the git failure", msg)
+	}
+	if obj["code"] != jsonCodeFailed || ExitCode(err) != exitUsage {
+		t.Errorf("code = %v, exit = %d; want %q and %d", obj["code"], ExitCode(err), jsonCodeFailed, exitUsage)
+	}
+}
+
+// TestRunEFailureCode: the code a RunE failure reports follows the exit
+// status its class chose, unless the error names its own code.
+func TestRunEFailureCode(t *testing.T) {
+	boom := errors.New("boom")
+	for _, tt := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"no class", boom, jsonCodeFailed},
+		{"failed", WithExitCode(boom, exitFailed), jsonCodeFailed},
+		{"usage", WithExitCode(boom, exitUsage), jsonCodeUsage},
+		{"usage, wrapped", fmt.Errorf("outer: %w", WithExitCode(boom, exitUsage)), jsonCodeUsage},
+		{"usage status on a verb that ran", withJSONCode(WithExitCode(boom, exitUsage), jsonCodeFailed), jsonCodeFailed},
+	} {
+		c := &cobra.Command{Use: "x", RunE: func(*cobra.Command, []string) error { return tt.err }}
+		c.Flags().Bool("json", false, "")
+		_, stderr, err := runJSONThroughFang(t, wrapJSONRoot(c), "x", "--json")
+		if got := decodeOneStderrObject(t, stderr)["code"]; got != tt.want {
+			t.Errorf("%s: code = %v, want %q", tt.name, got, tt.want)
+		}
+		if got, want := ExitCode(err), ExitCode(tt.err); got != want {
+			t.Errorf("%s: exit = %d, want %d", tt.name, got, want)
 		}
 	}
 }

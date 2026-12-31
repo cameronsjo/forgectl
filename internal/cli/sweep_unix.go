@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/cameronsjo/forgectl/internal/attention"
+	"github.com/cameronsjo/forgectl/internal/ghfail"
 	"github.com/cameronsjo/forgectl/internal/githubauth"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/sweep"
@@ -78,6 +79,10 @@ func runSweep(cmd *cobra.Command, deps module.Deps, o sweepOpts) error {
 		items, deskState = attentionDesk()
 	}()
 	wg.Wait()
+	if openErr != nil && mergedErr != nil {
+		// The text names the first failure; the category covers both.
+		return ghfail.WithCause(openErr, ghfail.Shared(openErr, mergedErr))
+	}
 	if openErr != nil {
 		return openErr
 	}

@@ -1,5 +1,5 @@
 // Package cli holds the thin Cobra verbs layered over the domain packages
-// (internal/tmux, internal/projects, …). Commands parse flags and call ops;
+// (internal/pr, internal/projects, …). Commands parse flags and call ops;
 // they hold no domain logic of their own. Command groups register through the
 // module registry in modules.go (ADR-0005).
 package cli
@@ -51,9 +51,8 @@ func rootHelpGroups() []*cobra.Group {
 // hubOrderAnnotation and hubTierAnnotation are cobra Annotations keys
 // buildHub (hub.go) reads back off root's constructed children to classify
 // and order hub rows without calling allModules() itself — a
-// module.Manifest.New closure that did (tmux's hub row needs the hub) would
-// create a package initialization cycle back through tmuxModule's own var
-// initializer. Annotations, not root help's GroupID: root help's groups are
+// module.Manifest.New closure that did would create a package
+// initialization cycle back through that module's own var initializer. Annotations, not root help's GroupID: root help's groups are
 // derived from the hub's own lists (rootHelpGroupID), while the tier is
 // ADR-0005's growth policy and no longer decides help placement, so the
 // hub reads tier and registry order from here.
@@ -229,6 +228,20 @@ func newRoot(deps module.Deps) *cobra.Command {
 	return newRootWithModules(deps, allModules(), true)
 }
 
+// isRootVersionArgs reports a flag-only root version invocation (`--version`
+// or `-v`, without `-h` / `--help`), which needs neither the module registry
+// nor the lazy completion tree.
+func isRootVersionArgs(args []string) bool {
+	first, _ := firstNonFlag(args)
+	if first != "" {
+		return false
+	}
+	if !slices.Contains(args, "--version") && !slices.Contains(args, "-v") {
+		return false
+	}
+	return !slices.Contains(args, "--help") && !slices.Contains(args, "-h")
+}
+
 // newRootForArgs builds only the single module matching argv's first verb,
 // avoiding constructing all 37 Cobra command trees on typed single-verb
 // invocations. Bare invocations, root --help, menu, completion, and unknown
@@ -236,11 +249,8 @@ func newRoot(deps module.Deps) *cobra.Command {
 func newRootForArgs(deps module.Deps, args []string) *cobra.Command {
 	first, _ := firstNonFlag(args)
 	if first == "" {
-		// Fast-path bare --version / -v without building all 37 modules.
-		if slices.Contains(args, "--version") || slices.Contains(args, "-v") {
-			if !slices.Contains(args, "--help") && !slices.Contains(args, "-h") {
-				return newRootWithModules(deps, nil, false)
-			}
+		if isRootVersionArgs(args) {
+			return newRootWithModules(deps, nil, false)
 		}
 		return newRoot(deps)
 	}

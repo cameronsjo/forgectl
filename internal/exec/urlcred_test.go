@@ -47,7 +47,7 @@ func TestOSRunner_URLCredentialsNeverLogged(t *testing.T) {
 				t.Errorf("the element and the echoed line should be withheld whole: %s", err.Error())
 			}
 			// The structured fields stay the data the command ran with:
-			// internal/tmux compares Args and Stderr for equality.
+			// callers compare Args and Stderr for equality.
 			var cmdErr *CommandError
 			if !errors.As(err, &cmdErr) {
 				t.Fatalf("want a *CommandError, got %T", err)

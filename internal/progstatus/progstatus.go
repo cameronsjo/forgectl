@@ -20,7 +20,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/term"
 
-	"github.com/cameronsjo/forgectl/internal/herdr"
+	"github.com/cameronsjo/forgectl/internal/desk"
+	"github.com/cameronsjo/forgectl/internal/herdrapp"
 	"github.com/cameronsjo/forgectl/internal/meta"
 	"github.com/cameronsjo/forgectl/internal/surface/mail"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
@@ -98,10 +99,20 @@ func New(f *os.File, getenv func(string) string) *Reporter {
 	// screen (STY) and zellij (ZELLIJ) panes inherit the same stale variable.
 	multiplexed := tmux || getenv("STY") != "" || getenv("ZELLIJ") != ""
 	// getenv returns a string, so an empty HERDR_* value cannot be told from an
-	// unset one here: it counts as unset, where herdr.DetectHost with
+	// unset one here: it counts as unset, where herdrapp.DetectHost with
 	// os.LookupEnv would read it as set. No test can tell the two apart from this
 	// side, so none pins it; the choice is recorded here.
-	root := !multiplexed && herdr.DetectHost(func(k string) (string, bool) { v := getenv(k); return v, v != "" }) == herdr.HostApp
+	root := !multiplexed && herdrapp.DetectHost(func(k string) (string, bool) { v := getenv(k); return v, v != "" }) == herdrapp.HostApp
+	// A desk item (FORGECTL_DESK_ITEM set) reaching a terminal is a TTY item
+	// run in the dashboard's own terminal. On a root host there is one record
+	// per terminal and the dashboard holds it: a forgectl the item runs would
+	// overwrite it, and the error it reports when it fails reads on the host
+	// as forgectl itself having stopped, though the dashboard goes on to run
+	// the next item (CAM-2783). The dashboard reports the item instead. With
+	// an id, each program keeps its own record, so reporting stays on.
+	if root && getenv(desk.EnvItem) != "" {
+		return &Reporter{}
+	}
 	return &Reporter{w: f, tmx: tmux, root: root}
 }
 

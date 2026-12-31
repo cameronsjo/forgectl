@@ -29,7 +29,7 @@ var pipedVerbs = [][]string{
 // driven with a fake runner.
 //
 // Three commands leaked into pipes during this migration (ghostty cheat at 117
-// escape sequences, tmux cheat at 23, bench status at 2), so this is a measured
+// escape sequences, another cheatsheet at 23, bench status at 2), so this is a measured
 // failure mode rather than a theoretical one.
 func TestPlainVerbsEmitNoEscapesWhenPiped(t *testing.T) {
 	// A destination that is not a terminal, with no force flag: the writer

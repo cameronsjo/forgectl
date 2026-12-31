@@ -86,16 +86,9 @@ func (o SyncOptions) Resolve(cfg config.SessionsConfig) (SyncOptions, error) {
 	// ~ handling as a config-supplied one.
 	o.MetricsDir = expandTilde(o.MetricsDir, home)
 	metricsExplicit := o.MetricsDir != ""
-	stateHome := os.Getenv("CADENCE_STATE_HOME")
-	if stateHome == "" {
-		if xdg := os.Getenv("XDG_STATE_HOME"); xdg != "" {
-			stateHome = filepath.Join(xdg, "cadence")
-		} else {
-			stateHome = filepath.Join(home, ".local", "state", "cadence")
-		}
-	}
+	state := cadenceStateHome(home)
 	if o.MetricsDir == "" {
-		o.MetricsDir = filepath.Join(stateHome, "metrics")
+		o.MetricsDir = filepath.Join(state, "metrics")
 	}
 	if o.LegacyMetricsDir == "" {
 		o.LegacyMetricsDir = filepath.Join(home, ".claude", "metrics")
@@ -107,7 +100,7 @@ func (o SyncOptions) Resolve(cfg config.SessionsConfig) (SyncOptions, error) {
 	// ~ handling as a config-supplied one.
 	o.RunbooksDir = expandTilde(o.RunbooksDir, home)
 	if o.RunbooksDir == "" {
-		o.RunbooksDir = filepath.Join(stateHome, "runbooks")
+		o.RunbooksDir = filepath.Join(state, "runbooks")
 	}
 	if o.LegacyRunbooksDir == "" {
 		o.LegacyRunbooksDir = filepath.Join(home, ".claude", "cadence", "runbooks")
@@ -269,7 +262,7 @@ func enforceSyncthingGuard(opts SyncOptions) error {
 		slog.Debug("No Syncthing config on this machine — nothing syncs, guard passes.")
 		return nil
 	}
-	violations, err := CheckSyncthingFolders(configPath, home)
+	violations, err := CheckSyncthingFolders(configPath, home, opts.MetricsDir)
 	if err != nil {
 		slog.Warn("Syncthing guard could not inspect the config — proceeding unguarded; verify by hand.", "error", err, "config", configPath)
 		return nil

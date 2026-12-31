@@ -49,14 +49,14 @@ func dispatchVerificationError(result dispatchVerificationResult) error {
 			for _, dispatch := range result.Gone {
 				refs = append(refs, dispatch.Ref.String())
 			}
-			return fmt.Errorf("review window disappeared during startup: %s; inspect `forgectl pr list` and discard the clean room with `forgectl pr teardown <breadcrumb>` before retrying", strings.Join(refs, ", "))
+			return fmt.Errorf("review stopped during startup: %s; inspect `forgectl pr list` and discard the clean room with `forgectl pr teardown <breadcrumb>` before retrying", strings.Join(refs, ", "))
 		}
 	case dispatchVerificationUnknown:
 		if len(result.Gone) == 0 && result.Cause != nil {
-			return fmt.Errorf("could not verify review window startup; dispatch state is unknown: %w", result.Cause)
+			return fmt.Errorf("could not verify review startup; dispatch state is unknown: %w", result.Cause)
 		}
 	}
-	return fmt.Errorf("could not verify review window startup: invalid verification result")
+	return fmt.Errorf("could not verify review startup: invalid verification result")
 }
 
 func dispatchVerificationLogValue(state dispatchVerificationState) string {

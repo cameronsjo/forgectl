@@ -9,18 +9,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/theme"
-	"github.com/cameronsjo/forgectl/internal/tmux"
 )
-
-const sep = "\x1f"
-
-// oneSessionRow is a single list-sessions row in sessionFormat's field order:
-// server pid, server start, native session id, name, windows, attached,
-// created, path.
-const oneSessionRow = "123" + sep + "456" + sep + "$1" + sep + "alpha" + sep +
-	"1" + sep + "0" + sep + "1700000000" + sep + "/tmp"
 
 // key builds a single-rune KEY PRESS. tea.KeyMsg is an interface in v2 that a
 // release also satisfies, so tests construct the press explicitly — matching
@@ -32,7 +22,7 @@ const oneSessionRow = "123" + sep + "456" + sep + "$1" + sep + "alpha" + sep +
 // first letter while Text carried the whole name, producing a message that
 // matches the model's switch for the wrong reason — or not at all — and a test
 // that passes or fails on an accident. Build those with an explicit
-// tea.KeyPressMsg{Code: tea.KeyEscape} instead, as TestEscFromSubscreenReturnsToMenu does.
+// tea.KeyPressMsg{Code: tea.KeyEscape} instead, as TestHub_EscQuits does.
 func key(s string) tea.KeyPressMsg {
 	r := []rune(s)
 	if len(r) != 1 {
@@ -46,126 +36,6 @@ func sized(m model, w, h int) model {
 	return out.(model)
 }
 
-func TestMenuViewRenders(t *testing.T) {
-	m := sized(newModel(context.Background(), tmux.New(&exec.FakeRunner{}), RunOptions{StartInTmux: true, NoIcons: true, Theme: theme.Default()}), 80, 24)
-	view := m.View().Content
-	for _, want := range []string{"forgectl", "Pick", "Sessions", "Windows", "Tree", "Last", "Cheatsheet"} {
-		if !strings.Contains(view, want) {
-			t.Errorf("menu view missing %q\n%s", want, view)
-		}
-	}
-}
-
-func TestNumberKeyNavigatesAndAttaches(t *testing.T) {
-	// "2" on the menu → Sessions screen (loads via the fake client); "1" there
-	// → attach the first session and quit with the right Action.
-	fake := &exec.FakeRunner{RunFunc: func(_ string, _ []string) (string, error) {
-		return oneSessionRow, nil
-	}}
-	m := sized(newModel(context.Background(), tmux.New(fake), RunOptions{StartInTmux: true, NoIcons: true, Theme: theme.Default()}), 80, 24)
-
-	out, _ := m.Update(key("2"))
-	m = out.(model)
-	if m.mode != sessionsMode {
-		t.Fatalf("expected sessionsMode after '2', got %v", m.mode)
-	}
-
-	out, _ = m.Update(key("1"))
-	m = out.(model)
-	if m.action.Kind != ActionAttachSession {
-		t.Fatalf("expected ActionAttachSession, got %+v", m.action)
-	}
-	// The Action carries a full identity, not a name: it has to survive Bubble
-	// Tea's teardown before anything acts on it.
-	if m.action.Session.ID != "$1" || m.action.Session.Name != "alpha" {
-		t.Errorf("expected identity $1/alpha, got %+v", m.action.Session)
-	}
-	if m.action.Session.Generation.PID != "123" || m.action.Session.Generation.StartTime != "456" {
-		t.Errorf("action identity is not generation-qualified: %+v", m.action.Session.Generation)
-	}
-}
-
-func TestCheatFromMenu(t *testing.T) {
-	m := sized(newModel(context.Background(), tmux.New(&exec.FakeRunner{}), RunOptions{StartInTmux: true, NoIcons: true, Theme: theme.Default()}), 80, 24)
-	out, _ := m.Update(key("6")) // Cheatsheet
-	m = out.(model)
-	if m.mode != cheatMode {
-		t.Fatalf("expected cheatMode after '6', got %v", m.mode)
-	}
-	if !strings.Contains(m.View().Content, "pane") {
-		t.Errorf("cheat view should explain 'pane'")
-	}
-}
-
-func TestCheatsheetContent(t *testing.T) {
-	cs := Cheatsheet(true, theme.Default().Styles())
-	for _, want := range []string{"session", "window", "pane", "prefix |", "Ctrl+Space"} {
-		if !strings.Contains(cs, want) {
-			t.Errorf("cheatsheet missing %q", want)
-		}
-	}
-}
-
-func TestKillOthersEntersConfirm(t *testing.T) {
-	// "2" → Sessions (one session via fake), then "K" → kill-others confirm form
-	// with the right pending op + target. (Driving the huh form to completion is
-	// out of scope; this locks the wiring.)
-	rows := oneSessionRow + "\n" + "123" + sep + "456" + sep + "$2" + sep + "beta" + sep +
-		"1" + sep + "0" + sep + "1700000001" + sep + "/tmp"
-	fake := &exec.FakeRunner{RunFunc: func(_ string, _ []string) (string, error) {
-		return rows, nil
-	}}
-	m := sized(newModel(context.Background(), tmux.New(fake), RunOptions{StartInTmux: true, NoIcons: true, Theme: theme.Default()}), 80, 24)
-
-	out, _ := m.Update(key("2"))
-	m = out.(model)
-	// Pin the target: K keeps the selected session, and the identity check below reads alpha.
-	m.l.Select(indexOfSession(m, "alpha"))
-	out, _ = m.Update(key("K"))
-	m = out.(model)
-
-	if m.mode != formMode {
-		t.Fatalf("expected formMode after 'K', got %v", m.mode)
-	}
-	if m.pendingOp != opKillOthers {
-		t.Errorf("expected opKillOthers, got %v", m.pendingOp)
-	}
-	// The confirmation holds the identity, not the name — the prompt the
-	// operator reads and the object the kill lands on must be the same thing.
-	if m.pendingSession.ID != "$1" || m.pendingSession.Name != "alpha" {
-		t.Errorf("expected pending identity $1/alpha, got %+v", m.pendingSession)
-	}
-	if m.pendingSession.Generation.PID == "" {
-		t.Error("pending identity is not generation-qualified; a restart between confirm and act would go unnoticed")
-	}
-	if !strings.Contains(m.View().Content, "alpha") {
-		t.Error("the confirmation prompt should still render the session NAME")
-	}
-}
-
-func TestLastFromMenu(t *testing.T) {
-	m := sized(newModel(context.Background(), tmux.New(&exec.FakeRunner{}), RunOptions{StartInTmux: true, NoIcons: true, Theme: theme.Default()}), 80, 24)
-	out, _ := m.Update(key("5")) // Last
-	m = out.(model)
-	if m.action.Kind != ActionLast {
-		t.Errorf("expected ActionLast, got %+v", m.action)
-	}
-}
-
-func TestEscFromSubscreenReturnsToMenu(t *testing.T) {
-	m := sized(newModel(context.Background(), tmux.New(&exec.FakeRunner{}), RunOptions{StartInTmux: true, NoIcons: true, Theme: theme.Default()}), 80, 24)
-	out, _ := m.Update(key("3")) // Windows
-	m = out.(model)
-	if m.mode != windowsMode {
-		t.Fatalf("expected windowsMode, got %v", m.mode)
-	}
-	out, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
-	m = out.(model)
-	if m.mode != menuMode {
-		t.Errorf("esc should return to menu, got %v", m.mode)
-	}
-}
-
 // TestBackgroundColorMsgRepaintsStyles pins the Init probe's one consumer:
 // receiving a BackgroundColorMsg must actually flip the rendered palette, not
 // just record the bit. theme.Artificer's accent hex differs between dark
@@ -173,7 +43,7 @@ func TestEscFromSubscreenReturnsToMenu(t *testing.T) {
 // difference directly — this would stay green even if WithDark's return value
 // were silently dropped instead of reassigned onto m.theme/m.styles.
 func TestBackgroundColorMsgRepaintsStyles(t *testing.T) {
-	m := sized(newModel(context.Background(), tmux.New(&exec.FakeRunner{}), RunOptions{StartInTmux: true, NoIcons: true, Theme: theme.Default()}), 80, 24)
+	m := sized(newModel(context.Background(), RunOptions{Hub: frameHub(), NoIcons: true, Theme: theme.Default()}), 80, 24)
 	before := m.View().Content
 
 	out, _ := m.Update(tea.BackgroundColorMsg{Color: color.White})
@@ -192,14 +62,14 @@ func TestBackgroundColorMsgRepaintsStyles(t *testing.T) {
 // module ("doctor") and one with a NeedsArgs leaf ("pr").
 func hubTestModel() model {
 	hub := []HubEntry{
-		{Name: "tmux", Short: "sessions, windows, tree", Core: true, Key: 1},
+		{Name: "audit", Short: "check every clone", Core: true, Key: 1},
 		{Name: "doctor", Short: "health check", Core: false, Key: 2},
 		{Name: "pr", Short: "review a PR", Core: true, Key: 3, Leaves: []HubLeaf{
 			{Name: "pr", Short: "review a PR", Use: "pr <ref>", NeedsArgs: true, Self: true},
 			{Name: "list", Short: "list sessions", Use: "list"},
 		}},
 	}
-	return sized(newModel(context.Background(), tmux.New(&exec.FakeRunner{}), RunOptions{Hub: hub, Theme: theme.Default()}), 80, 24)
+	return sized(newModel(context.Background(), RunOptions{Hub: hub, Theme: theme.Default()}), 80, 24)
 }
 
 func TestHub_StartsInHubMode(t *testing.T) {
@@ -218,37 +88,6 @@ func TestHub_EscQuits(t *testing.T) {
 	}
 	if cmd == nil {
 		t.Error("esc from hubMode should return tea.Quit, got nil cmd")
-	}
-}
-
-// TestTmuxRowEntersMenuModeUnchanged pins the special case: selecting the
-// hub's tmux row opens today's tmux jumper (menuMode) rather than a leaves
-// list.
-func TestTmuxRowEntersMenuModeUnchanged(t *testing.T) {
-	m := hubTestModel() // tmux is index 0
-	out, _ := m.Update(key("1"))
-	m = out.(model)
-	if m.mode != menuMode {
-		t.Fatalf("selecting the tmux hub row should enter menuMode, got %v", m.mode)
-	}
-}
-
-// TestMenuEscReturnsToHub pins the changed esc semantics: menuMode's esc now
-// goes to the hub rather than quitting.
-func TestMenuEscReturnsToHub(t *testing.T) {
-	m := hubTestModel()
-	out, _ := m.Update(key("1")) // tmux row -> menuMode
-	m = out.(model)
-	if m.mode != menuMode {
-		t.Fatalf("expected menuMode, got %v", m.mode)
-	}
-	out, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
-	m = out.(model)
-	if m.mode != hubMode {
-		t.Errorf("esc from menuMode should return to hubMode, got %v", m.mode)
-	}
-	if cmd != nil {
-		t.Error("esc from menuMode should not quit")
 	}
 }
 
@@ -308,8 +147,7 @@ func TestHub_LeafRunsWithFullArgv(t *testing.T) {
 	}
 }
 
-// TestLeavesEscReturnsToHub pins leavesMode's esc target: back to the hub,
-// not menuMode.
+// TestLeavesEscReturnsToHub pins leavesMode's esc target: back to the hub.
 func TestLeavesEscReturnsToHub(t *testing.T) {
 	m := hubTestModel()
 	out, _ := m.Update(key("3")) // pr row -> leavesMode
@@ -321,53 +159,6 @@ func TestLeavesEscReturnsToHub(t *testing.T) {
 	}
 	if cmd != nil {
 		t.Error("esc from leavesMode should not quit")
-	}
-}
-
-func TestSessionItemNarrowDropsMetadata(t *testing.T) {
-	// Narrow rows (iPhone/Termius) must drop the windows/path metadata column;
-	// wide rows must include it.
-	it := sessionItem{s: tmux.Session{Name: "alpha", Windows: 3, Path: "/Users/cam/x"}}
-	wide := it.render(0, false, false, 80, 12, asciiGlyphs, theme.Default().Styles())
-	narrow := it.render(0, false, true, 80, 12, asciiGlyphs, theme.Default().Styles())
-
-	if !strings.Contains(wide, "/Users/cam/x") {
-		t.Errorf("wide row should include the path: %q", wide)
-	}
-	if strings.Contains(narrow, "/Users/cam/x") {
-		t.Errorf("narrow row must drop the path: %q", narrow)
-	}
-	if !strings.Contains(narrow, "alpha") {
-		t.Errorf("narrow row must still show the name: %q", narrow)
-	}
-}
-
-// TestMenuActivatesFilteredRow pins #496: with a filter applied, the raw list
-// index is a position in the FILTERED rows, so menuMode must act on the
-// selected item, not on its index. Filtering to "Last" leaves one row at
-// filtered index 0 — which the raw-index switch read as Pick.
-func TestMenuActivatesFilteredRow(t *testing.T) {
-	m := sized(newModel(context.Background(), tmux.New(&exec.FakeRunner{}), RunOptions{StartInTmux: true, NoIcons: true, Theme: theme.Default()}), 80, 24)
-	m.l.SetFilterText("Last")
-	if got := len(m.l.VisibleItems()); got != 1 {
-		t.Fatalf("filter left %d rows, want 1", got)
-	}
-	out, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-	m = out.(model)
-	if m.action.Kind != ActionLast {
-		t.Errorf("enter on the filtered Last row: action = %+v, mode = %v; want ActionLast", m.action, m.mode)
-	}
-}
-
-// TestMenuDigitBeyondFilteredRowsIsIgnored: with a filter leaving one row, a
-// digit past it must do nothing rather than select a hidden row.
-func TestMenuDigitBeyondFilteredRowsIsIgnored(t *testing.T) {
-	m := sized(newModel(context.Background(), tmux.New(&exec.FakeRunner{}), RunOptions{StartInTmux: true, NoIcons: true, Theme: theme.Default()}), 80, 24)
-	m.l.SetFilterText("Last")
-	out, _ := m.Update(key("3"))
-	m = out.(model)
-	if m.action.Kind != 0 || m.mode != menuMode {
-		t.Errorf("digit 3 with one visible row: action = %+v, mode = %v; want no action, still in the menu", m.action, m.mode)
 	}
 }
 
@@ -384,7 +175,7 @@ func nestedHubModel() model {
 			}},
 		}},
 	}
-	return sized(newModel(context.Background(), tmux.New(&exec.FakeRunner{}), RunOptions{Hub: hub, Theme: theme.Default()}), 80, 24)
+	return sized(newModel(context.Background(), RunOptions{Hub: hub, Theme: theme.Default()}), 80, 24)
 }
 
 // TestHub_NestedGroupOpensItsLeaves pins #916: selecting a group leaf opens
@@ -473,7 +264,7 @@ func TestHub_ChildNamedLikeItsParent(t *testing.T) {
 	}
 
 	hub := []HubEntry{{Name: "pr", Short: "review a PR", Core: true, Key: 1, Leaves: []HubLeaf{self, child}}}
-	m := sized(newModel(context.Background(), tmux.New(&exec.FakeRunner{}), RunOptions{Hub: hub, Theme: theme.Default()}), 80, 24)
+	m := sized(newModel(context.Background(), RunOptions{Hub: hub, Theme: theme.Default()}), 80, 24)
 	out, _ := m.Update(key("1"))
 	m = out.(model)
 	out, _ = choose(m, "2") // the child group named pr
@@ -487,7 +278,7 @@ func TestHub_ChildNamedLikeItsParent(t *testing.T) {
 		t.Errorf("nested verb = %+v, want ActionRunVerb [pr pr run]", m.action)
 	}
 
-	m = sized(newModel(context.Background(), tmux.New(&exec.FakeRunner{}), RunOptions{Hub: hub, Theme: theme.Default()}), 80, 24)
+	m = sized(newModel(context.Background(), RunOptions{Hub: hub, Theme: theme.Default()}), 80, 24)
 	out, _ = m.Update(key("1"))
 	m = out.(model)
 	out, _ = choose(m, "2")
@@ -504,87 +295,4 @@ func TestHub_ChildNamedLikeItsParent(t *testing.T) {
 func choose(m model, digit string) (tea.Model, tea.Cmd) {
 	out, _ := m.Update(key(digit))
 	return out.(model).Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-}
-
-// TestScopedMenuQuitsOnBack pins forgectl#1100: `forgectl tmux` opens the
-// menu directly, so q and esc leave the program; they must not land in a
-// hub the user never opened. From the hub's own tmux row they still back out
-// to the hub.
-//
-// Mutation that turns it red: drop the m.scoped check in the menuMode arm of
-// the q/esc handler.
-func TestScopedMenuQuitsOnBack(t *testing.T) {
-	for _, key := range []tea.KeyPressMsg{{Code: 'q', Text: "q"}, {Code: tea.KeyEscape}} {
-		m := sized(newModel(context.Background(), tmux.New(&exec.FakeRunner{}), RunOptions{StartInTmux: true, NoIcons: true, Theme: theme.Default()}), 80, 24)
-		if !strings.Contains(m.footerView(), "q/esc quit") {
-			t.Errorf("scoped menu footer = %q, want q/esc quit", m.footerView())
-		}
-		_, cmd := m.Update(key)
-		if cmd == nil {
-			t.Fatalf("%v: no command, want tea.Quit", key)
-		}
-		if _, ok := cmd().(tea.QuitMsg); !ok {
-			t.Errorf("%v: command did not quit", key)
-		}
-	}
-	// Unscoped: the menu reached from the hub backs out to the hub.
-	m := sized(newModel(context.Background(), tmux.New(&exec.FakeRunner{}), RunOptions{NoIcons: true, Theme: theme.Default()}), 80, 24)
-	m.toMenu()
-	out, _ := m.Update(tea.KeyPressMsg{Code: 'q', Text: "q"})
-	if got := out.(model).mode; got != hubMode {
-		t.Errorf("unscoped menu q → mode %v, want hubMode", got)
-	}
-}
-
-// TestKillOthersConfirmNamesTargets pins #1114: the hub's kill-others confirm
-// names the sessions it will kill (as `tmux kill --others` does) and says esc
-// cancels.
-func TestKillOthersConfirmNamesTargets(t *testing.T) {
-	rows := oneSessionRow + "\n" + "123" + sep + "456" + sep + "$2" + sep + "beta" + sep +
-		"1" + sep + "0" + sep + "1700000001" + sep + "/tmp"
-	fake := &exec.FakeRunner{RunFunc: func(_ string, _ []string) (string, error) { return rows, nil }}
-	m := sized(newModel(context.Background(), tmux.New(fake), RunOptions{StartInTmux: true, NoIcons: true, Theme: theme.Default()}), 80, 24)
-
-	out, _ := m.Update(key("2"))
-	m = out.(model)
-	// Sessions sort order is not pinned here; keep whichever is selected.
-	sel := m.l.SelectedItem().(sessionItem).s.Name
-	other := map[string]string{"alpha": "beta", "beta": "alpha"}[sel]
-	out, _ = m.Update(key("K"))
-	m = out.(model)
-
-	view := m.View().Content
-	for _, want := range []string{`Keep "` + sel + `"`, `"` + other + `"`, "esc to cancel"} {
-		if !strings.Contains(view, want) {
-			t.Errorf("kill-others confirm missing %q in:\n%s", want, view)
-		}
-	}
-	if strings.Contains(view, "ALL") {
-		t.Errorf("kill-others confirm still says ALL:\n%s", view)
-	}
-}
-
-// TestKillOthersNoOthersSkipsConfirm: with one session there is nothing to
-// kill, so the hub says so instead of prompting about zero sessions.
-func TestKillOthersNoOthersSkipsConfirm(t *testing.T) {
-	fake := &exec.FakeRunner{RunFunc: func(_ string, _ []string) (string, error) { return oneSessionRow, nil }}
-	m := sized(newModel(context.Background(), tmux.New(fake), RunOptions{StartInTmux: true, NoIcons: true, Theme: theme.Default()}), 80, 24)
-	out, _ := m.Update(key("2"))
-	out, _ = out.(model).Update(key("K"))
-	got := out.(model)
-	if got.mode == formMode {
-		t.Fatalf("K with no other sessions opened a confirm:\n%s", got.View().Content)
-	}
-	if !strings.Contains(got.status, "no other sessions") {
-		t.Errorf("status = %q, want a no-other-sessions note", got.status)
-	}
-}
-
-func indexOfSession(m model, name string) int {
-	for i, li := range m.l.Items() {
-		if it, ok := li.(sessionItem); ok && it.s.Name == name {
-			return i
-		}
-	}
-	return 0
 }

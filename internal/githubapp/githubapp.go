@@ -1,5 +1,5 @@
 // Package githubapp mints and revokes GitHub App installation tokens for
-// drain workers (openspec/changes/worker-github-app).
+// workers (openspec/changes/worker-github-app).
 //
 // The App's private key is read from the login keychain, where it is stored
 // base64-encoded (`security find-generic-password -w` prints a multi-line

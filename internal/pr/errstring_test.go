@@ -202,7 +202,7 @@ func TestPinnedProtocols_RenderErrorsSafely(t *testing.T) {
 // Mutation that turns it red: in pruneOne, render the removal error as
 // termsafe.SafeLine(rerr.Error()) again (Prune panics).
 func TestPrune_APanickingRereadErrorIsRenderedSafely(t *testing.T) {
-	c := pruneClient(t, repairRunner(nil))
+	c := pruneClient(t, capRunner())
 	path := seedAside(t, c, "o-r-1-1.json", 60*24*time.Hour, []byte("{not json"))
 	original := readAsideBytes
 	t.Cleanup(func() { readAsideBytes = original })

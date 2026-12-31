@@ -10,9 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/theme"
-	"github.com/cameronsjo/forgectl/internal/tmux"
 )
 
 // frameHub is a hub shaped like the real one (forgectl#1074): five pinned
@@ -25,7 +23,7 @@ func frameHub() []HubEntry {
 		{Name: "docs", Short: "Local markdown reader — render + serve an indexed doc set over loopback HTTP", Key: 1, Leaves: []HubLeaf{{Name: "list", Short: "List the indexed docs", Use: "list"}}},
 		{Name: "pr", Short: "Clean-room review of a pull request", Use: "pr <ref>", Key: 2},
 		{Name: "projects", Short: "Find and open projects across local, GitHub, and Gitea (clones on demand)", Key: 3, Leaves: []HubLeaf{{Name: "open", Short: "Open a project", Use: "open"}}},
-		{Name: "tmux", Short: "Wrangle tmux sessions, windows, and panes", Key: 4},
+		{Name: "audit", Short: "Check every clone for missing standard files", Key: 4},
 		{Name: "sessions", Short: "Sync local session ledgers into the operational concordance and query it", Key: 5, Leaves: []HubLeaf{{Name: "sync", Short: "Sync ledgers", Use: "sync"}}},
 		{Name: "recent", Heading: true},
 		{Name: "desk", Short: "Operator queue: scripts Claude stages for you to approve and run", Argv: []string{"desk"}},
@@ -44,16 +42,16 @@ func frameHub() []HubEntry {
 			{Name: "net", Short: "Check cached reachability of the configured probe endpoint"},
 		}},
 		{Name: "setup", Short: "doctor · config · init · update · upgrade · bench · theme · ghostty · herdr", Key: 9, Members: []HubEntry{
-			{Name: "doctor", Short: "Check the whole workbench is wired: claude, tmux, ghostty, gh, config, the local bench, and forgectl itself"},
+			{Name: "doctor", Short: "Check the whole workbench is wired: claude, ghostty, gh, config, the local bench, and forgectl itself"},
 			{Name: "config", Short: "Show the active configuration and config file path"},
 		}},
 	}
 }
 
 func frameModel(w, h int) model {
-	return sized(newModel(context.Background(), tmux.New(&exec.FakeRunner{}), RunOptions{
+	return sized(newModel(context.Background(), RunOptions{
 		Hub:     frameHub(),
-		Header:  HubHeader{Project: "forgectl", Branch: "main", HasTmux: true, TmuxSessions: 2, HasReviews: true},
+		Header:  HubHeader{Project: "forgectl", Branch: "main", HasReviews: true, ReviewsRunning: 2},
 		NoIcons: true,
 		Theme:   theme.Default(),
 	}), w, h)
@@ -173,7 +171,7 @@ func TestFitHints(t *testing.T) {
 // the frames use: none may overflow, so none ends mid-word.
 func TestHubFooterFitsEveryScreen(t *testing.T) {
 	for _, w := range []int{40, 80, 100, 160} {
-		for _, md := range []mode{hubMode, areaMode, leavesMode, menuMode, sessionsMode, pickMode, windowsMode, treeMode, cheatMode, formMode} {
+		for _, md := range []mode{hubMode, areaMode, leavesMode} {
 			m := frameModel(w, 24)
 			m.mode = md
 			footer := ansi.Strip(m.footerView())
@@ -263,25 +261,13 @@ func TestHubSearchNumbersByPosition(t *testing.T) {
 // TestHubRowsDrawBeforeASize pins that a frame drawn before the first
 // WindowSizeMsg still names its rows: width 0 means no size yet, not no room.
 func TestHubRowsDrawBeforeASize(t *testing.T) {
-	m := newModel(context.Background(), tmux.New(&exec.FakeRunner{}), RunOptions{Hub: frameHub(), NoIcons: true, Theme: theme.Default()})
+	m := newModel(context.Background(), RunOptions{Hub: frameHub(), NoIcons: true, Theme: theme.Default()})
 	m.l.SetSize(0, 30)
 	got := ansi.Strip(m.l.View())
 	for _, want := range []string{"docs", "recent", "agents ›"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("unsized frame lacks %q:\n%s", want, got)
 		}
-	}
-}
-
-// TestHubTmuxMenuGetsTheFullHeight pins that leaving the hub for the tmux
-// jumper sizes the list for the jumper's own chrome, not the hub's detail
-// block.
-func TestHubTmuxMenuGetsTheFullHeight(t *testing.T) {
-	m := frameModel(80, 24)
-	out, _ := m.Update(key("4")) // tmux
-	m = out.(model)
-	if want := 24 - 4; m.mode != menuMode || m.l.Height() != want {
-		t.Errorf("tmux menu: mode=%v list height %d, want menuMode with %d", m.mode, m.l.Height(), want)
 	}
 }
 
@@ -350,7 +336,7 @@ func TestHubSearchSaysWhenNothingMatches(t *testing.T) {
 // argument shows its description like any row; its usage is on the "$" line.
 func TestHubLeafRowsShowTheirDescription(t *testing.T) {
 	it := leafItem{leaf: HubLeaf{Name: "attach", Short: "Jump to a review window", Use: "attach <breadcrumb>", NeedsArgs: true}}
-	if got := ansi.Strip(it.render(0, false, false, 80, 10, asciiGlyphs, theme.Default().Styles())); !strings.Contains(got, "Jump to a review window") || strings.Contains(got, "<breadcrumb>") {
+	if got := ansi.Strip(it.render(0, false, 80, 10, theme.Default().Styles())); !strings.Contains(got, "Jump to a review window") || strings.Contains(got, "<breadcrumb>") {
 		t.Errorf("leaf row = %q, want its description and not its usage", got)
 	}
 }
@@ -413,19 +399,19 @@ func TestHubCursorStaysOnTheAreaRow(t *testing.T) {
 }
 
 // TestHubFilterPromptBelongsToItsScreen pins that the list's prompt is set
-// for each screen's own "/": a hub search leaves no "Search all:" behind on
-// the tmux screens.
+// for each screen's own "/": a hub search leaves no search prompt behind on
+// an area's list.
 func TestHubFilterPromptBelongsToItsScreen(t *testing.T) {
 	m := frameModel(80, 24)
 	m = typeInto(m, "/")
 	m, _ = press(m, tea.KeyEscape)
-	m, _ = press(m, '4') // tmux
-	if m.mode != menuMode {
-		t.Fatalf("4 did not open the tmux screen: mode=%v", m.mode)
+	m, _ = press(m, '7') // repos
+	if m.mode != areaMode {
+		t.Fatalf("7 did not open the repos area: mode=%v", m.mode)
 	}
 	m = typeInto(m, "/")
-	if got := m.l.FilterInput.Prompt; got != filterPrompt {
-		t.Errorf("tmux screen prompt after a hub search = %q, want %q", got, filterPrompt)
+	if got := m.l.FilterInput.Prompt; got != "Filter repos: " {
+		t.Errorf("area prompt after a hub search = %q, want its own", got)
 	}
 }
 
@@ -446,9 +432,9 @@ func TestTopEntries(t *testing.T) {
 	}{
 		{0, names(all)},
 		{len(all), names(all)},
-		{10, "docs,pr,projects,tmux,sessions,areas · 8 commands,agents,repos,shell,setup"},
-		{9, "docs,pr,projects,tmux,sessions,agents,repos,shell,setup"},
-		{4, "docs,pr,projects,tmux,sessions,agents,repos,shell,setup"},
+		{10, "docs,pr,projects,audit,sessions,areas · 8 commands,agents,repos,shell,setup"},
+		{9, "docs,pr,projects,audit,sessions,agents,repos,shell,setup"},
+		{4, "docs,pr,projects,audit,sessions,agents,repos,shell,setup"},
 	}
 	for _, c := range cases {
 		if got := names(topEntries(all, c.rows)); got != c.want {
@@ -501,7 +487,7 @@ func TestHubPickerCancelKeepsTheRecentRow(t *testing.T) {
 			hub[i] = HubEntry{Name: "pr reviewed", Short: "mark a PR reviewed", Use: "reviewed <ref>", Argv: []string{"pr", "reviewed"}, NeedsArgs: true}
 		}
 	}
-	m := sized(newModel(context.Background(), tmux.New(&exec.FakeRunner{}), RunOptions{Hub: hub, NoIcons: true, Theme: theme.Default()}), 80, 24)
+	m := sized(newModel(context.Background(), RunOptions{Hub: hub, NoIcons: true, Theme: theme.Default()}), 80, 24)
 	m.selectRow("pr reviewed")
 	m, _ = press(m, tea.KeyEnter)
 	if m.picker == nil {
@@ -524,7 +510,7 @@ func TestHubOptionalArgumentRowsRunBare(t *testing.T) {
 		{Name: "copy", Short: "copy two", Use: "copy <from> <to>", NeedsArgs: true},
 	}}}
 	start := func(row int) model {
-		m := sized(newModel(context.Background(), tmux.New(&exec.FakeRunner{}), RunOptions{Hub: hub, NoIcons: true, Theme: theme.Default()}), 80, 24)
+		m := sized(newModel(context.Background(), RunOptions{Hub: hub, NoIcons: true, Theme: theme.Default()}), 80, 24)
 		m, _ = press(m, '1')
 		out, _ := m.Update(key(fmt.Sprint(row)))
 		return out.(model)
@@ -577,9 +563,8 @@ func TestHubSearchFindsSubcommands(t *testing.T) {
 	}
 }
 
-// TestHubEscKeepsTheRow pins two esc paths that return to a list: clearing
-// a filter keeps the cursor on the row it was on, and leaving the tmux
-// screen lands on the tmux row.
+// TestHubEscKeepsTheRow pins the esc paths that return to a list: clearing a
+// filter keeps the cursor on the row it was on.
 func TestHubEscKeepsTheRow(t *testing.T) {
 	m := frameModel(80, 24)
 	m, _ = press(m, '7') // repos
@@ -596,13 +581,6 @@ func TestHubEscKeepsTheRow(t *testing.T) {
 	m, _ = press(m, tea.KeyEscape)
 	if got := m.selectedName(); m.mode != hubMode || got != "agents" {
 		t.Errorf("cancelled search from agents: mode=%v cursor=%q, want agents", m.mode, got)
-	}
-
-	m = frameModel(80, 24)
-	m, _ = press(m, '4')
-	m, _ = press(m, tea.KeyEscape)
-	if got := m.selectedName(); m.mode != hubMode || got != "tmux" {
-		t.Errorf("esc from the tmux screen: mode=%v cursor=%q, want tmux", m.mode, got)
 	}
 }
 

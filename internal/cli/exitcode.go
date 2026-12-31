@@ -81,6 +81,18 @@ func chainAs[T any](err error, target *T) (found bool) {
 	return errors.As(err, target)
 }
 
+// chainIs is errors.Is with chainAs's panic guard.
+func chainIs(err, target error) (found bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Debug("Error chain walk panicked; treating the target as absent.",
+				"error_type", fmt.Sprintf("%T", err), "target_type", fmt.Sprintf("%T", target), "panic_type", fmt.Sprintf("%T", r))
+			found = false
+		}
+	}()
+	return errors.Is(err, target)
+}
+
 // exitClass is one of the classes in the exit-code table (ADR-0015,
 // forgectl#1085). A verb names a class, never a number, so the table lives in
 // one place.

@@ -19,6 +19,8 @@ func writeConfig(t *testing.T, body string) string {
 
 func TestCheckSyncthingFolders(t *testing.T) {
 	home := "/Users/fake"
+	t.Setenv("CADENCE_STATE_HOME", "")
+	t.Setenv("XDG_STATE_HOME", "")
 	tests := []struct {
 		name       string
 		xml        string
@@ -37,12 +39,32 @@ func TestCheckSyncthingFolders(t *testing.T) {
 		{
 			name:       "ancestor share fails (syncs the JSONL just as surely)",
 			xml:        `<configuration><folder id="bad" path="~/.claude"></folder></configuration>`,
-			violations: 2, // covers both metrics and cadence/sessions
+			violations: 3, // metrics, cadence/metrics, cadence/sessions
 		},
 		{
 			name:       "descendant share fails",
 			xml:        `<configuration><folder id="bad" path="~/.claude/cadence/sessions/evidence"></folder></configuration>`,
 			violations: 1,
+		},
+		{
+			name:       "journal state folder fails",
+			xml:        `<configuration><folder id="bad" path="~/.local/state/cadence/sessions"></folder></configuration>`,
+			violations: 1,
+		},
+		{
+			name:       "ancestor of the state folder fails",
+			xml:        `<configuration><folder id="bad" path="~/.local/state"></folder></configuration>`,
+			violations: 2, // metrics and sessions
+		},
+		{
+			name:       "filesystem root fails",
+			xml:        `<configuration><folder id="bad" path="/"></folder></configuration>`,
+			violations: 5,
+		},
+		{
+			name:       "sibling state folder passes",
+			xml:        `<configuration><folder id="m" path="~/.local/state/astrolabe"></folder></configuration>`,
+			violations: 0,
 		},
 		{
 			name: "defaults template folder is structurally excluded",
@@ -60,7 +82,7 @@ func TestCheckSyncthingFolders(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := CheckSyncthingFolders(writeConfig(t, tt.xml), home)
+			got, err := CheckSyncthingFolders(writeConfig(t, tt.xml), home, "")
 			if err != nil {
 				t.Fatalf("check: %v", err)
 			}
@@ -71,8 +93,35 @@ func TestCheckSyncthingFolders(t *testing.T) {
 	}
 }
 
+func TestCheckSyncthingFoldersFindsTheStateFolder(t *testing.T) {
+	tests := []struct {
+		name, cadence, xdg, metricsDir, share string
+		want                                  int
+	}{
+		{name: "XDG_STATE_HOME", xdg: "/data/state", share: "/data/state/cadence/sessions", want: 1},
+		{name: "CADENCE_STATE_HOME wins", cadence: "/data/cadence", xdg: "/data/state", share: "/data/cadence/sessions", want: 1},
+		{name: "relative values fall back to the home default", cadence: "cadence", xdg: "state", share: "~/.local/state/cadence/sessions", want: 1},
+		{name: "the default is not forbidden when overridden", xdg: "/data/state", share: "~/.local/state/cadence/sessions", want: 0},
+		{name: "configured metrics folder", metricsDir: "/ledgers", share: "/ledgers", want: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("CADENCE_STATE_HOME", tt.cadence)
+			t.Setenv("XDG_STATE_HOME", tt.xdg)
+			cfg := writeConfig(t, `<configuration><folder id="s" path="`+tt.share+`"></folder></configuration>`)
+			got, err := CheckSyncthingFolders(cfg, "/Users/fake", tt.metricsDir)
+			if err != nil {
+				t.Fatalf("check: %v", err)
+			}
+			if len(got) != tt.want {
+				t.Errorf("got %d violations %v, want %d", len(got), got, tt.want)
+			}
+		})
+	}
+}
+
 func TestCheckSyncthingFoldersParseError(t *testing.T) {
-	_, err := CheckSyncthingFolders(writeConfig(t, "not xml at all <"), "/Users/fake")
+	_, err := CheckSyncthingFolders(writeConfig(t, "not xml at all <"), "/Users/fake", "")
 	if err == nil {
 		t.Fatal("expected a parse error to surface (Sync fails open on it, but the error must exist)")
 	}

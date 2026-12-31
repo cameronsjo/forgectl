@@ -7,14 +7,15 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
-var exitLineRe = regexp.MustCompile(`^EXIT=(-?[0-9]{1,9})$`)
+var exitLineRe = lazyregexp.New(`^EXIT=(-?[0-9]{1,9})$`)
 
 // Scan reads the queue. It is not read-only, by design: it fixes the hash of
 // a hand-dropped pending item the first time it sees it, and moves a pending
@@ -26,6 +27,61 @@ func (d *Desk) Scan() (*Snapshot, error) {
 	now := d.now().UTC()
 	snap := &Snapshot{Dir: d.path, Taken: now}
 
+	pending, inRunning, runningEntries, err := d.scanPendingAndRunning(now)
+	if err != nil {
+		return nil, err
+	}
+	snap.Pending = pending
+	for _, e := range runningEntries {
+		name, kind, ok := kindOfFile(e.Name())
+		if !ok {
+			continue
+		}
+		inRunning[name] = true
+		snap.Running = append(snap.Running, d.runningItem(name, kind))
+	}
+
+	if snap.Done, err = d.doneItems(inRunning); err != nil {
+		return nil, err
+	}
+
+	if snap.Skipped, err = d.skippedItems(); err != nil {
+		return nil, err
+	}
+
+	slices.SortFunc(snap.Pending, compareItemsByNumber)
+	slices.SortFunc(snap.Running, compareItemsByNumber)
+	slices.SortFunc(snap.Skipped, compareItemsByNumber)
+	slices.SortFunc(snap.Done, func(a, b Item) int { // most recent first
+		if c := b.Ended.Compare(a.Ended); c != 0 {
+			return c
+		}
+		return -compareItemsByNumber(a, b)
+	})
+	return snap, nil
+}
+
+func compareItemsByNumber(a, b Item) int {
+	if c := a.Number - b.Number; c != 0 {
+		return c
+	}
+	return strings.Compare(a.Name, b.Name)
+}
+
+// ScanPending reads only pending/ (corroborated against running/ names and
+// direct name lookups in done/ for any pending items), skipping full directory
+// scans and file reads of historical done/ and skipped/ items. Its items and
+// states match Scan().Pending.
+func (d *Desk) ScanPending() ([]Item, error) {
+	pending, _, _, err := d.scanPendingAndRunning(d.now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(pending, compareItemsByNumber)
+	return pending, nil
+}
+
+func (d *Desk) scanPendingAndRunning(now time.Time) (pendingItems []Item, inRunning map[string]bool, runningEntries []fs.DirEntry, err error) {
 	// An item moved to skipped/ as changed has left pending/, so the hook
 	// hears of it once the scan is done: a hook that scans again must not
 	// run in the middle of this one.
@@ -39,14 +95,14 @@ func (d *Desk) Scan() (*Snapshot, error) {
 	// running/ is listed before pending/, so a waiting item whose name a run
 	// holds is seen as such (forgectl#1157), and again after it, so an item
 	// claimed between the two listings is still shown, as running.
-	inRunning, err := d.runningNames()
+	inRunning, err = d.runningNames()
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 
 	pending, err := d.list(DirPending)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	for _, e := range pending {
 		name, kind, ok := kindOfFile(e.Name())
@@ -55,7 +111,7 @@ func (d *Desk) Scan() (*Snapshot, error) {
 		}
 		it, gone, err := d.sight(name, kind, now)
 		if err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
 		if gone {
 			changed = append(changed, it.Meta)
@@ -64,56 +120,124 @@ func (d *Desk) Scan() (*Snapshot, error) {
 		if it.State == StateWaiting {
 			d.hold(&it, inRunning[name])
 		}
-		snap.Pending = append(snap.Pending, it)
+		pendingItems = append(pendingItems, it)
 	}
 
 	afterPendingScan()
-	running, err := d.list(DirRunning)
+	runningEntries, err = d.list(DirRunning)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	claimedSince := map[string]bool{}
-	for _, e := range running {
-		name, kind, ok := kindOfFile(e.Name())
+	for _, e := range runningEntries {
+		name, _, ok := kindOfFile(e.Name())
 		if !ok {
 			continue
 		}
 		if !inRunning[name] {
 			claimedSince[name] = true
 		}
-		inRunning[name] = true
-		snap.Running = append(snap.Running, d.runningItem(name, kind))
 	}
 	// An item claimed after it was read from pending/ is listed once, as
 	// running.
 	if len(claimedSince) > 0 {
-		snap.Pending = slices.DeleteFunc(snap.Pending, func(it Item) bool { return claimedSince[it.Name] })
+		pendingItems = slices.DeleteFunc(pendingItems, func(it Item) bool { return claimedSince[it.Name] })
 	}
+	return pendingItems, inRunning, runningEntries, nil
+}
 
-	if snap.Done, err = d.doneItems(inRunning); err != nil {
-		return nil, err
+// firstKindInDir returns the first protocol item kind present in sub under
+// alphabetical filename order (.manifest before .sh, matching fs.ReadDir).
+func (d *Desk) firstKindInDir(sub, name string) (Kind, bool) {
+	if !ValidName(name) {
+		return "", false
 	}
-
-	if snap.Skipped, err = d.skippedItems(); err != nil {
-		return nil, err
-	}
-
-	byNumber := func(a, b Item) int {
-		if c := a.Number - b.Number; c != 0 {
-			return c
+	for _, k := range [...]Kind{KindBatch, KindScript} {
+		if d.exists(path.Join(sub, name+k.Ext())) {
+			return k, true
 		}
-		return strings.Compare(a.Name, b.Name)
 	}
-	slices.SortFunc(snap.Pending, byNumber)
-	slices.SortFunc(snap.Running, byNumber)
-	slices.SortFunc(snap.Skipped, byNumber)
-	slices.SortFunc(snap.Done, func(a, b Item) int { // most recent first
-		if c := b.Ended.Compare(a.Ended); c != 0 {
-			return c
+	return "", false
+}
+
+func (d *Desk) hasRegularDoneLog(name string) bool {
+	if !ValidName(name) && !legacyName(name) {
+		return false
+	}
+	fi, err := d.root.Lstat(path.Join(DirDone, name+extLog))
+	return err == nil && fi.Mode().IsRegular()
+}
+
+// HasItem reports whether name exists in any state of the desk without
+// listing directories or reading item contents.
+func (d *Desk) HasItem(name string) bool {
+	if _, ok := d.firstKindInDir(DirPending, name); ok {
+		return true
+	}
+	if _, ok := d.firstKindInDir(DirRunning, name); ok {
+		return true
+	}
+	if d.hasRegularDoneLog(name) {
+		return true
+	}
+	_, ok := d.firstKindInDir(DirSkipped, name)
+	return ok
+}
+
+// PendingMetaSHA returns the sha256 recorded in pending/<name>.meta.json on
+// disk, or ("", false) when the item has no recorded pending hash (e.g. a
+// hand-dropped item on a read-only desk) or the meta cannot be read.
+func (d *Desk) PendingMetaSHA(name string) (string, bool) {
+	meta, ok, err := d.readMeta(DirPending, name)
+	if err != nil || !ok || meta.SHA256 == "" {
+		return "", false
+	}
+	return meta.SHA256, true
+}
+
+// Item looks up one item by name in the same state precedence order as Scan
+// (pending, running, done, skipped) without scanning unrelated items.
+func (d *Desk) Item(name string) (Item, bool, error) {
+	now := d.now().UTC()
+	var changed []Meta
+	defer func() {
+		for _, m := range changed {
+			d.leftPending(m)
 		}
-		return -byNumber(a, b)
-	})
-	return snap, nil
+	}()
+
+	_, runningBefore := d.firstKindInDir(DirRunning, name)
+	if kind, ok := d.firstKindInDir(DirPending, name); ok {
+		it, gone, err := d.sight(name, kind, now)
+		if err != nil {
+			return Item{}, false, err
+		}
+		if gone {
+			changed = append(changed, it.Meta)
+		} else {
+			if it.State == StateWaiting {
+				d.hold(&it, runningBefore)
+			}
+			afterPendingScan()
+			if _, runningAfter := d.firstKindInDir(DirRunning, name); runningBefore || !runningAfter {
+				return it, true, nil
+			}
+		}
+	}
+	if kind, ok := d.firstKindInDir(DirRunning, name); ok {
+		return d.runningItem(name, kind), true, nil
+	}
+	if d.hasRegularDoneLog(name) {
+		kind := KindScript
+		if d.exists(path.Join(DirDone, name+extManifest)) {
+			kind = KindBatch
+		}
+		return d.buildDoneItem(name, kind, legacyName(name), path.Join(DirDone, name+extLog)), true, nil
+	}
+	if kind, ok := d.firstKindInDir(DirSkipped, name); ok {
+		return d.buildSkippedItem(name, kind), true, nil
+	}
+	return Item{}, false, nil
 }
 
 // Known reports whether the desk has an item called name that an AFTER line
@@ -255,14 +379,14 @@ func (d *Desk) sight(name string, kind Kind, now time.Time) (it Item, gone bool,
 	}
 	if (!ok || meta.SHA256 == "") && d.readOnly {
 		// Read-only: the hash a writing verb would fix now, held in memory.
-		meta = Meta{AddedAt: &mtime, SHA256: sum, Kind: kind}
+		meta = Meta{AddedAt: &mtime, SHA256: sum, Lines: lineCount(data), Kind: kind}
 	} else if !ok || meta.SHA256 == "" {
 		// First sighting of a hand-dropped item: its hash is fixed now. The
 		// file's mtime stands in for its arrival. Nothing here ever signalled
 		// it, and nothing will: stamping signalled_at keeps `desk add`'s retry
 		// from pinging the operator for a file a person put there.
 		signalled := now
-		meta = Meta{AddedAt: &mtime, SHA256: sum, Kind: kind, SignalledAt: &signalled}
+		meta = Meta{AddedAt: &mtime, SHA256: sum, Lines: lineCount(data), Kind: kind, SignalledAt: &signalled}
 		created, err := d.createMeta(DirPending, name, meta)
 		if err != nil {
 			return it, false, err
@@ -284,7 +408,7 @@ func (d *Desk) sight(name string, kind Kind, now time.Time) (it Item, gone bool,
 		return it, false, nil
 	}
 	if meta.SHA256 != sum {
-		if err := d.skipChanged(DirPending, name, kind, meta, sum); err != nil {
+		if err := d.skipChanged(DirPending, name, kind, meta, data); err != nil {
 			return it, false, err
 		}
 		it.Meta = meta
@@ -296,10 +420,10 @@ func (d *Desk) sight(name string, kind Kind, now time.Time) (it Item, gone bool,
 }
 
 // skipChanged moves an item whose bytes no longer match its hash to
-// skipped/, recording found, the hash of the bytes it has now. It cannot be
-// re-armed; a new item is queued instead.
-func (d *Desk) skipChanged(from, name string, kind Kind, meta Meta, found string) error {
-	meta.SkipReason, meta.ChangedSHA256 = SkipChanged, found
+// skipped/, recording the hash and line count of found, the bytes it has now.
+// It cannot be re-armed; a new item is queued instead.
+func (d *Desk) skipChanged(from, name string, kind Kind, meta Meta, found []byte) error {
+	meta.SkipReason, meta.ChangedSHA256, meta.ChangedLines = SkipChanged, SHA256Hex(found), lineCount(found)
 	if err := d.writeMeta(from, name, meta); err != nil {
 		return err
 	}
@@ -458,6 +582,8 @@ func cloneItem(it Item) Item {
 	out.Meta.ClaimedAt = cloneTimePtr(it.Meta.ClaimedAt)
 	out.Meta.SignalledAt = cloneTimePtr(it.Meta.SignalledAt)
 	out.Meta.ExitCode = cloneIntPtr(it.Meta.ExitCode)
+	out.Meta.Lines = cloneIntPtr(it.Meta.Lines)
+	out.Meta.ChangedLines = cloneIntPtr(it.Meta.ChangedLines)
 	return out
 }
 
@@ -531,22 +657,7 @@ func (d *Desk) doneItems(inRunning map[string]bool) ([]Item, error) {
 		}
 
 		onScanCacheRead(DirDone, name)
-		it := newItem(name, kind, StateDone)
-		it.Legacy = legacy
-		it.Meta, _, _ = d.readMeta(DirDone, name)
-		if data, err := d.readRegular(path.Join(DirDone, name+kind.Ext()), maxItemBytes); err == nil {
-			it.Headers = HeadersFor(kind, data)
-		}
-		logPath := path.Join(DirDone, e.Name())
-		if it.Meta.ExitCode != nil {
-			it.ExitCode = it.Meta.ExitCode
-		} else if line, err := d.lastLine(logPath); err == nil { // legacy: no rc in meta
-			if m := exitLineRe.FindStringSubmatch(line); m != nil {
-				rc, _ := strconv.Atoi(m[1])
-				it.ExitCode = &rc
-			}
-		}
-		d.fillTimes(&it, logPath)
+		it := d.buildDoneItem(name, kind, legacy, path.Join(DirDone, e.Name()))
 		if cacheable {
 			if updates == nil {
 				updates = make(map[scanCacheKey]scanCacheEntry)
@@ -600,11 +711,7 @@ func (d *Desk) skippedItems() ([]Item, error) {
 		}
 
 		onScanCacheRead(DirSkipped, name)
-		it := newItem(name, kind, StateSkipped)
-		it.Meta, _, _ = d.readMeta(DirSkipped, name)
-		if data, err := d.readRegular(path.Join(DirSkipped, e.Name()), maxItemBytes); err == nil {
-			it.Headers = HeadersFor(kind, data)
-		}
+		it := d.buildSkippedItem(name, kind)
 		if cacheable {
 			if updates == nil {
 				updates = make(map[scanCacheKey]scanCacheEntry)
@@ -620,6 +727,34 @@ func (d *Desk) skippedItems() ([]Item, error) {
 	}
 	d.syncScanCache(DirSkipped, seen, updates)
 	return out, nil
+}
+
+func (d *Desk) buildDoneItem(name string, kind Kind, legacy bool, logPath string) Item {
+	it := newItem(name, kind, StateDone)
+	it.Legacy = legacy
+	it.Meta, _, _ = d.readMeta(DirDone, name)
+	if data, err := d.readRegular(path.Join(DirDone, name+kind.Ext()), maxItemBytes); err == nil {
+		it.Headers = HeadersFor(kind, data)
+	}
+	if it.Meta.ExitCode != nil {
+		it.ExitCode = it.Meta.ExitCode
+	} else if line, err := d.lastLine(logPath); err == nil { // legacy: no rc in meta
+		if m := exitLineRe.FindStringSubmatch(line); m != nil {
+			rc, _ := strconv.Atoi(m[1])
+			it.ExitCode = &rc
+		}
+	}
+	d.fillTimes(&it, logPath)
+	return it
+}
+
+func (d *Desk) buildSkippedItem(name string, kind Kind) Item {
+	it := newItem(name, kind, StateSkipped)
+	it.Meta, _, _ = d.readMeta(DirSkipped, name)
+	if data, err := d.readRegular(path.Join(DirSkipped, name+kind.Ext()), maxItemBytes); err == nil {
+		it.Headers = HeadersFor(kind, data)
+	}
+	return it
 }
 
 // fillTimes sets Started and Ended from meta, or for a legacy item from the

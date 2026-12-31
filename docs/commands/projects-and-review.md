@@ -6,12 +6,13 @@
 forgectl projects list [query]           # list all projects: local clones + your GitHub repos + your Gitea repos
 forgectl projects list --json            # machine-readable JSON (safe to pipe; degradation notes go to stderr)
 forgectl projects list --json --strict   # same, but exit 1 when any host degraded (output still written)
-forgectl projects list --json --limit 50 # first 50 rows in a {truncated,total,shown,limit,hint,notes,items} document
+forgectl projects list --json --limit 50 # first 50 rows in a {truncated,total,shown,limit,hint,notes,github,items} document
 forgectl projects list --json --fields host,owner,name  # only those row fields
+forgectl projects list --refresh         # ask GitHub now, not a recent saved listing
 forgectl projects list --host github.com   # filter to one hostname (or "local")
 forgectl projects list --host git.example.com forge  # host filter + name substring
-forgectl projects pick [query]           # picker with both descriptors TTY; otherwise sanitized candidates on stdout + exit 1 (aliases: p, open)
-forgectl projects                        # shorthand for pick; same headless candidate/exit-1 contract
+forgectl projects pick [query]           # print the chosen project's path, cloning it if needed (aliases: p, open)
+forgectl projects                        # shorthand for pick
 forgectl projects clone [query]          # picker with both descriptors TTY; otherwise candidates + exit 1 (use sshUrl from list --json)
 forgectl projects worktree <query> [branch] # same ambiguity contract as clone; use sshUrl from list --json
 forgectl projects pull-all --json          # [{"name","status"}]; exits 1 when any pull failed, as without --json
@@ -25,20 +26,25 @@ forgectl review --json --fields repo,number,title  # only those row fields
 forgectl review mark owner/repo#42       # mark an item reviewed
 ```
 
-`review` refuses a `--repo` that is not `owner/name` and a `--kind` other than `issue` or `pr` with exit 2 (`usage_error` under `--json`) before any query runs. When every source fails, it exits 1; under `--json` the per-source notes, each with its cause and fix (`gh is not signed in to github.com; run gh auth login`), go inside the one failure object's `error` rather than as note lines before it.
+`review` refuses a `--repo` that is not `owner/name` and a `--kind` other than `issue` or `pr` with exit 2 (`usage_error` under `--json`) before any query runs. When every source fails, it exits 1; under `--json` the per-source notes, each with its cause and fix (`gh is not signed in to github.com; run gh auth login`), go inside the one failure object's `error` rather than as note lines before it. Its `code` is `not_configured` with no `gh` on `PATH`, `unavailable` when GitHub did not answer, and `failed` otherwise, including whenever an enabled Gitea source failed too.
 
-When both stdin and stdout are terminals, these selectors keep their existing
-pickers. With either descriptor non-TTY, `projects`/`projects pick` emit one
-sanitized display identity per candidate on stdout and exit 1; narrow pick to a
-unique project name when possible or inspect `projects list --json`. Ambiguous
-`projects clone` and `projects worktree` use the same rows and exit 1; obtain a
+`projects pick`, and a bare `projects`, print the chosen folder's path and
+nothing else on stdout, so `cd "$(forgectl projects pick)"` works. The picker
+draws on stderr and needs a terminal on stdin and stderr only. Without one, pick
+writes one sanitized display identity per candidate to stderr and exits 1;
+narrow it to a unique project name when possible or inspect
+`projects list --json`.
+
+`projects clone` and `projects worktree` open their picker when both stdin and
+stdout are terminals. Otherwise an ambiguous one writes the same rows to stdout
+and exits 1; obtain a
 candidate's `sshUrl` from `projects list --json` for an exact target, or rerun
 interactively when it has none. Project display rows are not universal command
 arguments.
 
 A `projects list --json` row that has `sshUrl` or `localPath` also carries `ssh_url` or `local_path` with the same value, in snake_case, the spelling most forgectl JSON uses; a row without the camelCase key has neither spelling. The camelCase keys stay, because ADR-0008 allows only additive changes, so a reader can use either (forgectl#1095). `--fields` accepts both spellings.
 
-`projects` builds a unified inventory across local clones, GitHub, and whichever Gitea instance `tea` is logged into. A project that isn't checked out locally shows as `[uncloned]`; picking it clones from the right host before opening the tmux session. `list --json` emits structured records to stdout — degradation notes (e.g. a host that's unreachable) go to stderr so the pipe stays clean. A degraded host still exits 0 by default, so a partial inventory reads the same as a small account to a script that only checks the exit code; pass `--strict` to exit 1 whenever any host produced a degradation note. The records that did load are written to stdout first either way. When no source can be read at all (the projects root is missing, GitHub fails, and Gitea is absent or fails), `list`, `pick`, `clone` and `worktree` exit 1 with `no project source could be read`, after printing the notes that say why; an empty list is never reported as an account with no projects. Each GitHub note names its cause and fix where gh's exit status or output shows one, for example `github(acme): query failed (gh is not signed in to github.com; run gh auth login)`; anything unrecognized says `run forgectl doctor for the cause`. gh's own text is never printed. A machine with no `tea` binary has no Gitea source set up, which is not a degradation: it adds no note and does not trip `--strict`. A `tea` that runs and fails still does.
+`projects` builds a unified inventory across local clones, GitHub, and whichever Gitea instance `tea` is logged into. A project that isn't checked out locally shows as `[uncloned]`; picking it clones from the right host, then prints its folder. `list --json` emits structured records to stdout — degradation notes (e.g. a host that's unreachable) go to stderr so the pipe stays clean. A degraded host still exits 0 by default, so a partial inventory reads the same as a small account to a script that only checks the exit code; pass `--strict` to exit 1 whenever any host produced a degradation note. The records that did load are written to stdout first either way. When no source can be read at all (the projects root is missing, GitHub fails, and Gitea is absent or fails), `list`, `pick`, `clone` and `worktree` exit 1 with `no project source could be read`, after printing the notes that say why; an empty list is never reported as an account with no projects. Each GitHub note names its cause and fix where gh's exit status or output shows one, for example `github(acme): query failed (gh is not signed in to github.com; run gh auth login)`; anything unrecognized says `run forgectl doctor for the cause`. gh's own text is never printed. A machine with no `tea` binary has no Gitea source set up, which is not a degradation: it adds no note and does not trip `--strict`. A `tea` that runs and fails still does.
 
 On a terminal, `pick`, `clone`, and `worktree` show `Querying local, GitHub, and Gitea…` while they ask. After 3 seconds it becomes `Still querying… (Ctrl+C cancels)`, and the line is erased before the picker draws or when you cancel. The picker carries any degradation notes in its description instead of printing them around it. With stderr redirected there is no status line, and the notes go to the redirect at once.
 
@@ -46,8 +52,8 @@ On a terminal, `pick`, `clone`, and `worktree` show `Querying local, GitHub, and
 
 Both verbs list everything by default, and `review --json` was measured at 473 KB (1,070 items). Two flags bound it:
 
-- **`--limit N`** keeps the first N rows (`review` sorts by host, repo, number; `projects list` keeps inventory order). **The human table now stops at 100 rows by default** (a changed default for existing callers; stdout only) and says `showing N of M; narrow with <flags>, or use --limit 0 for every row` on stderr. `--limit 0` shows every row.
-- **`--fields a,b,c`** (with `--json`) keeps only those keys of each row, in the order you give. An unknown name is an error (exit 1) that lists the valid ones. Valid names are the row keys in `--help`.
+- **`--limit N`** keeps the first N rows (`review` sorts by host, repo, number; `projects list` keeps inventory order). **The human table now stops at 100 rows by default** (a changed default for existing callers; stdout only) and says `showing N of M; narrow with <flags>, or use --limit 0 for every row` on stderr. `--limit 0` shows every row. A negative N is a usage error (exit 2).
+- **`--fields a,b,c`** (with `--json`) keeps only those keys of each row, in the order you give. An unknown name is a usage error (exit 2) that lists the valid ones, and so is `--fields` without `--json`. Valid names are the row keys in `--help`.
 
 **`--json` default is unchanged.** With no `--limit`, `--json` is still the bare array of every row, because ADR-0008 lets JSON shapes change only additively and a default cap would silently drop rows from scripts that read the array today. Once `--limit` is given, the output is one object instead:
 
@@ -59,6 +65,10 @@ Both verbs list everything by default, and `review --json` was measured at 473 K
 ```
 
 Key order is stable and `items` comes last, so a caller that reads only the first bytes of a large document still sees `truncated`. `truncated` is true only when `shown` is less than `total`. `hint` appears only when truncated. `notes` carries the notes the verb also writes to stderr (degradation notes, and for `review` the "reviewed-store path unavailable" note), so a caller that reads only stdout still sees an upstream "results may be truncated at N" (the GitHub search cap): `truncated: false` with that note means the source, not `--limit`, cut the list. **`--limit 0` is every row in the same shape as a bounded call**: the object with `truncated: false`. Any `--limit` (zero included) switches `--json` from the bare array to the object, so a caller that passes `--limit` always gets one shape; `status --json --limit 0` follows the same rule with its `bound` key. `--fields` alone keeps the bare array.
+
+## How old the GitHub rows are
+
+`projects list` reuses a GitHub listing for up to five minutes by default, across processes, and says `GitHub rows as of 14:02` on stderr. `--refresh` asks GitHub now, so use it to see a repository you just created. When GitHub fails and there is an earlier listing, its rows stay and a note gives the cause and their age; `--strict` still exits 1. Under `--json`, any `--limit` adds a `github` object (`fetched_at`, `stale`, `last_error`) before `items`. Local and Gitea rows are always read now, and `pick`, `clone` and `worktree` always ask GitHub. See [the shared GitHub cache](../github-cache.md).
 
 **`projects list` has no `--dir` flag.** Its local scan reads the real projects root (`PROJECTS_DIR`, read-only), so a test or a review of this verb must point `PROJECTS_DIR` at a fixture directory.
 

@@ -4,8 +4,16 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/cameronsjo/forgectl/internal/config"
+)
+
+type configAction uint8
+
+const (
+	configUnchanged configAction = iota
+	configWritten
 )
 
 type configWriterOps struct {
@@ -68,15 +76,20 @@ func visibleWithoutDirectoryDurability(action configAction, err error) bool {
 	return action == configWritten && errors.Is(err, errDirectoryDurabilityUnsupported)
 }
 
-func refuseConfigMutationForLegacyBoundary(boundary *config.LegacyMigrationBoundary) error {
-	if boundary != nil && boundary.Status == config.BoundaryRefused {
-		// Secure legacy mutation remains unsupported on !unix, but that
-		// capability refusal must not disable the documented developer-only
-		// ordinary config writers on those platforms.
-		if errors.Is(boundary.Refusal, config.ErrLegacyMigrationUnsupported) && normalWriterAllowsUnsupportedLegacyMutation() {
-			return nil
+func readLockedConfig(path string, readFile func(string) ([]byte, error)) ([]byte, config.Config, error) {
+	raw, err := readFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, config.Config{}, nil
 		}
-		return boundary.Refusal
+		return nil, config.Config{}, err
 	}
-	return nil
+	cfg, err := config.DecodeStrict(raw)
+	if err == nil {
+		err = config.CheckHarnessFile(path, cfg.Launch)
+	}
+	if err == nil {
+		err = config.CheckScheduleFile(path, cfg.Schedule)
+	}
+	return raw, cfg, err
 }

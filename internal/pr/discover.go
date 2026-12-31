@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cameronsjo/forgectl/internal/ghcache"
 	"github.com/cameronsjo/forgectl/internal/ghfail"
 )
 
@@ -40,6 +41,11 @@ type Dashboard struct {
 	ActiveReviews []SessionSummary
 	AwaitingYou   []PR
 	YourOpen      []PR
+
+	// AwaitingYouFresh and YourOpenFresh say how old each gh section is, and
+	// why its last fetch failed when it did.
+	AwaitingYouFresh ghcache.Freshness
+	YourOpenFresh    ghcache.Freshness
 }
 
 // prSearchFields is the --json field set every `gh search prs` query requests.
@@ -79,6 +85,7 @@ type prQueryResult struct {
 	label     string
 	prs       []PR
 	truncated bool
+	fresh     ghcache.Freshness
 	err       error
 }
 
@@ -89,6 +96,14 @@ type prQueryResult struct {
 // A degraded query contributes a note, not a failure. The result is deduped by
 // Ref.String() and sorted deterministically by (slug, number).
 func (c *Client) PRs(ctx context.Context) ([]PR, []string, error) {
+	prs, notes, _, err := c.PRsWithCause(ctx)
+	return prs, notes, err
+}
+
+// PRsWithCause is PRs plus the category the degraded queries share
+// (ghfail.Shared), for a caller that reports why no query answered. It is
+// ghfail.Other when none degraded.
+func (c *Client) PRsWithCause(ctx context.Context) ([]PR, []string, ghfail.Cause, error) {
 	queries := []struct {
 		label string
 		flag  string
@@ -106,12 +121,13 @@ func (c *Client) PRs(ctx context.Context) ([]PR, []string, error) {
 	for i, q := range queries {
 		wg.Go(func() {
 			prs, truncated, err := c.searchPRs(ctx, q.flag)
-			results[i] = prQueryResult{q.label, prs, truncated, err}
+			results[i] = prQueryResult{label: q.label, prs: prs, truncated: truncated, err: err}
 		})
 	}
 	wg.Wait()
 
 	var notes []string
+	var failures []error
 	byRef := make(map[string]PR)
 	for _, res := range results {
 		if res.err != nil {
@@ -123,6 +139,7 @@ func (c *Client) PRs(ctx context.Context) ([]PR, []string, error) {
 			// %v would hand that writer the operator's screen.
 			slog.Warn("PR query degraded.", "query", res.label, "error", res.err)
 			notes = append(notes, ghfail.Note(res.label, res.err, c.githubHost))
+			failures = append(failures, res.err)
 			continue
 		}
 		if res.truncated {
@@ -139,14 +156,25 @@ func (c *Client) PRs(ctx context.Context) ([]PR, []string, error) {
 	}
 	sortPRs(out)
 	slog.Info("Successfully loaded open PRs.", "count", len(out), "degraded_queries", len(notes))
-	return out, notes, nil
+	return out, notes, ghfail.Shared(failures...), nil
 }
 
 // Dash builds the sectioned dashboard: local active reviews (c.List, no gh),
 // the review-requested-of-you queue, and your own open PRs. The two gh queries
 // run concurrently; a degraded query (or an unreadable breadcrumb dir) becomes
-// a note rather than failing the whole view.
+// a note rather than failing the whole view. With WithDashCache, a query that
+// fails after an earlier success keeps the earlier rows, and its note says how
+// old they are.
 func (c *Client) Dash(ctx context.Context) (Dashboard, []string, error) {
+	return c.dash(ctx, false)
+}
+
+// RefreshedDash is Dash that asks GitHub even when the cached rows are fresh.
+func (c *Client) RefreshedDash(ctx context.Context) (Dashboard, []string, error) {
+	return c.dash(ctx, true)
+}
+
+func (c *Client) dash(ctx context.Context, refresh bool) (Dashboard, []string, error) {
 	var notes []string
 
 	active, unreadable, err := c.List(ctx)
@@ -171,20 +199,29 @@ func (c *Client) Dash(ctx context.Context) (Dashboard, []string, error) {
 	var wg sync.WaitGroup
 	for i, sec := range sections {
 		wg.Go(func() {
-			prs, truncated, err := c.searchPRs(ctx, sec.flag)
-			results[i] = prQueryResult{sec.label, prs, truncated, err}
+			prs, truncated, fresh, err := cachedSearchPRs(ctx, c.pin(c.githubHost), c.dashCache, c.githubHost, refresh, SearchOpts{WhoFlag: sec.flag})
+			results[i] = prQueryResult{sec.label, prs, truncated, fresh, err}
 		})
 	}
 	wg.Wait()
 
 	dash := Dashboard{ActiveReviews: active}
 	for _, res := range results {
+		switch res.label {
+		case "awaiting-you":
+			dash.AwaitingYouFresh = res.fresh
+		case "your-open":
+			dash.YourOpenFresh = res.fresh
+		}
 		if res.err != nil {
 			// Categorical note, raw cause to the log only — same
 			// subprocess-stderr reasoning as PRs above.
 			slog.Warn("Dashboard section degraded.", "section", res.label, "error", res.err)
 			notes = append(notes, ghfail.Note(res.label, res.err, c.githubHost))
 			continue
+		}
+		if last := res.fresh.LastError; last != nil {
+			notes = append(notes, ghfail.StaleNote(res.label, last.Err(), c.githubHost, ghcache.AsOf(res.fresh.FetchedAt, time.Now())))
 		}
 		if res.truncated {
 			notes = append(notes, fmt.Sprintf("%s: results may be truncated at %d", res.label, DefaultSearchLimit))
@@ -355,7 +392,7 @@ func (c *Client) PrepareMany(ctx context.Context, refs []Ref, cfgMax int, opts P
 				// The reservation is now a `preparing` record with no clean
 				// room behind it, which would hold its slot forever. Park it so
 				// `pr repair` can settle it rather than leaking the slot.
-				if merr := c.markNeedsRepair(ctx, refOpts.RecordPath, "prepare failed: "+err.Error()); merr != nil {
+				if merr := c.markNeedsRepair(ctx, refOpts.RecordPath, "prepare failed: "+err.Error(), reviewAt{}); merr != nil {
 					slog.Error("Failed to park a reservation whose prepare failed; its slot stays reserved.",
 						"ref", ref.String(), "path", refOpts.RecordPath, "error", merr)
 				}

@@ -90,8 +90,8 @@ func usageKeepsOne(cmd *cobra.Command) bool {
 }
 
 // jsonCodedError carries the --json `code` a failure reports, for an error
-// raised inside RunE that is a usage error but would otherwise be reported as
-// `failed` (RunE's default). It never changes the exit status.
+// raised inside RunE whose code is not the one its exit status implies
+// (runFailureCode). It never changes the exit status.
 type jsonCodedError struct {
 	err  error
 	code string
@@ -102,10 +102,15 @@ func (e *jsonCodedError) Unwrap() error { return e.err }
 
 // withJSONUsageCode marks err so jsonFailure reports it as usage_error.
 func withJSONUsageCode(err error) error {
+	return withJSONCode(err, jsonCodeUsage)
+}
+
+// withJSONCode marks err so jsonFailure reports it with code.
+func withJSONCode(err error, code string) error {
 	if err == nil {
 		return nil
 	}
-	return &jsonCodedError{err: err, code: jsonCodeUsage}
+	return &jsonCodedError{err: err, code: code}
 }
 
 // preFangUsageExit is the exit code for a setup failure raised before any

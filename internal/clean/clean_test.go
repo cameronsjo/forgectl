@@ -44,6 +44,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
@@ -80,7 +81,7 @@ func resolvedPath(t *testing.T, path string) string {
 
 // fakeGitRunner returns a FakeRunner whose `git status --porcelain` answer is
 // keyed by the `-C <dir>` argument, per statusByDir. Any dir not present in
-// statusByDir gets a clean ("") answer.
+// statusByDir gets a clean ("") answer. Every other git call answers "".
 func fakeGitRunner(statusByDir map[string]string) *exec.FakeRunner {
 	return &exec.FakeRunner{
 		RunFunc: func(name string, args []string) (string, error) {
@@ -93,6 +94,11 @@ func fakeGitRunner(statusByDir map[string]string) *exec.FakeRunner {
 				dir := args[1]
 				if err, ok := statusErrors[dir]; ok {
 					return "", err
+				}
+				if !slices.Contains(args, "status") {
+					// gitenv's config listings, and the tracked-files
+					// check: no fixture here commits a target.
+					return "", nil
 				}
 				return statusByDir[dir], nil
 			}
@@ -506,5 +512,36 @@ func TestWithRoot_AndWithTypes_OnlyApplyWhenNonEmpty(t *testing.T) {
 	WithTypes([]Kind{KindGo})(c)
 	if len(c.types) != 1 || c.types[0] != KindGo {
 		t.Errorf("WithTypes should override types, got %v", c.types)
+	}
+}
+
+// A failed tracked-files check skips the target, --force or not: unable to
+// confirm a directory holds no tracked files is no leave to delete it
+// (forgectl#1691).
+//
+// Mutation: return "" from trackedSkip on an error: node_modules is deleted.
+func TestClean_TrackedCheckError_Skipped(t *testing.T) {
+	statusErrors = map[string]error{}
+	root := t.TempDir()
+	proj := filepath.Join(root, "proj")
+	initGitRepo(t, proj)
+	nm := filepath.Join(proj, "node_modules")
+	mustWriteFile(t, filepath.Join(nm, "leaf.js"), 100)
+
+	run := &exec.FakeRunner{RunFunc: func(_ string, args []string) (string, error) {
+		if slices.Contains(gitenvtest.Strip(args), "ls-files") {
+			return "", errors.New("git ls-files: exit status 128")
+		}
+		return "", nil
+	}}
+	result, err := New(run, WithRoot(root)).Clean(context.Background(), CleanOptions{Apply: true, Force: true})
+	if err != nil {
+		t.Fatalf("Clean: %v", err)
+	}
+	if len(result.Items) != 1 || !result.Items[0].Skipped || result.Items[0].SkipReason != unknownTrackedSkipReason {
+		t.Fatalf("want one item skipped as tracked-unknown, got %+v", result.Items)
+	}
+	if _, err := os.Stat(nm); err != nil {
+		t.Errorf("node_modules must survive a failed tracked check, stat error: %v", err)
 	}
 }

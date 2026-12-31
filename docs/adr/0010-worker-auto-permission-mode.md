@@ -1,6 +1,8 @@
 # 0010. Worker `auto` permission mode: per-machine opt-in behind a hardening floor
 
-**Status: Accepted** (Decisions 1 to 3 superseded by the second 2026-10-07 amendment: `auto` is allowed for workers without the floor. The 2026-10-08 amendment makes workers full harnesses: it supersedes the settings isolation, `--safe-mode`, the `SendMessage`/`RemoteTrigger` deny rules, and every earlier claim here that a merge, `gh api` or another outward command still prompts. The operator's own allow rules now decide that. The first 2026-10-20 amendment adds an optional operator file and tool list that can only trim a worker. The second denied `forgectl tasks done` to every claude worker; it was withdrawn on 2026-11-25 when that command was removed.)
+**Superseded in part** (2026-12-22): the background work queue and `surface intake gh` are removed, so what this ADR says about the drain, intake and `queue.json` is history. The worker posture stands, and so does `FORGECTL_DRAIN_WORKER`: every worker launch still sets it, and `surface launch`, `brief`, `close` and `forget` refuse when it is set.
+
+**Status: Accepted** (Decisions 1 to 3 superseded by the second 2026-10-07 amendment: `auto` is allowed for workers without the floor. The 2026-10-08 amendment makes workers full harnesses: it supersedes the settings isolation, `--safe-mode`, the `SendMessage`/`RemoteTrigger` deny rules, and every earlier claim here that a merge, `gh api` or another outward command still prompts. The operator's own allow rules now decide that. The first 2026-10-20 amendment adds an optional operator file and tool list that can only trim a worker. The second denied `forgectl tasks done` to every claude worker; it was withdrawn on 2026-11-25 when that command was removed. The 2026-12-18 amendment makes `auto` the built-in worker mode and sends every worker shell command to the classifier.)
 
 Date: 2026-10-05
 
@@ -115,6 +117,8 @@ The boundary is the one this ADR already records: accidents, not adversaries. Th
 
 ## Amendment 2026-10-09: intake needs a person at a terminal
 
+**Superseded** (2026-12-22): `surface intake gh` is removed. The worker marker below stays, on the commands that remain.
+
 `forgectl surface intake gh` turns labeled GitHub issues into queue rows, and its author, labeler and edit checks prove only that something holding the operator's `gh` login acted. A worker holds that same login, so a prompt-injected worker could file an issue, apply `queue:drain`, and have the next intake run launch another unattended worker from it. An independent security review raised this, and Cameron ruled that a person confirms at a terminal.
 
 - **Terminal confirmation.** A real intake run shows each candidate and queues them only when `yes` is typed at the controlling terminal. stdin must be a terminal and the answer is read from `/dev/tty`, so piped input never counts. There is no flag that skips it; tests inject the confirmer in code.
@@ -156,3 +160,32 @@ What it does not change: a worker still runs as the operator's uid, so it can re
 Cameron's report (cameronsjo/forgectl#1456): a worker waited about five hours on Claude Code's "new MCP servers found in this project" dialog. Claude Code reads `.mcp.json` in the directory it starts in and every directory above it, and keeps approvals per project directory, so each new worktree asks again with nobody there to answer.
 
 This narrows the 2026-10-08 amendment's "the branch's own `.mcp.json`": a claude worker's `--settings` sets `disabledMcpjsonServers` to every project `.mcp.json` server not approved in the worker's user settings or the worktree's own project or local settings, and the launch names them in a note. A server the operator approved, and every user-scope and plugin MCP server, still loads. `--strict-mcp-config` was not used, because it drops those too. To give workers a project server, approve it in user settings.
+
+## Amendment 2026-12-18: workers default to `auto`, and every shell command goes to the classifier
+
+Cameron's decision (best-practices setup series, cameronsjo/cadence-ecosystem `docs/plans/2026-12-18-best-practices-setup-series.md`, Task 1b): a claude worker with no `[launch.worker] permission_mode` starts in `auto`, not `acceptEdits`. The cap stays `auto`. This supersedes the 2026-10-07 line "`[launch.worker]` defaults to `acceptEdits`".
+
+- **Every shell command reaches the classifier.** In `auto`, a Bash allow rule skips the classifier, and a worker loads the operator's allow rules (2026-10-08 amendment), such as `Bash(git:*)`, `Bash(bash:*)` and `Bash(curl:*)`. Without a change, flipping the default would leave those commands unchecked and send only the rest, which used to wait at a prompt, to the classifier. So every claude worker's `--settings` now carries `autoMode.classifyAllShell: true`. In `auto`, Claude Code then drops every Bash allow rule and sends each shell command to the classifier. The worker carries the key itself, so the guarantee does not depend on a machine's user settings being current.
+- **Measured** on Claude Code 2.1.352, with an empty `CLAUDE_CONFIG_DIR` so no user settings load, `claude -p --permission-mode auto --settings <json>` with `Bash(ls:*)` allowed: the debug log reads `Ignoring dangerous permission Bash(ls:*) ... (bypasses classifier)` only when `--settings` sets the key to true. With the key absent, or set to false, the rule stays. A user-level `true` is not undone by a `false` in `--settings`.
+- **What the coordinator sees changes.** Under `acceptEdits`, any command off the allow lists stopped at a prompt, a blocking screen the coordinator reports, so a person saw it. Under `auto`, the classifier approves or refuses it, and the coordinator does not see an approved command. A refusal is returned to the worker, which tries another way. After 3 refusals in a row or 20 in a session, Claude Code shows a prompt, and the worker waits there as `needs-you`.
+- **Unchanged:** `useAutoModeDuringPlan = false` for a worker set to `plan`; the `acceptEdits` allow list, which an `acceptEdits` worker still gets; `dontAsk` and `bypassPermissions` stay refused. An operator who wants the old behavior sets `[launch.worker] permission_mode = "acceptEdits"`.
+
+The boundary is still accidents, not adversaries (cameronsjo/cadence-ecosystem ADR-0046). The classifier is the only per-call check on an `auto` worker's shell, as the 2026-10-07 amendment says; this amendment makes that check cover every shell command.
+
+## Amendment 2026-12-24: `acceptEdits` workers message their coordinator without a prompt
+
+An `acceptEdits` worker stopped at a permission prompt each time it reported back, because `forgectl surface send` was not on its allow list (cameronsjo/forgectl#1193). The list now also has `Bash(forgectl surface send coordinator *)`. Workers in other modes are unchanged: `auto` sends the command to the classifier, and `plan` asks.
+
+- **One recipient.** The rule names `coordinator`, the session that launched the worker. A send to any other name still prompts, and worker-to-worker messages stay off.
+- **Files.** `--file` and `@path` let the worker send a file it names to the coordinator, on the same machine. That adds no reach: the worker can already read the file, and the 2026-10-07 list already lets it run any command and push.
+- **What the coordinator receives** is marked as another agent's text, so it cannot approve anything.
+
+## Amendment 2026-12-24: a launch can give a worker task credentials
+
+The owner's decision (cameronsjo/forgectl#1239, 2026-10-14): loosen the worker environment for env-file credentials only. A settings overlay and a per-worker plugin set stay closed until a real task needs them.
+
+`surface launch --worktree` takes `--env-file <file>`: a private file whose variables are added to that one worker's environment, after the allowlist. An external scheduler uses it to give a worker a run id and a short-lived token to report back with.
+
+- **Credentials, not configuration.** Names that set how the harness, its hooks, its shell or its loader runs are refused, so a wrong file does not turn a guard off, switch the account or change the posture. The list covers known cases and stops no adversary. A cloud provider key is allowed as a task credential, although a harness that bills through that provider would use it.
+- **The file must be private** (regular, owned by the operator, no group or other access), and values never reach an argument, the ledger, output or an error.
+- **No containment is claimed.** A worker runs as the operator and can read and print what it is given. The boundary is the token's own scope and expiry.

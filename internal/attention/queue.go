@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // Row kinds.
@@ -52,11 +53,11 @@ const (
 const maxSweepList = 200
 
 var (
-	workerRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
-	repoPartRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
-	sha256Re   = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	deskNameRe = regexp.MustCompile(`^[0-9]{2,}-[A-Za-z0-9._-]{1,64}$`)
-	askIDRe    = regexp.MustCompile(`^ask-[0-9a-f]{8}$`)
+	workerRe   = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+	repoPartRe = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
+	sha256Re   = lazyregexp.New(`^[0-9a-f]{64}$`)
+	deskNameRe = lazyregexp.New(`^[0-9]{2,}-[A-Za-z0-9._-]{1,64}$`)
+	askIDRe    = lazyregexp.New(`^ask-[0-9a-f]{8}$`)
 )
 
 // Row is one wait in the queue.
@@ -76,7 +77,7 @@ type Row struct {
 	// now. Never part of the key.
 	Terminal string `json:"terminal,omitempty"`
 	Worker   string `json:"worker,omitempty"`
-	// AgentKind is the agent harness kind ("claude", "codex", "pi") when
+	// AgentKind is the agent harness kind ("claude", "codex", "pi", "agy") when
 	// corroborated from an hc terminal's agent.kind label. Never part of the key.
 	AgentKind string `json:"agentKind,omitempty"`
 	// AgentRole is the agent role when corroborated from an hc terminal's
@@ -90,10 +91,13 @@ type Row struct {
 	// Bucket is an ask row's bucket: now, soon, optional or coming.
 	Bucket string `json:"bucket,omitempty"`
 	// Hash is a desk item's sha256, first 12 hex characters.
-	Hash   string    `json:"hash,omitempty"`
-	At     time.Time `json:"at"`
-	Cost   int       `json:"cost"`
-	Origin string    `json:"origin"`
+	Hash string    `json:"hash,omitempty"`
+	At   time.Time `json:"at"`
+	// ResurfacedAt is when an ask row's last snooze ended; At stays the time
+	// it was first asked. Never part of the key or the order.
+	ResurfacedAt time.Time `json:"resurfaced_at,omitzero"`
+	Cost         int       `json:"cost"`
+	Origin       string    `json:"origin"`
 }
 
 // Agent is one `herdr agent list` row, reduced to what the queue uses.
@@ -268,6 +272,8 @@ type AskItem struct {
 	// From is who the ask says asked: a label, never proof.
 	From string
 	At   time.Time
+	// ResurfacedAt is when the ask's last snooze ended, or zero.
+	ResurfacedAt time.Time
 }
 
 // Input is everything Build merges.
@@ -277,11 +283,8 @@ type Input struct {
 	Core  Core
 	Desk  []DeskItem
 	// Asks are the open (not answered, not snoozed) desk asks.
-	Asks  []AskItem
-	Sweep *Sweep
-	// Drain, when set, is a live drain whose claude launches have been held
-	// by a claude-slots check that cannot answer for long enough to need you.
-	Drain        *DrainHold
+	Asks         []AskItem
+	Sweep        *Sweep
 	WorkerPrefix string
 	// Session, when set, keeps only that session's rows.
 	Session string
@@ -396,9 +399,6 @@ func Build(in Input) []Row {
 	for _, d := range desk {
 		rows = append(rows, d.row)
 	}
-	if in.Drain != nil {
-		rows = append(rows, drainRow(*in.Drain))
-	}
 	if in.Session != "" {
 		rows = slices.DeleteFunc(rows, func(r Row) bool { return r.Session != in.Session })
 	}
@@ -509,6 +509,11 @@ func askRow(a AskItem, isWorker func(...string) bool, coreByWorker map[string]Co
 	r := Row{Kind: RowAsk, Tag: a.ID, Text: Clean(a.Title, MaxText), At: a.At.UTC(), Cost: CostAsk, Origin: OriginOwn}
 	if r.Text == "" {
 		r.Text = a.ID
+	}
+	// The store never writes a snooze that ends before the ask was made, so
+	// one that does is a hand edit and says nothing.
+	if a.ResurfacedAt.After(a.At) {
+		r.ResurfacedAt = a.ResurfacedAt.UTC()
 	}
 	switch a.Bucket {
 	case "now", "soon", "optional", "coming":

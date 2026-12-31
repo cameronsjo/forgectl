@@ -14,10 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/sandbox"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
-	"github.com/cameronsjo/forgectl/internal/tmux"
 )
 
 const maxBreadcrumbRecordBytes = 8 << 10
@@ -32,7 +30,7 @@ var (
 // bridge between `forgectl pr <ref>` and the later list/attach/teardown verbs
 // — and it is HOSTILE INPUT on the way back in: a malicious breadcrumb must
 // not be able to steer a `git -C <workspace>` at an arbitrary path, so
-// LoadBreadcrumb validates both its LOCATION and its CONTENT before any caller
+// loadBreadcrumb validates both its LOCATION and its CONTENT before any caller
 // touches Workspace.
 type Breadcrumb struct {
 	Workspace string `json:"workspace"`
@@ -86,17 +84,23 @@ type Breadcrumb struct {
 	Phase Phase `json:"phase,omitempty"`
 	// Revision is the compare-and-write counter, starting at 1.
 	Revision int `json:"revision,omitempty"`
-	// WindowID is the exact string newDispatch produces — server pid, server
-	// start, and native window id joined by tmux.FieldSep. Required on an
-	// active record, forbidden elsewhere. It is NEVER authority for a tmux
-	// action on its own; every consumer revalidates by derived name under the
-	// client's session.
+	// WindowID is the review host's own identity for the review
+	// (HostedReview.ID), what HcReviewID spells. An active record always holds
+	// one. So does a launching one, and it is kept when the record is parked,
+	// because that is what finds the review again (validateHostIdentity). A
+	// record from a build that ran reviews in tmux holds a tmux id, and only
+	// while active. It is NEVER authority for an action
+	// on its own; the host has to confirm it first.
 	WindowID string `json:"windowId,omitempty"`
+	// TerminalHost says which program runs the review: "hc" for herdr-core,
+	// absent on a record from a build that used tmux. Every record this
+	// build creates carries it from its first write.
+	TerminalHost string `json:"terminalHost,omitempty"`
 	// RepairReason names the expectation that broke, written at the throw
 	// site. Required exactly when Phase is needs-repair.
 	RepairReason string `json:"repairReason,omitempty"`
-	// Attempts, LastError, and LastAttempt record drain launch attempts on a
-	// queued record so a poison entry stops consuming passes.
+	// Attempts, LastError, and LastAttempt are written by older builds that
+	// retried queued reviews. They stay so those records still decode.
 	Attempts    int       `json:"attempts,omitempty"`
 	LastError   string    `json:"lastError,omitempty"`
 	LastAttempt time.Time `json:"lastAttemptAt,omitzero"`
@@ -200,22 +204,6 @@ func writeBreadcrumbFS(rfs recordFS, sessionsDir string, ref Ref, bc Breadcrumb)
 	path := filepath.Join(sessionsDir, name)
 	slog.Debug("Wrote pr session breadcrumb.", "path", path, "ref", bc.Ref, "phase", string(bc.Phase))
 	return path, nil
-}
-
-// LoadBreadcrumb validates and loads the breadcrumb at path. It resolves the
-// canonical session-state dir (config.PrSessionsDir) itself; see loadBreadcrumb
-// for the injected-dir core used by the Client and tests.
-//
-// This is the LIVE/ACTIONABLE loader and keeps its full historical contract: a
-// breadcrumb whose workspace is not a live sandbox directory is an error here.
-// Callers that only need the RECORD (list rows, stale teardown) use
-// loadBreadcrumbRecord instead.
-func LoadBreadcrumb(path string) (Breadcrumb, error) {
-	dir, err := config.PrSessionsDir()
-	if err != nil {
-		return Breadcrumb{}, fmt.Errorf("resolve pr sessions dir: %w", err)
-	}
-	return loadBreadcrumb(path, dir)
 }
 
 // decodeBreadcrumb is the ONE decoder. Every consumer — strict live loader,
@@ -498,7 +486,7 @@ func validateLifecycleFields(bc Breadcrumb) error {
 	switch bc.Version {
 	case 0:
 		if bc.Phase != "" || bc.Revision != 0 || bc.WindowID != "" || bc.RepairReason != "" ||
-			bc.Attempts != 0 || bc.LastError != "" || !bc.LastAttempt.IsZero() {
+			bc.TerminalHost != "" || bc.Attempts != 0 || bc.LastError != "" || !bc.LastAttempt.IsZero() {
 			return fmt.Errorf("lifecycle fields present on a record with no version; a versioned record must declare version %d", breadcrumbVersion)
 		}
 		return nil
@@ -516,15 +504,8 @@ func validateLifecycleFields(bc Breadcrumb) error {
 	if bc.Revision < 1 {
 		return fmt.Errorf("version %d record has no revision", breadcrumbVersion)
 	}
-	if bc.Phase == PhaseActive && bc.WindowID == "" {
-		return fmt.Errorf("active record has no windowId")
-	}
-	if bc.Phase != PhaseActive && bc.WindowID != "" {
-		return fmt.Errorf("windowId is only valid on an active record (phase is %q)", string(bc.Phase))
-	}
-	if bc.WindowID != "" && !validWindowID(bc.WindowID) {
-		// Categorical (#658): bc.WindowID is read from disk.
-		return errors.New("windowId is not a generation-qualified window identity")
+	if err := validateHostIdentity(bc); err != nil {
+		return err
 	}
 	if bc.Phase == PhaseNeedsRepair && bc.RepairReason == "" {
 		return fmt.Errorf("needs-repair record has no repairReason")
@@ -535,22 +516,42 @@ func validateLifecycleFields(bc Breadcrumb) error {
 	return nil
 }
 
-// validWindowID accepts exactly the spelling newDispatch (launch.go) produces:
-// three non-empty fields joined by tmux.FieldSep, the first two numeric (server
-// pid, server start time) and the third a native window id "@N". A bare "@N"
-// is refused because it names a different window after a server restart.
-func validWindowID(id string) bool {
-	parts := strings.Split(id, tmux.FieldSep)
-	if len(parts) != 3 {
-		return false
+// validateHostIdentity checks the record's windowId against the host that wrote
+// it and the phase it is in.
+func validateHostIdentity(bc Breadcrumb) error {
+	if bc.Phase == PhaseActive && bc.WindowID == "" {
+		return fmt.Errorf("active record has no windowId")
 	}
-	for _, p := range parts[:2] {
-		if p == "" || strings.Trim(p, "0123456789") != "" {
-			return false
+	switch bc.TerminalHost {
+	case "":
+		if bc.Phase != PhaseActive && bc.WindowID != "" {
+			return fmt.Errorf("windowId is only valid on an active record (phase is %q)", string(bc.Phase))
 		}
+		if bc.WindowID != "" && !validTmuxWindowID(bc.WindowID) {
+			// Categorical (#658): bc.WindowID is read from disk.
+			return errors.New("windowId is not a generation-qualified window identity")
+		}
+	case terminalHostHc:
+		switch bc.Phase {
+		case PhaseActive, PhaseLaunching:
+			// A launching record holds the pending form, and always holds it: one
+			// without would claim nothing started when something may have.
+			if !validHcReviewID(bc.WindowID, bc.Phase == PhaseActive) {
+				return errors.New("windowId is not a herdr-core review identity")
+			}
+		case PhaseNeedsRepair:
+			if bc.WindowID != "" && !validHcReviewID(bc.WindowID, false) {
+				return errors.New("windowId is not a herdr-core review identity")
+			}
+		default:
+			if bc.WindowID != "" {
+				return fmt.Errorf("windowId is not valid before launch (phase is %q)", string(bc.Phase))
+			}
+		}
+	default:
+		return errors.New("the record names a terminal host this build does not know; upgrade forgectl")
 	}
-	w := parts[2]
-	return len(w) > 1 && w[0] == '@' && strings.Trim(w[1:], "0123456789") == ""
+	return nil
 }
 
 // validateWorkspace confirms workspace is an existing directory whose base

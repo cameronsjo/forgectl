@@ -30,7 +30,7 @@ func runDeskStatus(*cobra.Command, module.Deps, string, string, bool, bool, bool
 	return errDeskUnsupported()
 }
 
-func runDeskWatch(*cobra.Command, module.Deps, string, string, int, int) error {
+func runDeskWatch(*cobra.Command, module.Deps, string, string, int, int, bool) error {
 	return errDeskUnsupported()
 }
 

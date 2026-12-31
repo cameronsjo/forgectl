@@ -73,8 +73,9 @@ Failing 2 or 4 waits and re-checks every few seconds, up to --timeout (default
 "pane not found" waits instead. A session with no herdr pane (none found by
 session and none in its environment), whose version cannot be compared, or
 that this run is itself running inside (its pid is an ancestor of this
-process, as when an agent's shell tool runs the command) is reported and left
-alone.
+process, as when an agent's shell tool runs the command), or that belongs to
+a read-only worker (` + "`surface launch --read-only`" + `, which resume refuses) is
+reported and left alone.
 
 Keystrokes typed into a session in the instant between the last screen read
 and the signal cannot be seen and are lost with the process; the window is a

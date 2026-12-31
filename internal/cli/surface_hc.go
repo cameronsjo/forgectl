@@ -16,9 +16,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
-	"github.com/cameronsjo/forgectl/internal/herdr/ready"
 	"github.com/cameronsjo/forgectl/internal/surface/backend"
 	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
+	"github.com/cameronsjo/forgectl/internal/surface/ready"
 	"github.com/cameronsjo/forgectl/internal/surface/worker"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 	"github.com/cameronsjo/forgectl/internal/workerwatch"
@@ -26,9 +26,11 @@ import (
 
 // herdr-core (hc) workers.
 //
-// hc is its own backend: `--surface hc` names it, and the worker verbs that
-// support it take `--surface herdr|hc`, defaulting to herdr so every existing
-// command keeps its meaning. See openspec/changes/archive/2026-10-31-add-hc-surface/design.md.
+// hc is its own backend: `--surface hc` names it. The worker verbs take
+// `--surface`, defaulting to hc, the only worker surface since herdr moved to
+// a plugin (#1523); `--surface herdr` is a usage error. There is one worker
+// ledger per repo and hc session, so a worker launched on hc is found without
+// the flag (CAM-812). See openspec/changes/archive/2026-10-31-add-hc-surface/design.md.
 
 // Worker surfaces, as the --surface flag spells them.
 const (
@@ -37,7 +39,7 @@ const (
 )
 
 // errUnknownWorkerSurface refuses a --surface the worker verbs do not drive.
-var errUnknownWorkerSurface = errors.New("--surface must be hc (only hc and rex are native surfaces; legacy herdr, cmux, and tmux adapters moved to plugins)")
+var errUnknownWorkerSurface = errors.New("--surface must be hc (hc is the only surface)")
 
 // addWorkerSurfaceFlag adds the worker verbs' --surface flag.
 func addWorkerSurfaceFlag(cmd *cobra.Command, target *string) {
@@ -50,7 +52,7 @@ func checkWorkerSurface(name string) error {
 	switch name {
 	case workerSurfaceHc:
 		return nil
-	case workerSurfaceHerdr, "cmux", "tmux":
+	case workerSurfaceHerdr:
 		return WithExitCode(fmt.Errorf("--surface %s: %w", name, errLegacyBackend), exitUsage)
 	default:
 		return WithExitCode(errUnknownWorkerSurface, exitUsage)
@@ -176,6 +178,16 @@ func checkHcName(name string) error {
 	return nil
 }
 
+// workerFinished reports a worker whose program exited cleanly, and its exit
+// code. It is also workerIsGone: callers that only need "gone" ignore it.
+func workerFinished(err error) (int, bool) {
+	var fe *hcadapter.FinishedError
+	if errors.As(err, &fe) {
+		return fe.ExitCode, true
+	}
+	return 0, false
+}
+
 // workerIsGone reports a worker whose terminal is provably gone.
 func workerIsGone(err error) bool {
 	return errors.Is(err, hcadapter.ErrWorkerGone)
@@ -195,21 +207,19 @@ func surfaceNoun(ref backend.Ref) string {
 	return "workspace"
 }
 
-// hcScreenReader reads an hc worker as a ready.Screen. Status and agent come
-// from hc's OSC 7501 report, text from `hc read`. With live set, a worker
-// whose program has exited reads as gone, which ends ready, wait and brief at
-// once; read itself still shows a finished worker's last screen.
-func hcScreenReader(hc *hcadapter.Adapter, ref backend.Ref, live bool) func(context.Context) (ready.Screen, error) {
-	return func(ctx context.Context) (ready.Screen, error) {
-		w, err := hc.WorkerScreen(ctx, ref)
-		if err != nil {
-			return ready.Screen{}, err
+// screenOfWorker reads an hc worker as a ready.Screen. Status and agent come
+// from hc's OSC 7501 report, text from `hc read`. With live set, a worker whose
+// program has exited is an error, which ends ready and wait at once: a
+// hcadapter.FinishedError (also gone) after a clean exit, plain gone after any
+// other ending. read itself still shows a finished worker's last screen.
+func screenOfWorker(w hcadapter.Worker, live bool) (ready.Screen, error) {
+	if live && !w.Live {
+		if w.Finished {
+			return ready.Screen{}, &hcadapter.FinishedError{ExitCode: w.ExitCode}
 		}
-		if live && !w.Live {
-			return ready.Screen{}, fmt.Errorf("%w: its program has exited", hcadapter.ErrWorkerGone)
-		}
-		return ready.Screen{Text: w.Text, Agent: w.App, Status: w.Status}, nil
+		return ready.Screen{}, fmt.Errorf("%w: its program has exited", hcadapter.ErrWorkerGone)
 	}
+	return ready.Screen{Text: w.Text, Agent: w.App, Status: w.Status}, nil
 }
 
 // hcBlocking is the Blocking name an hc worker's blocked status reports.
@@ -434,7 +444,7 @@ func sendBriefHC(ctx context.Context, s hcBriefSteps, text, marker string) brief
 	}
 	before, err := s.status(ctx)
 	if err != nil {
-		return refuse("check", "the worker's terminal could not be read: "+termsafe.SafeLineMax(err.Error(), maxLedgerFailureLen), ready.Verdict{})
+		return refuse("check", "the worker's terminal could not be read: "+unreadableReason(err), ready.Verdict{})
 	}
 	if !before.Live {
 		return refuse("check", "the worker's program has exited", ready.Verdict{})

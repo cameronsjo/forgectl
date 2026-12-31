@@ -1,0 +1,20 @@
+name: zizmor
+
+# Fails a pull request whose workflows break one of five GitHub Actions rules:
+# unpinned actions, token permissions, script injection, `secrets: inherit`, and
+# risky triggers. The rule list, and how to write an exception, are in the shared
+# workflow this calls. It is pinned to a commit; bump it when that file changes.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zizmor-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  zizmor:
+    uses: cameronsjo/cadence-hooks/.github/workflows/zizmor.yml@16f387ca15da754ff4ea0f921e3132027d7397d8

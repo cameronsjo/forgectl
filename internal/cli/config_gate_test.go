@@ -40,7 +40,7 @@ func TestConfigParseGate_RefusesMostCommands(t *testing.T) {
 		{"docs", "list", "--json"},
 		{"docs", "check", "--json"},
 		{"docs", "list", "--", "--help"},
-		{"tmux", "ls"},
+		{"projects", "list"},
 		{"--no-icons", "pr", "list"},
 		{},
 		{"init"},
@@ -138,7 +138,7 @@ func TestExecute_MalformedConfigExitsTwo(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte("this = = broken\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	withArgs(t, "docs", "list", "--json")
+	withArgs(t, "projects", "list", "--json")
 
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -170,7 +170,7 @@ func TestConfigParseGate_UnreadableConfig(t *testing.T) {
 	}
 	cfg := config.LoadPath(path)
 	root := gateRoot()
-	for _, args := range [][]string{{"docs", "list", "--json"}, {"tmux", "ls"}, {}} {
+	for _, args := range [][]string{{"docs", "list", "--json"}, {"projects", "list"}, {}} {
 		err := configParseGate(cfg, root, args)
 		if err == nil {
 			t.Errorf("args %q: gate passed an unreadable config", args)

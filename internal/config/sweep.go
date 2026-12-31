@@ -3,9 +3,10 @@ package config
 import (
 	"errors"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // SweepConfig is the [sweep] section: what `forgectl sweep` reads. Nothing is
@@ -26,10 +27,10 @@ type SweepConfig struct {
 }
 
 // SweepReviewerRe is the shape of a reviewer name in a cadence-review marker.
-var SweepReviewerRe = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
+var SweepReviewerRe = lazyregexp.New(`^[a-z0-9-]{1,40}$`)
 
 // sweepOwnerRe is a GitHub login or organisation name.
-var sweepOwnerRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}$`)
+var sweepOwnerRe = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}$`)
 
 // ValidSweepOwner reports whether s is a GitHub account name.
 func ValidSweepOwner(s string) bool { return sweepOwnerRe.MatchString(s) }

@@ -3,10 +3,11 @@
 package mail
 
 import (
+	"context"
 	"errors"
-	"os"
-	"syscall"
 	"time"
+
+	"github.com/cameronsjo/forgectl/internal/privdir"
 )
 
 // lockWait bounds how long a sender or flusher waits for another one. A flush
@@ -14,33 +15,23 @@ import (
 // timeout, so this is generous.
 const lockWait = 30 * time.Second
 
-// lockFile takes an exclusive advisory lock on path, creating it mode 0600.
-// The returned func releases it. Locks are per open file, so never nest two
-// lockFile calls on the same path in one process.
-func lockFile(path string) (func(), error) {
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600) //nolint:gosec // G304: path is a fixed lock name inside the ledger directory
+// lockFile takes an exclusive advisory lock on path, creating it mode 0600
+// with O_NOFOLLOW|O_NONBLOCK, regular-file verification, and APFS O_CREAT
+// ENOENT retry. It waits up to wait. The returned func releases it.
+func lockFile(path string, wait time.Duration) (func(), error) {
+	f, err := privdir.OpenLockPath(path, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	fd := int(f.Fd())
-	deadline := time.Now().Add(lockWait)
-	for {
-		err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB)
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
-			_ = f.Close()
-			return nil, err
-		}
-		if time.Now().After(deadline) {
-			_ = f.Close()
+	if err := privdir.FlockFile(context.Background(), f, true, wait, 25*time.Millisecond); err != nil {
+		_ = f.Close()
+		if errors.Is(err, privdir.ErrLockBusy) {
 			return nil, ErrLockTimeout
 		}
-		time.Sleep(25 * time.Millisecond)
+		return nil, err
 	}
 	return func() {
-		_ = syscall.Flock(fd, syscall.LOCK_UN)
+		_ = privdir.UnlockFile(f)
 		_ = f.Close()
 	}, nil
 }

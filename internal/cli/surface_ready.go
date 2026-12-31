@@ -10,11 +10,11 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/cameronsjo/forgectl/internal/config"
-	"github.com/cameronsjo/forgectl/internal/herdr/ready"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/resume"
 	"github.com/cameronsjo/forgectl/internal/surface/backend"
 	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
+	"github.com/cameronsjo/forgectl/internal/surface/ready"
 	"github.com/cameronsjo/forgectl/internal/surface/worker"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
@@ -37,18 +37,40 @@ type readyResult struct {
 	Reason   string      `json:"reason,omitempty"`
 	Input    string      `json:"input,omitempty"`
 	WaitedMS int64       `json:"waited_ms"`
+	// Finished and ExitCode are set when the worker's program exited cleanly
+	// (exit 0 or 130, no signal). State stays "gone" and the exit code 1.
+	Finished bool `json:"finished,omitempty"`
+	ExitCode *int `json:"exit_code,omitempty"`
+}
+
+// finishedReason is the reason for a worker whose program exited cleanly.
+func finishedReason(code int) string {
+	return fmt.Sprintf("the worker has finished (exit %d); start a new one to send more work", code)
 }
 
 // readyStateGone and readyStateUnreadable extend ready.State for outcomes the
-// predicates never see: the workspace is gone, or herdr could not be read.
+// predicates never see: the workspace is gone, or hc could not be read.
 const (
 	readyStateGone       ready.State = "gone"
 	readyStateUnreadable ready.State = "unreadable"
+	// readyStateCoreDown: the worker's hc core is not running, and forgectl
+	// did not start one to look (forgectl#1448).
+	readyStateCoreDown ready.State = "core-not-running"
 )
+
+// unreadableState is the state for a failed worker read. A core that is down
+// at the first read ends the wait, since only the operator starts one; one
+// that goes away later may be restarting, so the wait goes on.
+func unreadableState(err error, first bool) (state ready.State, ends bool) {
+	if hcadapter.CoreDown(err) != nil {
+		return readyStateCoreDown, first
+	}
+	return readyStateUnreadable, false
+}
 
 type readyOptions struct {
 	Repo string
-	// Surface is the worker surface: herdr (the default) or hc.
+	// Surface is the worker surface: hc, the default and the only one accepted.
 	Surface  string
 	Name     string
 	Timeout  time.Duration
@@ -63,20 +85,16 @@ func newSurfaceReadyCmd(deps module.Deps) *cobra.Command {
 		Short: "Wait until a worker's harness is at its input prompt",
 		Long: `ready waits until the named worker's harness is at its input prompt.
 
-A worker counts as ready only when three signals agree: no known blocking
-screen is showing, herdr detects the expected agent as idle or done, and the
-harness's own input prompt is visible. herdr's status alone is a hint, never
-proof. All three can be set from inside the worker's pane, so ready guards
-against accidents, not against a worker trying to look ready.
-
-With --surface hc the verdict needs two signals: hc's reported status (idle
+The verdict needs two signals: hc's reported status (idle
 or done; blocked is blocked; working, error, or no status yet is not ready),
 and a screen showing the harness's input prompt with no dialog, so an honest
 dialog on screen reads as blocked whatever the status says. Both come from
 the worker's own terminal output, which a process writing to that terminal
 can forge, so ready is never proof that no dialog is open; brief's Escape
 before the paste is what keeps a brief from answering one. A worker whose
-program has exited is gone.
+program has exited is gone; one that exited cleanly (exit 0 or 130, no signal)
+says "the worker has finished (exit N)", and --json adds "finished": true and
+"exit_code" with the state still "gone".
 
 ready never answers a dialog. A blocking screen (folder-trust dialog,
 plan-approval dialog, permission prompt, npm's "Ok to proceed?") ends the wait
@@ -86,7 +104,11 @@ Predicates are built in, and can be replaced by
 <config dir>/forgectl/surface-ready.toml. They are never read from a repo or
 worktree.
 
-Exit 0: ready. Exit 1: blocked, gone, unreadable, or not ready by --timeout.
+ready never starts an hc core. When the one the worker was launched on is not
+running, it exits 1 at once with state core-not-running.
+
+Exit 0: ready. Exit 1: blocked, gone, unreadable, core-not-running, or not
+ready by --timeout.
 Exit 2: a usage or setup error (no such worker, a ledger or predicate file
 that cannot be used, a harness with no predicates).
 
@@ -102,7 +124,7 @@ that cannot be used, a harness with no predicates).
 	addWorkerSurfaceFlag(cmd, &opts.Surface)
 	cmd.Flags().DurationVar(&opts.Timeout, "timeout", defaultReadyTimeout, "how long to wait for the prompt")
 	cmd.Flags().DurationVar(&opts.Interval, "interval", defaultReadyInterval, "how often to read the pane")
-	cmd.Flags().BoolVar(&opts.JSON, "json", false, `print {"name","harness","state","blocking","reason","input","waited_ms"} as JSON`)
+	cmd.Flags().BoolVar(&opts.JSON, "json", false, `print {"name","harness","state","blocking","reason","input","waited_ms"} as JSON, plus "finished" and "exit_code" when the worker exited cleanly`)
 	return cmd
 }
 
@@ -122,7 +144,7 @@ func runSurfaceReady(cmd *cobra.Command, deps module.Deps, opts readyOptions) er
 	ctx, cancel := context.WithTimeout(cmd.Context(), opts.Timeout+opts.Interval)
 	defer cancel()
 	res := waitReady(ctx, readyLoop{
-		read:     w.read,
+		read:     w.readPrompt,
 		evaluate: w.evaluate,
 		now:      time.Now,
 		sleep:    resume.SleepContext,
@@ -131,6 +153,15 @@ func runSurfaceReady(cmd *cobra.Command, deps module.Deps, opts readyOptions) er
 	})
 	res.Name, res.Harness = w.row.Name, w.row.Harness
 	return reportReady(cmd, res, opts.JSON)
+}
+
+// unreadableReason is a failed worker read's reason: the adapter's own words
+// for a core that is down, and the cleaned error otherwise.
+func unreadableReason(err error) string {
+	if down := hcadapter.CoreDown(err); down != nil {
+		return down.Error()
+	}
+	return termsafe.SafeLineMax(err.Error(), maxLedgerFailureLen)
 }
 
 // openedWorker is one launched hc worker, ready to be read and written: its
@@ -144,16 +175,50 @@ type openedWorker struct {
 	table *ready.Table
 }
 
-// read reads the worker's screen for ready, wait and brief. An hc worker
-// whose program has exited reads as gone.
+// read reads the worker's screen and history for wait, which looks for a
+// REPORT line in them. A worker whose program has exited reads as gone.
 func (w *openedWorker) read(ctx context.Context) (ready.Screen, error) {
-	return hcScreenReader(w.hc, w.ref, true)(ctx)
+	return liveScreen(w.hc.WorkerScreen(ctx, w.ref))
+}
+
+// readPrompt is read for ready, which needs only the prompt at the bottom of
+// the screen: a history hc cannot return whole does not fail it
+// (forgectl#1471).
+func (w *openedWorker) readPrompt(ctx context.Context) (ready.Screen, error) {
+	return liveScreen(w.hc.WorkerPromptScreen(ctx, w.ref))
+}
+
+// liveScreen is a worker read as a ready.Screen, gone once its program exited.
+func liveScreen(w hcadapter.Worker, err error) (ready.Screen, error) {
+	if err != nil {
+		return ready.Screen{}, err
+	}
+	return screenOfWorker(w, true)
+}
+
+// liveScreenText is brief's screen read: a worker whose program exited after
+// the status check is gone, not a screen to judge, since WorkerPromptScreen
+// returns a finished terminal's history.
+func liveScreenText(w hcadapter.Worker, err error) (string, error) {
+	if err != nil {
+		return "", err
+	}
+	if !w.Live {
+		return "", fmt.Errorf("%w: its program has exited", hcadapter.ErrWorkerGone)
+	}
+	return w.Text, nil
 }
 
 // readLast reads the worker's screen for surface read, which still shows a
-// finished hc worker's last screen.
-func (w *openedWorker) readLast(ctx context.Context) (ready.Screen, error) {
-	return hcScreenReader(w.hc, w.ref, false)(ctx)
+// finished hc worker's last screen. complete is false when hc could return
+// only part of a finished worker's history.
+func (w *openedWorker) readLast(ctx context.Context) (s ready.Screen, complete bool, err error) {
+	hw, err := w.hc.WorkerScreen(ctx, w.ref)
+	if err != nil {
+		return ready.Screen{}, false, err
+	}
+	s, err = screenOfWorker(hw, false)
+	return s, hw.Complete, err
 }
 
 func (w *openedWorker) evaluate(s ready.Screen) ready.Verdict {
@@ -187,7 +252,7 @@ func openWorker(ctx context.Context, warn io.Writer, deps module.Deps, repo, nam
 	if !table.Has(row.Harness) {
 		return nil, WithExitCode(fmt.Errorf("no readiness predicates for harness %q (built-in table, or %s)", row.Harness, path), exitUsage)
 	}
-	return &openedWorker{hc: wl.hc, led: led, row: row, ref: ref, table: table}, nil
+	return &openedWorker{hc: wl.hc.ForWorker(row.HcSocket, row.HcSelection), led: led, row: row, ref: ref, table: table}, nil
 }
 
 // launchedWorker finds the row named name and decodes its reference. Only a
@@ -236,14 +301,22 @@ func waitReady(ctx context.Context, l readyLoop) readyResult {
 		s, err := l.read(ctx)
 		switch {
 		case workerIsGone(err):
-			return finish(readyResult{State: readyStateGone, Reason: goneReason(err)}, start, l.now())
+			res := readyResult{State: readyStateGone, Reason: goneReason(err)}
+			if code, ok := workerFinished(err); ok {
+				res.Finished, res.ExitCode, res.Reason = true, &code, finishedReason(code)
+			}
+			return finish(res, start, l.now())
 		case err != nil && ctx.Err() != nil && last.State != "":
 			// The deadline cut this read short. The last real verdict says
 			// more than the cancellation does.
 			last.Reason = fmt.Sprintf("not ready after %s: %s", l.timeout, last.Reason)
 			return finish(last, start, l.now())
 		case err != nil:
-			last = readyResult{State: readyStateUnreadable, Reason: termsafe.SafeLineMax(err.Error(), maxLedgerFailureLen)}
+			state, ends := unreadableState(err, last.State == "")
+			last = readyResult{State: state, Reason: unreadableReason(err)}
+			if ends {
+				return finish(last, start, l.now())
+			}
 		default:
 			v := l.evaluate(s)
 			last = readyResult{State: v.State, Blocking: v.Blocking, Reason: v.Reason, Input: v.Input}

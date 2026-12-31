@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +14,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/resume"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 	"github.com/cameronsjo/forgectl/internal/theme"
@@ -391,12 +391,13 @@ func pinScan(t *testing.T, sessions ...resume.Session) {
 func pinPick(t *testing.T, choose func([]resume.Session) (resume.Session, error)) *int {
 	t.Helper()
 	calls := 0
-	prev := pickSessionFn
-	pickSessionFn = func(sessions []resume.Session, _ theme.Theme, _ string) (resume.Session, error) {
+	prev := pickSessionsFn
+	pickSessionsFn = func(sessions []resume.Session, _ theme.Theme, _ string) ([]resume.Session, error) {
 		calls++
-		return choose(sessions)
+		s, err := choose(sessions)
+		return []resume.Session{s}, err
 	}
-	t.Cleanup(func() { pickSessionFn = prev })
+	t.Cleanup(func() { pickSessionsFn = prev })
 	return &calls
 }
 
@@ -465,7 +466,7 @@ func TestRunResume_AmbiguousDryRunPrintsCandidatesNotPicker(t *testing.T) {
 	pinTTY(t, true)
 
 	cmd, out, _ := newTestCmd()
-	err := runResume(cmd, config.Config{}, nil, "cc", 0, resumeFlags{fork: false, dryRun: true}, theme.Theme{})
+	err := runResume(cmd, module.Deps{}, []string{"cc"}, 0, resumeFlags{fork: false, dryRun: true})
 
 	if *calls != 0 {
 		t.Errorf("the picker was reached %d time(s) under --dry-run", *calls)
@@ -483,7 +484,7 @@ func TestRunResume_AmbiguousWithoutTTYPrintsCandidates(t *testing.T) {
 	pinTTY(t, false)
 
 	cmd, out, _ := newTestCmd()
-	err := runResume(cmd, config.Config{}, nil, "cc", 0, resumeFlags{fork: false, dryRun: false}, theme.Theme{})
+	err := runResume(cmd, module.Deps{}, []string{"cc"}, 0, resumeFlags{fork: false, dryRun: false})
 
 	if *calls != 0 {
 		t.Errorf("the picker was reached %d time(s) with no terminal to draw on", *calls)
@@ -506,7 +507,7 @@ func TestRunResume_AmbiguousSanitizesCandidates(t *testing.T) {
 	pinTTY(t, false)
 
 	cmd, out, _ := newTestCmd()
-	if err := runResume(cmd, config.Config{}, nil, "cc", 0, resumeFlags{fork: false, dryRun: true}, theme.Theme{}); err == nil {
+	if err := runResume(cmd, module.Deps{}, []string{"cc"}, 0, resumeFlags{fork: false, dryRun: true}); err == nil {
 		t.Fatal("an ambiguous filter returned nil")
 	}
 	// Both assertions are load-bearing. assertInert on an empty string passes
@@ -534,7 +535,7 @@ func TestRunResume_AmbiguousOnTTYStillPicks(t *testing.T) {
 	pinTTY(t, true)
 
 	cmd, out, _ := newTestCmd()
-	err := runResume(cmd, config.Config{}, nil, "cc", 0, resumeFlags{fork: false, dryRun: false}, theme.Theme{})
+	err := runResume(cmd, module.Deps{}, []string{"cc"}, 0, resumeFlags{fork: false, dryRun: false})
 
 	if *calls != 1 {
 		t.Fatalf("the picker ran %d time(s), want exactly 1 — an interactive ambiguous resume still prompts", *calls)
@@ -560,7 +561,7 @@ func TestRunResume_ForkDryRunAmbiguousSkipsPicker(t *testing.T) {
 	pinTTY(t, true)
 
 	cmd, out, _ := newTestCmd()
-	err := runResume(cmd, config.Config{}, nil, "cc", 0, resumeFlags{fork: true, dryRun: true}, theme.Theme{})
+	err := runResume(cmd, module.Deps{}, []string{"cc"}, 0, resumeFlags{fork: true, dryRun: true})
 
 	if *calls != 0 {
 		t.Errorf("--fork --dry-run reached the picker %d time(s)", *calls)
@@ -582,7 +583,7 @@ func TestRunResume_SingleMatchDryRunUnchanged(t *testing.T) {
 	pinTTY(t, false)
 
 	cmd, out, errOut := newTestCmd()
-	if err := runResume(cmd, config.Config{}, nil, "cc", 0, resumeFlags{fork: false, dryRun: true}, theme.Theme{}); err != nil {
+	if err := runResume(cmd, module.Deps{}, []string{"cc"}, 0, resumeFlags{fork: false, dryRun: true}); err != nil {
 		t.Fatalf("single-match --dry-run returned %v, want nil", err)
 	}
 	if *calls != 0 {
@@ -596,40 +597,32 @@ func TestRunResume_SingleMatchDryRunUnchanged(t *testing.T) {
 	}
 }
 
-// TestResumeSnapshot_AlwaysSucceeds pins the property that makes the Stop hook
-// safe: the capture verb never returns an error, whatever it finds, because a
-// failed snapshot must not become a failed turn. Here it finds an empty tree,
-// which is the harshest version of "whatever it finds".
-func TestResumeSnapshot_AlwaysSucceeds(t *testing.T) {
-	pinResumePaths(t)
-	cmd := newResumeSnapshotCmd()
-	var out, errOut bytes.Buffer
-	cmd.SetOut(&out)
-	cmd.SetErr(&errOut)
-	cmd.SetArgs([]string{"--quiet"})
-	if err := cmd.Execute(); err != nil {
-		t.Fatalf("resume snapshot --quiet returned %v, want nil — it runs on a hook", err)
-	}
-	if out.Len() != 0 {
-		t.Errorf("--quiet wrote %q to stdout, want nothing", out.String())
-	}
-}
-
-// TestResumeSnapshot_StaysInsideItsPaths is the regression guard for the seam
-// itself: an earlier version of this test resolved the real paths and wrote
-// live snapshots into the developer's own store.
-func TestResumeSnapshot_StaysInsideItsPaths(t *testing.T) {
+// TestResumeSnapshot_NoOpAndHidden verifies that `forgectl resume snapshot`
+// remains registered as a hidden silent exit-0 no-op for already-running Claude
+// Code sessions carrying the legacy Stop hook in memory, writing nothing to
+// stdout, stderr, or disk.
+func TestResumeSnapshot_NoOpAndHidden(t *testing.T) {
 	p := pinResumePaths(t)
 	cmd := newResumeSnapshotCmd()
-	cmd.SetOut(&bytes.Buffer{})
-	cmd.SetErr(&bytes.Buffer{})
-	cmd.SetArgs([]string{"--quiet"})
-	if err := cmd.Execute(); err != nil {
-		t.Fatalf("resume snapshot: %v", err)
+	if !cmd.Hidden {
+		t.Error("resume snapshot should be hidden after snapshot store retirement")
+	}
+	for _, args := range [][]string{nil, {"--quiet"}} {
+		var out, errOut bytes.Buffer
+		c := newResumeSnapshotCmd()
+		c.SetOut(&out)
+		c.SetErr(&errOut)
+		c.SetArgs(args)
+		if err := c.Execute(); err != nil {
+			t.Fatalf("resume snapshot %v returned %v, want nil", args, err)
+		}
+		if out.Len() != 0 || errOut.Len() != 0 {
+			t.Errorf("resume snapshot %v wrote out=%q err=%q, want silent no-op", args, out.String(), errOut.String())
+		}
 	}
 	entries, err := os.ReadDir(p.StoreDir)
 	if err == nil && len(entries) != 0 {
-		t.Errorf("snapshot over an empty ~/.claude wrote %d store file(s), want 0", len(entries))
+		t.Errorf("resume snapshot wrote %d store file(s), want 0", len(entries))
 	}
 }
 
@@ -901,88 +894,39 @@ func TestResumeSession_ResumingLineIsInert(t *testing.T) {
 	}
 }
 
-// TestResumeSession_RestoreFailureIsInert is forgectl#867 item 8: a failed task
-// restore prints the error internal/resume returned, and that error can wrap a
-// raw *PathError (`restore task %s: %w`). The path is under ~/.claude, whose
-// location comes from the environment, so it can carry a bidi override or a C1
-// CSI. The render escapes it.
-//
-// It forces the raw path by making the task DIRECTORY fit under Linux's
-// PATH_MAX while the task FILE inside it does not: MkdirAll succeeds, and the
-// open fails ENAMETOOLONG with the whole raw path in its text.
-//
-// Mutation that turns it red: print err rather than termsafe.Error(err) on
-// the "could not restore tasks" line.
-func TestResumeSession_RestoreFailureIsInert(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("relies on Linux's 4096-byte PATH_MAX to fail the task-file open after the directory is made")
-	}
+// TestResumeSession_UnmarksParkedSessionOnResume verifies that resuming a
+// parked session directly via `forgectl resume <id>` removes its parked mark
+// without needing a Stop hook snapshot, while `--fork` leaves the original
+// session's parked mark intact.
+func TestResumeSession_UnmarksParkedSessionOnResume(t *testing.T) {
 	fakeClaudeBin(t)
+	paths := pinResumePaths(t)
 	pinCwd(t)
 	installUsageProbe(t)
+
 	const id = "aaaaaaaa-0000-0000-0000-000000000012"
-	const pathMax = 4096
-	root := t.TempDir()
-	home := filepath.Join(root, "ev\u202eil\u009b31m")
-	// The task directory is <home>/tasks/<id>; pad home with directory
-	// components until that directory is pathMax-4 or pathMax-5 bytes long.
-	// Either fits under the limit, and either leaves "/1.json" over it. The
-	// loop stops with one byte short rather than add an empty component,
-	// which would not grow home at all.
-	suffix := len(string(filepath.Separator)+"tasks"+string(filepath.Separator)) + len(id)
-	for want := pathMax - 4 - suffix; want-len(home) >= 2; {
-		home = filepath.Join(home, strings.Repeat("d", min(200, want-len(home)-1)))
+	cwd := t.TempDir()
+	mark := resume.ParkedMark{ID: id, Cwd: cwd, ParkedAt: time.Now(), Pid: 1234, ProcStart: "old"}
+	if err := resume.MarkParked(paths.StoreDir, mark); err != nil {
+		t.Fatalf("MarkParked: %v", err)
 	}
-	p := resume.Paths{ClaudeHome: home, StoreDir: filepath.Join(root, "store")}
-	prev := resumePaths
-	resumePaths = func() (resume.Paths, error) { return p, nil }
-	t.Cleanup(func() { resumePaths = prev })
-	if err := resume.Save(p.StoreDir, &resume.Record{
-		ID:    id,
-		Tasks: []resume.Task{{ID: "1", Raw: json.RawMessage(`{"id":"1"}`)}},
-	}); err != nil {
-		t.Fatalf("Save: %v", err)
+	s := resume.Session{ID: id, Name: "parked-one", Cwd: cwd, ParkedAt: mark.ParkedAt}
+
+	// Forking branches a new session and leaves the parked session marked.
+	cmd, _, _ := newTestCmd()
+	if err := resumeSession(cmd, usageResumeConfig(false), nil, s, true, false); err != nil {
+		t.Fatalf("resumeSession fork: %v", err)
+	}
+	if len(resume.LoadParked(paths.StoreDir)) != 1 {
+		t.Fatal("forking a parked session unmarked the original session")
 	}
 
-	cmd, _, errOut := newTestCmd()
-	s := resume.Session{ID: id, Name: "restore-probe", Cwd: t.TempDir()}
+	// Resuming directly removes the parked mark before exec.
+	cmd, _, _ = newTestCmd()
 	if err := resumeSession(cmd, usageResumeConfig(false), nil, s, false, false); err != nil {
 		t.Fatalf("resumeSession: %v", err)
 	}
-	got := errOut.String()
-	if !strings.Contains(got, "forgectl: could not restore tasks: ") {
-		t.Fatalf("stderr = %.300q, want the restore failure", got)
-	}
-	assertInert(t, got)
-	if strings.ContainsRune(got, '\u202e') {
-		t.Errorf("stderr carries a raw bidi override: %.300q", got)
-	}
-}
-
-// TestResumeSnapshot_ErrorsAreInert is forgectl#867 item 8: the snapshot
-// verb's "snapshot skipped" line prints the error from resolving its paths,
-// which the environment decides, and it reaches the terminal escaped.
-//
-// Mutation that turns it red: print err rather than termsafe.Error(err) on
-// the "snapshot skipped" line.
-func TestResumeSnapshot_ErrorsAreInert(t *testing.T) {
-	prev := resumePaths
-	resumePaths = func() (resume.Paths, error) {
-		return resume.Paths{}, errors.New("home is ev\u202eil\u009b31m")
-	}
-	t.Cleanup(func() { resumePaths = prev })
-
-	cmd := newResumeSnapshotCmd()
-	var out, errOut bytes.Buffer
-	cmd.SetOut(&out)
-	cmd.SetErr(&errOut)
-	cmd.SetArgs([]string{"--quiet"})
-	if err := cmd.Execute(); err != nil {
-		t.Fatalf("resume snapshot: %v", err)
-	}
-	got := errOut.String()
-	assertInert(t, got)
-	if want := `forgectl: snapshot skipped: home is ev\u202eil\u009b31m` + "\n"; got != want {
-		t.Errorf("stderr = %q, want %q", got, want)
+	if len(resume.LoadParked(paths.StoreDir)) != 0 {
+		t.Fatal("resuming a parked session left its parked mark on disk")
 	}
 }

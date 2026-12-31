@@ -16,13 +16,12 @@ import (
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/pr"
 	"github.com/cameronsjo/forgectl/internal/projects"
-	"github.com/cameronsjo/forgectl/internal/tmux"
 	"github.com/cameronsjo/forgectl/internal/tui"
 )
 
 // hubHeaderBudget bounds the whole header read, and the shell-history read
-// beside it. Every source is local (.git files, tmux, the pr session store,
-// $HISTFILE), so this is a stall guard — a wedged tmux server, a huge history
+// beside it. Every source is local (.git files, the pr session store,
+// the desk, $HISTFILE), so this is a stall guard — a slow disk, a huge history
 // file — not a network timeout.
 const hubHeaderBudget = 750 * time.Millisecond
 
@@ -30,8 +29,9 @@ const hubHeaderBudget = 750 * time.Millisecond
 // its value is unavailable, and the field is then left out of the line.
 type hubHeaderSources struct {
 	git     func(ctx context.Context) (project, branch string, ok bool)
-	tmux    func(ctx context.Context) (sessions int, ok bool)
-	reviews func(ctx context.Context) (running, queued int, ok bool)
+	reviews func(ctx context.Context) (running int, ok bool)
+	desk    func() (waiting int, ok bool)
+	asks    func() (open int, ok bool)
 }
 
 // gatherHubHeader runs every source concurrently under one budget. A source
@@ -42,7 +42,7 @@ func gatherHubHeader(ctx context.Context, src hubHeaderSources, budget time.Dura
 	defer cancel()
 
 	type result func(*tui.HubHeader)
-	results := make(chan result, 3)
+	results := make(chan result, 4) // one per source, so an abandoned one never blocks
 	pending := 0
 	if src.git != nil {
 		pending++
@@ -55,18 +55,25 @@ func gatherHubHeader(ctx context.Context, src hubHeaderSources, budget time.Dura
 			}
 		}()
 	}
-	if src.tmux != nil {
-		pending++
-		go func() {
-			n, ok := src.tmux(ctx)
-			results <- func(h *tui.HubHeader) { h.TmuxSessions, h.HasTmux = n, ok }
-		}()
-	}
 	if src.reviews != nil {
 		pending++
 		go func() {
-			running, queued, ok := src.reviews(ctx)
-			results <- func(h *tui.HubHeader) { h.ReviewsRunning, h.ReviewsQueued, h.HasReviews = running, queued, ok }
+			running, ok := src.reviews(ctx)
+			results <- func(h *tui.HubHeader) { h.ReviewsRunning, h.HasReviews = running, ok }
+		}()
+	}
+	if src.desk != nil {
+		pending++
+		go func() {
+			waiting, ok := src.desk()
+			results <- func(h *tui.HubHeader) { h.DeskWaiting, h.HasDesk = waiting, ok }
+		}()
+	}
+	if src.asks != nil {
+		pending++
+		go func() {
+			open, ok := src.asks()
+			results <- func(h *tui.HubHeader) { h.AsksOpen, h.HasAsks = open, ok }
 		}()
 	}
 
@@ -87,10 +94,14 @@ func gatherHubHeader(ctx context.Context, src hubHeaderSources, budget time.Dura
 // local to read and the field is always omitted (forgectl#730).
 //
 // Nothing here writes: the project and branch come from reading .git files,
-// not from a subprocess, and the review counts from pr's lock-free,
-// read-only PeekCounts. A read that fails is logged at debug and its field
-// omitted.
-func liveHubHeaderSources(client *tmux.Client, reviews *pr.Client) hubHeaderSources {
+// not from a subprocess, the review counts from pr's lock-free, read-only
+// PeekRunning, and the desk and asks counts from the read-only opens
+// `attention list` uses. A source that cannot be read has its field omitted.
+//
+// The sweep ledger, attention's other source, is left out: it is a snapshot
+// of unknown age, and the line has no room to say how old it is
+// (forgectl#1151).
+func liveHubHeaderSources(reviews *pr.Client) hubHeaderSources {
 	return hubHeaderSources{
 		git: func(context.Context) (string, string, bool) {
 			cwd, err := os.Getwd()
@@ -100,28 +111,19 @@ func liveHubHeaderSources(client *tmux.Client, reviews *pr.Client) hubHeaderSour
 			}
 			return gitProjectBranch(cwd)
 		},
-		tmux: func(ctx context.Context) (int, bool) {
-			if client == nil {
-				return 0, false
-			}
-			sessions, err := client.ListSessions(ctx)
-			if err != nil {
-				slog.Debug("Hub header has no tmux count.", "error", err)
-				return 0, false
-			}
-			return len(sessions), true
-		},
-		reviews: func(context.Context) (int, int, bool) {
+		reviews: func(context.Context) (int, bool) {
 			if reviews == nil {
-				return 0, 0, false
+				return 0, false
 			}
-			running, queued, err := reviews.PeekCounts()
+			running, err := reviews.PeekRunning()
 			if err != nil {
-				slog.Debug("Hub header has no review counts.", "error", err)
-				return 0, 0, false
+				slog.Debug("Hub header has no review count.", "error", err)
+				return 0, false
 			}
-			return running, queued, true
+			return running, true
 		},
+		desk: hubDeskWaiting,
+		asks: hubAsksOpen,
 	}
 }
 
@@ -314,12 +316,12 @@ func hubArgSources() map[string]tui.ArgSource {
 // ranks the recent section. The history read runs beside the header sources
 // under the same budget; if it has not finished by then, entries is nil and
 // the hub has no recent section. The TUI hub and `menu` both read through it.
-func hubState(ctx context.Context, deps module.Deps, client *tmux.Client) (tui.HubHeader, []history.Entry) {
+func hubState(ctx context.Context, deps module.Deps) (tui.HubHeader, []history.Entry) {
 	deadline := time.Now().Add(hubHeaderBudget)
 	historyDone := make(chan []history.Entry, 1)
 	go func() { historyDone <- readShellHistory() }()
 
-	header := gatherHubHeader(ctx, liveHubHeaderSources(client, pr.New(deps.Runner)), hubHeaderBudget)
+	header := gatherHubHeader(ctx, liveHubHeaderSources(newPrClient(deps.Runner)), hubHeaderBudget)
 
 	var entries []history.Entry
 	timer := time.NewTimer(time.Until(deadline))
@@ -334,8 +336,8 @@ func hubState(ctx context.Context, deps module.Deps, client *tmux.Client) (tui.H
 
 // hubRunOptions assembles everything the hub screen shows: its rows, its
 // header, and its picker sources.
-func hubRunOptions(ctx context.Context, deps module.Deps, root *cobra.Command, client *tmux.Client) tui.RunOptions {
-	header, entries := hubState(ctx, deps, client)
+func hubRunOptions(ctx context.Context, deps module.Deps, root *cobra.Command) tui.RunOptions {
+	header, entries := hubState(ctx, deps)
 	return tui.RunOptions{
 		Hub:        buildHub(root, configFilePresent(), recentCommands(root, entries, hubRecentLimit)),
 		Header:     header,

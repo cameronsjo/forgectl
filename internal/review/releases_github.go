@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log/slog"
 	"path"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // maxRadarConcurrency caps how many repos are read at once. Each repo costs
@@ -44,7 +44,7 @@ func (e *APIStatusError) Error() string { return fmt.Sprintf("HTTP %d", e.Status
 // takes its credential from GH_TOKEN / GITHUB_TOKEN or its stored login.
 type GhAPI struct{ Run exec.Runner }
 
-var reHTTPStatus = regexp.MustCompile(`\(HTTP ([0-9]{3})\)`)
+var reHTTPStatus = lazyregexp.New(`\(HTTP ([0-9]{3})\)`)
 
 // Get implements APIGetter. File contents come through the JSON contents
 // API (base64), never the raw media type: the runner trims trailing
@@ -240,7 +240,7 @@ type ghArtifact struct {
 	} `json:"workflow_run"`
 }
 
-var reSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
+var reSHA = lazyregexp.New(`^[0-9a-f]{40}$`)
 
 // testflightRelease takes the newest upload record (the `testflight-upload`
 // artifact testflight.yml writes after a real upload) as the last release,

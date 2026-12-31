@@ -32,7 +32,6 @@ func runUnknownHelpArgs(t *testing.T, args ...string) (stderr string, err error)
 // command or subcommand must fail with --help (or -h) exactly as it does
 // without, so `forgectl <x> --help` cannot pass as a capability probe.
 func TestExecCommand_UnknownCommandWithHelpFails(t *testing.T) {
-	t.Setenv(skipLegacyMigrateEnv, "1")
 	for _, tt := range []struct {
 		name string
 		args []string
@@ -66,7 +65,6 @@ func TestExecCommand_UnknownCommandWithHelpFails(t *testing.T) {
 // every registered command, nested ones included, still prints help and
 // succeeds, and so do the lazy cobra builtins and the bare root.
 func TestExecCommand_RealCommandHelpStillSucceeds(t *testing.T) {
-	t.Setenv(skipLegacyMigrateEnv, "1")
 	deps := module.Deps{Runner: &exec.FakeRunner{}, Theme: theme.Default()}
 	var paths [][]string
 	var walk func(c *cobra.Command, prefix []string)
@@ -138,12 +136,11 @@ func groupPaths(root *cobra.Command) [][]string {
 // the tree: an unknown subcommand fails with the unknown-command error, with
 // and without --help, and a near miss of a real subcommand gets a suggestion.
 func TestEveryGroupRejectsUnknownSubcommand(t *testing.T) {
-	t.Setenv(skipLegacyMigrateEnv, "1")
 	deps := module.Deps{Runner: &exec.FakeRunner{}, Theme: theme.Default()}
 	root := newRoot(deps)
 	groups := groupPaths(root)
-	if len(groups) < 15 {
-		t.Fatalf("found %d groups, want at least 15", len(groups))
+	if len(groups) < 14 {
+		t.Fatalf("found %d groups, want at least 14", len(groups))
 	}
 	for _, path := range groups {
 		name := strings.Join(path, " ")
@@ -193,7 +190,6 @@ func TestEveryGroupRejectsUnknownSubcommand(t *testing.T) {
 // group run bare does real work (a TUI, an inventory), so only --help is run
 // for those.
 func TestGroupHelpStillSucceeds(t *testing.T) {
-	t.Setenv(skipLegacyMigrateEnv, "1")
 	deps := module.Deps{Runner: &exec.FakeRunner{}, Theme: theme.Default()}
 	root := newRoot(deps)
 	for _, path := range groupPaths(root) {
@@ -219,7 +215,6 @@ func TestGroupHelpStillSucceeds(t *testing.T) {
 // Mutation that turns it red: drop the unknownCommandJSON call from
 // execCommand.
 func TestUnknownCommandUnderJSON(t *testing.T) {
-	t.Setenv(skipLegacyMigrateEnv, "1")
 	deps := module.Deps{Runner: &exec.FakeRunner{}, Theme: theme.Default()}
 	paths := append([][]string{nil}, groupPaths(newRoot(deps))...)
 	for _, path := range paths {

@@ -390,7 +390,7 @@ func TestReviewDenyWrite_Refusals(t *testing.T) {
 }
 
 // settingsFlagFrom returns the settings document passed with --settings in a
-// tmux new-window argv, after asserting --setting-sources "" precedes it.
+// host start argv, after asserting --setting-sources "" precedes it.
 func settingsFlagFrom(t *testing.T, args []string) (reviewSettings, map[string]any) {
 	t.Helper()
 	src := slices.Index(args, "--setting-sources")
@@ -439,7 +439,7 @@ func TestLaunchInline_PassesTheWholeProfileAndLoadsNoSettingsFile(t *testing.T) 
 	t.Setenv("FORGECTL_CLAUDE_BIN", fakeHarnessBin(t, "claude"))
 
 	fake := successfulLaunchRunner()
-	c := New(fake, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"))
+	c := New(fake, WithSessionsDir(os.TempDir()), withRunnerHost())
 	ws := fakeWorkspace(t)
 	sess := Session{Ref: Ref{Owner: "o", Repo: "r", Number: 42}, Workspace: ws, Agent: "claude"}
 	if _, err := c.Launch(context.Background(), sess, config.Config{}); err != nil {
@@ -456,7 +456,7 @@ func TestLaunchInline_PassesTheWholeProfileAndLoadsNoSettingsFile(t *testing.T) 
 	assertNoWorkspaceClaudeDir(t, ws)
 
 	fake2 := successfulLaunchRunner()
-	c2 := New(fake2, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"))
+	c2 := New(fake2, WithSessionsDir(os.TempDir()), withRunnerHost())
 	ws2 := fakeWorkspace(t)
 	findingsDir := t.TempDir()
 	local := Session{Ref: mustLocalRef("abc1234", 1), Workspace: ws2, Agent: "claude", FindingsDir: findingsDir}
@@ -478,7 +478,7 @@ func TestLaunchInline_RefusesWhenTheSandboxIsUnsupported(t *testing.T) {
 	t.Setenv("FORGECTL_CLAUDE_BIN", fakeHarnessBin(t, "claude"))
 
 	fake := successfulLaunchRunner()
-	c := New(fake, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"))
+	c := New(fake, WithSessionsDir(os.TempDir()), withRunnerHost())
 	c.sandboxSupported = func() error { return errors.New("no bubblewrap here") }
 	sess := Session{Ref: Ref{Owner: "o", Repo: "r", Number: 42}, Workspace: fakeWorkspace(t), Agent: "claude"}
 
@@ -487,7 +487,7 @@ func TestLaunchInline_RefusesWhenTheSandboxIsUnsupported(t *testing.T) {
 		t.Fatalf("Launch = %v, want a refusal naming the sandbox reason", err)
 	}
 	for _, call := range fake.Calls {
-		if call.Name == "tmux" && len(call.Args) > 0 && call.Args[0] == "new-window" {
+		if call.Name == hostProgram && call.Args[0] == "start" {
 			t.Errorf("a refused dispatch must open no window: %v", call.Args)
 		}
 	}

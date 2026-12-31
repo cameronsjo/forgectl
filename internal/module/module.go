@@ -53,7 +53,7 @@ type Deps struct {
 // field — cobra's Short on the constructed command is the one-line
 // description (read it via New(deps).Short); a second surface would drift.
 type Manifest struct {
-	// Name is the canonical top-level verb: "tmux", "pr", "y".
+	// Name is the canonical top-level verb: "projects", "pr", "y".
 	Name string
 	// Tier is the module's growth-policy slot (core vs extension).
 	Tier Tier
@@ -65,7 +65,7 @@ type Manifest struct {
 	// (launch→"cl", workflow→"flow").
 	GroupAliases []string
 	// ArgvTokens are pre-cobra argv spellings normalizeArgs converges on
-	// Name (tmux→"tm"). Only tmux declares any today — forgiveness-for-all
+	// Name (a "tm" for a "tmux"). None declares any today — forgiveness-for-all
 	// is a flagged follow-on (ADR-0005).
 	ArgvTokens []string
 	// SubAliases maps each canonical subverb to its aliases — the shared

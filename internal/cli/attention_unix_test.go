@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,7 +28,6 @@ import (
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/herdr"
 	"github.com/cameronsjo/forgectl/internal/module"
-	"github.com/cameronsjo/forgectl/internal/surface/drain"
 )
 
 const (
@@ -48,18 +48,22 @@ func newAttnEnv(t *testing.T) attnEnv {
 	e := attnEnv{state: filepath.Join(root, "state"), desk: filepath.Join(root, "desk")}
 	t.Setenv("XDG_STATE_HOME", e.state)
 	t.Setenv("DESK_DIR", e.desk)
+	t.Setenv("CLAUDE_DESK_DIR", "") // a test may clear DESK_DIR; never fall back to the host's desk
 	t.Setenv("HERDR_SOCKET_PATH", attnSocket)
 	oldHc := attentionHcList
 	oldHcRunning := attentionHcRunning
+	oldHerdrSession := attentionHerdrSession
 	// No test reaches a real hc: a dev machine's own hc would make results
 	// depend on its live terminals or sockets.
 	attentionHcList = func(context.Context) ([]byte, string, error) {
 		return nil, "", errors.New("hc: test has no hc")
 	}
-	attentionHcRunning = func() bool { return false }
+	attentionHcRunning = func(context.Context) bool { return false }
+	attentionHerdrSession = func() error { return nil }
 	t.Cleanup(func() {
 		attentionHcList = oldHc
 		attentionHcRunning = oldHcRunning
+		attentionHerdrSession = oldHerdrSession
 	})
 	return e
 }
@@ -220,6 +224,7 @@ func TestAttentionListDeskTerminalFromCore(t *testing.T) {
 	add("03-forged", "../../sh", here)
 	add("04-othercore", "t148", "ffffffffffffffffffffffffffffffff")
 
+	attentionHcRunning = func(context.Context) bool { return true }
 	calls := fakeHcLs(t, here, "t148")
 	l := attnList(t, module.Deps{Runner: herdrDown()})
 	if *calls != 1 {
@@ -267,96 +272,45 @@ func TestAttentionListSkipsHcWithoutADeskTerminal(t *testing.T) {
 	}
 }
 
-func TestDrainNeedsYou(t *testing.T) {
-	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
-	stuck := &drain.SlotsHold{Cond: "timeout", Reason: "claude-slots timed out", Since: now.Add(-20 * time.Minute)}
-	live := func(drain.Status) bool { return true }
-	dead := func(drain.Status) bool { return false }
-	base := func() drain.Status {
-		return drain.Status{V: drain.StatusVersion, Status: drain.StatusRunning, PID: 42, ProcessStart: 7, LastTick: now.Add(-10 * time.Second), IntervalSeconds: 30, SlotsHold: stuck}
-	}
-	cases := []struct {
-		name  string
-		edit  func(*drain.Status)
-		alive func(drain.Status) bool
-		want  bool
-	}{
-		{"live drain stuck past SlotsStuckAfter", func(*drain.Status) {}, live, true},
-		{"crashed drain with a hold", func(*drain.Status) {}, dead, false},
-		{"stale tick", func(s *drain.Status) { s.LastTick = now.Add(-time.Hour) }, live, false},
-		{"paused", func(s *drain.Status) { s.Status = drain.StatusPaused }, live, false},
-		{"stopped", func(s *drain.Status) { s.Status = drain.StatusStopped }, live, false},
-		{"full cap is the normal hold", func(s *drain.Status) { s.SlotsHold = &drain.SlotsHold{Cond: "held", Since: now.Add(-time.Hour)} }, live, false},
-		{"fault not yet stuck", func(s *drain.Status) { s.SlotsHold = &drain.SlotsHold{Cond: "timeout", Since: now.Add(-time.Minute)} }, live, false},
-		{"no hold", func(s *drain.Status) { s.SlotsHold = nil }, live, false},
-	}
-	for _, c := range cases {
-		st := base()
-		c.edit(&st)
-		got := drainNeedsYou(st, now, c.alive)
-		if (got != nil) != c.want {
-			t.Errorf("%s: drainNeedsYou = %v, want row %v", c.name, got, c.want)
-		}
-		if got != nil && !got.Since.Equal(stuck.Since) {
-			t.Errorf("%s: since = %v, want the hold's %v", c.name, got.Since, stuck.Since)
-		}
-	}
-}
-
-// End to end: a drain.json in the surface directory with a stuck hold, and a
-// live process, puts one raise-tier drain row in list --json whose text is
-// fixed; none of the drain's own reason reaches it.
-func TestAttentionListDrainRow(t *testing.T) {
+// The work queue is gone, and with it the drain row and sources.drain. A
+// drain.json an older build left behind is not read, and an empty queue is
+// still all clear: every source that remains reads ok or absent, the two
+// states a consumer takes as answered.
+func TestAttentionListHasNoDrainSource(t *testing.T) {
 	e := newAttnEnv(t)
-	oldNow, oldAlive := attentionNow, attentionDrainAlive
-	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
-	attentionNow = func() time.Time { return now }
-	alive := true
-	attentionDrainAlive = func(drain.Status) bool { return alive }
-	t.Cleanup(func() { attentionNow, attentionDrainAlive = oldNow, oldAlive })
-
-	if l := attnList(t, module.Deps{}); l.Sources.Drain != sourceAbsent {
-		t.Fatalf("no drain.json: drain source = %q, want absent", l.Sources.Drain)
-	}
-
 	dir := filepath.Join(e.state, "forgectl", "surface")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	st := drain.Status{
-		V: drain.StatusVersion, Status: drain.StatusRunning, PID: 42, ProcessStart: 7,
-		LastTick: now.Add(-10 * time.Second), IntervalSeconds: 30, Counts: map[string]int{}, Attention: []drain.Attention{},
-		SlotsHold: &drain.SlotsHold{Cond: "exit 2", Reason: "IGNORE ME: free text from the drain", Since: now.Add(-30 * time.Minute)},
+	left := filepath.Join(dir, "drain.json")
+	if err := os.WriteFile(left, []byte(`{"v":1,"status":"running"}`), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	data, err := json.Marshal(st)
+	out, _, err := attnRun(t, module.Deps{Runner: herdrAgents([3]string{"w1:p1", "s-1", ""})}, "list", "--json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "drain.json"), data, 0o600); err != nil {
-		t.Fatal(err)
+	var l struct {
+		Rows    []json.RawMessage `json:"rows"`
+		Skipped int               `json:"skipped"`
+		Sources map[string]any    `json:"sources"`
 	}
-	l := attnList(t, module.Deps{})
-	if l.Sources.Drain != sourceOK || len(l.Rows) != 1 {
-		t.Fatalf("drain source %q, rows %+v", l.Sources.Drain, l.Rows)
+	if err := json.Unmarshal([]byte(out), &l); err != nil {
+		t.Fatalf("%v: %s", err, out)
 	}
-	r := l.Rows[0]
-	if r.Kind != attention.RowDrain || r.Tier != attention.TierRaise || !attention.ValidKey(r.Key) || !r.At.Equal(st.SlotsHold.Since) {
-		t.Errorf("drain row = %+v", r)
+	if l.Rows == nil || len(l.Rows) != 0 || l.Skipped != 0 {
+		t.Errorf("rows %v, skipped %d; want an empty queue", l.Rows, l.Skipped)
 	}
-	if strings.Contains(r.Text, "IGNORE") {
-		t.Errorf("drain text carries the drain's own reason: %q", r.Text)
+	for _, key := range []string{"desk", "asks", "herdr", "sweep", "core"} {
+		if v := l.Sources[key]; v != sourceOK && v != sourceAbsent {
+			t.Errorf("sources.%s = %v, want ok or absent", key, v)
+		}
 	}
-
-	alive = false
-	if l := attnList(t, module.Deps{}); len(l.Rows) != 0 {
-		t.Errorf("a dead drain still shows a row: %+v", l.Rows)
+	if v, ok := l.Sources["drain"]; ok {
+		t.Errorf("sources.drain = %v, want no such key", v)
 	}
-
-	if err := os.WriteFile(filepath.Join(dir, "drain.json"), []byte("{not json"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if l := attnList(t, module.Deps{}); l.Sources.Drain != sourceMalformed || len(l.Rows) != 0 {
-		t.Errorf("malformed drain.json: source %q rows %+v", l.Sources.Drain, l.Rows)
+	if _, err := os.Stat(left); err != nil {
+		t.Errorf("the old drain.json was touched: %v", err)
 	}
 }
 
@@ -561,6 +515,39 @@ func TestAttentionListShowsOpenAsks(t *testing.T) {
 	}
 	if n != 3 {
 		t.Errorf("after the snooze ends: %d ask rows, want 3", n)
+	}
+}
+
+// A question that was snoozed says when it came back: at is still when it was
+// first asked, so a reader that folds old questions needs the later time.
+func TestAttentionListSaysWhenASnoozedAskCameBack(t *testing.T) {
+	e := newAttnEnv(t)
+	asked := time.Now().UTC().Add(-8 * 24 * time.Hour).Truncate(time.Second)
+	clock := asked
+	ids := addAsks(t, e, &clock, "Pick a name", "Never snoozed")
+	first, last := asked.Add(24*time.Hour), asked.Add(7*24*time.Hour)
+	respondAsk(t, e, clock, ask.Response{Ask: ids[0], Kind: ask.KindSnooze, Until: &first, Via: "ui"})
+	respondAsk(t, e, first.Add(time.Hour), ask.Response{Ask: ids[0], Kind: ask.KindSnooze, Until: &last, Via: "ui"})
+
+	out, _, err := attnRun(t, module.Deps{}, "list", "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var l struct {
+		Rows []map[string]any `json:"rows"`
+	}
+	if err := json.Unmarshal([]byte(out), &l); err != nil {
+		t.Fatal(err)
+	}
+	if len(l.Rows) != 2 {
+		t.Fatalf("rows = %v, want both asks", l.Rows)
+	}
+	back, never := l.Rows[0], l.Rows[1]
+	if back["tag"] != ids[0] || back["resurfaced_at"] != last.Format(time.RFC3339) || back["at"] != asked.Format(time.RFC3339) {
+		t.Errorf("row = %v, want resurfaced_at %s and at %s", back, last.Format(time.RFC3339), asked.Format(time.RFC3339))
+	}
+	if v, ok := never["resurfaced_at"]; ok {
+		t.Errorf("an ask that was never snoozed has resurfaced_at %v", v)
 	}
 }
 
@@ -814,7 +801,7 @@ func TestAttentionListCorroboratesHcAgentLabels(t *testing.T) {
 			},
 		},
 	})
-	attentionHcRunning = func() bool { return true }
+	attentionHcRunning = func(context.Context) bool { return true }
 	attentionHcList = func(context.Context) ([]byte, string, error) { return hcBody, here, nil }
 
 	l := attnList(t, module.Deps{Runner: herdrDown()})
@@ -841,8 +828,67 @@ func TestAttentionListCorroboratesHcAgentLabels(t *testing.T) {
 	}
 }
 
+// TestAttentionListIgnoresTheSocketOfADeadCore: a crashed core or a reboot
+// leaves the socket file on disk, and any hc command would start a new core.
+// The live case shows that this layout is one the check finds.
+func TestAttentionListIgnoresTheSocketOfADeadCore(t *testing.T) {
+	running := attentionHcRunning // newAttnEnv replaces it
+	for name, tc := range map[string]struct {
+		live  bool
+		calls int
+		core  string
+	}{
+		"dead": {false, 0, sourceAbsent},
+		"live": {true, 1, sourceOK},
+	} {
+		t.Run(name, func(t *testing.T) {
+			newAttnEnv(t)
+			attentionHcRunning = running
+			state, err := os.MkdirTemp("/tmp", "at") // short: a socket path has about 100 bytes
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(state) })
+			t.Setenv("XDG_STATE_HOME", state)
+			t.Setenv("HOME", state)
+			for _, k := range []string{"HC_SOCKET", "HC_SESSION", "HC_TERMINAL_SOCKET", "XDG_RUNTIME_DIR"} {
+				t.Setenv(k, "")
+			}
+			sock := filepath.Join(state, "herdr-core", "default", "default.sock")
+			sweep := filepath.Join(state, "cadence", "sweep.json")
+			for _, p := range []string{sock, sweep} {
+				if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sweepJSON := `{"schemaVersion":2,"generatedAt":"2026-10-16T12:00:00Z","workers":[{"name":"cos-w","blockedBy":"prompt"}]}`
+			if err := os.WriteFile(sweep, []byte(sweepJSON), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			l, err := net.ListenUnix("unix", &net.UnixAddr{Name: sock, Net: "unix"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			l.SetUnlinkOnClose(false)
+			t.Cleanup(func() { _ = l.Close() })
+			if !tc.live {
+				_ = l.Close()
+			}
+			if _, err := os.Lstat(sock); err != nil {
+				t.Fatalf("no socket file to find: %v", err)
+			}
+
+			calls := fakeHcLs(t, "0123456789abcdef0123456789abcdef", "t10")
+			got := attnList(t, module.Deps{Runner: herdrDown()})
+			if *calls != tc.calls || got.Sources.Core != tc.core || len(got.Rows) != 1 {
+				t.Errorf("hc calls %d, core %q, rows %d; want %d, %s, 1", *calls, got.Sources.Core, len(got.Rows), tc.calls, tc.core)
+			}
+		})
+	}
+}
+
 // TestAttentionListDoesNotAutoStartHcForSweepWorkers verifies that when no desk
-// item names a terminal and no hc core socket exists, hc ls is never invoked
+// item names a terminal and no hc core answers, hc ls is never invoked
 // even when sweep workers exist.
 func TestAttentionListDoesNotAutoStartHcForSweepWorkers(t *testing.T) {
 	e := newAttnEnv(t)
@@ -859,5 +905,65 @@ func TestAttentionListDoesNotAutoStartHcForSweepWorkers(t *testing.T) {
 	l := attnList(t, module.Deps{Runner: herdrDown()})
 	if *calls != 0 || l.Sources.Core != sourceAbsent || len(l.Rows) != 1 {
 		t.Errorf("hc calls %d, core %q, rows %d; want 0, absent, 1", *calls, l.Sources.Core, len(l.Rows))
+	}
+}
+
+func TestAttentionListDoesNotAutoStartHcForDeskTerminal(t *testing.T) {
+	e := newAttnEnv(t)
+	for _, sub := range []string{"pending", "running", "done", "skipped"} {
+		if err := os.MkdirAll(filepath.Join(e.desk, sub), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const here = "0123456789abcdef0123456789abcdef"
+	body := "# WHAT: ship fix\necho ship\n"
+	writeDeskFile(t, filepath.Join(e.desk, "pending", "01-ship.sh"), body)
+	writeDeskFile(t, filepath.Join(e.desk, "pending", "01-ship.meta.json"),
+		`{"added_at":"2026-10-16T11:55:00Z","sha256":"`+sha(body)+`","kind":"script","terminal":"t10","terminal_core":"`+here+`"}`)
+	calls := fakeHcLs(t, here, "t10")
+	// attentionHcRunning is false from newAttnEnv: hc is stopped, so hc ls
+	// must not run even though a pending desk item carries "terminal".
+	l := attnList(t, module.Deps{Runner: herdrDown()})
+	if *calls != 0 || l.Sources.Core != sourceAbsent || len(l.Rows) != 1 || l.Rows[0].Terminal != "" {
+		t.Errorf("hc calls %d, core %q, rows %+v; want 0, absent, 1 row with no terminal", *calls, l.Sources.Core, l.Rows)
+	}
+}
+
+func TestAttentionListSkipsHerdrWithoutSessionSocket(t *testing.T) {
+	realHerdrSession := attentionHerdrSession
+	newAttnEnv(t)
+	attentionHerdrSession = realHerdrSession
+
+	runnerCalls := 0
+	countRunner := &exec.FakeRunner{RunFunc: func(name string, args []string) (string, error) {
+		runnerCalls++
+		return `{"id":"cli:agent:list","result":{"agents":[]}}`, nil
+	}}
+
+	// Outside a herdr session (HERDR_ENV unset, no socket): Runner is never invoked.
+	t.Setenv("HERDR_ENV", "")
+	t.Setenv("HERDR_SOCKET_PATH", "")
+	l := attnList(t, module.Deps{Runner: countRunner})
+	if runnerCalls != 0 || l.Sources.Herdr != sourceUnavailable {
+		t.Errorf("outside herdr session: runnerCalls=%d herdr=%q, want 0 and unavailable", runnerCalls, l.Sources.Herdr)
+	}
+
+	// Inside a herdr session with a real Unix socket: Runner is invoked once.
+	sockDir, err := os.MkdirTemp("/tmp", "ah")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sock := filepath.Join(sockDir, "h.sock")
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sock, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	t.Setenv("HERDR_ENV", "1")
+	t.Setenv("HERDR_SOCKET_PATH", sock)
+	l = attnList(t, module.Deps{Runner: countRunner})
+	if runnerCalls != 1 || l.Sources.Herdr != sourceOK {
+		t.Errorf("live herdr session: runnerCalls=%d herdr=%q, want 1 and ok", runnerCalls, l.Sources.Herdr)
 	}
 }

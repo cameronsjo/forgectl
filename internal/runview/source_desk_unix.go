@@ -185,6 +185,7 @@ func (s *deskSource) Load(ref RunRef, cur *Cursor) (Delta, error) {
 			d.Err = cleanErr(err)
 		}
 	}
+	d.ItemKind, d.ItemState = string(it.Kind), string(it.State)
 	fileLines := len(lines)
 	if ws == desk.WatchLost && fileLines > 0 && strings.HasPrefix(lines[fileLines-1], desk.EventRunLost+" ") {
 		fileLines-- // Poll adds RUN-LOST itself; it was never in the file

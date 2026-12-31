@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -22,8 +23,12 @@ type fakeHC struct {
 	createExit  int
 	// sendKind, when set, is the error kind `hc send` fails with.
 	sendKind string
-	// partialRead makes `hc read` report an incomplete screen.
-	partialRead bool
+	// partialRead makes an `hc read` that asks for history (--lines) report an
+	// incomplete one, and partialScreen a read of the screen alone.
+	partialRead   bool
+	partialScreen bool
+	// historyFail, when set, is how an `hc read` that asks for history fails.
+	historyFail exec.Outcome
 	// lsReply, when set, is what `hc ls` prints; lsFail makes it fail.
 	lsReply string
 	lsFail  bool
@@ -68,6 +73,16 @@ func (f *fakeHC) runner() *exec.FakeSensitiveRunner {
 			}
 			return ok(`{"hidden_finished":0,"terminals":[]}`), nil
 		case "read":
+			// hc answers a finished terminal from history, never complete.
+			if strings.Contains(f.terminals[lastAddress(cmd, f.terminals)], `"state":"finished"`) {
+				return ok(`{"complete":false,"how":"history","text":"last screen\n"}`), nil
+			}
+			if history := slices.ContainsFunc(cmd.Args, exec.MustFixed("--lines").Equal); !history {
+				return ok(`{"complete":` + strconv.FormatBool(!f.partialScreen) + `,"how":"screen","text":"the screen\n"}`), nil
+			}
+			if f.historyFail != 0 {
+				return exec.SensitiveResult{}, exec.SensitiveErrorForTest(cmd.Kind, f.historyFail)
+			}
 			if f.partialRead {
 				return ok(`{"complete":false,"how":"screen","text":"hel"}`), nil
 			}
@@ -165,6 +180,13 @@ func testSpec(t *testing.T) backend.StartSpec {
 func getReply(addr, owner string, created int64, state, status string) string {
 	return `{"address":"` + addr + `","created_ms":` + itoa(created) + `,"state":"` + state +
 		`","labels":{"forgectl.surface":"` + owner + `"},"turn":1,"status":` + status + `}`
+}
+
+// finishedReply is `hc get --json` for a finished terminal; exit and signal
+// are JSON literals ("0", "null", "9").
+func finishedReply(addr, owner, exit, signal, reason string) string {
+	return `{"address":"` + addr + `","created_ms":1793409108596,"state":"finished","labels":{"forgectl.surface":"` + owner +
+		`"},"turn":1,"status":null,"exit_code":` + exit + `,"signal":` + signal + `,"reason":"` + reason + `"}`
 }
 
 func itoa(n int64) string {
@@ -458,6 +480,85 @@ func TestProbeStates(t *testing.T) {
 	}
 }
 
+// TestProbeFinishedOnlyForACleanExit pins the three-way split: a finished
+// terminal whose program exited 0 or 130 with no signal probes finished (still
+// gone, with its code); every other ending is plain gone.
+func TestProbeFinishedOnlyForACleanExit(t *testing.T) {
+	for _, c := range []struct {
+		name                 string
+		exit, signal, reason string
+		wantFinished         bool
+		wantCode             int
+	}{
+		{"clean exit 0", "0", "null", "exited", true, 0},
+		{"interrupted 130", "130", "null", "exited", true, 130},
+		{"exit 1", "1", "null", "exited", false, 0},
+		{"hc kill", "1", "null", "killed", false, 0},
+		{"killed by signal 9", "null", "9", "exited", false, 0},
+		{"exit 0 but a signal", "0", "9", "exited", false, 0},
+		{"no exit report", "null", "null", "exited", false, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := &fakeHC{coreID: "core1", terminals: map[string]string{}}
+			a := newTestAdapter(t, f, "")
+			ref := startWorker(t, f, a)
+			f.terminals["t1"] = finishedReply("t1", ref.OwnershipName(), c.exit, c.signal, c.reason)
+			res := a.Probe(context.Background(), ref)
+			if res.State() != backend.ProbeGone {
+				t.Fatalf("Probe = %v, want gone", res)
+			}
+			code, finished := res.Finished()
+			if finished != c.wantFinished || code != c.wantCode {
+				t.Fatalf("Finished() = %d, %v; want %d, %v", code, finished, c.wantCode, c.wantFinished)
+			}
+		})
+	}
+}
+
+// TestWorkerScreenOfAFinishedTerminal: hc never reads a finished terminal
+// complete, and that must not hide the exit: WorkerScreen returns the worker
+// (not live, with its exit) so the caller can say gone or finished at once. A
+// live terminal's partial read is still refused.
+func TestWorkerScreenOfAFinishedTerminal(t *testing.T) {
+	for _, c := range []struct {
+		name, exit, signal string
+		finished           bool
+	}{{"clean", "0", "null", true}, {"killed", "null", "9", false}} {
+		t.Run(c.name, func(t *testing.T) {
+			f := &fakeHC{coreID: "core1", terminals: map[string]string{}}
+			a := newTestAdapter(t, f, "")
+			ref := startWorker(t, f, a)
+			f.terminals["t1"] = finishedReply("t1", ref.OwnershipName(), c.exit, c.signal, "exited")
+			w, err := a.WorkerScreen(context.Background(), ref)
+			if err != nil {
+				t.Fatalf("WorkerScreen err = %v, want the finished worker", err)
+			}
+			if w.Live || w.Finished != c.finished || w.Complete || w.Text != "last screen" {
+				t.Fatalf("WorkerScreen = %+v", w)
+			}
+		})
+	}
+	t.Run("a live partial read is still refused", func(t *testing.T) {
+		f := &fakeHC{coreID: "core1", terminals: map[string]string{}}
+		a := newTestAdapter(t, f, "")
+		ref := startWorker(t, f, a)
+		f.partialRead = true
+		if _, err := a.WorkerScreen(context.Background(), ref); !errors.Is(err, ErrUnreadable) {
+			t.Fatalf("err = %v, want ErrUnreadable", err)
+		}
+	})
+}
+
+func TestFinishedErrorIsAlsoGone(t *testing.T) {
+	var err error = &FinishedError{ExitCode: 0}
+	if !errors.Is(err, ErrWorkerFinished) || !errors.Is(err, ErrWorkerGone) {
+		t.Fatalf("FinishedError must match ErrWorkerFinished and ErrWorkerGone: %v", err)
+	}
+	if errors.Is(ErrWorkerGone, ErrWorkerFinished) {
+		t.Fatal("plain gone must not read as finished")
+	}
+}
+
 func TestWorkerScreenAndSend(t *testing.T) {
 	f := &fakeHC{coreID: "core1", terminals: map[string]string{}}
 	a := newTestAdapter(t, f, "")
@@ -604,6 +705,53 @@ func TestIncompleteReadIsUnreadable(t *testing.T) {
 	ref := startWorker(t, f, a)
 	if _, err := a.WorkerScreen(context.Background(), ref); !errors.Is(err, ErrUnreadable) {
 		t.Fatalf("err = %v, want ErrUnreadable", err)
+	}
+}
+
+// TestPromptScreenAcceptsAnIncompleteHistory pins forgectl#1471: ready and
+// brief need only the prompt at the bottom of the screen, so a history hc
+// cannot return whole does not fail them, while a screen hc cannot return
+// whole still does. A history over forgectl's output limit counts as one not
+// returned whole; any other failed read does not. A complete history is one
+// read, as before.
+func TestPromptScreenAcceptsAnIncompleteHistory(t *testing.T) {
+	for name, tc := range map[string]struct {
+		partialRead, partialScreen bool
+		historyFail                exec.Outcome
+		want                       string
+		complete                   bool
+		reads                      int
+	}{
+		"whole history":                 {want: "hello\nREPORT m1: done", complete: true, reads: 1},
+		"history cut off":               {partialRead: true, want: "the screen", reads: 2},
+		"screen cut off":                {partialRead: true, partialScreen: true, reads: 2},
+		"history over limit":            {historyFail: exec.OutcomeOutputLimit, want: "the screen", reads: 2},
+		"over limit and screen cut off": {historyFail: exec.OutcomeOutputLimit, partialScreen: true, reads: 2},
+		"history read timed out":        {historyFail: exec.OutcomeTimeout, reads: 1},
+		"only screen flaky":             {partialScreen: true, want: "hello\nREPORT m1: done", complete: true, reads: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeHC{coreID: "core1", terminals: map[string]string{}, partialRead: tc.partialRead, partialScreen: tc.partialScreen, historyFail: tc.historyFail}
+			a := newTestAdapter(t, f, "")
+			ref := startWorker(t, f, a)
+			w, err := a.WorkerPromptScreen(t.Context(), ref)
+			if tc.want == "" {
+				if !errors.Is(err, ErrUnreadable) {
+					t.Fatalf("err = %v, want ErrUnreadable", err)
+				}
+			} else if err != nil || w.Text != tc.want || w.Complete != tc.complete || !w.Live {
+				t.Fatalf("read = %+v, %v; want text %q complete %v", w, err, tc.want, tc.complete)
+			}
+			reads := 0
+			for _, v := range f.verbs {
+				if v == "read" {
+					reads++
+				}
+			}
+			if reads != tc.reads {
+				t.Fatalf("hc read ran %d times, want %d", reads, tc.reads)
+			}
+		})
 	}
 }
 

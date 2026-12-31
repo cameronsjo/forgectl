@@ -391,3 +391,34 @@ func TestResolveTarget_DotNameFindsItsMappedLeaf(t *testing.T) {
 		}
 	}
 }
+
+// TestResolveTarget_DoesNotWalkHostBucketsInsideAFlatCheckout: a top-level
+// checkout is never a host bucket, so the host pass must not walk
+// <root>/<repo>/<owner>/<name>. Without that, `launch config` resolved to
+// <root>/myrepo/internal/config, a source directory of an unrelated repo
+// (forgectl#1697). discoverCandidates already refuses this pass on a checkout.
+func TestResolveTarget_DoesNotWalkHostBucketsInsideAFlatCheckout(t *testing.T) {
+	tmp := t.TempDir()
+	repo := filepath.Join(tmp, "myrepo")
+	for _, d := range []string{filepath.Join(repo, ".git"), filepath.Join(repo, "internal", "config")} {
+		if err := os.MkdirAll(d, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := (&Client{Dir: tmp}).ResolveTarget("config"); !errors.Is(err, ErrTargetNotFound) {
+		t.Errorf("resolving a subdirectory two levels inside a flat checkout = %v; want ErrTargetNotFound", err)
+	}
+
+	// A wing that is itself a checkout keeps its members resolvable.
+	member := filepath.Join(repo, "member")
+	if err := os.MkdirAll(filepath.Join(member, ".git"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	got, err := (&Client{Dir: tmp}).ResolveTarget("member")
+	if err != nil {
+		t.Fatalf("resolving a member of a checkout wing: %v", err)
+	}
+	if want, _ := filepath.EvalSymlinks(member); got != want {
+		t.Errorf("ResolveTarget = %q; want %q", got, want)
+	}
+}

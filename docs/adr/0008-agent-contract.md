@@ -41,8 +41,11 @@ Every forgectl verb MUST meet all of the following. These rules bind existing ve
 1. **No TTY interaction without a TTY.** A verb MUST NOT open a picker, prompt, or
    confirmation unless stdin *and* stdout are TTYs. When input would be required and no
    TTY is present, the verb MUST print the candidate set (one per line, or `--json`)
-   and exit non-zero. Flags that declare a non-interactive intent (`--dry-run`,
-   `--json`, `--yes`, an explicit target argument) MUST suppress interaction even on a
+   and exit non-zero. One exception (2026-12-22): a verb whose stdout is a single value for
+   a shell to capture (`projects pick`, whose stdout is a path) draws its picker on stderr,
+   needs TTYs on stdin and stderr, and prints its candidate set to stderr. Flags that
+   declare a non-interactive intent (`--dry-run`, `--json`, `--yes`, an explicit target
+   argument) MUST suppress interaction even on a
    live TTY.
 2. **`--json` on every list/status verb.** Any verb whose output enumerates or reports
    state MUST accept `--json` and emit a stable, documented shape. Human-format output

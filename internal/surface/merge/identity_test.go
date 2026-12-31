@@ -18,17 +18,17 @@ func readFixture(t *testing.T, name string) []byte {
 }
 
 // The identity fixtures are live captures (2026-10-09) of IdentityQuery
-// against cameronsjo/forgectl: asked as "CameronSjo/ForgeCtl" for a branch
-// that exists, as "cameronsjo/forgectl" for one that does not, and for a
-// repository that does not exist.
+// against cameronsjo/forgectl: asked as "CameronSjo/ForgeCtl", as
+// "cameronsjo/forgectl", and for a repository that does not exist. They were
+// made with a query that also asked for a branch.
 func TestDecodeIdentity(t *testing.T) {
 	got, err := DecodeIdentity(readFixture(t, "identity_exists.json"))
-	if err != nil || got != (Identity{NameWithOwner: "cameronsjo/forgectl", DatabaseID: 1252924951, RefExists: true}) {
-		t.Fatalf("exists: %+v, %v; want the canonical lowercase name, the id, and the ref", got, err)
+	if err != nil || got != (Identity{NameWithOwner: "cameronsjo/forgectl", DatabaseID: 1252924951}) {
+		t.Fatalf("exists: %+v, %v; want the canonical lowercase name and the id", got, err)
 	}
 	got, err = DecodeIdentity(readFixture(t, "identity_absent.json"))
-	if err != nil || got.RefExists || got.DatabaseID != 1252924951 {
-		t.Fatalf("absent: %+v, %v; want no ref", got, err)
+	if err != nil || got.DatabaseID != 1252924951 {
+		t.Fatalf("absent: %+v, %v; want the id", got, err)
 	}
 	if _, err := DecodeIdentity(readFixture(t, "identity_norepo.json")); !errors.Is(err, ErrIdentityResponse) {
 		t.Fatalf("no repository: %v, want ErrIdentityResponse", err)

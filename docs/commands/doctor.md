@@ -1,6 +1,6 @@
 # doctor
 
-Ecosystem health check: claude, tmux/ghostty/cmux, gh auth, config, the local
+Ecosystem health check: claude, ghostty, gh auth, config, the local
 bench (hearth and chronicle), the trust store, and forgectl's own currency.
 
 ```bash
@@ -18,6 +18,14 @@ one, it reads the App key from the login keychain and asks GitHub whether the
 App, the installation, `bot_login` and `bot_user_id` agree, minting no token.
 GitHub not answering is `warn`; a bad table, a missing key or any mismatch is
 `fail`.
+The `schedule` check is `skip` with no `[[schedule.job]]`. It is `fail` when a
+job's last run did not succeed, `[schedule]` does not validate, or others can
+write `config.toml` (no job runs from it until that is fixed), and `warn` when
+no agent runs the jobs, one is more than 15 minutes past its slot, or the loaded
+agent has never recorded one although neither `config.toml` nor the agent has
+changed for 15 minutes. On a system where no agent can be installed, it warns
+of a late job or one no tick has recorded, and names `forgectl schedule tick`
+for your own scheduler to run.
 With no `config.toml`, the `config` check is `skip` (built-in defaults in use,
 hint `forgectl init`); a file that exists and parses is `ok`. When any check
 fails, the closing line names the failed checks, for example
@@ -51,7 +59,7 @@ forgectl doctor --json \
 `jq -e` sets its exit status from the last output (`false` gives `1`). Note the
 pipe: the shell reports `jq`'s status, not `doctor`'s, which is what you want
 here. Check names are the ones in the `name` field of the output (`claude`,
-`config`, `log path`, `tmux`, `ghostty`, `cmux`, `mdroll`, `sops`, `gitleaks`, `gh`,
+`config`, `log path`, `ghostty`, `mdroll`, `sops`, `gitleaks`, `gh`,
 `worker identity`, `hearth`, `chronicle`, `trust store`, `forgectl version`, and others); run
 `forgectl doctor --json | jq -r '.checks[].name'` to see the current list. A
 name that no check carries matches nothing, so the `all(...)` passes vacuously:

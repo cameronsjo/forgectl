@@ -148,7 +148,7 @@ func (d *Desk) Claim(name, wantSHA string) (*Claimed, error) {
 		return nil, fmt.Errorf("%w: %s: %w", ErrRefused, describe(name), err)
 	}
 	if sum := SHA256Hex(pendingData); sum != meta.SHA256 {
-		if err := d.skipChanged(DirPending, name, kind, meta, sum); err != nil {
+		if err := d.skipChanged(DirPending, name, kind, meta, pendingData); err != nil {
 			return nil, err
 		}
 		d.leftPending(meta)
@@ -226,7 +226,7 @@ func (d *Desk) Claim(name, wantSHA string) (*Claimed, error) {
 	}
 	sum := SHA256Hex(data)
 	if sum != meta.SHA256 {
-		if err := skipClaimedChanged(d, name, kind, meta, sum); err != nil {
+		if err := skipClaimedChanged(d, name, kind, meta, data); err != nil {
 			// skipChanged may have written skip_reason=changed before its move
 			// failed: the release keeps that reason, so the record still says
 			// the bytes changed after approval.
@@ -263,7 +263,7 @@ var readClaimed = func(d *Desk, file string) ([]byte, error) {
 
 // skipClaimedChanged moves a claimed item whose bytes changed to skipped/.
 // Tests replace it to fail that step.
-var skipClaimedChanged = func(d *Desk, name string, kind Kind, meta Meta, found string) error {
+var skipClaimedChanged = func(d *Desk, name string, kind Kind, meta Meta, found []byte) error {
 	return d.skipChanged(DirRunning, name, kind, meta, found)
 }
 

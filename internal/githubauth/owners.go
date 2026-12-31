@@ -2,11 +2,13 @@ package githubauth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/ghcache"
 	"github.com/cameronsjo/forgectl/internal/ghfail"
 	"github.com/cameronsjo/forgectl/internal/pr"
 )
@@ -28,12 +30,67 @@ const MaxOwnerBytes = 256
 // carry tokens and terminal control sequences.
 var ErrLoginUnavailable = errors.New("authenticated GitHub login unavailable")
 
+// errUnusableLogin is discoverLogin's refusal of gh's answer.
+var errUnusableLogin = errors.New("gh returned an unusable login value")
+
 // ValidOwner reports whether owner is usable as a `gh` argv owner component.
 // It delegates to pr.ValidOwnerRepoPart — the repo's one anchored owner
 // predicate (charset plus the leading-'-' and ".." guards) — deliberately
 // rather than growing a second regex that could drift from it at an argv
 // boundary.
 func ValidOwner(owner string) bool { return pr.ValidOwnerRepoPart(owner) }
+
+// ErrViewerLoginInvalid reports a GraphQL viewer response that succeeded at the
+// subprocess layer but did not return a valid GitHub account login.
+var ErrViewerLoginInvalid = errors.New("gh returned an unusable viewer login")
+
+const (
+	viewerLoginQuery    = "query { viewer { login } }"
+	maxViewerLoginBytes = 64
+	maxViewerRespBytes  = 64 << 10
+)
+
+// ValidViewerLogin reports whether login is a valid GitHub or Enterprise
+// Managed User login (1–64 ASCII letters, digits, hyphens, or underscores, not
+// starting with '-').
+func ValidViewerLogin(login string) bool {
+	if login == "" || len(login) > maxViewerLoginBytes || login[0] == '-' {
+		return false
+	}
+	for i := 0; i < len(login); i++ {
+		c := login[i]
+		switch {
+		case c >= 'A' && c <= 'Z', c >= 'a' && c <= 'z', c >= '0' && c <= '9', c == '-', c == '_':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// ViewerLogin resolves the authenticated `viewer { login }` over GraphQL using
+// a host-pinned, token-scrubbed `gh api graphql --hostname <host>` call.
+func ViewerLogin(ctx context.Context, run exec.Runner, host string) (string, error) {
+	gh, pinnedHost := EnsurePinned(run, host)
+	out, err := gh.Run(ctx, "gh", GraphQLArgs(pinnedHost, "-f", "query="+viewerLoginQuery)...)
+	if err != nil {
+		if SafeContextSentinel(err) {
+			return "", errors.Join(ErrLoginUnavailable, err)
+		}
+		return "", fmt.Errorf("%w: gh api graphql (viewer): %w", ErrLoginUnavailable, ghfail.Categorize(err))
+	}
+	var resp struct {
+		Data struct {
+			Viewer struct {
+				Login string `json:"login"`
+			} `json:"viewer"`
+		} `json:"data"`
+	}
+	if len(out) > maxViewerRespBytes || json.Unmarshal([]byte(out), &resp) != nil || !ValidViewerLogin(resp.Data.Viewer.Login) {
+		return "", fmt.Errorf("%w: %w", ErrLoginUnavailable, ErrViewerLoginInvalid)
+	}
+	return resp.Data.Viewer.Login, nil
+}
 
 // ResolveOwners returns the owner set an operation should enumerate.
 //
@@ -48,8 +105,15 @@ func ValidOwner(owner string) bool { return pr.ValidOwnerRepoPart(owner) }
 // and count-bounded before it is returned. A refusal returns no owners at all:
 // a bad later element must not leave earlier elements queryable.
 func ResolveOwners(ctx context.Context, run exec.Runner, configured []string, host string) ([]string, error) {
+	return ResolveOwnersCached(ctx, run, nil, false, configured, host)
+}
+
+// ResolveOwnersCached is ResolveOwners with login discovery read through
+// cache, for an inventory that is only displayed. A nil cache asks GitHub, and
+// refresh asks it even when the cached login is fresh.
+func ResolveOwnersCached(ctx context.Context, run exec.Runner, cache *ghcache.Cache, refresh bool, configured []string, host string) ([]string, error) {
 	if len(configured) == 0 {
-		login, err := discoverLogin(ctx, run, host)
+		login, err := discoverLogin(ctx, run, cache, refresh, host)
 		if err != nil {
 			return nil, err
 		}
@@ -62,8 +126,20 @@ func ResolveOwners(ctx context.Context, run exec.Runner, configured []string, ho
 // the pinned runner, and validates the answer as hostile input. Wrapping here
 // is safe even when run is already pinned: the double wrap is idempotent for
 // the same host.
-func discoverLogin(ctx context.Context, run exec.Runner, host string) (string, error) {
-	out, err := Runner(run, host).Run(ctx, "gh", "api", "user", "--jq", ".login")
+func discoverLogin(ctx context.Context, run exec.Runner, cache *ghcache.Cache, refresh bool, host string) (string, error) {
+	out, _, err := cache.Read(ctx, Runner(run, host), ghcache.Query{
+		Kind: "login", Host: host, Args: []string{"api", "user", "--jq", ".login"},
+		TTL: ghcache.LoginTTL, Refresh: refresh,
+		Validate: func(out string) error {
+			if _, ok := parseLogin(out); !ok {
+				return errUnusableLogin
+			}
+			return nil
+		},
+	})
+	if errors.Is(err, errUnusableLogin) {
+		return "", fmt.Errorf("%w: %w", ErrLoginUnavailable, err)
+	}
 	if err != nil {
 		// The pinned runner has already reduced a cancellation or expired
 		// deadline to a bare standard sentinel; join it so callers keep both
@@ -75,10 +151,7 @@ func discoverLogin(ctx context.Context, run exec.Runner, host string) (string, e
 		// still say why (forgectl#1148) without carrying gh's text.
 		return "", fmt.Errorf("%w: gh could not report the authenticated login: %w", ErrLoginUnavailable, ghfail.Categorize(err))
 	}
-	login, ok := parseLogin(out)
-	if !ok {
-		return "", fmt.Errorf("%w: gh returned an unusable login value", ErrLoginUnavailable)
-	}
+	login, _ := parseLogin(out) // Validate has accepted it
 	return login, nil
 }
 

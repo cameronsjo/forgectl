@@ -107,7 +107,7 @@ func TestSurfaceSendDelivers(t *testing.T) {
 	if !strings.HasPrefix(out, "sent ") || !strings.Contains(out, " to pi-1: delivered") {
 		t.Fatalf("stdout %q", out)
 	}
-	if len(ad.texts) != 1 || !strings.HasPrefix(ad.texts[0], mail.Marker+" from=coord to=pi-1 ") {
+	if len(ad.texts) != 1 || !strings.HasPrefix(ad.texts[0], `<forgectl from="coord" kind="mail" `) {
 		t.Fatalf("rendered %q", ad.texts)
 	}
 }
@@ -165,7 +165,7 @@ func TestSurfaceSendBodySources(t *testing.T) {
 	if _, errOut, code := runSurface(t, "from stdin\n", "send", "pi-2", "-"); code != 0 {
 		t.Fatalf("stdin: exit %d, %s", code, errOut)
 	}
-	if len(ad.texts) != 2 || !strings.HasSuffix(ad.texts[0], "from a file\n"+mail.EndMarker) || !strings.HasSuffix(ad.texts[1], "from stdin\n"+mail.EndMarker) {
+	if len(ad.texts) != 2 || !strings.HasSuffix(ad.texts[0], "from a file\n</forgectl>") || !strings.HasSuffix(ad.texts[1], "from stdin\n</forgectl>") {
 		t.Fatalf("delivered %q", ad.texts)
 	}
 	if _, _, code := runSurface(t, "", "send", "pi-1", "@"+filepath.Join(t.TempDir(), "absent")); code != exitUsage {
@@ -197,7 +197,7 @@ func TestSurfaceSendFlushesFirst(t *testing.T) {
 	if len(entries) != 2 || entries[0].Status != mail.StatusSent || entries[0].Attempts != 2 {
 		t.Fatalf("entries %+v, want the queued one retried and sent", entries)
 	}
-	if len(ad.texts) != 3 || !strings.HasSuffix(ad.texts[1], "first\n"+mail.EndMarker) {
+	if len(ad.texts) != 3 || !strings.HasSuffix(ad.texts[1], "first\n</forgectl>") {
 		t.Fatalf("delivery order %q, want the retry before the new send", ad.texts)
 	}
 }
@@ -253,7 +253,7 @@ func TestSurfaceWatchAndEvent(t *testing.T) {
 	if res.Worker != "pi-1" || res.State != "idle" || len(res.Notified) != 1 || res.Notified[0] != "coord" {
 		t.Fatalf("event result %+v", res)
 	}
-	if last := ad.texts[len(ad.texts)-1]; !strings.Contains(last, "from=forgectl to=coord") || !strings.Contains(last, "pi-1 finished its turn") {
+	if last := ad.texts[len(ad.texts)-1]; !strings.Contains(last, `<forgectl from="forgectl" kind="mail">`) || !strings.Contains(last, "pi-1 finished its turn") {
 		t.Fatalf("idle notice %q", last)
 	}
 	w, err := svc.Roster.Get("pi-1")
@@ -410,5 +410,84 @@ func TestDefaultMailSessionLedger(t *testing.T) {
 	}
 	if ca, ok := sess.svc.Adapters[mail.HarnessCodex].(mail.CodexAdapter); !ok || ca.Runner != runner {
 		t.Fatalf("codex adapter %#v", sess.svc.Adapters[mail.HarnessCodex])
+	}
+}
+
+// TestSurfaceMailHelpSaysWhatSentMeans pins forgectl#1194: sent is the
+// harness taking the message, and the verbs that print it say so.
+func TestSurfaceMailHelpSaysWhatSentMeans(t *testing.T) {
+	for verb, wants := range map[string][]string{
+		"send":  {"It does not mean the\nagent read it", "crossSessionInbound", "when the thread is resumed", "0 sent (taken by the harness, not proof it was read)"},
+		"inbox": {"Not proof the agent read it", "hold or drop a message"},
+		"flush": {"not\nmessages read"},
+	} {
+		out, _, code := runSurface(t, "", verb, "--help")
+		if code != 0 {
+			t.Fatalf("%s --help: exit %d", verb, code)
+		}
+		for _, want := range wants {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s --help lacks %q:\n%s", verb, want, out)
+			}
+		}
+	}
+}
+
+// --text is always literal, so a reply that starts with @ or - never sends a
+// file or waits on stdin, and --file takes a path with no @.
+func TestSurfaceSendTextAndFile(t *testing.T) {
+	_, ad := useMailLedger(t)
+	path := filepath.Join(t.TempDir(), "notes.md")
+	if err := os.WriteFile(path, []byte("from a file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--text", "@" + path}, "@" + path},
+		{[]string{"--text", "-"}, "-"},
+		{[]string{"--file", path}, "from a file"},
+		{[]string{"--file", "-"}, "from stdin"},
+	} {
+		if _, errOut, code := runSurface(t, "from stdin\n", append([]string{"send", "pi-1"}, tc.args...)...); code != 0 {
+			t.Fatalf("%v: exit %d, %s", tc.args, code, errOut)
+		}
+		if got := ad.texts[len(ad.texts)-1]; !strings.HasSuffix(got, "\n\n"+tc.want+"\n</forgectl>") {
+			t.Errorf("%v delivered %q", tc.args, got)
+		}
+	}
+	sent := len(ad.texts)
+	for _, args := range [][]string{
+		{"pi-1", "hi", "--text", "ho"},
+		{"pi-1", "hi", "--file", path},
+		{"pi-1", "--text", "hi", "--file", path},
+		{"--text", "hi"},
+		{"pi-1", "--text", ""},
+		{"pi-1", "--file", path + ".absent"},
+	} {
+		if _, errOut, code := runSurface(t, "", append([]string{"send"}, args...)...); code != exitUsage {
+			t.Errorf("%v: exit %d, want %d; %s", args, code, exitUsage, errOut)
+		}
+	}
+	if len(ad.texts) != sent {
+		t.Errorf("a refused call delivered: %q", ad.texts[sent:])
+	}
+}
+
+// The Claude hook names its session's socket in the environment; the event
+// records it on the worker.
+func TestSurfaceEventRecordsTheClaudeSocket(t *testing.T) {
+	svc, _ := useMailLedger(t)
+	if err := svc.Roster.Put(mail.Worker{Name: "w1", Harness: mail.HarnessClaude}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(mail.EnvWorker, "w1")
+	t.Setenv("CLAUDE_CODE_MESSAGING_SOCKET", "/run/w1.sock")
+	if _, errOut, code := runSurface(t, `{"hook_event_name":"UserPromptSubmit"}`, "event", "--harness", "claude"); code != 0 {
+		t.Fatalf("exit %d, %s", code, errOut)
+	}
+	if w, err := svc.Roster.Get("w1"); err != nil || w.Socket != "/run/w1.sock" || w.State != mail.StateBusy {
+		t.Fatalf("worker %+v, %v", w, err)
 	}
 }

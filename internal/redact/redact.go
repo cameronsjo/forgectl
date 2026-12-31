@@ -26,8 +26,9 @@
 package redact
 
 import (
-	"regexp"
 	"strings"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // Marker replaces a withheld word of free text (Text).
@@ -520,10 +521,10 @@ const (
 // repoShapes are the only forms Repo renders, each anchored at both ends:
 // https with no userinfo, ssh as the git user with an optional port, and
 // scp-like as the git user.
-var repoShapes = []*regexp.Regexp{
-	regexp.MustCompile(`^https://` + repoHostPattern + `/` + repoPartPattern + `/` + repoPartPattern + `$`),
-	regexp.MustCompile(`^ssh://git@` + repoHostPattern + `(?::[0-9]{1,5})?/` + repoPartPattern + `/` + repoPartPattern + `$`),
-	regexp.MustCompile(`^git@` + repoHostPattern + `:` + repoPartPattern + `/` + repoPartPattern + `$`),
+var repoShapes = []*lazyregexp.Regexp{
+	lazyregexp.New(`^https://` + repoHostPattern + `/` + repoPartPattern + `/` + repoPartPattern + `$`),
+	lazyregexp.New(`^ssh://git@` + repoHostPattern + `(?::[0-9]{1,5})?/` + repoPartPattern + `/` + repoPartPattern + `$`),
+	lazyregexp.New(`^git@` + repoHostPattern + `:` + repoPartPattern + `/` + repoPartPattern + `$`),
 }
 
 // Repo renders a remote repository locator as "host/owner/repo" when it is

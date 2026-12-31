@@ -706,6 +706,9 @@ func TestWorkersStatusCellTellsGoneFromUnread(t *testing.T) {
 	}{
 		{workerwatch.Worker{HCError: "no hc terminal by this name"}, "gone"},
 		{workerwatch.Worker{HCError: "hc could not read this terminal"}, "unread"},
+		{workerwatch.Worker{State: "finished", Finished: true}, "finished"},
+		{workerwatch.Worker{State: "finished"}, "exited"},
+		{workerwatch.Worker{HCError: "no hc terminal by this name", Finished: true, Removed: true}, "finished, removed"},
 	} {
 		if got, _ := m.statusCell(tt.w); got != tt.want {
 			t.Errorf("statusCell(%q) = %q, want %q", tt.w.HCError, got, tt.want)

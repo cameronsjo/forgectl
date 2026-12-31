@@ -33,6 +33,9 @@ const (
 //  3. The terminal carries the reference's ownership marker in its
 //     forgectl.surface label and was created at the reference's time. An
 //     address hc handed out again after `hc rm` fails here.
+//
+// An adapter from ForWorker first checks that a core listens, so none of this
+// starts one.
 func (a *Adapter) locate(ctx context.Context, ref backend.Ref) (terminal, locateState, backend.StartCause) {
 	id, err := ref.HcIdentity()
 	if err != nil {
@@ -42,19 +45,26 @@ func (a *Adapter) locate(ctx context.Context, ref backend.Ref) (terminal, locate
 		return terminal{}, locateMismatch, backend.NewStartCause(backend.FailureIdentityMismatch,
 			errors.New("the reference names a different hc session selection"))
 	}
-	server, cause := a.readiness(ctx)
+	if err := a.cachedCheckCore(ctx); err != nil {
+		return terminal{}, locateUnreadable, coreCause(err)
+	}
+	server, cause := a.cachedReadiness(ctx)
 	if cause != nil {
 		return terminal{}, locateUnreadable, *cause
 	}
 	if !ref.Server().Matches(server) {
-		return terminal{}, locateMismatch, backend.NewStartCause(backend.FailureIdentityMismatch,
-			errors.New("the hc core is not the one this reference was taken on"))
+		state, cause := a.otherCore(ctx)
+		return terminal{}, state, cause
+	}
+	if a.listedAbsent(ctx, id.Terminal()) {
+		return terminal{}, locateAbsent, backend.StartCause{}
 	}
 	t, state, gcause := a.get(ctx, id.Terminal())
 	switch state {
 	case getAbsent:
 		return terminal{}, locateAbsent, backend.StartCause{}
 	case getUnreadable:
+		a.invalidateReadiness()
 		c := backend.NewStartCause(backend.FailureUnavailable, errors.New("hc get failed"))
 		if gcause != nil {
 			c = *gcause
@@ -180,7 +190,9 @@ func (a *Adapter) recheckBeforeRemove(ctx context.Context, ref backend.Ref, was 
 }
 
 // Probe reports whether the worker still runs. A finished terminal is gone:
-// its program has exited, and close only removes the record.
+// its program has exited, and close only removes the record. One whose program
+// ended cleanly (exit 0 or 130, no signal) is a finished probe, which is still
+// gone but carries the exit code; every other ending reads as plain gone.
 func (a *Adapter) Probe(ctx context.Context, ref backend.Ref) backend.ProbeResult {
 	t, state, cause := a.locate(ctx, ref)
 	switch state {
@@ -192,6 +204,9 @@ func (a *Adapter) Probe(ctx context.Context, ref backend.Ref) backend.ProbeResul
 		return backend.NewProbeGone()
 	case locateFound:
 		if t.State == stateFinished {
+			if code, ok := t.CleanExit(); ok {
+				return backend.NewProbeFinished(code)
+			}
 			return backend.NewProbeGone()
 		}
 		return backend.NewProbePresent()

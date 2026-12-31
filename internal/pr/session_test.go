@@ -4,7 +4,7 @@ package pr
 //
 // Prepare (Classification: ops layer, hostile-input git dispatch)
 //   [x] Dry-run: resolves head via `gh pr view` and creates NOTHING
-//       (no git clone, no tmux, no breadcrumb) — the only Runner call is the
+//       (no git clone, no review host, no breadcrumb) — the only Runner call is the
 //       read-only gh pr view
 //   [x] Dry-run: Session carries the resolved head metadata
 //   [x] Real: `gh pr view` argv (positional N, --repo slug, --json fields)
@@ -32,7 +32,7 @@ func ghViewRunner() *exec.FakeRunner {
 			if name == "gh" {
 				return ghViewJSON, nil
 			}
-			return "", nil // git clone / tmux succeed as no-ops
+			return "", nil // git clone / the review host succeed as no-ops
 		},
 	}
 }
@@ -42,8 +42,8 @@ func testClient(t *testing.T, fake *exec.FakeRunner) *Client {
 	return New(fake,
 		WithSessionsDir(t.TempDir()),
 		WithFindingsDir(t.TempDir()),
-		WithApprover(func(string) (bool, error) { return false, nil }),
 		WithTTYCheck(func() bool { return false }),
+		withRunnerHost(),
 	)
 }
 
@@ -56,49 +56,10 @@ func findCall(calls []exec.Call, name string) (exec.Call, bool) {
 	return exec.Call{}, false
 }
 
-// tmuxVerb names the tmux command an argv runs. tmux.KillWindow sends its kill
-// wrapped in a generation guard (forgectl#756): an if-shell whose then-branch
-// is the kill-window, so that argv reads as kill-window here. Keying on
-// args[0] alone would make every "no kill ran" assertion in this package pass
-// vacuously against the guarded form. Leading global options (the -S pin, -u)
-// are skipped, as its twin in internal/tmux does, so a pinned argv reads as
-// its command too.
-func tmuxVerb(args []string) string {
-	args = exec.TmuxSubcommand(args)
-	if len(args) == 0 {
-		return ""
-	}
-	if args[0] == "if-shell" && len(args) >= 6 {
-		verb, _, _ := strings.Cut(args[5], " ")
-		return verb
-	}
-	return args[0]
-}
-
-// TestTmuxVerbSeesThroughPinAndGuard pins the helper every "no kill ran"
-// assertion in this package rests on. Mutation that turns it red: drop the
-// -S skip, and a pinned guarded kill reads as "-S"; drop the -u skip, and a
-// kill carrying internal/tmux's -u (forgectl#840) reads as "-u".
-func TestTmuxVerbSeesThroughPinAndGuard(t *testing.T) {
-	guarded := []string{"if-shell", "-F", "-t", "@1", "#{==:#{pid}/#{start_time},1/2}", "kill-window -t @1", "display-message -p x"}
-	for _, args := range [][]string{
-		guarded,
-		append([]string{"-S", "/tmp/s"}, guarded...),
-		append([]string{"-u"}, guarded...),
-		append([]string{"-S", "/tmp/s", "-u"}, guarded...),
-	} {
-		if got := tmuxVerb(args); got != "kill-window" {
-			t.Errorf("tmuxVerb(%v) = %q, want kill-window", args, got)
-		}
-	}
-}
-
-// findCallVerb finds the first call to name whose tmux command (tmuxVerb)
-// equals verb — for asserting on one specific call among several to the same
-// binary, e.g. new-window after ensureSession's own has-session check.
+// findCallVerb finds the first call to name whose first argument is verb.
 func findCallVerb(calls []exec.Call, name, verb string) (exec.Call, bool) {
 	for _, c := range calls {
-		if c.Name == name && tmuxVerb(c.Args) == verb {
+		if c.Name == name && len(c.Args) > 0 && c.Args[0] == verb {
 			return c, true
 		}
 	}
@@ -160,8 +121,8 @@ func TestPrepare_DryRunCreatesNothing(t *testing.T) {
 	if _, ok := findCall(fake.Calls, "git"); ok {
 		t.Error("dry-run must not run git")
 	}
-	if _, ok := findCall(fake.Calls, "tmux"); ok {
-		t.Error("dry-run must not run tmux")
+	if _, ok := findCall(fake.Calls, hostProgram); ok {
+		t.Error("dry-run must not reach the review host")
 	}
 	// No breadcrumb written.
 	entries, _ := os.ReadDir(c.SessionsDir())
@@ -341,90 +302,6 @@ func TestSandboxAndQuarantine_QuarantineFailureTearsDownWorkspace(t *testing.T) 
 	}
 	if _, statErr := os.Stat(capturedDir); !os.IsNotExist(statErr) {
 		t.Errorf("workspace %q should be torn down after a quarantine failure; stat err = %v", capturedDir, statErr)
-	}
-}
-
-// Test plan for Queue (session.go) — the #472 v2 "queued" writer.
-//
-//   [x] Happy: writes a `queued` v2 record with no workspace, persisting
-//       Agent and Provenance
-//   [x] Invariant: never persists FindingsDir (there is nothing to persist —
-//       Queue takes no Session, only Ref+PrepareOpts, so the field cannot
-//       even be threaded through)
-//   [x] Boundary: a second Queue on the same ref refuses, naming the first
-//       record's path
-//   [x] Unhappy: a local ref is refused before any write
-
-func TestQueue_WritesQueuedRecordNoWorkspace(t *testing.T) {
-	c := testClient(t, ghViewRunner())
-	ref := Ref{Owner: "cameronsjo", Repo: "forgectl", Number: 42}
-
-	path, err := c.Queue(context.Background(), ref, PrepareOpts{Agent: "claude", Provenance: ReviewProvenanceThirdParty})
-	if err != nil {
-		t.Fatalf("Queue: %v", err)
-	}
-	if path == "" {
-		t.Fatal("Queue returned an empty path")
-	}
-
-	summaries, unreadable, err := c.List(context.Background())
-	if err != nil || unreadable != 0 {
-		t.Fatalf("List: %+v, %d, %v", summaries, unreadable, err)
-	}
-	if len(summaries) != 1 {
-		t.Fatalf("summaries = %+v, want exactly one", summaries)
-	}
-	s := summaries[0]
-	if s.Phase() != PhaseQueued {
-		t.Errorf("phase = %q, want %q", s.Phase(), PhaseQueued)
-	}
-	if !s.IsWorkspaceNone() {
-		t.Errorf("a queued record must carry no workspace; summary = %+v", s)
-	}
-
-	data, err := os.ReadFile(path) //nolint:gosec // test-owned temp dir
-	if err != nil {
-		t.Fatalf("read record: %v", err)
-	}
-	if !strings.Contains(string(data), `"claude"`) {
-		t.Errorf("record %s does not persist Agent; body: %s", path, data)
-	}
-}
-
-func TestQueue_DuplicateRefusesNamingFirstRecord(t *testing.T) {
-	c := testClient(t, ghViewRunner())
-	ref := Ref{Owner: "cameronsjo", Repo: "forgectl", Number: 42}
-
-	first, err := c.Queue(context.Background(), ref, PrepareOpts{})
-	if err != nil {
-		t.Fatalf("first Queue: %v", err)
-	}
-
-	_, err = c.Queue(context.Background(), ref, PrepareOpts{})
-	if err == nil {
-		t.Fatal("second Queue on the same ref: want an error, got nil")
-	}
-	if !strings.Contains(err.Error(), first) {
-		t.Errorf("error = %q, want it to name the first record %q", err.Error(), first)
-	}
-
-	summaries, _, err := c.List(context.Background())
-	if err != nil || len(summaries) != 1 {
-		t.Fatalf("List after duplicate Queue: %+v, %v — want still exactly one record", summaries, err)
-	}
-}
-
-func TestQueue_RefusesLocalRef(t *testing.T) {
-	c := testClient(t, ghViewRunner())
-	localRef := newLocalRef("deadbeefcafe1234567890abcdef1234567890")
-
-	if _, err := c.Queue(context.Background(), localRef, PrepareOpts{}); err == nil {
-		t.Fatal("Queue on a local ref: want an error, got nil")
-	}
-
-	summaries, _, err := c.List(context.Background())
-	if err != nil || len(summaries) != 0 {
-		t.Fatalf("List after a refused local Queue: %+v, %v — want none", summaries, err)
 	}
 }
 

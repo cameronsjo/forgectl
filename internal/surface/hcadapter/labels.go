@@ -5,8 +5,6 @@ package hcadapter
 import (
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 	"path/filepath"
 	"strings"
 )
@@ -33,7 +31,7 @@ const maxAgentLabelLen = 64
 // AgentIdentity holds the canonical agent.* labels stamped on an hc terminal.
 // Empty fields are omitted when stamping.
 type AgentIdentity struct {
-	// Kind is the harness kind: "claude", "codex", or "pi".
+	// Kind is the harness kind: "claude", "codex", "pi", or "agy".
 	Kind string
 	// Session is the agent session id, when known at launch.
 	Session string
@@ -46,7 +44,7 @@ type AgentIdentity struct {
 // ValidAgentKind reports whether s is one of the canonical agent.kind values.
 func ValidAgentKind(s string) bool {
 	switch s {
-	case "claude", "codex", "pi":
+	case "claude", "codex", "pi", "agy":
 		return true
 	}
 	return false
@@ -94,7 +92,7 @@ func isAlnum(c byte) bool {
 // Validate checks every non-empty field of id before it can reach hc's argv.
 func (id AgentIdentity) Validate() error {
 	if id.Kind != "" && !ValidAgentKind(id.Kind) {
-		return fmt.Errorf("%w: %s must be claude, codex, or pi", ErrBadAgentIdentity, LabelAgentKind)
+		return fmt.Errorf("%w: %s must be claude, codex, pi, or agy", ErrBadAgentIdentity, LabelAgentKind)
 	}
 	if id.Session != "" && !ValidAgentSession(id.Session) {
 		return fmt.Errorf("%w: %s must be 1-%d letters, digits, '_' or '-'", ErrBadAgentIdentity, LabelAgentSession, maxAgentLabelLen)
@@ -164,6 +162,9 @@ func SocketCandidates(getenv func(string) string) []string {
 		session = s
 	}
 	name := session + ".sock"
+	// hc 0.1.23 keeps a session's socket in a directory of its own (measured on
+	// macOS). The flat paths beside it are older candidates.
+	inOwnDir := filepath.Join("herdr-core", session, name)
 	var out []string
 	add := func(p string) {
 		if p == "" {
@@ -180,28 +181,19 @@ func SocketCandidates(getenv func(string) string) []string {
 		add(sock)
 	}
 	if dir := getenv("XDG_RUNTIME_DIR"); dir != "" {
+		// Not measured: hc 0.1.23's own-directory layout, were it used here too.
+		add(filepath.Join(dir, inOwnDir))
 		add(filepath.Join(dir, "herdr-core", name))
 	}
 	if dir := getenv("XDG_STATE_HOME"); dir != "" {
+		add(filepath.Join(dir, inOwnDir))
 		add(filepath.Join(dir, "herdr-core", name))
 	}
 	if home := getenv("HOME"); home != "" {
+		add(filepath.Join(home, ".local", "state", inOwnDir))
 		add(filepath.Join(home, ".local", "state", "herdr-core", name))
 		add(filepath.Join(home, "Library", "Application Support", "herdr-core", name))
 		add(filepath.Join(home, "Library", "Caches", "herdr-core", name))
 	}
 	return out
-}
-
-// CoreSocketExists reports whether a Unix socket exists at any candidate path
-// for the hc core selected by getenv. Read-only consumers such as `forgectl
-// attention` check this before running `hc ls` so they do not auto-start a
-// stray hc server when no core is running.
-func CoreSocketExists(getenv func(string) string) bool {
-	for _, p := range SocketCandidates(getenv) {
-		if fi, err := os.Stat(p); err == nil && fi.Mode().Type() == fs.ModeSocket {
-			return true
-		}
-	}
-	return false
 }

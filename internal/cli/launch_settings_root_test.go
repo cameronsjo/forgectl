@@ -52,7 +52,7 @@ func launchExecProbe(t *testing.T, dir, harness string, args []string) launchRun
 	t.Cleanup(func() { execHarness = prevExec })
 
 	run.out = captureStdio(t, func() {
-		if err := launchExec(nil, usageConfig(t, harness, false), args); err != nil {
+		if err := launchExec(usageConfig(t, harness, false), args); err != nil {
 			t.Errorf("launchExec: %v", err)
 		}
 	})
@@ -157,7 +157,7 @@ func TestBuildSurfaceLaunchInvocation_SettingsRoot(t *testing.T) {
 	cfg := usageConfig(t, "claude", false).Launch
 
 	var moved strings.Builder
-	built, err := buildSurfaceLaunchInvocation(cfg, sub, nil, nil, "", false, "", false, &moved)
+	built, err := buildSurfaceLaunchInvocation(cfg, sub, nil, nil, "", false, "", false, false, "", &moved)
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
@@ -169,7 +169,7 @@ func TestBuildSurfaceLaunchInvocation_SettingsRoot(t *testing.T) {
 	}
 
 	var stayed strings.Builder
-	built, err = buildSurfaceLaunchInvocation(cfg, sub, nil, nil, "", true, "", false, &stayed)
+	built, err = buildSurfaceLaunchInvocation(cfg, sub, nil, nil, "", true, "", false, false, "", &stayed)
 	if err != nil {
 		t.Fatalf("build --here: %v", err)
 	}

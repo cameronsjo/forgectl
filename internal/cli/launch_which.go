@@ -14,9 +14,10 @@ import (
 	"github.com/cameronsjo/forgectl/internal/theme"
 )
 
-func newLaunchWhichCmd(boundary *config.LegacyMigrationBoundary, cfg config.Config, th theme.Theme) *cobra.Command {
+func newLaunchWhichCmd(cfg config.Config, th theme.Theme) *cobra.Command {
 	var (
 		asJSON       bool
+		harnessName  string
 		roleName     string
 		allowGuarded bool
 	)
@@ -29,16 +30,22 @@ func newLaunchWhichCmd(boundary *config.LegacyMigrationBoundary, cfg config.Conf
 			if err != nil {
 				return err
 			}
-			effLaunch, notice, effFrom := autoMigrateOrWarnLegacyLaunch(boundary, cfg)
-			if notice != "" && !asJSON {
-				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "forgectl: "+safeText(notice))
+			// Printed under --json too: stderr leaves the payload alone, and an
+			// ignored key changes the posture the payload reports (#1699).
+			if unknownWarn := cfg.LaunchUnknownKeysWarning(); unknownWarn != "" {
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "forgectl: "+unknownWarn)
 			}
-			cfg.Launch = effLaunch
-			lc, source := resolveLaunchConfigSource(boundary, cfg, effFrom)
+			lc, source := resolveLaunchConfigSource(cfg)
 			src := source.label()
 			profile, err := launch.Resolve(lc, cwd)
 			if err != nil {
 				return WithExitCode(termsafe.Error(err), exitUsage)
+			}
+			if harnessName != "" {
+				profile, err = launch.ApplyHarnessOverride(profile, lc, harnessName)
+				if err != nil {
+					return WithExitCode(termsafe.Error(err), exitUsage)
+				}
 			}
 			// The injected block is not part of the profile, so without this
 			// `which` reports a posture that omits variables the launch will
@@ -79,9 +86,18 @@ func newLaunchWhichCmd(boundary *config.LegacyMigrationBoundary, cfg config.Conf
 			if err != nil {
 				return WithExitCode(termsafe.Error(err), exitUsage)
 			}
+			// The blocks that would have applied here but were refused for a
+			// symlink inside a repository. Resolve only logs them, and the
+			// payload would otherwise show the fallback posture with no hint
+			// why (forgectl#1571).
+			refused, err := launch.RefusedMatches(lc, cwd)
+			if err != nil {
+				return WithExitCode(termsafe.Error(err), exitUsage)
+			}
 			if asJSON {
 				doc := buildLaunchWhichJSON(profile, cwd, runDir, source, injected)
 				doc.Worker = buildLaunchWhichWorkerJSON(worker)
+				doc.RefusedMatches = buildLaunchWhichRefusedJSON(refused)
 				if resolvedRole != nil {
 					doc.Role = buildLaunchWhichRoleJSON(*resolvedRole)
 				}
@@ -89,6 +105,7 @@ func newLaunchWhichCmd(boundary *config.LegacyMigrationBoundary, cfg config.Conf
 			}
 			out := th.Writer(cmd.OutOrStdout(), os.Environ())
 			printLaunchProfile(out, th, profile, cwd, runDir, src, injected)
+			printRefusedMatches(out, th, refused)
 			if resolvedRole != nil {
 				printLaunchRole(out, th, *resolvedRole)
 			}
@@ -97,7 +114,8 @@ func newLaunchWhichCmd(boundary *config.LegacyMigrationBoundary, cfg config.Conf
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false,
-		`emit {"directory":...,"run_directory":...,"config":...,"config_path":...,"config_note":...,"matched":...,"harness":...,"model":...,"effort":...,"permission_mode":...,"allow_danger":...,"env_keys":[...],"injected_env_keys":[...],"add_dir":[...]} to stdout`)
+		`emit {"directory":...,"run_directory":...,"config":...,"config_path":...,"config_note":...,"matched":...,"harness":...,"model":...,"effort":...,"permission_mode":...,"allow_danger":...,"env_keys":[...],"injected_env_keys":[...],"add_dir":[...]} to stdout, plus "refused_matches":[{"match":...,"symlink":...,"worktree":...}] when a project block was refused here, and "unmapped_fields":[...] when a harness declared in [launch.harnesses] is not passed some of them, or "refused":... when a launch would refuse it`)
+	cmd.Flags().StringVar(&harnessName, "harness", "", "override the resolved harness (claude, codex, pi, agy, or a name from [launch.harnesses])")
 	cmd.Flags().StringVar(&roleName, "role", "", "preview a [launch.roles.<name>] role profile alongside the resolved directory profile")
 	cmd.Flags().BoolVar(&allowGuarded, "allow-guarded-plugin-disable", false, "bypass the fail-closed guard-hook safety check when previewing --role disable_plugins")
 	return cmd
@@ -123,14 +141,15 @@ type launchWhichJSON struct {
 	ConfigPath string `json:"config_path"`
 	// ConfigNote is "" for the file's own [launch] section, else why it is
 	// not: "legacy", "missing — built-in defaults", and the like.
-	ConfigNote     string   `json:"config_note"`
-	Matched        string   `json:"matched"`
-	Harness        string   `json:"harness"`
-	Model          string   `json:"model"`
-	Effort         string   `json:"effort"`
-	PermissionMode string   `json:"permission_mode"`
-	AllowDanger    bool     `json:"allow_danger"`
-	EnvKeys        []string `json:"env_keys"`
+	ConfigNote         string   `json:"config_note"`
+	Matched            string   `json:"matched"`
+	Harness            string   `json:"harness"`
+	Model              string   `json:"model"`
+	Effort             string   `json:"effort"`
+	PermissionMode     string   `json:"permission_mode"`
+	AllowDanger        bool     `json:"allow_danger"`
+	AgySkipPermissions *bool    `json:"agy_skip_permissions,omitempty"`
+	EnvKeys            []string `json:"env_keys"`
 	// InjectedEnvKeys names the variables forgectl itself adds to the harness
 	// environment — the bench telemetry block and the [proxy] launch_profile.
 	// Names only, same rule as EnvKeys: this answers "will my proxy be
@@ -138,12 +157,62 @@ type launchWhichJSON struct {
 	// URL on a surface that gets pasted into an issue.
 	InjectedEnvKeys []string `json:"injected_env_keys"`
 	AddDir          []string `json:"add_dir"`
+	// UnmappedFields names the fields above that a harness declared in
+	// [launch.harnesses] has no mapping for, so the launch does not pass them.
+	// Absent for a built-in harness.
+	UnmappedFields []string `json:"unmapped_fields,omitempty"`
+	// Refused is why a launch would refuse a harness declared in
+	// [launch.harnesses], absent when it would not.
+	Refused string `json:"refused,omitempty"`
 	// Worker is the posture a worker started in Directory gets: a worker
 	// reads [launch.worker], not [launch.defaults], so the fields above are
 	// not its posture (forgectl#1125).
 	Worker *launchWhichWorkerJSON `json:"worker,omitempty"`
 	// Role is the resolved [launch.roles.<name>] profile when --role is given.
 	Role *launchWhichRoleJSON `json:"role,omitempty"`
+	// RefusedMatches is the project blocks that would have applied in
+	// Directory but were not followed, because their match goes through a
+	// symlink inside a git worktree. Absent when there are none.
+	RefusedMatches []launchWhichRefusedJSON `json:"refused_matches,omitempty"`
+}
+
+// launchWhichRefusedJSON is one refused [[launch.project]] match. Error is set,
+// and Worktree empty, when the check for a worktree itself failed.
+type launchWhichRefusedJSON struct {
+	Match    string `json:"match"`
+	Symlink  string `json:"symlink"`
+	Worktree string `json:"worktree,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
+func buildLaunchWhichRefusedJSON(refused []launch.RefusedMatch) []launchWhichRefusedJSON {
+	var out []launchWhichRefusedJSON
+	for _, r := range refused {
+		j := launchWhichRefusedJSON{Match: r.Match, Symlink: r.Symlink, Worktree: r.Worktree}
+		if r.Err != nil {
+			j.Error = r.Err.Error()
+		}
+		out = append(out, j)
+	}
+	return out
+}
+
+// printRefusedMatches renders one row per refused project block, under the
+// profile that applied instead.
+func printRefusedMatches(w io.Writer, th theme.Theme, refused []launch.RefusedMatch) {
+	styles := th.Styles()
+	for i, r := range refused {
+		label := ""
+		if i == 0 {
+			label = "refused"
+		}
+		why := r.Symlink + " is a symlink inside the git worktree " + r.Worktree
+		if r.Err != nil {
+			why = r.Symlink + " is a symlink that may be inside a git worktree: " + r.Err.Error()
+		}
+		_, _ = fmt.Fprintln(w, renderSafe(styles.Muted.Width(14).Render, label)+
+			renderSafe(styles.Muted.Italic(true).Render, "match "+r.Match+" does not apply: "+why))
+	}
 }
 
 // launchWhichRoleJSON is the --json wire shape for `launch which --role <name>`.
@@ -313,7 +382,7 @@ func buildLaunchWhichJSON(p launch.Profile, cwd, runDir string, src launchConfig
 	if addDir == nil {
 		addDir = []string{}
 	}
-	return launchWhichJSON{
+	doc := launchWhichJSON{
 		Directory:       cwd,
 		RunDirectory:    runDir,
 		Config:          src.label(),
@@ -328,7 +397,26 @@ func buildLaunchWhichJSON(p launch.Profile, cwd, runDir string, src launchConfig
 		EnvKeys:         envKeys,
 		InjectedEnvKeys: injected,
 		AddDir:          addDir,
+		UnmappedFields:  launch.UnmappedFields(p),
+		Refused:         declaredHarnessRefusal(p),
 	}
+	if p.Harness == "agy" {
+		skip := p.AgySkipPermissions && p.AllowDanger
+		doc.AgySkipPermissions = &skip
+	}
+	return doc
+}
+
+// declaredHarnessRefusal is why a launch would refuse p's declared harness, or
+// "" for none, and for every built-in one.
+func declaredHarnessRefusal(p launch.Profile) string {
+	if p.Custom == nil {
+		return ""
+	}
+	if err := p.Validate(); err != nil {
+		return err.Error()
+	}
+	return ""
 }
 
 // encodeLaunchWhichJSON encodes a built document through the sanctioned
@@ -375,6 +463,13 @@ func printLaunchProfile(w io.Writer, th theme.Theme, p launch.Profile, cwd, runD
 	case "codex":
 		row("approval", p.ApprovalPolicy)
 		row("sandbox", p.Sandbox)
+	case "agy":
+		if p.Effort != "" {
+			row("effort", p.Effort)
+		}
+		row("permission", p.PermissionMode)
+		row("allow danger", fmt.Sprintf("%t", p.AllowDanger))
+		row("skip perms", fmt.Sprintf("%t", p.AgySkipPermissions && p.AllowDanger))
 	case "claude":
 		// Omitted rather than shown empty when no level resolved: an absent
 		// --effort means Claude Code's own default applies, which is a
@@ -385,6 +480,20 @@ func printLaunchProfile(w io.Writer, th theme.Theme, p launch.Profile, cwd, runD
 		}
 		row("permission", p.PermissionMode)
 		row("allow danger", fmt.Sprintf("%t", p.AllowDanger))
+	default:
+		// A harness declared in config.toml takes the fields it maps.
+		if p.Custom == nil {
+			break
+		}
+		if p.Effort != "" {
+			row("effort", p.Effort)
+		}
+		row("permission", p.PermissionMode)
+		if why := declaredHarnessRefusal(p); why != "" {
+			rowDim("refused", why)
+		} else if fields := launch.UnmappedFields(p); len(fields) > 0 {
+			rowDim("not passed", strings.Join(fields, ", ")+"  ([launch.harnesses."+p.Harness+"] does not map them)")
+		}
 	}
 
 	// Env renders its sorted KEY NAMES only, never its values: this is arbitrary

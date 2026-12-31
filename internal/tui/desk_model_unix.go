@@ -11,6 +11,7 @@ import (
 	"maps"
 	"os"
 	osexec "os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/cameronsjo/forgectl/internal/desk"
+	"github.com/cameronsjo/forgectl/internal/desk/ask"
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/herdr"
 	"github.com/cameronsjo/forgectl/internal/keymap"
@@ -36,10 +38,9 @@ var ErrDeskNeedsTerminal = errors.New("desk: the dashboard needs a terminal on s
 
 // DeskOptions configures RunDesk.
 type DeskOptions struct {
-	// Version is forgectl's version, for the header.
+	// Version is forgectl's version, which the check for a newer installed
+	// one compares against.
 	Version string
-	// Host is the machine name for the header; "" means os.Hostname().
-	Host string
 	// Home turns the desk directory's home prefix into "~"; "" shows the
 	// directory as it is.
 	Home  string
@@ -56,6 +57,13 @@ type DeskOptions struct {
 	// A failed scan does not call it, so while scans keep failing the last
 	// report stands, its count possibly stale.
 	OnWaiting func(waiting int)
+	// OnItemStart is called with a TTY item's name when it takes this
+	// terminal, and OnItemEnd with its name, exit code and log path when it
+	// hands the terminal back, both from the dashboard's event loop and both
+	// before the next OnWaiting. They must return quickly. nil reports
+	// nothing.
+	OnItemStart func(name string)
+	OnItemEnd   func(name string, rc int, log string)
 	// Poll is how often the desk re-reads the queue; 0 means deskPollEvery.
 	Poll time.Duration
 	// Runs is where the run view (r) reads runs from; RunDesk sets the
@@ -69,6 +77,10 @@ type DeskOptions struct {
 	// runs every deskNewerEvery, off the frame. RunDesk sets the PATH check;
 	// nil checks nothing.
 	NewerInstalled func(ctx context.Context) string
+	// Asks is the asks log the queue lists open asks from and records their
+	// answers in. nil lists none, and AsksErr then says why on the frame.
+	Asks    DeskAsksStore
+	AsksErr error
 }
 
 const (
@@ -127,9 +139,13 @@ func RunDesk(ctx context.Context, d *desk.Desk, opts DeskOptions) error {
 	if opts.NewerInstalled == nil {
 		opts.NewerInstalled = installedNewer(opts.Version)
 	}
-	_, err := tea.NewProgram(newDeskModel(ctx, d, opts), keymap.ProgramOptions(ctx)...).Run()
+	_, err := tea.NewProgram(newDeskModel(ctx, d, opts), append(keymap.ProgramOptions(ctx), tea.WithFPS(deskFPS))...).Run()
 	return err
 }
+
+// DeskCrashed reports whether err from RunDesk is the dashboard crashing: a
+// panic the TUI recovered.
+func DeskCrashed(err error) bool { return errors.Is(err, tea.ErrProgramPanic) }
 
 // target is an item as it was on screen: its name and the hash shown. lost
 // marks a lost run: skipping it is final, so u never re-arms it.
@@ -145,7 +161,6 @@ type confirmKind int
 const (
 	confirmNone confirmKind = iota
 	confirmSkip             // clear a lost run; a plain skip does not ask
-	confirmAll
 )
 
 // deskPager is the v / l viewer: inert lines and a scroll offset.
@@ -156,6 +171,9 @@ type deskPager struct {
 	// keys marks a key list (?): v and l, which close the script and log
 	// pagers, leave it open, since in the run view l and h step the replay.
 	keys bool
+	// indent is where a key list's help text starts, so a wrapped line
+	// continues under it.
+	indent int
 }
 
 type deskModel struct {
@@ -172,6 +190,9 @@ type deskModel struct {
 
 	width, height int
 
+	// drawn is the frame on screen, reused while nothing in it changed.
+	drawn *deskDrawn
+
 	snap     *desk.Snapshot
 	rows     []queueRow
 	cursor   int
@@ -180,13 +201,7 @@ type deskModel struct {
 	message string // the last result, already inert and styled
 
 	confirm confirmKind
-	targets []target // what a confirmed skip or run-all acts on
-	// page is the a prompt's page; shown marks each target whose full hash
-	// has been on screen. y runs the set only once every one has (#1098).
-	page    int
-	shown   []bool
-	refused bool // the last y in the a prompt did not run: not every page seen
-	anchor  int  // the target the a prompt's page starts at, kept on a resize
+	targets []target // what a confirmed skip acts on
 	// runStarted is the item the last "started X" line names, and startedLine
 	// that line, so it can turn into the outcome once the run ends (#1107).
 	runStarted, startedLine string
@@ -206,12 +221,22 @@ type deskModel struct {
 	// longer has the cursor on it records where it landed.
 	landed, landFrom string
 	landedAt         time.Time
+	// askAt is when a key was last pressed for an ask: with one selected, as
+	// its prompt closed, or in an unbroken run of keys after that. See move.
+	askAt time.Time
 	// advance is the item the operator just started with y, and advanceAt
 	// the row it sat on. Once a scan shows it no longer waiting, the cursor
 	// moves to the next waiting item, as it does after a skip (#1480).
 	advance   string
 	advanceAt int
 	busy      bool // an action is in flight
+
+	// askLog is the asks log, nil without one. askPrompt is the open answer
+	// prompt, and askBusy the id of the ask whose answer is being recorded.
+	// That is not busy: a slow notify must not hold up a script.
+	askLog    *deskAskLog
+	askPrompt *deskAskPrompt
+	askBusy   string
 
 	pager *deskPager
 	// tl is the open timeline (t). tlSeen is when the operator last closed
@@ -243,13 +268,6 @@ type deskModel struct {
 }
 
 func newDeskModel(ctx context.Context, d deskBackend, opts DeskOptions) deskModel {
-	host := opts.Host
-	if host == "" {
-		// An unknown name leaves the header without one; it is display only.
-		if h, err := os.Hostname(); err == nil {
-			host = h
-		}
-	}
 	notify := opts.Notify
 	if notify == nil {
 		notify = herdrNotify
@@ -275,11 +293,15 @@ func newDeskModel(ctx context.Context, d deskBackend, opts DeskOptions) deskMode
 	m.started = m.now()
 	m.tlSeen = m.started
 	m.frame = DeskFrameOptions{
-		Host:    host,
-		Version: opts.Version,
 		Dir:     TildePath(d.Path(), opts.Home),
 		Started: m.started,
 		ASCII:   opts.ASCII,
+	}
+	switch {
+	case opts.AsksErr != nil:
+		m.frame.AsksNote = safeMessage("cannot open the asks log: " + opts.AsksErr.Error())
+	case opts.Asks != nil:
+		m.askLog = &deskAskLog{store: opts.Asks}
 	}
 	return m
 }
@@ -292,7 +314,10 @@ type (
 		steps   map[string][]desk.StepStatus
 		records map[string][]byte
 		tails   map[string][]string
-		err     error
+		// asks are the open asks, and asksNote what is wrong with their log.
+		asks     []ask.Item
+		asksNote string
+		err      error
 	}
 	// deskResultMsg is an action's outcome; it always triggers a rescan.
 	deskResultMsg struct {
@@ -365,7 +390,7 @@ func (m deskModel) scanCmd() tea.Cmd {
 func (m deskModel) scanOnce() func() tea.Msg {
 	// The clock is read here, on the update loop, not in the goroutine that
 	// runs the scan: a test clock is not safe to read from both.
-	d, now := m.d, m.now()
+	d, now, asks, asksNote := m.d, m.now(), m.askLog, m.frame.AsksNote
 	return func() tea.Msg {
 		snap, err := d.Scan()
 		if err != nil {
@@ -385,16 +410,21 @@ func (m deskModel) scanOnce() func() tea.Msg {
 		}
 		tails, failSteps := LoadDeskFailures(d, snap, now)
 		maps.Copy(steps, failSteps)
-		return deskScanMsg{snap: snap, steps: steps, records: records, tails: tails}
+		msg := deskScanMsg{snap: snap, steps: steps, records: records, tails: tails, asksNote: asksNote}
+		if asks != nil {
+			msg.asks, msg.asksNote = asks.open(now)
+		}
+		return msg
 	}
 }
 
-func (m deskModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+// update is Update without the decision to redraw.
+func (m deskModel) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch t := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = t.Width, t.Height
-		m.markShown()
 		m.syncTimeline()
+		m.sizeAskInput()
 		return m, nil
 	case tea.BackgroundColorMsg:
 		if m.theme.Mode() == theme.ModeAuto {
@@ -455,11 +485,17 @@ func (m deskModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.resolve(watched{t.name, t.sha}) // claimed and begun: the item is handled
 		run := t.run
+		if m.opts.OnItemStart != nil {
+			m.opts.OnItemStart(run.claimed.Name)
+		}
 		return m, tea.Exec(run, func(err error) tea.Msg { return deskTTYDoneMsg{run: run, err: err} })
 	case deskTTYDoneMsg:
 		m.busy = false
 		m.haveReported = false // the item shared this terminal: re-send the count
 		rc, err := t.run.finish(t.err)
+		if m.opts.OnItemEnd != nil {
+			m.opts.OnItemEnd(t.run.claimed.Name, rc, t.run.logPath)
+		}
 		text := fmt.Sprintf("%s ended: exit %d", itemLabel(t.run.claimed.Name), rc)
 		if rc == 0 {
 			text = itemLabel(t.run.claimed.Name) + " ended: ok"
@@ -478,8 +514,16 @@ func (m deskModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.applyRunLoad(t)
 	case deskRunPlayMsg:
 		return m.playStep(t)
+	case deskAskDoneMsg:
+		return m.askDone(t)
 	case tea.KeyPressMsg:
 		return m.updateKey(t)
+	}
+	if m.askPrompt != nil && m.askPrompt.typing() {
+		// A paste, or the text cursor's blink.
+		var cmd tea.Cmd
+		m.askPrompt.input, cmd = m.askPrompt.input.Update(msg)
+		return m, cmd
 	}
 	return m, nil
 }
@@ -505,9 +549,17 @@ func watchOf(r queueRow) watched { return watched{r.item.Name, r.item.Meta.SHA25
 // matched its hash, so moved arms the next y to refuse once (#1098). watch
 // survives rows of any other kind and an empty queue; only a successful y,
 // s or a on that item clears it (resolve), and j/k set it to the row chosen.
+//
+// An ask under the cursor is watched the same way: when it leaves the queue by
+// itself (withdrawn, or answered elsewhere), the script that takes its place
+// was not chosen either. One the operator just answered is landFrom's to guard.
 func (m *deskModel) watchSelection() {
 	r, ok := m.selected()
-	if !ok || r.kind != rowWaiting {
+	if !ok || (r.kind != rowWaiting && r.kind != rowAsk) {
+		return
+	}
+	if r.kind == rowAsk && r.item.Name == m.landFrom {
+		m.watch = watched{}
 		return
 	}
 	if cur := watchOf(r); m.watch != (watched{}) && m.watch != cur {
@@ -580,12 +632,28 @@ func (m *deskModel) refreshLanding() {
 	}
 }
 
+// typingForAsk reports whether the keys now arriving may be text meant for an
+// ask: no pause of deskLandGuard since the last key pressed for one.
+func (m deskModel) typingForAsk() bool { return m.now().Sub(m.askAt) < deskLandGuard }
+
+// move is j and k. When an ask's prompt did not open, or closed on enter, the
+// reply the operator is typing arrives here as keys, and its k or j is not a
+// choice of the script it lands on. So that landing is guarded like the one
+// after a skip, and a y before a pause refuses.
+func (m *deskModel) move(by int) {
+	m.cursor = max(min(m.cursor+by, len(m.rows)-1), 0)
+	m.chooseSelection()
+	if r, ok := m.selected(); ok && r.kind == rowWaiting && m.typingForAsk() {
+		m.landed, m.landedAt = r.item.Name, m.now()
+	}
+}
+
 // chooseSelection records a selection the operator made with a key. A
 // pending advance after y is dropped: the operator has chosen a row.
 func (m *deskModel) chooseSelection() {
 	m.moved, m.watch, m.advance = watched{}, watched{}, ""
 	m.landed, m.landFrom = "", ""
-	if r, ok := m.selected(); ok && r.kind == rowWaiting {
+	if r, ok := m.selected(); ok && (r.kind == rowWaiting || r.kind == rowAsk) {
 		m.watch = watchOf(r)
 	}
 }
@@ -604,16 +672,17 @@ func (m *deskModel) resolve(items ...watched) {
 // applyScan takes a new snapshot: keeps the cursor on the same item when it
 // is still listed, and rings for arrivals.
 func (m deskModel) applyScan(t deskScanMsg) (tea.Model, tea.Cmd) {
-	selected := ""
+	selected, onAsk := "", false
 	if m.cursor < len(m.rows) {
-		selected = m.rows[m.cursor].item.Name
+		selected, onAsk = m.rows[m.cursor].item.Name, m.rows[m.cursor].kind == rowAsk
 	}
 	now := m.now()
 	m.snap, m.frame.Steps, m.frame.Records, m.frame.FailTails = t.snap, t.steps, t.records, t.tails
-	m.rows = deskRows(t.snap, now)
+	m.frame.Asks, m.frame.AsksNote = t.asks, t.asksNote
+	m.rows = deskQueue(t.snap, t.asks, now)
 	m.cursor = min(m.cursor, max(len(m.rows)-1, 0))
 	for i, r := range m.rows {
-		if r.item.Name == selected {
+		if r.item.Name == selected && (r.kind == rowAsk) == onAsk {
 			m.cursor = i
 			break
 		}
@@ -621,6 +690,9 @@ func (m deskModel) applyScan(t deskScanMsg) (tea.Model, tea.Cmd) {
 	m.advanceCursor()
 	m.watchSelection()
 	m.recordLanding(now)
+	if r, ok := m.selected(); onAsk && ok && r.kind == rowWaiting {
+		m.askAt = now // the next keys may still be meant for the ask
+	}
 	m.reportEnded()
 	m.syncTimeline()
 
@@ -721,6 +793,21 @@ func (m deskModel) updateKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if key == "ctrl+c" {
 		return m, tea.Quit
 	}
+	if m.askPrompt != nil && m.pager == nil {
+		return m.askPromptKey(k)
+	}
+	sel, ok := m.selected()
+	if (ok && sel.ask != nil) || m.typingForAsk() {
+		m.askAt = m.now()
+		m.refreshLanding()
+	}
+	// y runs an item, or answers yes: a held y the terminal reports as a
+	// repeat is never a second press (#1570). Only terminals with the Kitty
+	// keyboard protocol report repeats (View asks them to); elsewhere a held
+	// y arrives as fresh presses, and only the landing window stands in its way.
+	if key == "y" && k.IsRepeat {
+		return m, nil
+	}
 	if m.pager != nil {
 		m.pagerKey(key)
 		return m, nil
@@ -734,22 +821,24 @@ func (m deskModel) updateKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.confirm != confirmNone {
 		return m.confirmKey(key)
 	}
+	if ok && sel.ask != nil && key == "y" {
+		return m, nil // y approves a script; an ask never reacts to it
+	}
 	// A result stays until the next key, then the hints come back.
 	m.message = ""
+	if ok && sel.ask != nil {
+		if next, cmd, handled := m.askKey(*sel.ask, key); handled {
+			return next, cmd
+		}
+	}
 	switch key {
 	case "q":
 		return m, tea.Quit
 	case "j", "down":
-		if m.cursor < len(m.rows)-1 {
-			m.cursor++
-		}
-		m.chooseSelection()
+		m.move(1)
 		return m, nil
 	case "k", "up":
-		if m.cursor > 0 {
-			m.cursor--
-		}
-		m.chooseSelection()
+		m.move(-1)
 		return m, nil
 	case "y":
 		return m.run()
@@ -757,8 +846,6 @@ func (m deskModel) updateKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.askSkip()
 	case "u":
 		return m.undo()
-	case "a":
-		return m.askAll()
 	case "v":
 		return m, m.view()
 	case "l":
@@ -772,7 +859,7 @@ func (m deskModel) updateKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "?":
 		// The key list, from the table the footer is drawn from (#1108).
-		m.pager = &deskPager{title: "keys", lines: deskKeyLines(), keys: true}
+		m.pager = &deskPager{title: "keys", lines: deskKeyLines(), keys: true, indent: 5}
 		return m, nil
 	}
 	return m, nil
@@ -830,7 +917,9 @@ func (m deskModel) run() (tea.Model, tea.Cmd) {
 		m.landed = ""
 	}
 	if !m.dashboard().focusShownFor(r.item.Name) {
-		m.message = st.Warn.Render(safeMessage("not run: enlarge the window to see " + itemLabel(r.item.Name) + "'s sha256, what and why"))
+		// Short enough for a 66-column footer, which cut the longer form
+		// (#1490).
+		m.message = st.Warn.Render("not run: enlarge window to show the sha256")
 		return m, nil
 	}
 	m.busy = true
@@ -936,98 +1025,6 @@ func skipCmd(d deskBackend, t target) tea.Cmd {
 	}
 }
 
-// askAll captures every runnable item on screen now, at the hash shown. TTY
-// items need the pane, so they are left for y; refused items cannot run.
-// What arrives after this moment is not in the set.
-func (m deskModel) askAll() (tea.Model, tea.Cmd) {
-	if m.busy {
-		return m, nil
-	}
-	var ts []target
-	for _, r := range m.rows {
-		if r.runnable() && !r.item.TTY {
-			ts = append(ts, target{name: r.item.Name, sha: r.item.Meta.SHA256})
-		}
-	}
-	if len(ts) == 0 {
-		m.message = m.styles().Warn.Render("nothing to run: a TTY item runs with y, one at a time")
-		return m, nil
-	}
-	if allPages(m.styles(), ts, m.screenWidth(), m.screenHeight()) == nil {
-		m.message = m.styles().Warn.Render("not run: the window is too small to show a full sha256 · enlarge it, or run items one at a time with y")
-		return m, nil
-	}
-	m.confirm, m.targets, m.page, m.anchor, m.refused = confirmAll, ts, 0, 0, false
-	m.shown = make([]bool, len(ts))
-	m.markShown()
-	return m, nil
-}
-
-// allPages splits the a prompt's items into pages that fit under its
-// header line in the footer room of a width x height window, each item
-// whole: its name and every line of its full hash. nil means some item does
-// not fit at all, so the prompt cannot show every hash it would run.
-func allPages(st theme.Styles, ts []target, width, height int) [][]int {
-	room := deskPromptRoom(height) - 1
-	var pages [][]int
-	var page []int
-	used := 0
-	for i, t := range ts {
-		block := allBlock(st, t, width)
-		for _, l := range block[1:] { // the hash lines; the label may be cut
-			if ansi.StringWidth(l) > width {
-				return nil
-			}
-		}
-		if len(block) > room {
-			return nil
-		}
-		if used+len(block) > room {
-			pages, page, used = append(pages, page), nil, 0
-		}
-		page, used = append(page, i), used+len(block)
-	}
-	return append(pages, page)
-}
-
-// allBlock is one item in the a prompt: its label, cut to width, then its
-// full sha256.
-func allBlock(st theme.Styles, t target, width int) []string {
-	return append([]string{cut("  "+st.Fg.Render(itemLabel(t.name)), width)}, hashLines(st, t.sha, width)...)
-}
-
-// markShown records the a prompt's current page as shown, at the window
-// size it will be drawn at. The page is the one holding the anchor target,
-// so a resize that re-pages keeps the operator's place in the list.
-func (m *deskModel) markShown() {
-	if m.confirm != confirmAll {
-		return
-	}
-	pages := allPages(m.styles(), m.targets, m.screenWidth(), m.screenHeight())
-	if pages == nil {
-		return
-	}
-	m.page = 0
-	for p, page := range pages {
-		if slices.Contains(page, m.anchor) {
-			m.page = p
-		}
-	}
-	for _, i := range pages[m.page] {
-		m.shown[i] = true
-	}
-}
-
-// allShown reports whether every target's full hash has been on screen.
-func (m deskModel) allShown() bool {
-	for _, s := range m.shown {
-		if !s {
-			return false
-		}
-	}
-	return len(m.shown) > 0
-}
-
 // screenWidth and screenHeight are the window everything is drawn in: the
 // last size the terminal reported, or 80x24 until it reports one.
 func (m deskModel) screenWidth() int {
@@ -1044,98 +1041,15 @@ func (m deskModel) screenHeight() int {
 	return m.height
 }
 
-// allPageKey turns the a prompt's page when it has more than one; it
-// reports false for any other key, and for every key on a single page,
-// where the prompt says any other key cancels.
-func (m *deskModel) allPageKey(key string) bool {
-	pages := allPages(m.styles(), m.targets, m.screenWidth(), m.screenHeight())
-	if len(pages) < 2 {
-		return false
-	}
-	page := m.page
-	switch key {
-	case "space", "f", "pgdown", "j", "down":
-		page++
-	case "b", "pgup", "k", "up":
-		page--
-	default:
-		return false
-	}
-	m.anchor = pages[min(max(page, 0), len(pages)-1)][0]
-	m.refused = false
-	m.markShown()
-	return true
-}
-
 func (m deskModel) confirmKey(key string) (tea.Model, tea.Cmd) {
-	if m.confirm == confirmAll {
-		if allPages(m.styles(), m.targets, m.screenWidth(), m.screenHeight()) == nil {
-			// The window shrank below one hash and the prompt says any key
-			// cancels: y does too, whatever was shown before.
-			key = "cancel"
-		}
-		if m.allPageKey(key) {
-			return m, nil
-		}
-		if key == "y" && !m.allShown() {
-			// y never runs a hash the operator has not had on screen.
-			m.refused = true
-			return m, nil
-		}
-	}
-	kind, ts := m.confirm, m.targets
-	m.confirm, m.targets, m.shown, m.page, m.anchor, m.refused = confirmNone, nil, nil, 0, 0, false
+	ts := m.targets
+	m.confirm, m.targets = confirmNone, nil
 	if key != "y" {
 		m.message = m.styles().Muted.Render("cancelled")
 		return m, nil
 	}
 	m.busy = true
-	d := m.d
-	switch kind {
-	case confirmSkip:
-		return m, skipCmd(d, ts[0])
-	default:
-		return m, func() tea.Msg { return runAll(d, ts) }
-	}
-}
-
-// runAll starts exactly ts, each at the hash it had on screen. An item that
-// changed since is not run (Claim moves it to skipped/), and one another
-// desk took, or that a rescan already moved to skipped/, counts as no
-// longer waiting. One whose hash on screen is not its queued hash is not
-// run either, but stays waiting, so it is counted apart from changed
-// (ErrWrongSHA also matches ErrChanged, so it is checked first).
-func runAll(d deskBackend, ts []target) deskResultMsg {
-	var started, changed, stale, gone int
-	var errs []error
-	var resolved []watched
-	for _, t := range ts {
-		_, err := launch(d, t)
-		switch {
-		case err == nil:
-			started++
-			resolved = append(resolved, watched{t.name, t.sha})
-		case errors.Is(err, desk.ErrWrongSHA):
-			stale++
-		case errors.Is(err, desk.ErrChanged):
-			changed++
-		case errors.Is(err, desk.ErrClaimed):
-			gone++
-		default:
-			errs = append(errs, err)
-		}
-	}
-	text := fmt.Sprintf("started %d", started)
-	if changed > 0 {
-		text += fmt.Sprintf(" · %d changed, not run", changed)
-	}
-	if stale > 0 {
-		text += fmt.Sprintf(" · %d stale on screen, still waiting", stale)
-	}
-	if gone > 0 {
-		text += fmt.Sprintf(" · %d no longer waiting", gone)
-	}
-	return deskResultMsg{text: text, err: errors.Join(errs...), resolved: resolved}
+	return m, skipCmd(m.d, ts[0])
 }
 
 func (m deskModel) undo() (tea.Model, tea.Cmd) {
@@ -1179,6 +1093,12 @@ func (m deskModel) view() tea.Cmd {
 func (m deskModel) viewOf(r queueRow, ok bool) tea.Cmd {
 	if !ok {
 		return nil
+	}
+	if r.ask != nil {
+		it := *r.ask
+		return func() tea.Msg {
+			return deskPagerMsg{pager: &deskPager{title: "ask · " + deskText(it.Ask.ID), lines: askPagerLines(it)}}
+		}
 	}
 	it, d := r.item, m.d
 	return func() tea.Msg {
@@ -1282,10 +1202,40 @@ func pagerRows(lines []string, width int) []string {
 	return rows
 }
 
+// rows is the pager's lines laid out at width. A key list wraps at spaces,
+// with each continuation under the key's text, so a word is never split
+// (#1490); a script or log keeps pagerRows' exact-bytes wrap.
+func (p *deskPager) rows(width int) []string {
+	if !p.keys {
+		return pagerRows(p.lines, width)
+	}
+	indent := strings.Repeat(" ", p.indent)
+	if width-len(indent) < 8 {
+		// Too narrow to indent and still fit a word: wrap flush left, so
+		// no row is wider than the window.
+		indent = ""
+	}
+	width = max(width, 1)
+	var rows []string
+	for _, l := range p.lines {
+		if ansi.StringWidth(l) <= width {
+			rows = append(rows, l)
+			continue
+		}
+		head := strings.Split(ansi.Wrap(l, width, ""), "\n")
+		rows = append(rows, head[0])
+		rest := strings.TrimLeft(strings.TrimPrefix(l, head[0]), " ")
+		for _, r := range strings.Split(ansi.Wrap(rest, width-len(indent), ""), "\n") {
+			rows = append(rows, indent+r)
+		}
+	}
+	return rows
+}
+
 func (m *deskModel) pagerKey(key string) {
 	p := m.pager
 	page := max(m.height-2, 1)
-	last := max(len(pagerRows(p.lines, m.width))-page, 0)
+	last := max(len(p.rows(m.width))-page, 0)
 	switch key {
 	case "q", "esc", "?":
 		m.pager = nil
@@ -1315,7 +1265,8 @@ func (m *deskModel) pagerKey(key string) {
 	p.offset = min(max(p.offset, 0), last)
 }
 
-func (m deskModel) View() tea.View {
+// draw lays the frame out; View reuses the result while nothing changed.
+func (m deskModel) draw() tea.View {
 	width, height := m.screenWidth(), m.screenHeight()
 	var content string
 	if m.pager != nil {
@@ -1330,13 +1281,22 @@ func (m deskModel) View() tea.View {
 	}
 	v := tea.NewView(content)
 	v.AltScreen = true
+	// Ask terminals that speak the Kitty keyboard protocol to mark a held
+	// key's repeats, so updateKey can drop a repeated y (#1570). Releases
+	// arrive too, as KeyReleaseMsg, which Update ignores. bubbletea pops
+	// the protocol while a TTY item has the terminal and pushes it back after.
+	v.KeyboardEnhancements.ReportEventTypes = true
 	n := 0
 	for _, r := range m.rows {
 		if r.kind == rowWaiting {
 			n++
 		}
 	}
-	v.WindowTitle = asciiFrame(fmt.Sprintf("desk ● %d waiting", n), m.opts.ASCII)
+	title := fmt.Sprintf("desk ◌ %d waiting", n)
+	if a := len(m.frame.Asks); a > 0 {
+		title += " · " + plural(a, "ask", "asks")
+	}
+	v.WindowTitle = asciiFrame(title, m.opts.ASCII)
 	return v
 }
 
@@ -1346,40 +1306,12 @@ func (m deskModel) dashboard() deskFrame {
 	th := m.theme
 	opts := m.frame
 	opts.Theme = &th
-	return deskFrame{
+	f := deskFrame{
 		snap: m.snap, width: m.screenWidth(), height: m.screenHeight(), now: m.now(), opts: opts,
-		cursor: m.cursor, footer: m.footer(), confirming: m.confirm != confirmNone, canUndo: len(m.skips) > 0,
+		cursor: m.cursor, footer: m.footer(), confirming: m.confirm != confirmNone || m.askPrompt != nil, canUndo: len(m.skips) > 0,
 		tlNew: m.tlNewCount(), history: m.history,
 	}
-}
-
-// hashLines renders a full sha256 for the a prompt: "sha256 <64 hex>" on
-// one line when it fits, else in equal chunks of 32, 16 or 8 characters, one
-// per line, so the whole hash is on screen at width. A window too narrow for
-// 8 gets lines wider than width, which allPages refuses. A hash that is not
-// 64 hex characters is never drawn.
-func hashLines(st theme.Styles, sha string, width int) []string {
-	if !desk.ValidSHA256(sha) {
-		return []string{"    " + st.Danger.Render("no valid hash recorded")}
-	}
-	const label = "    sha256 "
-	chunk := 8
-	for _, c := range []int{64, 32, 16} {
-		if len(label)+c <= width {
-			chunk = c
-			break
-		}
-	}
-	pad := strings.Repeat(" ", len(label))
-	var out []string
-	for i := 0; i < len(sha); i += chunk {
-		lead := pad
-		if i == 0 {
-			lead = st.Muted.Render(label)
-		}
-		out = append(out, lead+st.Fg.Render(sha[i:i+chunk]))
-	}
-	return out
+	return f
 }
 
 // footer is the prompt, or the last result; "" leaves the key hints.
@@ -1390,31 +1322,9 @@ func (m deskModel) footer() string {
 		// Only a lost run asks (a plain skip acts at once): it already ran,
 		// or part of it did, so "skip" is the wrong word.
 		return " " + st.Warn.Render("clear lost run "+itemLabel(m.targets[0].name)+"?") + st.Muted.Render("  y clear · any other key cancels")
-	case confirmAll:
-		width := m.screenWidth()
-		pages := allPages(st, m.targets, width, m.screenHeight())
-		if pages == nil {
-			// The window shrank below one item since a was pressed.
-			return " " + st.Warn.Render("too small for a full sha256; any key cancels")
-		}
-		// Each header puts what to do first and fits 80 columns.
-		head := " " + st.Warn.Render(fmt.Sprintf("run these %d?", len(m.targets)))
-		page := fmt.Sprintf("  page %d/%d · ", m.page+1, len(pages))
-		switch {
-		case len(pages) == 1:
-			head += st.Muted.Render("  y run · any other key cancels")
-		case m.refused:
-			head += st.Muted.Render(page) + st.Warn.Render("not run: see every page first (space)")
-		case m.allShown():
-			head += st.Muted.Render(page + "y run · space/b page · esc cancels")
-		default:
-			head += st.Muted.Render(page + "space next · y after the last page · esc cancels")
-		}
-		lines := []string{cut(head, width)}
-		for _, i := range pages[min(m.page, len(pages)-1)] {
-			lines = append(lines, allBlock(st, m.targets[i], width)...)
-		}
-		return strings.Join(lines, "\n")
+	}
+	if m.askPrompt != nil {
+		return m.askFooter()
 	}
 	if m.message != "" {
 		return " " + m.message
@@ -1426,7 +1336,7 @@ func (m deskModel) pagerView(width, height int) string {
 	st := m.styles()
 	p := m.pager
 	rows := max(height-2, 1)
-	all := pagerRows(p.lines, width)
+	all := p.rows(width)
 	pos := fmt.Sprintf("%d-%d/%d", min(p.offset+1, len(all)), min(p.offset+rows, len(all)), len(all))
 	lines := []string{cut(st.Header.Render(p.title)+st.Muted.Render("  "+pos), width)}
 	for i := p.offset; i < len(all) && i < p.offset+rows; i++ {
@@ -1488,6 +1398,8 @@ type ttyRun struct {
 	// and handed to script(1) as fd 4 (ttyLogFD): script never resolves a
 	// path into the desk, so a symlink or a renamed desk cannot redirect it.
 	log *os.File
+	// logPath is where log is, for the dashboard's report of the run.
+	logPath string
 }
 
 // ttyLogFD is the log operand script(1) gets: the log the desk created, on
@@ -1534,7 +1446,7 @@ func newTTYRun(d deskBackend, c *desk.Claimed, rcPath string, argv func(rcPath s
 	a := argv(rcPath)
 	cmd := osexec.CommandContext(context.Background(), a[0], a[1:]...) //nolint:gosec // G204: script(1) and bash at fixed paths; the item arrives on fd 3
 	cmd.Dir, cmd.Env = itemEnv.Dir, ttyEnv(itemEnv.Env)
-	return &ttyRun{claimed: c, run: run, cmd: cmd, rcPath: rcPath, log: logF}, nil
+	return &ttyRun{claimed: c, run: run, cmd: cmd, rcPath: rcPath, log: logF, logPath: filepath.Join(d.Path(), desk.DirDone, c.Name+".log")}, nil
 }
 
 // Run starts the command with the verified bytes on fd 3 and waits for it.

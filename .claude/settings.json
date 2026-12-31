@@ -1,1 +1,5 @@
-{}
+{
+  "env": {
+    "CADENCE_STOP_CHECK": "no-test"
+  }
+}

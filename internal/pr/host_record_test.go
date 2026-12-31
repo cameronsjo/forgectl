@@ -22,7 +22,7 @@ func identityPin(run exec.Runner) func(string) exec.Runner {
 func TestRecordHost_PersistsConcreteHostAcrossAConfigChange(t *testing.T) {
 	fake := ghViewRunner()
 	dir := t.TempDir()
-	before := New(fake, WithSessionsDir(dir), WithGitHubHost("ghe.example.test", identityPin(fake)))
+	before := New(fake, withRunnerHost(), WithSessionsDir(dir), WithGitHubHost("ghe.example.test", identityPin(fake)))
 	sess, err := before.Prepare(context.Background(), Ref{Owner: "cameronsjo", Repo: "forgectl", Number: 42}, PrepareOpts{Agent: "claude"})
 	if err != nil {
 		t.Fatalf("Prepare: %v", err)
@@ -41,17 +41,16 @@ func TestRecordHost_PersistsConcreteHostAcrossAConfigChange(t *testing.T) {
 		t.Fatalf("record host = %q, want the concrete host it was prepared on", bc.Host)
 	}
 
-	after := New(fake, WithSessionsDir(dir), WithGitHubHost("github.com", identityPin(fake)),
-		WithApprover(func(string) (bool, error) { return true, nil }), WithTTYCheck(func() bool { return true }))
+	after := New(fake, withRunnerHost(), WithSessionsDir(dir), WithGitHubHost("github.com", identityPin(fake)))
 	loaded, err := after.loadSession(sess.Path)
 	if err != nil {
 		t.Fatalf("loadSession: %v", err)
 	}
-	if _, err := after.PostReview(context.Background(), loaded, "body", false); err != nil {
-		t.Fatalf("PostReview: %v", err)
+	if _, err := after.viewPR(context.Background(), loaded.Ref); err != nil {
+		t.Fatalf("viewPR: %v", err)
 	}
 	if got := strings.Join(fake.Last().Args, " "); !strings.Contains(got, "--repo ghe.example.test/cameronsjo/forgectl ") {
-		t.Fatalf("post argv = %q, want the recorded host, not the new configured one", got)
+		t.Fatalf("view argv = %q, want the recorded host, not the new configured one", got)
 	}
 }
 
@@ -86,21 +85,22 @@ func TestRecordHost_HostileRecordHostRefused(t *testing.T) {
 }
 
 // TestRecordHost_QueuedAndReservedRecordsKeepTheirHost: a record written
-// before the clean room exists (a `pr queue` entry, or a reserved slot) must
-// already name the PR's host. Drain and repair rebuild the Ref from that
-// record, so a queued PR from a URL on another host would otherwise be viewed,
+// before the clean room exists (a reserved slot, taken fresh or over a queued
+// record) must already name the PR's host. Repair rebuilds the Ref from that
+// record, so a PR from a URL on another host would otherwise be viewed,
 // cloned, and posted to on the configured host (#413).
 //
-// Mutation that turns it red: write `Host: ""` in Queue's record
-// (session.go) or in reserveFrom's record (admission.go); the reloaded ref
+// Mutation that turns it red: write `Host: ""` in reserveFrom's record or
+// reserveQueuedRecord's update (admission.go); the reloaded ref
 // then means ghe.example.test and the view names it.
 func TestRecordHost_QueuedAndReservedRecordsKeepTheirHost(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		write func(c *Client, ref Ref) (string, error)
 	}{
-		{"queued", func(c *Client, ref Ref) (string, error) {
-			return c.Queue(context.Background(), ref, PrepareOpts{Agent: "claude"})
+		{"reserved over a queued record", func(c *Client, ref Ref) (string, error) {
+			seedPhaseRecord(t, c, ref, PhaseQueued, "")
+			return c.Reserve(context.Background(), ref, 4, PrepareOpts{Agent: "claude"})
 		}},
 		{"reserved", func(c *Client, ref Ref) (string, error) {
 			return c.Reserve(context.Background(), ref, 4, PrepareOpts{Agent: "claude"})
@@ -108,7 +108,7 @@ func TestRecordHost_QueuedAndReservedRecordsKeepTheirHost(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := ghViewRunner()
-			c := New(fake, WithSessionsDir(t.TempDir()), WithFindingsDir(t.TempDir()),
+			c := New(fake, withRunnerHost(), WithSessionsDir(t.TempDir()), WithFindingsDir(t.TempDir()),
 				WithGitHubHost("ghe.example.test", identityPin(fake)))
 			ref, err := ParseRef("https://github.com/cameronsjo/forgectl/pull/42")
 			if err != nil {

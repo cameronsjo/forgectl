@@ -1,0 +1,45 @@
+
+ ▐▛███▛█   Claude Code v2.1.357
+▝▜██████▀  Sonnet · Claude subscription
+ ▝▝   ▝▝   ~/src/project
+
+
+❯ ASK2 please
+
+● done
+
+✻ Baked for 0s · done 1:56 AM
+
+❯ PERM please
+
+  Did not run 1 call
+  ⎿  $ touch /tmp/fxcap/made
+  ⎿  Interrupted · What should Claude do instead?
+
+❯ ASK1 please
+
+● done
+
+✻ Churned for 0s · done 1:56 AM
+
+❯ ASK2 please
+
+● done
+
+✻ Brewed for 0s · done 1:56 AM
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Select model
+  Your pick is the default for new sessions. For other models, use --model.
+
+  ❯ 1. Default (recommended) ✔  Sonnet · Most efficient for simpler tasks
+    2. Sonnet                   Sonnet · Most efficient for simpler tasks
+    3. Fable                    Fable · For your toughest challenges
+    4. Opus                     Opus · For complex work and everyday tasks
+    5. Haiku                    Haiku · Fastest for quick answers
+
+  ◐ Medium effort (default) ←/→ to adjust
+
+  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel

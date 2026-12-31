@@ -16,8 +16,9 @@ package sops
 
 import (
 	"errors"
-	"regexp"
 	"strings"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // maxPathBytes bounds a dotted path before it is split. A real key path is a
@@ -34,7 +35,7 @@ const maxPathSegments = 16
 // width is exactly why a refusal here must never echo the argument. Plenty of
 // provider token formats parse as a single valid segment, so a secret pasted
 // into the key slot reaches this grammar and passes it.
-var segmentPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_-]*$`)
+var segmentPattern = lazyregexp.New(`^[A-Za-z0-9_][A-Za-z0-9_-]*$`)
 
 // PathGrammar is the rule ParsePath enforces, as prose for an error message.
 // The message names the rule and never the input; see errBadPath.

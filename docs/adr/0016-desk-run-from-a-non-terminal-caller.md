@@ -42,7 +42,7 @@ A stronger design has the app sign each press with a key only it holds, and `des
 
 ### `run_by` records the path, not the person
 
-A claim now records `run_by` in the item's meta: `dashboard` for `y` and `a`, `cli` for `desk run`. It says which path claimed the item, not who pressed. Any caller that passes the refusal is recorded as `cli`, whoever it is. Recording the caller's parent process was considered and declined as attestation the threat model does not ask for.
+A claim now records `run_by` in the item's meta: `dashboard` for `y` and `a`, `cli` for `desk run`. *Amended 2026-12-19 (#1482): `a` is removed, so `dashboard` now means `y`.* It says which path claimed the item, not who pressed. Any caller that passes the refusal is recorded as `cli`, whoever it is. Recording the caller's parent process was considered and declined as attestation the threat model does not ask for.
 
 ### Results come back through the files the desk already writes
 

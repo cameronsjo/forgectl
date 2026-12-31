@@ -70,6 +70,11 @@ type claudeFrame struct {
 	Priority string        `json:"priority,omitempty"`
 }
 
+// claudeSentLimit is what a posted frame leaves open. A bypass-mode session
+// without crossSessionInbound "accept" held one for 27 minutes with nothing
+// written back (forgectl#1194).
+const claudeSentLimit = "; claude does not report whether it shows, holds or drops it"
+
 const claudeProbeTimeout = 250 * time.Millisecond
 
 // Deliver posts text as a user frame. The frame carries no session_id: on
@@ -96,9 +101,9 @@ func (a ClaudeAdapter) Deliver(ctx context.Context, w Worker, m Message, text st
 		return "", err
 	}
 	if s.PID > 0 {
-		return fmt.Sprintf("posted to claude pid %d", s.PID), nil
+		return fmt.Sprintf("posted to claude pid %d%s", s.PID, claudeSentLimit), nil
 	}
-	return "posted to claude inbox", nil
+	return "posted to claude inbox" + claudeSentLimit, nil
 }
 
 // State maps the registry's status: busy and shell are busy, waiting means the
@@ -122,26 +127,38 @@ func (a ClaudeAdapter) State(ctx context.Context, w Worker) (WorkerState, error)
 	return StateUnknown, nil
 }
 
-// resolve finds the live session for a worker: the socket the ledger already
-// knows, else the live registry entry whose cwd is the worker's worktree and
-// whose name is the worker's. The name is required even when only one
+// resolve finds the live session for a worker: the socket the roster already
+// knows, else, for a worker, the live registry entry whose cwd is the
+// worker's worktree and whose name is the worker's. The name is required even when only one
 // session is live there: an operator's own session opened in the worktree
 // before the worker registers must not take the worker's mail.
+//
+// A worker's recorded socket is passed over when nothing answers on it (the
+// session was restarted) or when the registry gives it to a session with
+// another name in another directory (the path was reused).
 func (a ClaudeAdapter) resolve(ctx context.Context, w Worker) (claudeSession, error) {
 	sessions, err := a.sessions()
 	if err != nil {
 		return claudeSession{}, NotReady("read claude session registry: %v", err)
 	}
 	if w.Socket != "" {
+		known := claudeSession{Socket: w.Socket}
+		listed, reused := false, false
 		for _, s := range sessions {
 			if samePath(s.Socket, w.Socket) {
-				return s, nil
+				known, listed = s, true
+				reused = !w.Coordinator && s.Name != w.Name && !samePath(s.CWD, w.Worktree)
+				break
 			}
 		}
-		if !probe(ctx, w.Socket, claudeProbeTimeout) {
+		switch {
+		case w.Coordinator && listed:
+			return known, nil
+		case !reused && probe(ctx, w.Socket, claudeProbeTimeout):
+			return known, nil
+		case w.Coordinator:
 			return claudeSession{}, NotReady("claude inbox %s is not answering", w.Socket)
 		}
-		return claudeSession{Socket: w.Socket}, nil
 	}
 
 	want, err := canonicalPath(w.Worktree)

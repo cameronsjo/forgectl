@@ -36,6 +36,8 @@ const (
 	KindUnspecified Kind = iota
 
 	KindTmux
+	// KindCmux is the cmux multiplexer. forgectl no longer launches in it; the
+	// kind stays so a saved reference naming it still decodes.
 	KindCmux
 	KindHerdr
 	// KindHc is herdr-core's terminal service, driven through `hc`. It is a
@@ -43,9 +45,8 @@ const (
 	// binaries have different verbs, and a stored reference must name exactly
 	// one of them.
 	KindHc
-	// KindRex is the Rex multiplexer, driven through its `rex` CLI. Its
-	// adapter is pinned to the one API revision it was measured on
-	// (rexadapter.APIRevision).
+	// KindRex is the Rex multiplexer. forgectl no longer launches in it; the
+	// kind stays so a saved reference naming it still decodes.
 	KindRex
 
 	kindCount

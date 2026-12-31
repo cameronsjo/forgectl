@@ -26,7 +26,7 @@ ref  = "${branch}"
 uses = "strip"
 
 [[step]]
-uses    = "launch"         # exports ${review}; mode sync = wait+collect, surface = fire into tmux/cmux
+uses    = "launch"         # exports ${review}; mode sync = wait+collect, surface = fire into a terminal
 skill   = "${skill}"
 posture = "${posture}"
 mode    = "sync"

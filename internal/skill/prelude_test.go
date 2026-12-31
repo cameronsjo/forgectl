@@ -133,10 +133,65 @@ func TestPrelude_MissingArgumentsPrintUsage(t *testing.T) {
 	}
 }
 
+// TestPrelude_MisuseUnderSetEEndsWithAVerdict pins forgectl#1552: under set -e
+// a misused helper ends the run, so it must still end with one verdict line.
+func TestPrelude_MisuseUnderSetEEndsWithAVerdict(t *testing.T) {
+	for _, call := range []string{"step 1", "kv", "quote"} {
+		name := strings.Fields(call)[0]
+		r := runPrelude(t, "C", "set -e; ok before; "+call+"; echo after")
+		if want := "\nFAIL  stopped early: " + name + " was called with too few arguments\n"; !strings.HasSuffix(r.stdout, want) || strings.Count(r.stdout, "FAIL") != 1 {
+			t.Errorf("%s: stdout %q, want it to end with one %q", call, r.stdout, want)
+		}
+		if r.code != 1 || strings.Contains(r.stdout, "after") {
+			t.Errorf("%s: exit %d, stdout %q, want the run to stop with exit 1", call, r.code, r.stdout)
+		}
+		if !strings.Contains(r.stderr, "usage: "+name+" ") {
+			t.Errorf("%s: no usage line, stderr %q", call, r.stderr)
+		}
+	}
+}
+
+// A misuse that set -e would not have ended the run for still does not: the
+// script reaches its own verdict, and prints only that one.
+func TestPrelude_HandledMisuseKeepsTheScriptsOwnVerdict(t *testing.T) {
+	for _, script := range []string{
+		`kv || echo handled; verdict PASS d`,
+		`if ! step 1; then echo handled; fi; verdict PASS d`,
+		`f() { kv; echo in-f; }; f || echo handled; verdict PASS d`,
+		`kv | cat; verdict PASS d`,
+		`(kv) || echo handled; verdict PASS d`,
+	} {
+		r := runPrelude(t, "C", "set -e; "+script)
+		if r.code != 0 || strings.Contains(r.stdout, "FAIL") || !strings.HasSuffix(r.stdout, "\nPASS  d\n") {
+			t.Errorf("%s: exit %d, stdout %q, want one PASS verdict", script, r.code, r.stdout)
+		}
+	}
+	r := runPrelude(t, "C", `set -e; quote || die "what failed"`)
+	if r.code != 1 || r.stdout != "\nFAIL  what failed\n" {
+		t.Errorf("quote || die: exit %d, stdout %q, want the script's own FAIL line", r.code, r.stdout)
+	}
+}
+
 func TestPrelude_QuoteKeepsExitCodeAndDropsControlBytes(t *testing.T) {
 	r := runPrelude(t, "C", `quote sh -c 'printf "a\033]52;c;aGk=\007b\tc\r\n"; exit 3'; echo rc=$?`)
 	if want := "      | a]52;c;aGk=b\tc\nrc=3\n"; r.stdout != want {
 		t.Errorf("stdout %q, want %q", r.stdout, want)
+	}
+}
+
+// TestPrelude_QuoteSplitsRedrawsOnCarriageReturn pins forgectl#1552: a lone
+// carriage return (a progress bar redrawing its line) starts a new line, and
+// one that ends a line (CRLF output) is dropped, never joined into one line.
+func TestPrelude_QuoteSplitsRedrawsOnCarriageReturn(t *testing.T) {
+	r := runPrelude(t, "C", `quote printf '10%%\r50%%\r100%%\r\ndone\r\n'`)
+	if want := "      | 10%\n      | 50%\n      | 100%\n      | done\n"; r.stdout != want {
+		t.Errorf("stdout %q, want %q", r.stdout, want)
+	}
+	// CR CR LF: every carriage return at a line's end goes, so no blank
+	// quoted line appears.
+	r = runPrelude(t, "C", `quote printf 'a\r\r\nb\n'`)
+	if want := "      | a\n      | b\n"; r.stdout != want {
+		t.Errorf("CR CR LF: stdout %q, want %q", r.stdout, want)
 	}
 }
 

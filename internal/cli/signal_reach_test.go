@@ -96,11 +96,10 @@ var signalScopeCallSites = []string{
 // TestSignalScopeCallSites_DoNotUseSops parses internal/cli's non-test files
 // (every build tag) and checks two things. The set of reportOnSignal and
 // reportBlocked call sites matches signalScopeCallSites, so a new one has to
-// be reviewed in. And the code each call puts under the handler (reportBlocked's
-// closure, or the function around a reportOnSignal call) makes no direct call
-// into the sops package. It sees one
-// level only: a helper in internal/cli that calls sops from inside the scope
-// is not caught. TestScanSignalScopes is its positive control.
+// be reviewed in. And the code each call puts under the handler
+// (reportBlocked's closure, or the function around a reportOnSignal call)
+// makes no direct call into the sops package. It sees one level only: a
+// helper in internal/cli that calls sops from inside the scope is not caught. TestScanSignalScopes is its positive control.
 func TestSignalScopeCallSites_DoNotUseSops(t *testing.T) {
 	entries, err := os.ReadDir(".")
 	if err != nil {
@@ -148,28 +147,46 @@ func prompt(r any) error {
 	return reportBlocked(r, "m", func() error { sopspkg.Foo(); return nil })
 }
 `
+	const onSignal = `package cli
+
+import sopspkg "github.com/cameronsjo/forgectl/internal/sops"
+
+func g(r any) { stop := reportOnSignal(r, "n"); sopspkg.Foo(); stop() }
+`
 	cases := []struct {
 		name     string
 		src      string
+		wantSite string
 		wantRefs int
 		wantDot  bool
 	}{
-		{"sops call in scope", withSops, 1, false},
-		{"no sops call in scope", strings.Replace(withSops, "sopspkg.Foo(); ", "", 1), 0, false},
-		{"dot import", strings.Replace(withSops, "import sopspkg", "import .", 1), 0, true},
+		{"sops call in scope", withSops, "prompt reportBlocked", 1, false},
+		{"no sops call in scope", strings.Replace(withSops, "sopspkg.Foo(); ", "", 1), "prompt reportBlocked", 0, false},
+		{"dot import", strings.Replace(withSops, "import sopspkg", "import .", 1), "prompt reportBlocked", 0, true},
+		// reportOnSignal puts the whole enclosing function under the handler,
+		// the path newWorkflowRunCmd relies on.
+		{"reportOnSignal scope is the enclosing function", onSignal, "g reportOnSignal", 1, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			f, err := parser.ParseFile(token.NewFileSet(), "x.go", tc.src, parser.SkipObjectResolution)
+			fset := token.NewFileSet()
+			f, err := parser.ParseFile(fset, "x.go", tc.src, parser.SkipObjectResolution)
 			if err != nil {
 				t.Fatal(err)
 			}
 			sites, refs, dot := scanSignalScopes(f)
-			if want := []string{"prompt reportBlocked"}; !slices.Equal(sites, want) {
+			if want := []string{tc.wantSite}; !slices.Equal(sites, want) {
 				t.Errorf("sites = %q, want %q", sites, want)
 			}
 			if len(refs) != tc.wantRefs {
 				t.Errorf("got %d sops refs, want %d", len(refs), tc.wantRefs)
+			}
+			// The flagged selector is the call inside the scope, never
+			// sopspkg.Outside before it.
+			for _, r := range refs {
+				if at := tc.src[fset.Position(r.ref).Offset:]; !strings.HasPrefix(at, "sopspkg.Foo") {
+					t.Errorf("flagged %.20q, want sopspkg.Foo", at)
+				}
 			}
 			if dot != tc.wantDot {
 				t.Errorf("dot import = %v, want %v", dot, tc.wantDot)

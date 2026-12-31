@@ -11,8 +11,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"testing"
+
+	"github.com/cameronsjo/forgectl/internal/gitenv/gitenvtest"
 )
 
 // builtBinPath is the forgectl binary built once by TestMain and reused by
@@ -44,6 +45,9 @@ func TestMain(m *testing.M) {
 			_ = os.RemoveAll(dir)
 			panic("build forgectl: " + err.Error())
 		}
+		// Not in a re-exec'd child: some of those test how a command dies by
+		// a signal.
+		reportUnexpectedSIGTERM(os.Stderr)
 	}
 
 	// The Claude reviewer refuses to dispatch where Claude Code's sandbox
@@ -90,6 +94,22 @@ func TestMain(m *testing.M) {
 		panic("set CODEX_HOME: " + err.Error())
 	}
 
+	// A command built from the registry reads GitHub through the shared cache
+	// under $XDG_CACHE_HOME. Keep the developer's own out of the tests.
+	if err := os.Setenv("XDG_CACHE_HOME", filepath.Join(tmp, "cache")); err != nil {
+		_ = os.RemoveAll(dir)
+		_ = os.RemoveAll(tmp)
+		panic("set XDG_CACHE_HOME: " + err.Error())
+	}
+
+	// Keep the developer's git configuration out of the repositories tests
+	// build. After the go build above, which may need it (safe.directory).
+	if err := gitenvtest.IsolateConfig(filepath.Join(tmp, "config")); err != nil {
+		_ = os.RemoveAll(dir)
+		_ = os.RemoveAll(tmp)
+		panic(err.Error())
+	}
+
 	code := m.Run()
 	_ = os.RemoveAll(dir)
 	// The settings dir is left 0500, which RemoveAll cannot empty unless
@@ -114,12 +134,12 @@ func reExecTest(ctx context.Context, run string, env ...string) *exec.Cmd {
 }
 
 // shortTempRoot makes the package's temp root directly in a short system temp
-// dir, under a short name. The drain tests bind Unix sockets under TMPDIR,
+// dir, under a short name. Some tests bind Unix sockets under TMPDIR,
 // and a Claude review's private temp dir must keep Claude Code's per-uid dir
 // inside it within 44 bytes, or it is made in /tmp instead and outlives the
 // run. macOS's per-user /var/folders/.../T/ is too long for either, so on
 // macOS the root goes under /private/tmp: /tmp itself is a symlink to it, and
-// the drain refuses a symlinked TMPDIR.
+// a launch refuses a symlinked TMPDIR.
 func shortTempRoot() (string, error) {
 	base := os.TempDir()
 	if runtime.GOOS == "darwin" {
@@ -179,11 +199,6 @@ func testXDGConfigHome(base string) string {
 
 func childConfigPath(base string) string {
 	return filepath.Join(testXDGConfigHome(base), "forgectl", "config.toml")
-}
-
-// legacyConfigPath returns the legacy claunch.conf path under a fake base.
-func legacyConfigPath(base string) string {
-	return filepath.Join(testXDGConfigHome(base), "claunch", "claunch.conf")
 }
 
 const stubClaude = `#!/usr/bin/env bash
@@ -325,204 +340,6 @@ func newTelemetryHarness(t *testing.T) *harness {
 	}
 }
 
-// newLegacyHarness builds a harness whose config.toml has no [launch] section
-// and whose profile instead comes from a legacy claunch.conf — the
-// zero-migration fallback path.
-func newLegacyHarness(t *testing.T) *harness {
-	t.Helper()
-
-	cwd, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatalf("resolve symlinks on temp cwd: %v", err)
-	}
-	binDir := t.TempDir()
-	outFile := filepath.Join(t.TempDir(), "claude.out")
-	base := t.TempDir()
-
-	writeStubClaude(t, binDir)
-
-	cfgPath := childConfigPath(base)
-	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
-		t.Fatalf("mkdir config dir: %v", err)
-	}
-	if err := os.WriteFile(cfgPath, []byte("log_level = \"off\"\n"), 0o644); err != nil {
-		t.Fatalf("write config.toml (no [launch] section): %v", err)
-	}
-
-	legacyPath := legacyConfigPath(base)
-	if err := os.MkdirAll(filepath.Dir(legacyPath), 0o755); err != nil {
-		t.Fatalf("mkdir legacy config dir: %v", err)
-	}
-	legacyBody := fmt.Sprintf(`[defaults]
-model = "opus"
-permission_mode = "plan"
-allow_danger = true
-
-[[project]]
-match = "%s"
-model = "sonnet"
-`, cwd)
-	if err := os.WriteFile(legacyPath, []byte(legacyBody), 0o644); err != nil {
-		t.Fatalf("write legacy claunch.conf: %v", err)
-	}
-
-	return &harness{
-		bin:     builtBinPath,
-		cwd:     cwd,
-		binDir:  binDir,
-		outFile: outFile,
-		base:    base,
-		env: []string{
-			"PATH=" + binDir + string(os.PathListSeparator) + os.Getenv("PATH"),
-			"HOME=" + base,
-			"XDG_CONFIG_HOME=" + testXDGConfigHome(base),
-			"FORGECTL_TEST_OUT=" + outFile,
-		},
-	}
-}
-
-// shadowConfigTemplate is a minimal [launch] section — defaults only, no
-// [[project]] entries — used alongside a legacy claunch.conf to reproduce
-// #114's shadow scenario: config.toml's [launch] is non-zero, so
-// resolveLaunchConfig returns it wholesale and never looks at the legacy
-// file, silently orphaning any [[project]] profiles recorded there.
-const shadowConfigTemplate = `[launch.defaults]
-model = "opus"
-permission_mode = "plan"
-allow_danger = true
-`
-
-// newShadowHarness is newLegacyHarness plus a config.toml with a live
-// [launch] section — the fallback-cliff scenario (#114). The legacy
-// claunch.conf is present and well-formed, but config.toml's [launch] takes
-// precedence and shadows it entirely.
-func newShadowHarness(t *testing.T) *harness {
-	t.Helper()
-
-	cwd, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatalf("resolve symlinks on temp cwd: %v", err)
-	}
-	binDir := t.TempDir()
-	outFile := filepath.Join(t.TempDir(), "claude.out")
-	base := t.TempDir()
-
-	writeStubClaude(t, binDir)
-
-	cfgPath := childConfigPath(base)
-	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
-		t.Fatalf("mkdir config dir: %v", err)
-	}
-	if err := os.WriteFile(cfgPath, []byte(shadowConfigTemplate), 0o644); err != nil {
-		t.Fatalf("write config.toml: %v", err)
-	}
-
-	legacyPath := legacyConfigPath(base)
-	if err := os.MkdirAll(filepath.Dir(legacyPath), 0o755); err != nil {
-		t.Fatalf("mkdir legacy config dir: %v", err)
-	}
-	legacyBody := fmt.Sprintf(`[defaults]
-model = "opus"
-permission_mode = "plan"
-allow_danger = true
-
-[[project]]
-match = "%s"
-model = "sonnet"
-`, cwd)
-	if err := os.WriteFile(legacyPath, []byte(legacyBody), 0o644); err != nil {
-		t.Fatalf("write legacy claunch.conf: %v", err)
-	}
-
-	return &harness{
-		bin:     builtBinPath,
-		cwd:     cwd,
-		binDir:  binDir,
-		outFile: outFile,
-		base:    base,
-		env: []string{
-			"PATH=" + binDir + string(os.PathListSeparator) + os.Getenv("PATH"),
-			"HOME=" + base,
-			"XDG_CONFIG_HOME=" + testXDGConfigHome(base),
-			"FORGECTL_TEST_OUT=" + outFile,
-		},
-	}
-}
-
-// shadowConfigWithProjectTemplate is shadowConfigTemplate plus a
-// [[launch.project]] entry matching the same path the legacy claunch.conf's
-// own [[project]] uses — the "both define the same project match" case: the
-// additive merge must skip the legacy entry rather than duplicate or
-// overwrite the one already in [launch].
-const shadowConfigWithProjectTemplate = `[launch.defaults]
-model = "opus"
-permission_mode = "plan"
-allow_danger = true
-
-[[launch.project]]
-match = "%s"
-model = "opus"
-`
-
-// newShadowHarnessWithProject is newShadowHarness, but config.toml already
-// carries a [[launch.project]] entry for the same match path the legacy
-// claunch.conf's own [[project]] declares (with a different model, so a bad
-// merge would be observable). Every [defaults] field the legacy file sets is
-// also already set in config.toml, so a correct merge contributes nothing
-// at all — the "fully superseded" case.
-func newShadowHarnessWithProject(t *testing.T) *harness {
-	t.Helper()
-
-	cwd, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatalf("resolve symlinks on temp cwd: %v", err)
-	}
-	binDir := t.TempDir()
-	outFile := filepath.Join(t.TempDir(), "claude.out")
-	base := t.TempDir()
-
-	writeStubClaude(t, binDir)
-
-	cfgPath := childConfigPath(base)
-	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
-		t.Fatalf("mkdir config dir: %v", err)
-	}
-	if err := os.WriteFile(cfgPath, []byte(fmt.Sprintf(shadowConfigWithProjectTemplate, cwd)), 0o644); err != nil {
-		t.Fatalf("write config.toml: %v", err)
-	}
-
-	legacyPath := legacyConfigPath(base)
-	if err := os.MkdirAll(filepath.Dir(legacyPath), 0o755); err != nil {
-		t.Fatalf("mkdir legacy config dir: %v", err)
-	}
-	legacyBody := fmt.Sprintf(`[defaults]
-model = "opus"
-permission_mode = "plan"
-allow_danger = true
-
-[[project]]
-match = "%s"
-model = "sonnet"
-`, cwd)
-	if err := os.WriteFile(legacyPath, []byte(legacyBody), 0o644); err != nil {
-		t.Fatalf("write legacy claunch.conf: %v", err)
-	}
-
-	return &harness{
-		bin:     builtBinPath,
-		cwd:     cwd,
-		binDir:  binDir,
-		outFile: outFile,
-		base:    base,
-		env: []string{
-			"PATH=" + binDir + string(os.PathListSeparator) + os.Getenv("PATH"),
-			"HOME=" + base,
-			"XDG_CONFIG_HOME=" + testXDGConfigHome(base),
-			"FORGECTL_TEST_OUT=" + outFile,
-		},
-	}
-}
-
 func writeStubClaude(t *testing.T, binDir string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(binDir, "claude"), []byte(stubClaude), 0o755); err != nil {
@@ -553,23 +370,6 @@ func (h *harness) runExpectErr(t *testing.T, extraEnv []string, args ...string) 
 	cmd.Stderr = &stderr
 	err := cmd.Run()
 	return stderr.String(), err
-}
-
-// runWithEnv is run but with extraEnv appended to the child's environment —
-// for exercising an env-var toggle (e.g. FORGECTL_SKIP_LEGACY_MIGRATE) on the
-// success path, where runExpectErr's error-path contract doesn't fit.
-func (h *harness) runWithEnv(t *testing.T, extraEnv []string, args ...string) (string, string) {
-	t.Helper()
-	cmd := exec.Command(h.bin, append([]string{"launch"}, args...)...)
-	cmd.Dir = h.cwd
-	cmd.Env = append(append([]string{}, h.env...), extraEnv...)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("forgectl launch %v (env=%v): %v\nstderr:\n%s", args, extraEnv, err, stderr.String())
-	}
-	return stdout.String(), stderr.String()
 }
 
 func (h *harness) exec(args ...string) (string, string, error) {
@@ -1015,371 +815,8 @@ func TestIntegration_ClaudeBinOverride(t *testing.T) {
 	})
 }
 
-func TestIntegration_LegacyFallback(t *testing.T) {
-	h := newLegacyHarness(t)
-	stdout, _ := h.run(t, "which")
-
-	if !strings.Contains(stdout, "sonnet") {
-		t.Errorf("which output missing %q (expected fallback to legacy claunch.conf); got:\n%s", "sonnet", stdout)
-	}
-}
-
-// legacyBakPath returns the backup path an automatic migration renames a
-// legacy claunch.conf to.
-func legacyBakPath(base string) string {
-	return legacyConfigPath(base) + ".bak"
-}
-
-// assertLegacyBackedUp asserts the legacy claunch.conf at legacyConfigPath(base)
-// was renamed to its .bak sibling (never hard-deleted) by an automatic
-// migration.
-func assertLegacyBackedUp(t *testing.T, base string) {
-	t.Helper()
-	legacyPath := legacyConfigPath(base)
-	if _, err := os.Stat(legacyPath); !os.IsNotExist(err) {
-		t.Errorf("legacy claunch.conf still present at %s after auto-migration (want it renamed away); stat err = %v", legacyPath, err)
-	}
-	if _, err := os.Stat(legacyBakPath(base)); err != nil {
-		t.Errorf("expected backup file %s, stat error: %v", legacyBakPath(base), err)
-	}
-}
-
-// TestIntegration_LaunchShadow_WhichAutoMigrates covers #114's fix: a legacy
-// claunch.conf present alongside a config.toml [launch] section used to be
-// silently shadowed (config.toml wins wholesale, its [[project]] profiles
-// ignored, no diagnostic). Now `which` additively merges the legacy file's
-// previously-orphaned [[project]] entry into [launch] automatically — no
-// conflict here, since config.toml's [launch] carries defaults only — backs
-// the legacy file up, and reports a one-line merge notice instead of the old
-// recurring "present but ignored" warning.
-func TestIntegration_LaunchShadow_WhichAutoMigrates(t *testing.T) {
-	h := newShadowHarness(t)
-	stdout, stderr := h.run(t, "which")
-
-	if strings.Contains(stderr, "present but ignored") {
-		t.Errorf("stderr = %q, still shows the old recurring warning instead of auto-migrating", stderr)
-	}
-	if !strings.Contains(stderr, "merged 1 addition(s)") || !strings.Contains(stderr, "claunch.conf.bak") {
-		t.Errorf("stderr = %q, want the shadow-merge notice", stderr)
-	}
-	// The legacy [[project]] entry is no longer shadowed — it now matches cwd.
-	for _, want := range []string{"sonnet", h.cwd} {
-		if !strings.Contains(stdout, want) {
-			t.Errorf("which stdout missing %q after auto-merge; got:\n%s", want, stdout)
-		}
-	}
-	if strings.Contains(stdout, "(defaults only)") {
-		t.Errorf("which stdout still says %q; the merged project should now match cwd; got:\n%s", "(defaults only)", stdout)
-	}
-
-	assertLegacyBackedUp(t, h.base)
-}
-
-// TestIntegration_LaunchShadow_DoctorAutoMigrates covers #114 for `doctor`:
-// the auto-merge is a routine action, not a failure — doctor must still exit
-// 0 and report the merge notice in place of the old warning.
-func TestIntegration_LaunchShadow_DoctorAutoMigrates(t *testing.T) {
-	h := newShadowHarness(t)
-	stdout, _ := h.run(t, "doctor")
-
-	if strings.Contains(stdout, "present but ignored") {
-		t.Errorf("doctor stdout still shows the old recurring warning: %q", stdout)
-	}
-	if !strings.Contains(stdout, "merged 1 addition(s)") {
-		t.Errorf("doctor stdout missing the shadow-merge notice; got:\n%s", stdout)
-	}
-	if !strings.Contains(stdout, "1 project profile(s)") {
-		t.Errorf("doctor stdout should report the merged-in project profile; got:\n%s", stdout)
-	}
-}
-
-// TestIntegration_LaunchShadow_ExecAutoMigrates covers #114 for the bare exec
-// path: the merge notice fires on stderr, the legacy file is backed up, and
-// the previously-shadowed sonnet project — no longer orphaned once merged —
-// is what now actually reaches claude.
-func TestIntegration_LaunchShadow_ExecAutoMigrates(t *testing.T) {
-	h := newShadowHarness(t)
-	_, stderr := h.run(t, "hi")
-
-	if strings.Contains(stderr, "present but ignored") {
-		t.Errorf("stderr = %q, still shows the old recurring warning instead of auto-migrating", stderr)
-	}
-	if !strings.Contains(stderr, "merged 1 addition(s)") {
-		t.Errorf("stderr = %q, want the shadow-merge notice", stderr)
-	}
-	got := h.recordedArgs(t)
-	want := []string{
-		"--permission-mode", "plan",
-		// no --allow-dangerously-skip-permissions: the harness's stdout is a
-		// pipe, and a piped builder run withholds it (forgectl#812)
-		"--model", "sonnet",
-		"--effort", "high", // derived from sonnet — the merged-in project now applies
-		"hi",
-	}
-	if !equalArgs(got, want) {
-		t.Errorf("recorded args = %v, want %v (the merged-in project profile, no longer shadowed)", got, want)
-	}
-	assertLegacyBackedUp(t, h.base)
-}
-
-// TestIntegration_LaunchShadow_DuplicateProjectMatch_NoOverwrite covers the
-// additive merge's core safety property: when the legacy file and [launch]
-// both define a [[project]] for the same match path, the merge must skip the
-// legacy entry rather than duplicate or overwrite the one already configured
-// — config.toml's own project (and its model) must survive untouched.
-func TestIntegration_LaunchShadow_DuplicateProjectMatch_NoOverwrite(t *testing.T) {
-	h := newShadowHarnessWithProject(t)
-	cfgPath := childConfigPath(h.base)
-	before, err := os.ReadFile(cfgPath)
-	if err != nil {
-		t.Fatalf("read config.toml before run: %v", err)
-	}
-
-	_, stderr := h.run(t, "hi")
-
-	if !strings.Contains(stderr, "fully superseded by config.toml") {
-		t.Errorf("stderr = %q, want the fully-superseded notice (nothing new to merge)", stderr)
-	}
-	// The notice asserts a removal, so it must carry the recovery pointer its
-	// two sibling notices already carried (#417).
-	if !strings.Contains(stderr, "claunch.conf.bak") {
-		t.Errorf("stderr = %q, want the fully-superseded notice to name the backup", stderr)
-	}
-
-	// Nothing was added, so config.toml is left byte-identical — no rewrite
-	// was needed to satisfy "never overwrite or duplicate".
-	after, err := os.ReadFile(cfgPath)
-	if err != nil {
-		t.Fatalf("read config.toml after run: %v", err)
-	}
-	if string(before) != string(after) {
-		t.Errorf("config.toml changed even though the merge had nothing new to add;\nbefore:\n%s\nafter:\n%s", before, after)
-	}
-	if n := strings.Count(string(after), `match = "`+h.cwd+`"`); n != 1 {
-		t.Errorf("config.toml has %d project entries matching %q, want exactly 1 (no duplication)", n, h.cwd)
-	}
-
-	// config.toml's own project (model = "opus") must have won, not the
-	// legacy file's conflicting model = "sonnet" for the same match.
-	got := h.recordedArgs(t)
-	want := []string{
-		"--permission-mode", "plan",
-		// no --allow-dangerously-skip-permissions: the harness's stdout is a
-		// pipe, and a piped builder run withholds it (forgectl#812)
-		"--model", "opus",
-		"--effort", "medium", // derived from opus, not the legacy sonnet entry
-		"hi",
-	}
-	if !equalArgs(got, want) {
-		t.Errorf("recorded args = %v, want %v (config.toml's own project must win)", got, want)
-	}
-
-	assertLegacyBackedUp(t, h.base)
-}
-
-// TestIntegration_LaunchFallback_AutoMigrates covers the fallback scenario
-// (#109 automated): a legacy claunch.conf and no [launch] section at all. The
-// first invocation imports it wholesale (the same logic `launch migrate`
-// runs on demand), backs the legacy file up, and reports a one-line notice;
-// a second invocation has nothing left to migrate and is a silent no-op.
-func TestIntegration_LaunchFallback_AutoMigrates(t *testing.T) {
-	h := newLegacyHarness(t)
-	stdout, stderr := h.run(t, "which")
-
-	if !strings.Contains(stderr, "migrated 1 profile(s)") || !strings.Contains(stderr, "claunch.conf.bak") {
-		t.Errorf("stderr = %q, want the fallback auto-migrate notice", stderr)
-	}
-	if !strings.Contains(stdout, "sonnet") {
-		t.Errorf("which stdout missing %q after auto-migration; got:\n%s", "sonnet", stdout)
-	}
-
-	cfgPath := childConfigPath(h.base)
-	data, err := os.ReadFile(cfgPath)
-	if err != nil {
-		t.Fatalf("read config.toml after auto-migration: %v", err)
-	}
-	for _, want := range []string{"[launch.defaults]", "[[launch.project]]"} {
-		if !strings.Contains(string(data), want) {
-			t.Errorf("config.toml missing %q after auto-migration; got:\n%s", want, data)
-		}
-	}
-	assertLegacyBackedUp(t, h.base)
-
-	// Second run: nothing left to migrate.
-	_, stderr2 := h.run(t, "which")
-	if strings.Contains(stderr2, "migrated") {
-		t.Errorf("second run re-ran the migration: stderr = %q", stderr2)
-	}
-}
-
-// TestIntegration_LaunchFallback_ConcurrentAutoMigrate_NoDuplicateSection is
-// the regression test for the concurrency race code review caught: two
-// concurrent `forgectl launch` invocations can both observe
-// cfg.Launch.IsZero() == true at process start (that check runs once,
-// before either process's migrateLocked re-checks anything) and both
-// attempt the fallback-scenario migration — each appending a full [launch]
-// section, since renderImportedLaunch is a pure append with no re-check. The resulting duplicate TOML header
-// makes config.toml fail to decode for every subsequent invocation of any
-// subcommand (BurntSushi's decoder rejects a redefined table outright), with
-// only a stderr WARN as evidence and no self-repair — the legacy file is
-// already renamed to .bak by the winner, so migration never runs again.
-// Reproduced live: 8 concurrent `forgectl launch which` runs against a
-// fresh HOME/XDG_CONFIG_HOME produced exactly this corruption before the
-// fix. The fix serializes the whole read-decide-write-backup critical
-// section behind config.WithFileLock and re-checks immediately before
-// writing, so every racer either performs the migration or cleanly observes
-// it already done — this asserts both halves of that: no racer errors, and
-// the result has exactly one [launch] section that still parses.
-func TestIntegration_LaunchFallback_ConcurrentAutoMigrate_NoDuplicateSection(t *testing.T) {
-	h := newLegacyHarness(t)
-
-	const n = 8
-	var wg sync.WaitGroup
-	wg.Add(n)
-	errs := make([]error, n)
-	stderrs := make([]string, n)
-	for i := 0; i < n; i++ {
-		go func(i int) {
-			defer wg.Done()
-			_, stderr, err := h.exec("which")
-			errs[i] = err
-			stderrs[i] = stderr
-		}(i)
-	}
-	wg.Wait()
-
-	for i, err := range errs {
-		if err != nil {
-			t.Errorf("goroutine %d: forgectl launch which failed: %v\nstderr:\n%s", i, err, stderrs[i])
-		}
-	}
-
-	cfgPath := childConfigPath(h.base)
-	data, err := os.ReadFile(cfgPath)
-	if err != nil {
-		t.Fatalf("read config.toml after concurrent auto-migration: %v", err)
-	}
-	body := string(data)
-	if got := strings.Count(body, "[launch.defaults]"); got != 1 {
-		t.Errorf("config.toml has %d [launch.defaults] headers after %d concurrent auto-migrations, want exactly 1 (duplicate-header corruption):\n%s", got, n, body)
-	}
-	if got := strings.Count(body, "[[launch.project]]"); got != 1 {
-		t.Errorf("config.toml has %d [[launch.project]] headers after %d concurrent auto-migrations, want exactly 1:\n%s", got, n, body)
-	}
-
-	// The corruption's signature symptom is that a duplicate header fails the
-	// WHOLE decode, not just [launch] — every section silently falls back to
-	// built-in defaults. Prove config.toml still parses (rather than just
-	// eyeballing the header counts above) by running `which` once more and
-	// checking the migrated profile still resolves correctly.
-	stdout, _ := h.run(t, "which")
-	if !strings.Contains(stdout, "sonnet") {
-		t.Errorf("which output missing %q after concurrent auto-migration (config.toml failed to parse); got:\n%s", "sonnet", stdout)
-	}
-
-	assertLegacyBackedUp(t, h.base)
-}
-
-// TestIntegration_Launch_SkipLegacyMigrateEnv covers the escape hatch:
-// FORGECTL_SKIP_LEGACY_MIGRATE=1 disables auto-migration and restores the
-// original warn-only behavior byte-for-byte — no config.toml rewrite, no
-// backup, the same "present but ignored" notice as before this feature.
-func TestIntegration_Launch_SkipLegacyMigrateEnv(t *testing.T) {
-	h := newShadowHarness(t)
-	cfgPath := childConfigPath(h.base)
-	before, err := os.ReadFile(cfgPath)
-	if err != nil {
-		t.Fatalf("read config.toml before run: %v", err)
-	}
-
-	stdout, stderr := h.runWithEnv(t, []string{"FORGECTL_SKIP_LEGACY_MIGRATE=1"}, "which")
-
-	if !strings.Contains(stderr, "present but ignored") {
-		t.Errorf("stderr = %q, want the original warn-only notice preserved when %s=1", stderr, "FORGECTL_SKIP_LEGACY_MIGRATE")
-	}
-	if !strings.Contains(stdout, "(defaults only)") {
-		t.Errorf("which stdout missing %q (the legacy project must stay shadowed); got:\n%s", "(defaults only)", stdout)
-	}
-
-	after, err := os.ReadFile(cfgPath)
-	if err != nil {
-		t.Fatalf("read config.toml after run: %v", err)
-	}
-	if string(before) != string(after) {
-		t.Errorf("config.toml changed even though FORGECTL_SKIP_LEGACY_MIGRATE=1 was set;\nbefore:\n%s\nafter:\n%s", before, after)
-	}
-
-	legacyPath := legacyConfigPath(h.base)
-	if _, err := os.Stat(legacyPath); err != nil {
-		t.Errorf("legacy claunch.conf was touched even though FORGECTL_SKIP_LEGACY_MIGRATE=1 was set: %v", err)
-	}
-	if _, err := os.Stat(legacyBakPath(h.base)); !os.IsNotExist(err) {
-		t.Errorf("unexpected backup file created despite FORGECTL_SKIP_LEGACY_MIGRATE=1")
-	}
-}
-
-// TestIntegration_LaunchMigrate_SameLogicAsFromClaunchAlias covers the
-// promoted `forgectl launch migrate` subcommand: it must run the exact same
-// import logic as the deprecated `launch init --from-claunch` spelling
-// (writing an identical [launch] section, leaving the legacy file in place,
-// and refusing a second run the same way).
-func TestIntegration_LaunchMigrate_SameLogicAsFromClaunchAlias(t *testing.T) {
-	h := newLegacyHarness(t)
-	h.run(t, "migrate")
-
-	cfgPath := childConfigPath(h.base)
-	data, err := os.ReadFile(cfgPath)
-	if err != nil {
-		t.Fatalf("read config.toml after migrate: %v", err)
-	}
-	body := string(data)
-	for _, want := range []string{`[launch.defaults]`, `model = "opus"`, `[[launch.project]]`, h.cwd} {
-		if !strings.Contains(body, want) {
-			t.Errorf("config.toml missing %q after `launch migrate`; got:\n%s", want, body)
-		}
-	}
-
-	// The explicit importer leaves the legacy file in place, same contract as
-	// `--from-claunch` — only the automatic migration paths back it up.
-	legacyPath := legacyConfigPath(h.base)
-	if _, err := os.Stat(legacyPath); err != nil {
-		t.Errorf("`launch migrate` unexpectedly touched the legacy file: %v", err)
-	}
-
-	stderr, err := h.runExpectErr(t, nil, "migrate")
-	if err == nil {
-		t.Fatal("second `launch migrate` succeeded, want a refusal error (already has a [launch] section)")
-	}
-	if !strings.Contains(stderr, "already has a [launch] section") {
-		t.Errorf("stderr = %q, want it to contain %q", stderr, "already has a [launch] section")
-	}
-}
-
-// TestIntegration_LegacyFallback_NoShadowWarning is a negative control: when
-// config.toml has no [launch] section at all, the legacy file is genuinely
-// honored (not shadowed) and must not trigger the #114 warning.
-func TestIntegration_LegacyFallback_NoShadowWarning(t *testing.T) {
-	h := newLegacyHarness(t)
-	_, stderr := h.run(t, "which")
-
-	if strings.Contains(stderr, "present but ignored") {
-		t.Errorf("stderr = %q, want no shadow warning when config.toml has no [launch] section", stderr)
-	}
-}
-
-// TestIntegration_Which_NoShadowWarningWithoutLegacy is a negative control:
-// no legacy claunch.conf exists at all, so there's nothing to shadow.
-func TestIntegration_Which_NoShadowWarningWithoutLegacy(t *testing.T) {
-	h := newHarness(t)
-	_, stderr := h.run(t, "which")
-
-	if strings.Contains(stderr, "present but ignored") {
-		t.Errorf("stderr = %q, want no shadow warning when no legacy claunch.conf exists", stderr)
-	}
-}
-
-// newBareHarness builds a harness with no legacy claunch.conf. When
-// configBody is non-empty, it's written verbatim as config.toml (used to
+// newBareHarness builds a harness with an optional verbatim config.toml body.
+// When configBody is non-empty, it's written verbatim as config.toml (used to
 // exercise `which`'s terminal fallback branch for a present file lacking
 // [launch], including an explicit-but-empty [launch] section); when empty, no
 // config.toml is written at all, exercising the truly-absent-file case (#57).
@@ -1459,64 +896,6 @@ func TestIntegration_Which_ConfigSourceLabel(t *testing.T) {
 			t.Errorf("which output missing %q; got:\n%s", "missing", stdout)
 		}
 	})
-}
-
-// TestIntegration_LaunchInit_FromClaunch_RoundTrip covers #109: `launch init
-// --from-claunch` migrates an existing legacy claunch.conf into config.toml's
-// [launch] section, and the launcher stops falling back to the legacy file
-// once the import lands.
-func TestIntegration_LaunchInit_FromClaunch_RoundTrip(t *testing.T) {
-	h := newLegacyHarness(t)
-	h.run(t, "init", "--from-claunch")
-
-	cfgPath := childConfigPath(h.base)
-	data, err := os.ReadFile(cfgPath)
-	if err != nil {
-		t.Fatalf("read config.toml after import: %v", err)
-	}
-	body := string(data)
-	for _, want := range []string{`[launch.defaults]`, `model = "opus"`, `[[launch.project]]`, h.cwd} {
-		if !strings.Contains(body, want) {
-			t.Errorf("config.toml missing %q after import; got:\n%s", want, body)
-		}
-	}
-
-	stdout, _ := h.run(t, "which")
-	if strings.Contains(stdout, "legacy") {
-		t.Errorf("which output still labels the profile legacy after import; got:\n%s", stdout)
-	}
-}
-
-// TestIntegration_LaunchInit_FromClaunch_Idempotent covers the refusal path:
-// a second import onto a config.toml that already has a [launch] section
-// errors instead of silently duplicating or overwriting it.
-func TestIntegration_LaunchInit_FromClaunch_Idempotent(t *testing.T) {
-	h := newLegacyHarness(t)
-	h.run(t, "init", "--from-claunch")
-
-	stderr, err := h.runExpectErr(t, nil, "init", "--from-claunch")
-	if err == nil {
-		t.Fatal("second `launch init --from-claunch` succeeded, want a refusal error")
-	}
-	if !strings.Contains(stderr, "already has a [launch] section") {
-		t.Errorf("stderr = %q, want it to contain %q", stderr, "already has a [launch] section")
-	}
-}
-
-// TestIntegration_LaunchInit_FromClaunch_NoLegacy covers the case where there
-// is nothing to import: no legacy claunch.conf exists at all.
-func TestIntegration_LaunchInit_FromClaunch_NoLegacy(t *testing.T) {
-	h := newBareHarness(t, "")
-
-	stderr, err := h.runExpectErr(t, nil, "init", "--from-claunch")
-	if err == nil {
-		t.Fatal("`launch init --from-claunch` succeeded with no legacy claunch.conf, want an error")
-	}
-	// fang (the styled-error renderer) capitalizes the message's first letter,
-	// so assert on a substring past the sentence-case-sensitive first word.
-	if !strings.Contains(stderr, "legacy claunch.conf found") {
-		t.Errorf("stderr = %q, want it to contain %q", stderr, "legacy claunch.conf found")
-	}
 }
 
 // --- small local helpers (avoid extra imports for one-line ops) ----------
@@ -1673,7 +1052,7 @@ func TestIntegration_LaunchDoctor_RejectsUnsupportedHarness(t *testing.T) {
 	}
 	stdout, _, _ := h.exec("doctor")
 	combined := stdout + stderr
-	for _, want := range []string{"launch profile invalid", "gemini", "want claude, codex, or pi"} {
+	for _, want := range []string{"launch profile invalid", "gemini", "want claude, codex, pi, or agy"} {
 		if !strings.Contains(combined, want) {
 			t.Errorf("doctor output missing %q:\n%s", want, combined)
 		}

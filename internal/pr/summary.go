@@ -6,7 +6,7 @@ import "time"
 // deliberately nothing more.
 //
 // Session stays ACTIONABLE and live-only: it carries a workspace that callers
-// hand to git, sandbox teardown, and tmux, so constructing one is a claim that
+// hand to git, sandbox teardown, and the review host, so constructing one is a claim that
 // the workspace is real. A summary makes no such claim — it exists precisely
 // to describe records whose workspace is GONE, which is why it cannot be fed
 // to discard and does not expose the workspace path or the agent at all.
@@ -28,6 +28,42 @@ type SessionSummary struct {
 	availability workspaceAvailability
 	phase        Phase
 	repairReason string
+	// windowID is the record's host identity, or "". It is only for asking the
+	// host about the review; only the address in it is ever shown.
+	windowID string
+	// terminalHost is Breadcrumb.TerminalHost.
+	terminalHost string
+}
+
+// at is where the record says its review is.
+func (s SessionSummary) at() reviewAt { return placeOf(s.terminalHost, s.windowID, s.phase) }
+
+// StartedByOlderForgectl reports a review an earlier version started in tmux.
+// It can be listed and nothing more: this build cannot say whether it runs. A
+// record that never reached a launch is not one, whoever wrote it.
+func (s SessionSummary) StartedByOlderForgectl() bool { return s.at().older() }
+
+// TerminalAddress is the hc address of the review's terminal, such as t7, or ""
+// when the record holds none.
+func (s SessionSummary) TerminalAddress() string {
+	if s.terminalHost != terminalHostHc {
+		return ""
+	}
+	id, err := ParseHcReviewID(s.windowID)
+	if err != nil || id.Pending {
+		return ""
+	}
+	term, err := id.Ref.HcIdentity()
+	if err != nil {
+		return ""
+	}
+	return term.Terminal()
+}
+
+// mayHaveStarted reports whether a record in phase p may have a review behind
+// it. A legacy record, with no phase, may.
+func mayHaveStarted(p Phase) bool {
+	return p != PhaseQueued && p != PhasePreparing && p != PhasePrepared
 }
 
 // Ref is the reviewed pull request.

@@ -45,33 +45,9 @@ import (
 )
 
 // dashRunner fakes gh search prs (dash's two queries), gh pr view (for a real
-// Prepare to build an active-review breadcrumb), and git/tmux as no-ops.
-// tmuxDouble answers the tmux commands a review dispatch makes now that the
-// review session is resolved and targeted by native id rather than by name.
-// list-sessions comes back EMPTY, so EnsureSession finds nothing and creates —
-// the same flow the old failing `has-session` produced — and new-session
-// returns an identity, because it is now invoked with `-P -F`.
-//
-// handled=false hands the call back to the caller's own fake, so a test that
-// wants to control list-windows (or anything else) still can.
-func tmuxDouble(name string, args []string) (out string, handled bool, err error) {
-	if name != "tmux" || len(args) == 0 {
-		return "", false, nil
-	}
-	switch args[0] {
-	case "list-sessions":
-		return "", true, nil
-	case "new-session":
-		return strings.Join([]string{"123", "456", "$1"}, "\x1f"), true, nil
-	}
-	return "", false, nil
-}
-
+// Prepare to build an active-review breadcrumb), and git as a no-op.
 func dashRunner(searchJSON string) *exec.FakeRunner {
 	return &exec.FakeRunner{RunFunc: func(name string, args []string) (string, error) {
-		if out, handled, err := tmuxDouble(name, args); handled {
-			return out, err
-		}
 		if name == "gh" && len(args) >= 2 && args[0] == "search" && args[1] == "prs" {
 			return searchJSON, nil
 		}
@@ -79,7 +55,7 @@ func dashRunner(searchJSON string) *exec.FakeRunner {
 			return `{"headRefName":"feature","headRefOid":"abc123",` +
 				`"headRepositoryOwner":{"login":"cameronsjo"},"headRepository":{"name":"forgectl"}}`, nil
 		}
-		return "", nil // git clone / tmux succeed as no-ops
+		return "", nil // git clone succeeds as a no-op
 	}}
 }
 
@@ -233,7 +209,7 @@ func TestRenderSessions_MarksUnclassifiedWorkspace(t *testing.T) {
 // silently rendering it as live.
 func TestSessionStatus_UnclassifiedMatchesTheDash(t *testing.T) {
 	var zero pr.SessionSummary
-	if got := sessionStatus(nil, zero, tmuxReadable); got != workspaceUnclassifiedStatus {
+	if got := sessionStatus(zero, prListReviews{}); got != workspaceUnclassifiedStatus {
 		t.Errorf("sessionStatus(unclassified) = %q, want %q", got, workspaceUnclassifiedStatus)
 	}
 }
@@ -329,7 +305,7 @@ func TestSessionSinks_AgreeAcrossWorkspaceAndPhase(t *testing.T) {
 				}
 			}
 
-			st := sessionStatus(map[pr.Ref]bool{s.Ref(): true}, s, tmuxReadable)
+			st := sessionStatus(s, prListReviews{states: map[string]pr.ReviewState{s.Path(): pr.StateLive}})
 			pl := phaseLabel(s)
 			ws := workspaceState(s)
 			var buf bytes.Buffer
@@ -521,6 +497,7 @@ type phasedRecord struct {
 	repairReason   string
 	withWorkspace  bool
 	staleWorkspace bool
+	hcID           string // a herdr-core record holding this identity
 }
 
 // seedPhasedSummaries writes v2 records directly to sessionsDir — version 2,
@@ -556,6 +533,9 @@ func seedPhasedSummaries(t *testing.T, sessionsDir string, recs []phasedRecord) 
 		}
 		if rec.phase == pr.PhaseActive {
 			body["windowId"] = fmt.Sprintf("123\x1f456\x1f@%d", i+1)
+		}
+		if rec.hcID != "" {
+			body["windowId"], body["terminalHost"] = rec.hcID, "hc"
 		}
 		data, err := json.Marshal(body)
 		if err != nil {

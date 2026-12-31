@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
-	"github.com/cameronsjo/forgectl/internal/herdr/ready"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
+	"github.com/cameronsjo/forgectl/internal/surface/ready"
 )
 
 // scriptedLoop builds a readyLoop over a fixed sequence of reads and a fake
@@ -47,7 +47,7 @@ func failRead(err error) func() (ready.Screen, error) {
 }
 
 // byText maps a screen's text straight to a verdict, so these tests pin the
-// loop's control flow, not the predicates (internal/herdr/ready pins those).
+// loop's control flow, not the predicates (internal/surface/ready pins those).
 func byText(s ready.Screen) ready.Verdict {
 	switch s.Text {
 	case "ready":

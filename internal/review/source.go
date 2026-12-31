@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+
+	"github.com/cameronsjo/forgectl/internal/ghfail"
 )
 
 // Source enumerates open work items from one tracker host. Items returns the
@@ -54,7 +56,7 @@ func Aggregate(ctx context.Context, sources ...Source) ([]Item, []string, error)
 
 	var (
 		notes       []string
-		failed      int
+		failures    []error
 		sawDeadline bool
 		sawCanceled bool
 	)
@@ -75,7 +77,7 @@ func Aggregate(ctx context.Context, sources ...Source) ([]Item, []string, error)
 			if len(res.notes) == 0 {
 				notes = append(notes, fmt.Sprintf("%s: source failed", res.name))
 			}
-			failed++
+			failures = append(failures, res.err)
 			sawDeadline = sawDeadline || errors.Is(res.err, context.DeadlineExceeded)
 			sawCanceled = sawCanceled || errors.Is(res.err, context.Canceled)
 			continue
@@ -84,8 +86,11 @@ func Aggregate(ctx context.Context, sources ...Source) ([]Item, []string, error)
 			byKey[it.Key()] = it
 		}
 	}
+	failed := len(failures)
 	if failed == len(sources) {
-		return nil, notes, safeAggregateError(errors.New("review: every source failed"), sawDeadline, sawCanceled)
+		// The shared category is fixed text, so it survives where the source
+		// errors do not.
+		return nil, notes, ghfail.WithCause(safeAggregateError(errors.New("review: every source failed"), sawDeadline, sawCanceled), ghfail.Shared(failures...))
 	}
 
 	out := make([]Item, 0, len(byKey))

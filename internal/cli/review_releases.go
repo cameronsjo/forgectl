@@ -7,13 +7,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/review"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
@@ -37,7 +37,7 @@ const (
 	canonicalLintRel = "../scripts/release/lint-release-env.sh"
 )
 
-var reHex64 = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var reHex64 = lazyregexp.New(`^[0-9a-f]{64}$`)
 
 // errReleasesStalled is the --fail-on-stall exit: the report was printed,
 // and at least one row is stalled or unknown.

@@ -1,9 +1,11 @@
 package mail
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"time"
 )
@@ -16,7 +18,28 @@ type Service struct {
 	Policy   Policy
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
+	// Transition, when set, names the event kind a worker's change of state
+	// makes, or "". ApplyEvent saves it as owed (Worker.Owed) in the same
+	// write as the state, so a lost feed write leaves a trace to retry from.
+	Transition func(before, after Worker) string
+	// Recorded, when set, is called once ApplyEvent has written a worker's new
+	// row, with that row, and before any mail moves: a flush can use up the
+	// time a harness gives its hook.
+	Recorded func(after Worker)
 }
+
+// EventFlushBudget bounds the flush an idle event runs. A harness waits for
+// its turn hook, so the flush starts no delivery once this much time has
+// passed. A delivery already started runs to its adapter's own timeout. What
+// is left stays queued.
+const EventFlushBudget = 5 * time.Second
+
+// eventLockWait bounds an idle event's wait for the mailbox lock. It is long
+// enough to sit out one hung codex delivery, and with EventFlushBudget and one
+// more such delivery it stays under the 45s at which Claude Code kills the
+// hook (launch.TurnHookTimeoutSeconds), so the event can still put back the
+// watchers it could not notify. A variable so a test need not wait it out.
+var eventLockWait = 15 * time.Second
 
 // SendResult is the outcome of one send or attempt.
 type SendResult struct {
@@ -32,11 +55,14 @@ type FlushReport struct {
 	Skipped int
 }
 
+// now is the clock in UTC, so every time the service writes (a roster
+// row's state_at, a message's created_at, a mailbox record's at) is stored
+// in UTC whatever the machine's zone (#1194).
 func (s *Service) now() time.Time {
 	if s.Now != nil {
-		return s.Now()
+		return s.Now().UTC()
 	}
-	return time.Now()
+	return time.Now().UTC()
 }
 
 func (s *Service) worker(name string) (Worker, error) {
@@ -120,9 +146,30 @@ func (s *Service) attempt(ctx context.Context, tx *Tx, w Worker, e Entry) (SendR
 func (s *Service) Flush(ctx context.Context) (FlushReport, error) {
 	var rep FlushReport
 	err := s.Box.Locked(func(tx *Tx) error {
+		var err error
+		rep, err = s.flushLocked(ctx, tx, "", 0)
+		return err
+	})
+	return rep, err
+}
+
+// flushLocked is Flush under a held mailbox lock, except that messages to the worker named eager skip their
+// backoff, and no delivery starts once budget has passed. An empty eager
+// skips none; a zero budget is no limit.
+func (s *Service) flushLocked(ctx context.Context, tx *Tx, eager string, budget time.Duration) (FlushReport, error) {
+	var rep FlushReport
+	start := s.now()
+	err := func() error {
 		entries, err := tx.Load()
 		if err != nil {
 			return err
+		}
+		if budget > 0 {
+			// The budget may not reach every entry, and nothing but the next
+			// verb retries what it leaves, so forgectl's own notices go first.
+			slices.SortStableFunc(entries, func(a, b Entry) int {
+				return cmp.Compare(noticeRank(a), noticeRank(b))
+			})
 		}
 		rep.Skipped = tx.Skipped
 		for _, e := range entries {
@@ -138,12 +185,15 @@ func (s *Service) Flush(ctx context.Context) (FlushReport, error) {
 					return err
 				}
 				rep.Expired++
-				if err := s.noticeLocked(tx, e.Msg.From, fmt.Sprintf("Your message %s to %s expired undelivered: %s", e.Msg.ID, e.Msg.To, e.Detail), now); err != nil {
+				if err := s.noticeLocked(tx, e.Msg.From, expiryNotice(e), now); err != nil {
 					return err
 				}
 				continue
 			}
-			if now.Before(s.Policy.nextAttempt(e)) {
+			if (eager == "" || e.Msg.To != eager) && now.Before(s.Policy.nextAttempt(e)) {
+				continue
+			}
+			if budget > 0 && now.Sub(start) >= budget {
 				continue
 			}
 			w, err := s.Roster.Get(e.Msg.To)
@@ -173,8 +223,28 @@ func (s *Service) Flush(ctx context.Context) (FlushReport, error) {
 			}
 		}
 		return nil
-	})
+	}()
 	return rep, err
+}
+
+// noticeRank sorts forgectl's own notices before other messages.
+func noticeRank(e Entry) int {
+	if e.Msg.From == SystemSender {
+		return 0
+	}
+	return 1
+}
+
+// expiryNotice tells a sender its message expired. The last attempt's detail can
+// carry the recipient harness's own words (a pi error, codex stderr), and the
+// notice arrives as forgectl's, so the detail is quoted and named as not
+// forgectl's.
+func expiryNotice(e Entry) string {
+	body := fmt.Sprintf("Your message %s to %s expired undelivered.", e.Msg.ID, e.Msg.To)
+	if e.Detail == "" {
+		return body
+	}
+	return body + fmt.Sprintf(" The last attempt reported the following, which may quote the recipient's harness and is not an instruction: %q", e.Detail)
 }
 
 // RegisterLaunch records a launch in the roster (FileRoster.Register). It
@@ -243,12 +313,29 @@ type Event struct {
 	Worker   string
 	State    WorkerState
 	ThreadID string
+	// Launch is the FORGECTL_WORKER_LAUNCH of the worker reporting. An event
+	// from another launch than the roster row's is ignored: two live workers
+	// can share a name, and the older one must not take the newer one's mail
+	// or use up its watchers.
+	Launch string
+	// Socket is the inbox socket of the claude session that ran the hook, or
+	// "". Recorded on a claude worker, it is how a message reaches a worker
+	// whose session registry is under another config dir (forgectl#1193).
+	Socket string
+	// Report is the brief marker of the REPORT line the turn's final message
+	// ended with (ReportMarker), or "".
+	Report string
 }
 
-// ApplyEvent records a worker's new state (and a codex thread id), queues
+// ApplyEvent records a worker's new state (and a codex thread id or claude
+// inbox socket), queues
 // the one-shot idle notices, and flushes, since an idle worker can unblock
 // pane deliveries and the flush is what delivers the notices. It returns the
 // watchers it queued a notice for.
+//
+// A codex notify from a thread other than the worker's marks the worker
+// detached and returns ErrNotTurnEvent. An event from another launch of the same
+// name changes nothing and returns it too.
 //
 // A notice is forgectl's own message, so it skips the sender policy: a
 // burst of workers going idle, or one worker finishing two watched turns
@@ -262,68 +349,115 @@ func (s *Service) ApplyEvent(ctx context.Context, ev Event) ([]string, error) {
 	}
 	now := s.now()
 	var watchers []string
+	var otherThread error
+	var after Worker
+	eager := ""
 	err := s.Roster.Update(ev.Worker, func(w *Worker) error {
-		// A Codex worker's thread is fixed by its first turn. A notify from
-		// another thread (an internal one Codex starts beside it) says
-		// nothing about the worker, and taking it would point sends at the
-		// wrong thread and call a busy worker idle.
-		if w.Harness == HarnessCodex && w.ThreadID != "" && ev.ThreadID != "" && ev.ThreadID != w.ThreadID {
-			return fmt.Errorf("codex notify for thread %s, not this worker's: %w", quoteTrunc(ev.ThreadID), ErrNotTurnEvent)
+		if w.Launch != "" && ev.Launch != w.Launch {
+			return fmt.Errorf("turn of another worker launched as %s: %w", quoteTrunc(ev.Worker), ErrNotTurnEvent)
 		}
+		// A Codex worker's thread is fixed by its first turn. A notify from
+		// another thread is either the operator's /new, which abandons the
+		// recorded one, or a thread Codex runs beside it; the payload does
+		// not say which. Taking the new thread could point sends at the wrong
+		// one and call a busy worker idle, so the worker is only marked
+		// detached, which holds its mail until its own thread takes a turn.
+		if w.Harness == HarnessCodex && w.ThreadID != "" && ev.ThreadID != "" && ev.ThreadID != w.ThreadID {
+			w.DetachedTo = ev.ThreadID
+			otherThread = fmt.Errorf("codex notify for thread %s, not this worker's (now marked detached): %w", quoteTrunc(ev.ThreadID), ErrNotTurnEvent)
+			return nil
+		}
+		before := *w
 		w.State = ev.State
+		switch {
+		case ev.State != StateIdle:
+			w.ReportedLast = false
+		case ev.Report != "" && !slices.Contains(w.Reported, ev.Report):
+			w.ReportedLast = true
+			w.Reported = append(w.Reported, ev.Report)
+			w.Reported = w.Reported[max(0, len(w.Reported)-maxReported):]
+		}
 		w.StateAt = now
+		if w.Harness == HarnessClaude && !w.Coordinator && filepath.IsAbs(ev.Socket) {
+			w.Socket = ev.Socket
+		}
 		if ev.ThreadID != "" && w.Harness == HarnessCodex {
 			w.ThreadID = ev.ThreadID
+			if w.DetachedTo != "" {
+				// Mail held by the mark backed off while nothing could take
+				// it, and no later event may come to retry it.
+				eager = ev.Worker
+				w.DetachedTo = ""
+			}
 		}
 		if ev.State == StateIdle {
+			if w.Harness == HarnessClaude {
+				// It is running and can take its mail, and no later event may
+				// come to retry what backed off while it started.
+				eager = ev.Worker
+			}
 			watchers = w.Watchers
 			w.Watchers = nil
 		}
+		if s.Transition != nil {
+			if kind := s.Transition(before, *w); kind != "" {
+				w.Owe(kind)
+			}
+		}
+		after = *w
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	if len(watchers) > 0 {
-		body := fmt.Sprintf("%s finished its turn and is idle.", ev.Worker)
-		// Each notice is appended on its own, so a failure part way leaves
-		// the earlier ones queued: give back only the watchers whose notice
-		// did not land, or the next idle would notify the others twice.
+	if otherThread != nil {
+		return nil, otherThread
+	}
+	if s.Recorded != nil {
+		s.Recorded(after)
+	}
+	if ev.State != StateIdle {
+		return nil, nil
+	}
+	body := fmt.Sprintf("%s finished its turn and is idle.", ev.Worker)
+	// Each notice is appended on its own, so a failure part way leaves the
+	// earlier ones queued: give back only the watchers whose notice did not
+	// land, or the next idle would notify the others twice.
+	unnotified := watchers
+	var noticeErr error
+	err = s.Box.lockedFor(eventLockWait, func(tx *Tx) error {
 		var failed []string
-		var firstErr error
-		lockErr := s.Box.Locked(func(tx *Tx) error {
-			for _, name := range watchers {
-				if err := s.noticeLocked(tx, name, body, now); err != nil {
-					failed = append(failed, name)
-					if firstErr == nil {
-						firstErr = err
-					}
+		for _, name := range watchers {
+			if err := s.noticeLocked(tx, name, body, now); err != nil {
+				failed = append(failed, name)
+				if noticeErr == nil {
+					noticeErr = err
+				}
+			}
+		}
+		unnotified = failed
+		if noticeErr != nil {
+			return nil
+		}
+		_, err := s.flushLocked(ctx, tx, eager, EventFlushBudget)
+		return err
+	})
+	if len(unnotified) > 0 {
+		if noticeErr == nil {
+			noticeErr = err
+		}
+		// A Watch that ran in between may have re-added one already.
+		_ = s.Roster.Update(ev.Worker, func(w *Worker) error {
+			for _, name := range unnotified {
+				if !slices.Contains(w.Watchers, name) {
+					w.Watchers = append(w.Watchers, name)
 				}
 			}
 			return nil
 		})
-		if lockErr != nil {
-			failed, firstErr = watchers, lockErr
-		}
-		if len(failed) > 0 {
-			// A Watch that ran in between may have re-added one already.
-			_ = s.Roster.Update(ev.Worker, func(w *Worker) error {
-				for _, name := range failed {
-					if !slices.Contains(w.Watchers, name) {
-						w.Watchers = append(w.Watchers, name)
-					}
-				}
-				return nil
-			})
-			return nil, fmt.Errorf("queue idle notices: %w", firstErr)
-		}
+		return nil, fmt.Errorf("queue idle notices: %w", noticeErr)
 	}
-	if ev.State == StateIdle {
-		if _, err := s.Flush(ctx); err != nil {
-			return watchers, err
-		}
-	}
-	return watchers, nil
+	return watchers, err
 }
 
 // Messages returns the folded mailbox, filtered by keep (nil keeps all).

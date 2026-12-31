@@ -199,3 +199,46 @@ func TestBuildSessionsLegacyRowDefaultsToClaude(t *testing.T) {
 		t.Errorf("legacy provenance = %+v", rows[0])
 	}
 }
+
+// TestBuildSessionsCostSourceNamesTheCostUSDLedger pins cost_source to the
+// ledger that supplied cost_usd when the two figures come from different
+// ledgers (forgectl#1709). The estimate names the source only when there is
+// no cost_usd at all.
+func TestBuildSessionsCostSourceNamesTheCostUSDLedger(t *testing.T) {
+	cases := []struct {
+		name    string
+		ledger  LedgerRow
+		commits []LedgerRow
+		want    string
+	}{
+		{
+			name:    "cost from commits, estimate from sessions",
+			ledger:  LedgerRow{SessionID: "s1", EstimatedCostUSD: f64(2)},
+			commits: []LedgerRow{{SessionID: "s1", CostUSD: f64(1.5)}},
+			want:    CostFromCommits,
+		},
+		{
+			name:    "cost from sessions, estimate from commits",
+			ledger:  LedgerRow{SessionID: "s1", CostUSD: f64(1.5)},
+			commits: []LedgerRow{{SessionID: "s1", EstimatedCostUSD: f64(2)}},
+			want:    CostFromSessions,
+		},
+		{
+			name:    "estimate only, from commits",
+			ledger:  LedgerRow{SessionID: "s1"},
+			commits: []LedgerRow{{SessionID: "s1", EstimatedCostUSD: f64(2)}},
+			want:    CostFromCommits,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rows, _ := BuildSessions([]LedgerRow{tc.ledger}, RootCostMap(tc.commits), "m")
+			if len(rows) != 1 {
+				t.Fatalf("got %d rows", len(rows))
+			}
+			if rows[0].CostSource != tc.want {
+				t.Errorf("CostSource = %q, want %q (%+v)", rows[0].CostSource, tc.want, rows[0])
+			}
+		})
+	}
+}

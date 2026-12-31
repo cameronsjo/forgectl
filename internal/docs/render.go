@@ -922,8 +922,9 @@ var calloutOpen = regexp.MustCompile(`(?s)` + calloutBlockquote + `\s*<p>\[!(NOT
 
 // calloutOpenVault is calloutOpen for vault roots: any obsidianCalloutTiers
 // key in any case, plus Obsidian's optional fold marker ([!info]- or
-// [!info]+), which it swallows: folding is not rendered, so a foldable
-// callout shows open. The alternation is built from the map keys,
+// [!info]+), which it swallows. A foldable callout is already a <details>
+// by now (calloutfold.go), so a fold marker reaches here only from a
+// blockquote the author wrote in HTML, which shows open. The alternation is built from the map keys,
 // so the regexp and the map cannot disagree about which kinds exist.
 var calloutOpenVault = regexp.MustCompile(`(?s)` + calloutBlockquote + `\s*<p>\[!(?i:(` + calloutAlternation(obsidianCalloutTiers) + `))\][+-]?`)
 

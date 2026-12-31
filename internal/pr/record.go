@@ -12,12 +12,11 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/cameronsjo/forgectl/internal/privdir"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
-	"github.com/cameronsjo/forgectl/internal/tmux"
 )
 
 // breadcrumbVersion is the record schema this build writes when it writes a
@@ -31,9 +30,6 @@ const breadcrumbVersion = 2
 const (
 	// expectNewRecord means the destination must NOT exist.
 	expectNewRecord = 0
-	// expectLegacyRecord means the destination must exist as a legacy (no
-	// version) record — the one shape that carries no revision to compare.
-	expectLegacyRecord = -1
 )
 
 // errRecordRevisionMismatch is the compare-and-write refusal. The message is
@@ -66,24 +62,16 @@ type recordFS interface {
 	Lstat(path string) (fs.FileInfo, error)
 }
 
-// osRecordFS is the production recordFS. OpenExclusive lives in the
-// platform-split files.
+// osRecordFS is the production recordFS backed by privdir.
 type osRecordFS struct{}
+
+func (osRecordFS) OpenExclusive(path string) (recordFile, error) {
+	return privdir.OpenExclusive(path, 0o600)
+}
 
 func (osRecordFS) Rename(oldpath, newpath string) error { return os.Rename(oldpath, newpath) }
 
-func (osRecordFS) SyncDir(path string) error {
-	d, err := os.Open(path) //nolint:gosec // the sessions dir, validated by the caller
-	if err != nil {
-		return err
-	}
-	syncErr := d.Sync()
-	closeErr := d.Close()
-	if syncErr != nil {
-		return syncErr
-	}
-	return closeErr
-}
+func (osRecordFS) SyncDir(path string) error { return privdir.SyncDir(path) }
 
 func (osRecordFS) Remove(path string) error { return os.Remove(path) }
 
@@ -174,14 +162,6 @@ func encodeBreadcrumb(bc Breadcrumb) ([]byte, error) {
 	return data, nil
 }
 
-// widestWindowID is the longest WindowID newDispatch writes: a tmux server
-// pid and start time and a window id, each at most a decimal int64.
-var widestWindowID = strings.Join([]string{
-	strconv.Itoa(math.MaxInt64),
-	strconv.Itoa(math.MaxInt64),
-	"@" + strconv.Itoa(math.MaxInt64),
-}, tmux.FieldSep)
-
 // checkParkHeadroom refuses a record that fits now but could overflow
 // maxBreadcrumbRecordBytes later in its life (#974). Prepare writes the
 // record with no free text; a park later adds LastError and RepairReason at
@@ -220,7 +200,7 @@ func workspaceRoom(bc Breadcrumb) (int, error) {
 	widest.Phase = PhaseNeedsRepair
 	widest.Revision = math.MaxInt64
 	widest.Attempts = math.MaxInt64
-	widest.WindowID = widestWindowID
+	widest.WindowID = widestHcReviewID
 	widest.RepairReason = strings.Repeat("r", breadcrumbTextMaxBytes)
 	widest.LastError = strings.Repeat("e", breadcrumbTextMaxBytes)
 	widest.LastAttempt = time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC)
@@ -248,7 +228,7 @@ func workspaceRoom(bc Breadcrumb) (int, error) {
 //
 // Compare-and-write: expectNewRecord requires an absent destination; a
 // positive expectRevision requires a version-2 record at exactly that
-// revision; expectLegacyRecord requires a legacy record. An ABSENT destination
+// revision. An ABSENT destination
 // against a positive expectRevision is a mismatch, not a create — a record a
 // peer tore down between our read and our write must not be resurrected.
 func writeRecordAtomic(rfs recordFS, dir, name string, data []byte, expectRevision int) error {
@@ -348,13 +328,6 @@ func checkRecordRevision(rfs recordFS, dest string, expect int) error {
 	bc, err := decodeBreadcrumb(data)
 	if err != nil {
 		return fmt.Errorf("re-read record %s before writing: %w", termsafe.QuotePath(dest), err)
-	}
-	if expect == expectLegacyRecord {
-		if bc.Version != 0 {
-			return fmt.Errorf("%w: expected a legacy record at %s, found version %d",
-				errRecordRevisionMismatch, termsafe.QuotePath(dest), bc.Version)
-		}
-		return nil
 	}
 	if bc.Version == 0 || bc.Revision != expect {
 		return fmt.Errorf("%w: %s", errRecordRevisionMismatch, termsafe.QuotePath(dest))

@@ -48,11 +48,10 @@ func reviewWindowTokenVarsToEmpty(host string) []string {
 }
 
 // pinReviewWindowEnv applies the gh pin to a review window's environment
-// entries (`KEY=VALUE`, as tmux new-window -e takes them). It drops any entry
+// entries (`KEY=VALUE`). It drops any entry
 // env already carries for a variable it sets, then sets every variable
 // reviewWindowTokenVarsToEmpty names to empty, and on a host other than
-// github.com also sets GH_HOST=host. tmux new-window cannot unset a variable,
-// and an empty value overrides whatever the tmux server's environment held;
+// github.com also sets GH_HOST=host. An empty value overrides whatever the review would otherwise inherit;
 // gh treats an empty token variable as unset.
 //
 // On github.com GH_HOST is left alone. The allowed gh reads name

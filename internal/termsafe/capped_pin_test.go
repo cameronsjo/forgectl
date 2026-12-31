@@ -66,8 +66,13 @@ var uncappedAllowlist = map[string]struct {
 	"internal/cli/workflow.go:printPlan":             {2, "workflow run --dry-run is the review before blessing (#782): the plan's name and version print whole"},
 	"internal/cli/workflow.go:printField":            {1, "workflow run --dry-run is the review before blessing (#782): cmd, repo, ref and every other step field print whole"},
 	"internal/cli/workflow.go:quoteEach":             {1, "workflow run --dry-run is the review before blessing (#782, #816): args and globs print whole, each quoted"},
-	"internal/cli/resume.go:resumeSessionWith":       {2, "resume --dry-run's exec line is the review of what resume would run (#782's rule): the binary and argv print whole"},
+	"internal/cli/resume.go:resumeSessionWith":       {1, "resume --dry-run's exec line is the review of what resume would run (#782's rule): the binary and argv print whole, each item shell-quoted (QuoteArgv)"},
+	"internal/cli/resume_herdr.go:openInHerdr":       {2, "the tab dry run and the by-hand command after a failed tab (#782's rule): a cut or unquoted argv would not run as printed; each item is shell-quoted (QuoteArgv)"},
 	"internal/cli/resume_hooks.go:printHooksPreview": {1, "the hooks preview names the hook commands that would fire (#782's rule): each prints whole"},
+	"internal/cli/schedule.go:scheduleCommandLine":   {1, "schedule list and import show the argv a job runs unattended (#782's rule): it prints whole, each item shell-quoted (QuoteArgv)"},
+	"internal/cli/schedule.go:printSafeLines":        {1, "the lines around that argv, the config block import prints to paste, and the agent files install --dry-run would write (#782's rule): each prints whole"},
+
+	"internal/schedule/import.go:Importer.SwitchOff": {1, "the launchctl command import gives to run by hand prints whole, shell-quoted (QuoteArgv): a cut would unload something else or nothing"},
 
 	// Whole paths (#832): QuotePathIfUnsafe leaves an ordinary path verbatim
 	// and escapes the rest uncut. pr list, findings and queue print columns a
@@ -75,10 +80,11 @@ var uncappedAllowlist = map[string]struct {
 	"internal/cli/pr.go:newPrListCmd":                  {1, "pr list field 3 is fed to pr teardown (#832): a cut would rewrite the path"},
 	"internal/cli/pr_findings.go:newPrFindingsListCmd": {1, "findings list rows are tab-separated for scripts (#832): a cut would rewrite the path"},
 	"internal/cli/pr_findings.go:runPrFindingsCleanup": {2, "pruned/reclaimed paths are one per line for scripts (#832): a cut would rewrite the path"},
-	"internal/cli/pr_queue.go:newPrQueueCmd":           {1, "queue rows are tab-separated for scripts (#832): a cut would rewrite the path"},
 	"internal/cli/pr_repair.go:writePruneHuman":        {2, "prune's rows, --dry-run's included, name the set-aside records it unlinks and the log it rewrites; #832's design caps a path by default (QuotePath) and has a caller that must render the whole path quote it whole, and a path the operator approves destroying is one (#782)"},
 	"internal/cli/pr_repair.go:runRepairHistory":       {1, "a history row's record path is the recovery pointer for what a repair moved or removed; #832's design caps a path by default (QuotePath) and has a caller that must render the whole path quote it whole, so a cut cannot point recovery at the wrong file"},
 	"internal/cli/pr_repair.go:writeRepairHuman":       {1, "names the record each repair --apply would act on, shown before the operator applies it; #832's design caps a path by default (QuotePath) and has a caller that must render the whole path quote it whole, and this is one (#782)"},
+
+	"internal/cli/pr_host_hc.go:hcReviewHost.Focus": {1, "pr attach on a finished review prints the review the operator asked to read, line by line, each escaped; a cut would hide part of a finding. hc's own history limit bounds it"},
 
 	"internal/cli/audit.go:auditShowPath": {1, "QuoteText only as a predicate (does quoting change the path?); what it prints is the raw path or the capped QuotePath"},
 
@@ -87,7 +93,7 @@ var uncappedAllowlist = map[string]struct {
 	"internal/tui/hub.go:capSafe":                {1, "per-rune escape pieces under capSafe's own maxRunes cap: one rune in, one escape out"},
 	"internal/tui/hub.go:tailSafe":               {1, "per-rune escape pieces under tailSafe's own maxRunes cap: one rune in, one escape out"},
 	"internal/tui/desk_model_unix.go:pagerLines": {1, "the v pager shows the bytes y runs and the l pager a run's log; a cut would hide part of either (the review behind M5). Input is bounded by Record (1 MiB, v) and LogTail (256 KiB, l), lines are soft-wrapped, never cut, and only the window's rows are drawn"},
-	"internal/tui/hub.go:displayToken":           {3, "the \"$ forgectl …\" echo (DisplayArgv) shows exactly the argv that will run (#782's rule); a cut would hide part of what runs"},
+	"internal/tui/hub.go:DisplayArgv":            {1, "the \"$ forgectl …\" echo (QuoteArgv) shows exactly the argv that will run (#782's rule); a cut would hide part of what runs"},
 	"internal/pr/repair.go:cappedRecordBytes":    {1, "escapes under its own byte cap (maxAuditRecordBytes, applied before and after); SafeLine is the escaping step, not the sink"},
 
 	// Review before trust (#782) in pr repair: the confirmation prompts, and
@@ -98,6 +104,8 @@ var uncappedAllowlist = map[string]struct {
 	"internal/pr/repair.go:rollbackPrompt":                 {3, "the rollback confirmation names the ref, clean room and record it removes; a cut would hide what is deleted"},
 	"internal/pr/repair.go:setAsidePrompt":                 {1, "the set-aside confirmation names the record it renames; a path the operator approves acting on is never cut"},
 	"internal/pr/repair.go:Client.repairRollbackLocked":    {2, "the refusals name the clean room --yes would remove, or the one to inspect by hand; whole like the prompt"},
+	"internal/pr/hostid.go:olderReviewRefusal":             {2, "the refusal names the record and workspace the operator is to delete by hand; a cut path would name something else"},
+	"internal/pr/repair.go:windowListUnreadable":           {1, "the refusal names the record the operator is to delete by hand; a cut path would name something else"},
 	"internal/pr/repair.go:Client.repairUndecodableLocked": {1, "the non-TTY refusal names the record --yes would set aside, whole like the prompt it stands in for"},
 }
 
@@ -141,7 +149,7 @@ var uncappedAllowlist = map[string]struct {
 // internal/cli renderPRTable; bind `f := termsafe.SafeLine` in
 // writeDrainHuman and print through f; add a second SafeLine use in
 // writeK8sSafeLines (over its allowlisted count); cap the y.go history line
-// (its entry goes stale); print a tmux window name in internal/tmux through
+// (its entry goes stale); print a review name in internal/pr through
 // termsafe.SafeLine; call SafeLineMax with a 1<<62 cap in internal/tui.
 func TestTextPrintersUseCappedHelpers(t *testing.T) {
 	root, err := filepath.Abs(filepath.Join("..", ".."))
@@ -202,7 +210,7 @@ func TestTextPrintersUseCappedHelpers(t *testing.T) {
 			t.Errorf("%s/%s imports termsafe but builds for none of %v with cgo on or off (another GOOS, or a build tag), so the pin never reads it; add its GOOS to pinGOOS or drop the constraint", rel, name, pinGOOS)
 		}
 	}
-	for _, want := range []string{"internal/cli", "internal/tui", "internal/pr", "internal/tmux"} {
+	for _, want := range []string{"internal/cli", "internal/tui", "internal/pr"} {
 		if !scanned[want] {
 			t.Fatalf("%s was not scanned; the walk is broken, not the package clean", want)
 		}

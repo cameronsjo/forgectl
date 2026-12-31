@@ -1182,7 +1182,7 @@ func (c *Client) Restore(_ context.Context, moves []Move) error {
 		//
 		// Hide runs before the review, on content that must survive; failing
 		// loud there costs nothing. Restore runs inside discard, which returns
-		// on error BEFORE sandbox.Teardown, the tmux kill, and the breadcrumb
+		// on error BEFORE sandbox.Teardown, ending the review, and the breadcrumb
 		// delete. Refusing here would trade a harmless overwrite — inside a
 		// directory os.RemoveAll'd two statements later — for a permanently
 		// stuck session: the workspace stays on disk holding fetched content,

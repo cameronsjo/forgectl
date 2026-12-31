@@ -11,7 +11,7 @@ import (
 )
 
 // Phase is the durable lifecycle state of one review-session record. It is
-// what the record SAYS; whether a tmux window actually exists is observed
+// what the record SAYS; whether the review is still on its host is observed
 // separately (WindowsLive) and rendered beside it, never folded into it.
 //
 // A legacy record (no version field) has no phase. Every consumer that needs
@@ -20,14 +20,17 @@ import (
 type Phase string
 
 const (
-	// PhaseQueued is intent only: no workspace, no slot, waiting for a drainer.
+	// PhaseQueued is a record an older build wrote for a review it deferred.
+	// Nothing writes or starts one now. It holds no slot and blocks no launch:
+	// launching the same ref replaces it, and `pr teardown` discards it.
 	PhaseQueued Phase = "queued"
 	// PhasePreparing is a reserved slot with the clone in flight.
 	PhasePreparing Phase = "preparing"
 	// PhasePrepared has a live workspace and no launch yet.
 	PhasePrepared Phase = "prepared"
-	// PhaseLaunching is fsynced BEFORE tmux new-window, so a crash between the
-	// two leaves a record that says exactly where it died.
+	// PhaseLaunching is fsynced BEFORE the host is asked to start anything, and
+	// holds the identity the host will be asked for, so a crash between the two
+	// leaves a record that says exactly where it died.
 	PhaseLaunching Phase = "launching"
 	// PhaseActive carries a validated native window identity.
 	PhaseActive Phase = "active"
@@ -87,12 +90,10 @@ const anyPhase Phase = ""
 
 // errLegacyRecordNoTransition refuses to move a record that predates phases.
 // A legacy record carries no revision, so there is nothing to compare and
-// write against; the ways out are `pr teardown` (which converts it to a v2
-// needs-repair record when it has to park it, forgectl#696) and
-// `pr repair --adopt-window`, which converts it to active.
+// write against. Its review was started in tmux, so no verb acts on it either
+// (olderReviewRefusal).
 var errLegacyRecordNoTransition = errors.New(
-	"this is a legacy session record with no phase; it accepts no transition — " +
-		"settle it with 'forgectl pr repair <breadcrumb> --apply --adopt-window' or discard it with 'forgectl pr teardown <breadcrumb>'")
+	"this is a legacy session record with no phase; it accepts no transition")
 
 // transition moves the record at path from one phase to the next under the
 // lifecycle lock.
@@ -218,17 +219,26 @@ func (c *Client) assertDirectSessionsDirEntry(path string) error {
 // markNeedsRepair parks the record at path in needs-repair with the reason
 // written at the throw site — the state a transition enters when it could not
 // prove its own outcome. It accepts any current phase by design.
-func (c *Client) markNeedsRepair(ctx context.Context, path, reason string) error {
+//
+// at is what the caller knows about where the review is. When it names
+// herdr-core its identity replaces the record's, and an empty one there says
+// the launch proved it started nothing. The zero value leaves the record's
+// identity alone: without it the next teardown would have nothing to look for,
+// read the review as gone, and remove the record and workspace of one that is
+// still running.
+func (c *Client) markNeedsRepair(ctx context.Context, path, reason string, at reviewAt) error {
 	return c.withLifecycleLock(ctx, "repair-mark", func() error {
-		return c.markNeedsRepairLocked(path, reason)
+		return c.markNeedsRepairLocked(path, reason, at)
 	})
 }
 
 // markNeedsRepairLocked is markNeedsRepair's core for a lock holder.
-func (c *Client) markNeedsRepairLocked(path, reason string) error {
+func (c *Client) markNeedsRepairLocked(path, reason string, at reviewAt) error {
 	return c.transitionLocked(path, anyPhase, PhaseNeedsRepair, func(bc *Breadcrumb) error {
 		bc.RepairReason = breadcrumbText(reason)
-		bc.WindowID = ""
+		if at.terminalHost != "" && at.terminalHost == bc.TerminalHost {
+			bc.WindowID = at.id
+		}
 		return nil
 	})
 }

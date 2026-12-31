@@ -102,9 +102,14 @@ func mailUsage(err error) error {
 func newSurfaceSendCmd(deps module.Deps) *cobra.Command {
 	var (
 		priority string
+		text     string
+		file     string
 		watch    bool
 		asJSON   bool
 	)
+	hasFlagBody := func(cmd *cobra.Command) bool {
+		return cmd.Flags().Changed("text") || cmd.Flags().Changed("file")
+	}
 	cmd := &cobra.Command{
 		Use:   "send <to> <text|@file|->",
 		Short: "Send a message to the coordinator or a worker, whatever harness it runs",
@@ -113,6 +118,10 @@ a Claude Code worker through its inbox socket, a Codex worker through
 codex queue, a pi worker through the forgectl extension.
 
 The text is the second argument, @path to read a file, or - for stdin.
+--text is never read as a file or stdin, so use it for text that may start
+with @ or a dash. --file reads a file, or - for stdin. Each replaces the
+second argument.
+
 The sender is $FORGECTL_WORKER in a worker forgectl launched, else the
 coordinator. Workers message the coordinator and the coordinator messages
 any worker.
@@ -120,18 +129,50 @@ any worker.
 The recipient sees a header saying the text came from another agent, not
 the operator, so it can never approve anything.
 
-send first retries anything already queued. A message the recipient's
-harness cannot take yet stays queued and later verbs retry it.
+"sent" means the recipient's harness took the message. It does not mean the
+agent read it, and forgectl cannot tell:
 
-Exit codes: 0 sent, 75 queued (not delivered yet; a later verb retries
-it), 1 failed (a delivery that failed for good, a rate limit, a duplicate),
-2 usage (a bad call, an unknown or malformed name, no ledger here, an
-empty or oversized body), 4 refused (worker-to-worker messages are off).
+  claude  may hold the message for approval in its own window, or drop it,
+          and reports neither. A bypass-mode session holds it unless its
+          settings have crossSessionInbound set to "accept".
+  codex   stores a message for a thread whose TUI has quit, and delivers it
+          when the thread is resumed.
+  pi      its forgectl extension accepted the message; pi may not have
+          read it yet.
+
+So do not resend a sent message only because no answer came. Ask for a reply
+in the text if you need to know. A coordinator can also look at a worker's
+screen with forgectl surface read <name>.
+
+send first retries anything already queued. A message the recipient's
+harness cannot take yet stays queued and later verbs retry it. So does one
+for a Codex worker that may have moved to another thread, as /new does,
+until a turn ends on the thread forgectl knows. If the worker did move,
+relaunch it and resend: a relaunch fails what was queued for the old one.
+
+Delivery is at least once. If forgectl hands a message over and then cannot
+record that (a full disk, a kill), the message is still queued and a later
+verb delivers it again, with the same id in its header.
+
+Exit codes: 0 sent (taken by the harness, not proof it was read),
+75 queued (not delivered yet; a later verb retries it), 1 failed (a delivery
+that failed for good, a rate limit, a duplicate), 2 usage (a bad
+call, an unknown or malformed name, no ledger here, an empty or oversized
+body), 4 refused (worker-to-worker messages are off).
 A --watch that does not register is a warning on stderr, not a new code.`,
 		Example: `  forgectl surface send coordinator "tests pass on the branch"
-  forgectl surface send pi-2 @notes.md --priority later
+  forgectl surface send coordinator --text '@alice asked for a rebase'
+  forgectl surface send pi-2 --file notes.md --priority later
   git diff | forgectl surface send codex-1 - --watch`,
-		Args: cobra.ExactArgs(2),
+		Args: func(cmd *cobra.Command, args []string) error {
+			if !hasFlagBody(cmd) {
+				return cobra.ExactArgs(2)(cmd, args)
+			}
+			if len(args) == 2 || (cmd.Flags().Changed("text") && cmd.Flags().Changed("file")) {
+				return errors.New("give the message once: as the second argument, --text or --file")
+			}
+			return cobra.ExactArgs(1)(cmd, args)
+		},
 		// A refusal or a queued exit is an outcome, not a usage mistake, and
 		// --json must stay the only thing on stdout.
 		SilenceUsage: true,
@@ -140,10 +181,24 @@ A --watch that does not register is a warning on stderr, not a new code.`,
 			if err != nil {
 				return mailUsage(err)
 			}
-			return runSurfaceSend(cmd, deps, os.Getenv, args[0], args[1], pri, watch, asJSON)
+			var body string
+			switch {
+			case cmd.Flags().Changed("text"):
+				body = text
+			case cmd.Flags().Changed("file"):
+				body, err = readMailFile(file, cmd.InOrStdin())
+			default:
+				body, err = readMailBody(args[1], cmd.InOrStdin())
+			}
+			if err != nil {
+				return mailUsage(err)
+			}
+			return runSurfaceSend(cmd, deps, os.Getenv, args[0], body, pri, watch, asJSON)
 		},
 	}
 	cmd.Flags().StringVar(&priority, "priority", "next", "where it lands in the recipient's queue: now, next or later")
+	cmd.Flags().StringVar(&text, "text", "", "the message, never read as a file or stdin (a leading @ or - is text)")
+	cmd.Flags().StringVar(&file, "file", "", "read the message from this file, or - for stdin")
 	cmd.Flags().BoolVar(&watch, "watch", false, "also get one notice from forgectl when the recipient next goes idle")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the result as JSON")
 	return cmd
@@ -158,11 +213,7 @@ type sendResult struct {
 	Watching bool   `json:"watching,omitempty"`
 }
 
-func runSurfaceSend(cmd *cobra.Command, deps module.Deps, getenv func(string) string, to, source string, pri mail.Priority, watch, asJSON bool) error {
-	body, err := readMailBody(source, cmd.InOrStdin())
-	if err != nil {
-		return mailUsage(err)
-	}
+func runSurfaceSend(cmd *cobra.Command, deps module.Deps, getenv func(string) string, to, body string, pri mail.Priority, watch, asJSON bool) error {
 	sess, err := openMailSession(deps, getenv)
 	if err != nil {
 		return mailError(err)
@@ -219,21 +270,28 @@ func runSurfaceSend(cmd *cobra.Command, deps module.Deps, getenv func(string) st
 }
 
 // readMailBody resolves send's second argument: literal text, @path, or - for
-// stdin. Reads stop at maxBodyInput; the policy cap does the refusing.
+// stdin.
 func readMailBody(source string, stdin io.Reader) (string, error) {
-	var r io.Reader
 	switch {
 	case source == "-":
-		r = stdin
+		return readMailFile("-", stdin)
 	case strings.HasPrefix(source, "@") && len(source) > 1:
-		f, err := os.Open(source[1:])
+		return readMailFile(source[1:], stdin)
+	}
+	return source, nil
+}
+
+// readMailFile reads a message from path, or from stdin for -. Reads stop at
+// maxBodyInput; the policy cap does the refusing.
+func readMailFile(path string, stdin io.Reader) (string, error) {
+	r := stdin
+	if path != "-" {
+		f, err := os.Open(path) //nolint:gosec // G304: the caller names the file to send
 		if err != nil {
 			return "", err
 		}
 		defer func() { _ = f.Close() }()
 		r = f
-	default:
-		return source, nil
 	}
 	data, err := io.ReadAll(io.LimitReader(r, maxBodyInput+1))
 	if err != nil {
@@ -256,6 +314,15 @@ func newSurfaceInboxCmd(deps module.Deps) *cobra.Command {
 		Long: `inbox lists the messages in this coordinator's ledger that a name sent
 or received, oldest first, with each one's status: queued, sent, failed or
 expired. The name defaults to the caller; --all lists every message.
+
+  queued   the harness has not taken it yet; a later verb retries it
+  sent     the harness took it. Not proof the agent read it: Claude Code can
+           hold or drop a message, and Codex keeps one for a TUI that quit
+  failed   it will not be retried
+  expired  it stayed queued too long; forgectl queues its sender a notice
+
+--json's detail says how a sent message was handed over, and what its
+harness does not report.
 
 It only reads. Run flush, or any send, to retry what is queued.`,
 		Args:         cobra.MaximumNArgs(1),
@@ -371,7 +438,8 @@ func newSurfaceFlushCmd(deps module.Deps) *cobra.Command {
 		Long: `flush retries every queued message whose backoff has passed, fails
 one that reached its attempt cap, and expires one older than the TTL,
 sending its sender a notice. There is no daemon: send, event and flush
-are what move the queue.
+are what move the queue. Its sent count is messages a harness took, not
+messages read (see forgectl surface send --help).
 
 Exit 0 means the flush ran. A message still queued afterwards is counted,
 not an error.`,
@@ -425,16 +493,30 @@ func newSurfaceEventCmd(deps module.Deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "event --harness claude|codex|pi [payload]",
 		Short: "Record a worker's turn boundary (called by harness hooks)",
-		Long: `event is what each harness's own turn hook runs: Claude Code's Stop and
-UserPromptSubmit hooks, Codex's notify program, and the forgectl pi
-extension. It records the worker's state, a Codex thread id, sends the
-one-shot --watch notices, and flushes the queue when the worker goes idle.
+		Long: `event is what each harness's own turn hook runs: Claude Code's Stop,
+UserPromptSubmit, StopFailure and Notification hooks, Codex's notify program, and the forgectl pi
+extension. surface launch sets the Claude Code hooks on a worker it starts
+from a Claude session; nothing sets the other two yet. It records the
+worker's state, a Codex thread id or a Claude worker's inbox socket, sends
+the one-shot --watch notices, and flushes the queue when the worker goes
+idle. The harness waits for it, so that flush sends notices first and starts
+no delivery after 5 seconds; the rest stays queued. An event from an earlier
+worker of the same name is ignored.
+
+It also writes the worker's transition to the event feed of the session that
+launched it (forgectl events feed): worker.done when the turn's final
+message ends with a new REPORT line or its last paragraph starts with one,
+worker.idle when a turn ends without one, and worker.blocked when a dialog waits or an API error
+ended the turn. A transition whose feed write failed is written by the next
+event or the worker's exit.
 
   claude  reads the hook's JSON from stdin (or the payload argument)
   codex   reads the notify JSON codex passes as the last argument
   pi      takes --state idle|busy|waiting
 
-A payload that is not a turn boundary is ignored. event prints nothing
+A payload that is not a turn boundary is ignored. A Codex turn on a thread
+other than the worker's marks the worker detached, which holds messages to
+it, and is otherwise ignored. event prints nothing
 without --json, because Claude Code adds a UserPromptSubmit hook's stdout
 to the prompt. It exits 0 or 1, never 2: exit 2 from a Claude Code hook
 blocks the stop or erases the prompt.`,
@@ -468,6 +550,7 @@ func runSurfaceEvent(cmd *cobra.Command, deps module.Deps, getenv func(string) s
 	var (
 		st       mail.WorkerState
 		threadID string
+		report   string
 		parseErr error
 	)
 	switch mail.Harness(harness) {
@@ -489,6 +572,9 @@ func runSurfaceEvent(cmd *cobra.Command, deps module.Deps, getenv func(string) s
 			st, parseErr = mail.ParseClaudeHook(data)
 		} else {
 			st, threadID, parseErr = mail.ParseCodexNotify(data)
+		}
+		if parseErr == nil && st == mail.StateIdle {
+			report = mail.ReportMarker(data)
 		}
 	case mail.HarnessPi:
 		if payload != "" {
@@ -521,7 +607,18 @@ func runSurfaceEvent(cmd *cobra.Command, deps module.Deps, getenv func(string) s
 	if err != nil {
 		return termsafe.Error(err)
 	}
-	notified, err := sess.svc.ApplyEvent(cmd.Context(), mail.Event{Worker: self, State: st, ThreadID: threadID})
+	ev := mail.Event{Worker: self, State: st, ThreadID: threadID, Launch: getenv(mail.EnvLaunch), Report: report}
+	if mail.Harness(harness) == mail.HarnessClaude {
+		ev.Socket = mail.ClaudeSocket(getenv)
+	}
+	var feedErr error
+	sess.svc.Transition = workerTransition
+	sess.svc.Recorded = func(after mail.Worker) { feedErr = writeOwedEvents(sess.ledger, after) }
+	notified, err := sess.svc.ApplyEvent(cmd.Context(), ev)
+	// A feed that could not be written fails the event only now, once the
+	// mail has moved. RecordWorker waits a few seconds at most, and what it
+	// did not write stays owed for the next event.
+	err = errors.Join(err, feedErr)
 	if errors.Is(err, mail.ErrNotTurnEvent) {
 		if asJSON {
 			return writeJSON(cmd.OutOrStdout(), eventResult{Ignored: err.Error()})

@@ -39,12 +39,12 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -165,21 +165,31 @@ func kindOfFile(file string) (name string, kind Kind, ok bool) {
 }
 
 var (
-	nameRe = regexp.MustCompile(`^[0-9]+-[A-Za-z0-9][A-Za-z0-9._-]{0,95}$`)
+	nameRe = lazyregexp.New(`^[0-9]+-[A-Za-z0-9][A-Za-z0-9._-]{0,95}$`)
 	// legacyNameRe is the display-only shape of an old done/ log's name:
 	// "37b-cleanup" or "operator-grow", with no NN- number.
-	legacyNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$`)
-	stemRe       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	legacyNameRe = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$`)
+	stemRe       = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 )
 
-var sha256Re = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var sha256Re = lazyregexp.New(`^[0-9a-f]{64}$`)
+
+// lineCount is how many lines data has, as an editor counts them: a last
+// line with no newline counts, and empty data has none.
+func lineCount(data []byte) *int {
+	n := bytes.Count(data, []byte("\n"))
+	if len(data) > 0 && data[len(data)-1] != '\n' {
+		n++
+	}
+	return &n
+}
 
 // ValidSHA256 reports whether s is a full sha256 as the desk writes it: 64
 // lowercase hex characters. A meta file is untrusted input; a hash of any
 // other shape is never shown or compared.
 func ValidSHA256(s string) bool { return sha256Re.MatchString(s) }
 
-var sessionRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+var sessionRe = lazyregexp.New(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 // maxStagingFolder caps a recorded staging folder, in bytes: a path longer
 // than any the OS hands back from getcwd is not one.
@@ -415,6 +425,12 @@ type Meta struct {
 	// the item as changed, beside SHA256, the hash it was queued at. Shown
 	// only after ValidSHA256, like every hash read back from meta.
 	ChangedSHA256 string `json:"changed_sha256,omitempty"`
+	// Lines is how many lines the item had when its hash was fixed, and
+	// ChangedLines how many it had when it was skipped as changed: the queued
+	// bytes are not kept, so the counts are all that says how it changed. Both
+	// are absent from a meta written before the fields existed.
+	Lines        *int `json:"lines,omitempty"`
+	ChangedLines *int `json:"changed_lines,omitempty"`
 	// SkipNote is the operator's own one-line reason, from `desk skip
 	// --reason`. Untrusted text: render it through termsafe.
 	SkipNote string `json:"skip_note,omitempty"`

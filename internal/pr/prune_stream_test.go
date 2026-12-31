@@ -273,7 +273,7 @@ func TestPrune_ALargeLogCompactsToTheLegacyBytes(t *testing.T) {
 	if testing.Short() {
 		t.Skip("200k-line log")
 	}
-	c := pruneClient(t, repairRunner(nil))
+	c := pruneClient(t, capRunner())
 	old := time.Now().UTC().Add(-200 * 24 * time.Hour)
 	recent := time.Now().UTC().Add(-time.Hour)
 
@@ -370,7 +370,7 @@ func TestRewriteRepairLog_ALogThatChangesBetweenThePassesRefuses(t *testing.T) {
 
 	// The same refusal through the atomic writer leaves the old log in place
 	// and no temp file behind.
-	c := pruneClient(t, repairRunner(nil))
+	c := pruneClient(t, capRunner())
 	if err := os.WriteFile(c.repairLogPath(), changed, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -556,7 +556,7 @@ func TestOverLongBound_MatchesReadRepairLogTail(t *testing.T) {
 					if terminated {
 						data = append(data, '\n')
 					}
-					c := pruneClient(t, repairRunner(nil))
+					c := pruneClient(t, capRunner())
 					if err := os.WriteFile(c.repairLogPath(), data, 0o600); err != nil {
 						t.Fatal(err)
 					}

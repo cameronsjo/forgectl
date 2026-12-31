@@ -41,7 +41,20 @@ type Session struct {
 	// always the EFFECTIVE value (EffectiveProvenance applied), never the raw
 	// declaration, so nothing downstream has to remember to normalize it.
 	Provenance ReviewProvenance
+
+	// windowID is the host identity the record held when loadSession read it
+	// (Breadcrumb.WindowID), or the one Launch is about to record, for the host
+	// to find or start the review with. It is "" for a record that holds none.
+	windowID string
+	// terminalHost is Breadcrumb.TerminalHost.
+	terminalHost string
+	// phase is the record's phase when it was loaded, "" for a session this
+	// process prepared.
+	phase Phase
 }
+
+// at is where the session's record says its review is.
+func (s Session) at() reviewAt { return placeOf(s.terminalHost, s.windowID, s.phase) }
 
 // PrepareOpts are the knobs for one Prepare call.
 type PrepareOpts struct {
@@ -102,6 +115,15 @@ func (c *Client) Prepare(ctx context.Context, ref Ref, opts PrepareOpts) (Sessio
 	if err := CheckAgentForReview(opts.Agent, provenance); err != nil {
 		return Session{}, err
 	}
+	// The same goes for a credential store whose links cannot be denied: say so
+	// before the clone, and in a dry run.
+	host, _, err := c.prHost(ref)
+	if err != nil {
+		return Session{}, err
+	}
+	if _, err := reviewDeniedReads(host); err != nil {
+		return Session{}, err
+	}
 	slog.Debug("Preparing to set up clean-room review.", "ref", ref.String(), "dryRun", opts.DryRun)
 
 	view, err := c.viewPR(ctx, ref)
@@ -138,10 +160,6 @@ func (c *Client) Prepare(ctx context.Context, ref Ref, opts PrepareOpts) (Sessio
 		return Session{}, errors.New("PR head repo reported by gh is outside the allowed owner/repo charset")
 	}
 	// The clone comes from the PR's own host, the one viewPR just asked.
-	host, _, err := c.prHost(ref)
-	if err != nil {
-		return Session{}, err
-	}
 	repoURL := "https://" + host + "/" + headOwner + "/" + headName
 	if err := sandbox.RejectOptionLike("ref", view.HeadRefName); err != nil {
 		return Session{}, err
@@ -171,9 +189,10 @@ func (c *Client) Prepare(ctx context.Context, ref Ref, opts PrepareOpts) (Sessio
 		Provenance: provenance.persisted(),
 		// Local stays false: this is a remote PR. The zero value is the
 		// deliberate answer here, not an omission.
-		Version:  breadcrumbVersion,
-		Phase:    PhasePrepared,
-		Revision: 1,
+		Version:      breadcrumbVersion,
+		Phase:        PhasePrepared,
+		Revision:     1,
+		TerminalHost: terminalHostHc,
 	}
 	path, createdAt, err := c.recordPrepared(ctx, ref, bc, opts.RecordPath)
 	if err != nil {
@@ -371,61 +390,5 @@ func (c *Client) ResolveLocalHead(ctx context.Context, path string) (Ref, string
 // (discover.go); the single-ref launch paths in internal/cli reach it through
 // here, so a transient `gh` or clone failure costs a retry rather than a slot.
 func (c *Client) ParkFailedReservation(ctx context.Context, recordPath, reason string) error {
-	return c.markNeedsRepair(ctx, recordPath, reason)
-}
-
-// Queue writes a `queued` v2 record for ref under the lifecycle lock: intent
-// only, no workspace, no slot, waiting for `forgectl pr drain` (#473). It
-// dedups against every phase but needs-repair — naming the existing record,
-// exactly as reserve does — and it refuses a local ref: PrepareLocal never
-// persists FindingsDir (session.go's own Session.FindingsDir doc) and Launch
-// refuses a reloaded local session, so a queued local review could never
-// launch; queuing one would be a promise this build cannot keep.
-func (c *Client) Queue(ctx context.Context, ref Ref, opts PrepareOpts) (string, error) {
-	if ref.IsLocal() {
-		return "", errors.New("local reviews cannot be queued: a local session's findings directory is never " +
-			"persisted and a reloaded local session refuses to launch — review it now with 'forgectl pr local', not later")
-	}
-	var path string
-	err := c.withLifecycleLock(ctx, "queue", func() error {
-		p, err := c.queueLocked(ref, opts)
-		path = p
-		return err
-	})
-	return path, err
-}
-
-// queueLocked is Queue's core for a caller already holding the lifecycle
-// lock.
-func (c *Client) queueLocked(ref Ref, opts PrepareOpts) (string, error) {
-	summaries, unreadable, err := c.listLocked()
-	if err != nil {
-		return "", err
-	}
-	if len(unreadable) > 0 {
-		return "", fmt.Errorf("%d session record(s) could not be read, so a duplicate queue entry could not be ruled out — "+
-			"settle them with 'forgectl pr repair' before queuing", len(unreadable))
-	}
-	if existing, ok := recordForRef(summaries, ref); ok {
-		slog.Error("Refusing to queue a review: the ref already has a session record.",
-			"ref", ref.String(), "path", existing.Path(), "phase", string(existing.Phase()))
-		return "", duplicateRecordRefusal(ref, existing)
-	}
-	bc := Breadcrumb{
-		Ref:        ref.String(),
-		Host:       c.recordHost(ref),
-		Agent:      opts.Agent,
-		CreatedAt:  time.Now().UTC(),
-		Local:      ref.IsLocal(),
-		Provenance: EffectiveProvenance(ref, opts.Provenance).persisted(),
-		Version:    breadcrumbVersion,
-		Phase:      PhaseQueued,
-		Revision:   1,
-	}
-	path, err := writeBreadcrumbFS(c.fs, c.sessionsDir, ref, bc)
-	if err != nil {
-		return "", err
-	}
-	slog.Info("Successfully queued a review for the drainer.", "ref", ref.String(), "path", path)
-	return path, nil
+	return c.markNeedsRepair(ctx, recordPath, reason, reviewAt{})
 }

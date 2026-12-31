@@ -18,7 +18,7 @@ import (
 )
 
 // eventsModule declares `events`: the event log of the PRs Claude Code
-// sessions watch. The poller turns GitHub changes into typed events; the c3
+// sessions watch and the workers they launch. The poller turns GitHub changes into typed events; the c3
 // mod reads a session's feed, and cadence-hooks reads a PR's last snapshot.
 // See docs/commands/events.md.
 var eventsModule = module.Manifest{
@@ -46,16 +46,16 @@ func newEventsCmd(deps module.Deps) *cobra.Command {
 		Use:   "events",
 		Short: "Event log of the PRs your sessions watch",
 		Long: `events turns changes on watched pull requests into typed events, so a
-Claude Code session hears about them without polling.
+Claude Code session hears about them without polling. A session that launched
+workers also gets worker.done, worker.blocked and worker.idle for them.
 
-  forgectl events watch --session ID <pr>...    a session watches PRs
-  forgectl events unwatch --session ID [<pr>...] stop (every PR when none named)
+  forgectl events watch --session ID <pr>...     a session watches PRs
   forgectl events poll [--once] [--interval 90s] read each watched PR, record changes
   forgectl events feed --session ID [--since N] a session's events after N
   forgectl events state <pr>                    a PR's last snapshot
 
 A <pr> is owner/repo#N or a github.com pull request URL. Events carry ids,
-states, SHAs and counts only, never a title, body or comment. A merged or
+states, SHAs, counts and worker names only, never a title, body or comment. A merged or
 closed PR comes off every watch list once its event is written.`,
 		Args:          safeRootArgs,
 		RunE:          showRootHelp,
@@ -63,7 +63,7 @@ closed PR comes off every watch list once its event is written.`,
 		SilenceErrors: true,
 	}
 	cmd.SuggestionsMinimumDistance = 2
-	cmd.AddCommand(newEventsWatchCmd(), newEventsUnwatchCmd(), newEventsPollCmd(deps), newEventsFeedCmd(), newEventsStateCmd())
+	cmd.AddCommand(newEventsWatchCmd(), newEventsPollCmd(deps), newEventsFeedCmd(), newEventsStateCmd())
 	return cmd
 }
 
@@ -117,36 +117,6 @@ func newEventsWatchCmd() *cobra.Command {
 	return cmd
 }
 
-func newEventsUnwatchCmd() *cobra.Command {
-	var session string
-	var asJSON bool
-	cmd := &cobra.Command{
-		Use:          "unwatch --session ID [<pr>...]",
-		Short:        "Stop watching PRs (all of them when none are named)",
-		SilenceUsage: true,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := sessionFlag(session); err != nil {
-				return err
-			}
-			refs, err := parseRefs(args)
-			if err != nil {
-				return err
-			}
-			st, err := eventsStore()
-			if err != nil {
-				return err
-			}
-			if err := st.Unwatch(session, refs); err != nil {
-				return err
-			}
-			return printWatching(cmd.OutOrStdout(), st, session, asJSON)
-		},
-	}
-	cmd.Flags().StringVar(&session, "session", "", "the Claude Code session id (required)")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "print the session's watch list as JSON")
-	return cmd
-}
-
 func printWatching(out io.Writer, st *events.Store, session string, asJSON bool) error {
 	w, err := st.Watched()
 	if err != nil {
@@ -181,7 +151,7 @@ func newEventsPollCmd(deps module.Deps) *cobra.Command {
 records an event for each change: a push, checks finishing, a new
 cadence-review marker at the head, draft to ready, the CITL label, a merge or
 a close. Without --once it polls every --interval (at least 30s) until
-interrupted; run it under launchd or a tmux pane. Each poll prints one line
+interrupted; run it under launchd or in its own terminal. Each poll prints one line
 per event, or with --json one object per poll: {"read", "skipped", "events"}.`,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,

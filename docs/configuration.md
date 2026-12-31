@@ -11,7 +11,7 @@ A `config.toml` that exists but does not parse is an error, not a fallback to de
 
 User workflow files share the same base: `<config dir>/workflows/<name>.workflow.toml`.
 
-`forgectl surface ready` can take its readiness predicates from `<config dir>/surface-ready.toml`. Without that file it uses the table built into the binary (`internal/herdr/ready/predicates.toml`). A file that exists replaces the built-in table whole, so start from a copy of it. It must be a regular file (not a symlink), not writable by group or others, and at most 64 KiB; anything else, or a file that does not parse, is an error rather than a fallback. Predicates are never read from a repo or worktree.
+`forgectl surface ready` can take its readiness predicates from `<config dir>/surface-ready.toml`. Without that file it uses the table built into the binary (`internal/surface/ready/predicates.toml`). A file that exists replaces the built-in table whole, so start from a copy of it. It must be a regular file (not a symlink), not writable by group or others, and at most 64 KiB; anything else, or a file that does not parse, is an error rather than a fallback. Predicates are never read from a repo or worktree.
 
 ```toml
 no_icons  = false   # use ASCII markers instead of Nerd Font glyphs
@@ -21,23 +21,21 @@ log_file  = ""      # "" = auto (daily-rotated file); "-" = stderr; or an explic
 
 `forgectl config` (alias `cfg`) prints **every** section of the config — the host scalars, `[launch]` and its `[launch.defaults]`, and every domain section down to the nested `[review.gitea]` — one dotted key per line, each marked `(set)` when the config file supplied it or `(default)` when it came from a built-in fallback.
 
-That marker is the point. Every section's zero value means "absent, built-in defaults apply", so a value alone cannot tell a key you never set from a key you misspelled. The command also lists **unrecognized keys** — anything in the file that bound to no field, which catches `probe_hostt` and a key filed under the wrong section — and surfaces the decode error from a malformed file instead of silently defaulting past it. Resolved values that differ from the stored ones (the `off` log level, the dated log path, the launch binary chosen by `FORGECTL_CLAUDE_BIN` > `binary_path` > `PATH`) print in their own labeled blocks.
+That marker is the point. Every section's zero value means "absent, built-in defaults apply", so a value alone cannot tell a key you never set from a key you misspelled. The command also lists **unrecognized keys** — anything in the file that bound to no field, which catches `probe_hostt` and a key filed under the wrong section — and surfaces the decode error from a malformed file instead of silently defaulting past it. Resolved values that differ from the stored ones (the `off` log level, the dated log path, the launch binary chosen by `FORGECTL_CLAUDE_BIN` > `binary_path` > `PATH`) print in their own labeled blocks. The `[launch] resolved` block shows the defaults profile `forgectl launch` reads from `config.toml`'s `[launch]` section (or built-in defaults when absent); `--json` carries the source as `launch_resolved.config_path` and `launch_resolved.config_note`, matching `launch which --json`.
 
 The settings an environment variable can supply print in one more block, as the verbs that read them resolve them, each with its source: `sessions.dsn` (`FORGECTL_SESSIONS_DSN` over the file; the value stays `(redacted)`), `bench.hearth_dir` and `bench.chronicle_dir` (the file over `HEARTH_DIR` and `CHRONICLE_DIR`), and `desk.dir` (`DESK_DIR`, `CLAUDE_DESK_DIR`, `XDG_STATE_HOME`, else `~/.local/state/forgectl/desk`). The source is the variable's name, `config`, `default`, `unset`, or `error` with the reason as the value (a relative `DESK_DIR`, say). `--json` carries it as `env_resolved: [{key, value, source}]`. The entries above still show what the file says, so with only `HEARTH_DIR` set, `bench.hearth_dir` reads `""` (default) there and the variable's value here.
 
 `sessions.dsn` renders as `(redacted)`; its `(set)`/`(default)` marker is the useful signal and a connection string can carry a password. `launch.defaults.env` and `proxy.profiles` render their **key names only** for the same reason — they hold arbitrary environment values or credential-bearing proxy URLs. `forgectl launch which` applies the same policy to the launch map. `proxy.launch_profile` is a profile **name**, not a value, so it renders plain while the profile it names stays redacted.
 
-Proxy values reach exactly two forgectl outputs, both purpose-built and neither a display surface: the `proxy use` shell protocol, and the environment of a harness started with `proxy.launch_profile` set — both described in the [proxy](commands/proxy.md) doc. Capture the shell protocol through the wrapper rather than displaying it. Note what the second one implies: a launched agent can read its own environment, so every proxy value is readable by the harness and anything it runs. A `forgectl pr` review window receives the same environment as tmux `-e KEY=VALUE` arguments, which any local user can read on the command line, so a launch profile whose proxy URL carries `user:pass@` is refused.
+Proxy values reach only the environment of a harness started with `proxy.launch_profile` set — never a display surface (`forgectl config`, `launch which`, or `--dry-run`). Note what that implies: a launched agent can read its own environment, so every proxy value is readable by the harness and anything it runs. A `forgectl pr` review receives the same values, so a launch profile whose proxy URL carries `user:pass@` is refused.
 
 `--json` emits the same information machine-readably and is the stable surface — the human rendering may reflow.
 
 ## Logging
 
-Logging is **off by default**. Set `log_level` to `debug` for the full narrative (every tmux/sesh subprocess, with timing) or `info` for just the success/failure story. Logs follow an action-oriented pattern — `Preparing to…` / `Successfully…` / `Failed to…` — so they read top-to-bottom when something goes sideways.
+Logging is **off by default**. Set `log_level` to `debug` for the full narrative (every subprocess, with timing) or `info` for just the success/failure story. Logs follow an action-oriented pattern — `Preparing to…` / `Successfully…` / `Failed to…` — so they read top-to-bottom when something goes sideways.
 
 With `log_file = ""` (the default target once a level is set), forgectl writes to a daily file — `forgectl-YYYY-MM-DD.log` — in the config dir and prunes any such file older than 7 days on startup. Set `log_file = "-"` to log to stderr instead, or give an explicit path to opt out of rotation.
-
-**Running `forgectl pr drain --watch` as a long-lived watcher is the case this matters most for.** Its own one-line-per-pass summary (`pass=… free=… queued=…`) prints regardless of `log_level` — it is a plain stdout write, not a log — but that line is deliberately terse: it names the pass counts, not *why* a given launch failed. Set `log_level = "info"` (or `debug` for the full subprocess narrative) with an explicit `log_file` when running `--watch` unattended, so a launch failure's `slog` detail lands somewhere a stdout-discarding process supervisor won't drop it.
 
 ## Per-command config sections
 
@@ -45,47 +43,23 @@ Several command groups own their own config section, documented alongside that c
 
 - [`env`](commands/env.md) — safe `.env` management
 - [`resume`](commands/resume.md) — session resume across repos; `[[resume.on_update]]`, the hooks fired when claude updates
-- [`launch`](commands/launch.md) — `[launch]`, per-project Claude Code / Codex / Pi profiles, `[launch.worker]`, and declarative `[launch.roles.<name>]` role profiles (`--role <name>`)
+- [`launch`](commands/launch.md) — `[launch]`, per-project Claude Code / Codex / Pi profiles, `[launch.worker]`, declarative `[launch.roles.<name>]` role profiles (`--role <name>`), and `[launch.harnesses.<name>]` for other agent CLIs
 - [`pr`](commands/pr.md) — `[pr]`, the clean-room reviewer's own posture
-- [`proxy`](commands/proxy.md) — `[proxy.profiles]`, named profiles; `launch_profile` applies one to every launch
+- `proxy` — `[proxy.profiles.<name>]` (`http_proxy`, `https_proxy`, `no_proxy`), named proxy profiles; `[proxy] launch_profile` applies one to every launch, resume, surface launch, and PR review
 - [`projects` and `review`](commands/projects-and-review.md) — `[projects]`, `[[projects.wings]]`, `[review]`, `[github]`, whose repos get enumerated and where clones land
-- [`bench`](commands/bench.md) — `[bench]`, interop with the local dev services
-- [`k8s`](commands/k8s.md) — bounded, terminal-safe log streaming
+- [`github_cache`](github-cache.md#what-reads-through-it) — `[github_cache]`, `pr_ttl_seconds` (default 60) and `repo_ttl_seconds` (default 300): how long `pr dash`, `status` and `projects list` reuse a saved GitHub result. A value outside 1 to 86400 makes the file invalid
+- `bench` — `[bench]`, interop with local dev services (`hearth_dir`, `chronicle_dir`, `otlp_endpoint`, `otlp_protocol`, and `telemetry` to inject OTLP variables into launched sessions)
 - [`docs`](commands/docs.md) — `[docs]`, local markdown reader
 - [`theme`](commands/theme.md) — `[theme]`, `[theme.colors]`, the palette every styled surface draws from
-- [`herdr`](commands/herdr.md) — `[herdr.organize]`, the rules that group herdr tabs into workspaces
 - [`desk`](commands/desk.md#forgectl-desk-add-file) — `[desk]`, `notify_herdr` and `notify_macos`: whether `desk add` signals the operator through herdr and macOS (both default on)
-- `[surface.rex]` — `binary_path`: absolute path of the `rex` binary (the Rex terminal multiplexer). Must be an absolute path or start with `~/`; any other relative value is refused. Unset, the resolver looks on `PATH`, then in the installed Rex app bundles (`Rex.app`, `Rex Beta.app`, then any other `Rex*.app`, under `/Applications` and `~/Applications`). A set path that is not an executable file is refused, not replaced. A bundle found by search must contain no symlink from the binary up to the `.app`, be owned by you or root with no group or other write access (ACLs are not read), and on macOS must carry the Rex Developer ID signature (Team ID `AG92C3PT77`) or it is skipped. The binary found is checked with `rex whoami --json` and refused unless it reports API revision 14 and a parseable `rex_version`; that is a compatibility check, not proof of identity. A `binary_path` (or a `PATH` hit) that names a binary inside an `.app`, spelled with any case or reached through a symlink, gets the same checks as a discovered bundle when it is resolved and again before each command; one outside any `.app` is your own choice and is only checked to be an executable file. A symlink that names an `.app` but resolves outside one, or cannot be resolved, is refused. The chain is judged up to the outermost `.app` in the path. When `binary_path` is set, the config file must be owned by you or root and not writable by group or other, or `--surface rex` refuses before running anything; the verdict comes from the file as it was read, a writer who opened the file while its mode was looser keeps that access after a `chmod`, ACLs are not read, and the parent directory is not judged. Error text from `rex`, `codesign` and the filesystem is escaped before it reaches the terminal. With `HOME` unset the config file cannot be located and `--surface rex` refuses rather than guess (package `internal/rexbin`; read by `forgectl surface ... --surface rex`, which re-runs the bundle checks before every `rex` command)
 - [`attention`](commands/attention.md#config) — `[attention]`, `worker_prefix` (default `cos-`): sessions whose names start with it are tagged `origin: worker`. A refused value exits 2 and names the key
 - [`sweep`](commands/sweep.md#config) — `[sweep]`, `owner`, `since` (YYYY-MM-DD), `briefs` (absolute path) and `reviewers` (cadence-review marker names that count, a claim filter): nothing is defaulted, and a missing key exits 2 and names it; `--owner`, `--since` and `--briefs` override the first three
-- [`surface`](herdr.md#drain) — `[surface.drain]`, how `surface drain` paces and caps workers: `interval`, `cap`, `per_repo`, `notify`, `idle_minutes`. An out-of-range value pauses the drain instead of falling back to a default. `[surface.profiles]`, the named Claude config directories a worker can run under; see [Worker profiles](#worker-profiles). `[surface.intake]`, which GitHub issues `surface intake gh` may queue: `authors` (default: the repository owner, when that owner is the `gh` account), `labels` (default `["queue:drain"]`), `max_per_run`; an unknown key makes the file invalid; see [Intake](herdr.md#intake). `[surface.merge]`, the worker PR merge policy (ADR-0011): `mode` (`off`; `manual`, where a person at a terminal confirms each `surface merge`; `auto`, which also lets the drain's autopilot merge, the only unattended merge path), `machine` (the value `forgectl surface merge-machine` prints), `approvers` (`cadence-review` is the one accepted; any other entry makes the file invalid), `marker_author_id` (required when `mode` is not `off`), `required_reviewers`, `method`, `repos`, and per-repository `workflow`, `required_checks` and `paths` tables (`paths` can reach no Go package: the built-in refusals cover every top-level file and the whole Go tree, `internal/**` and `cmd/**`, so for this repository a useful value is `["docs/**"]`). A missing table, any error, a machine mismatch, or a config file that is a symlink, not a regular file, not owned by you, not mode `0600` or with more than one hard link resolves the mode to `off`; an unknown key also makes the file invalid; see [Status and merge policy](herdr.md#status-and-merge-policy). `[surface.identity]`, the GitHub App drain workers will act as instead of you; see [Worker GitHub identity](#worker-github-identity)
-
-  A complete `[surface.merge]` table looks like this; replace the machine value, the user id and the repository with your own:
-
-  ```toml
-  [surface.merge]
-  mode = "off"  # "manual": a person confirms each surface merge at a terminal; "auto": the drain's autopilot also merges
-  machine = "<the value forgectl surface merge-machine prints>"
-  approvers = ["cadence-review"]
-  marker_author_id = 0  # your numeric GitHub user id (gh api user --jq .id); 0 itself makes the file invalid
-  required_reviewers = ["cadence-forge-security-reviewer", "polish"]
-  method = "squash"
-  repos = ["owner/repo"]
-
-  [surface.merge.workflow]
-  "owner/repo" = ".github/workflows/ci.yml"
-
-  [surface.merge.required_checks]
-  "owner/repo" = ["build-test", "lint"]
-
-  [surface.merge.paths]
-  "owner/repo" = ["docs/**"]
-  ```
-
+- [`schedule`](commands/schedule.md#declaring-a-job) — `[[schedule.job]]`, the recurring jobs one agent runs. An invalid job or an unknown key exits 2 and stops every job until it is fixed
+- [`surface`](#worker-profiles) — `[surface.profiles]`, the named Claude config directories a worker can run under; see [Worker profiles](#worker-profiles). `[surface.identity]`, the GitHub App workers will act as instead of you; see [Worker GitHub identity](#worker-github-identity). The `[surface.rex]`, `[surface.drain]`, `[surface.intake]` and `[surface.merge]` tables belonged to removed features; a config that still holds one loads, whatever the table says, and it does nothing
 
 ## Worker profiles
 
-`[surface.profiles.<name>]` names a Claude config directory a coordinator worker can run under, so one machine can run workers on a second Claude account. `surface launch --worktree ... --profile <name>` and `surface enqueue ... --profile <name>` set the worker's `CLAUDE_CONFIG_DIR` to that entry's `config_dir`; the worker's transcript path follows it.
+`[surface.profiles.<name>]` names a Claude config directory a coordinator worker can run under, so one machine can run workers on a second Claude account. `surface launch --worktree ... --profile <name>` sets the worker's `CLAUDE_CONFIG_DIR` to that entry's `config_dir`; the worker's transcript path follows it.
 
 ```toml
 [surface.profiles.work]
@@ -95,14 +69,12 @@ config_dir = "~/.claude-work"   # absolute, or starting with "~/"
 - `main`, or no `--profile`, keeps today's behavior: the worker inherits the launcher's `CLAUDE_CONFIG_DIR` through the worker environment allowlist. `main` cannot be defined as an entry.
 - A name is 1 to 32 characters of `a-z`, `0-9`, `-` and `_`, starting with a letter or digit.
 - `config_dir` is checked when the file loads: a relative path, `~user/...`, an empty value, or the home directory (`~`) or root (`/`) itself makes the file invalid, and the whole `[surface.profiles]` table is dropped, so no worker runs under a directory the loader refused. A leading `~` expands to the home directory at launch.
-- A queue row stores the profile's name, never its path. The drain resolves the name from the config file when it launches the row, so a changed `config_dir` applies to rows already queued. A name the config no longer defines fails that launch as a launch-config error, which pauses claiming until the next `drain start`.
-- That pause stops the whole drain, rows with no profile included, so removing a profile while rows still name it holds every queued row until you dequeue those rows and run `drain start` again.
 - A profile applies to claude workers only, and sets only `CLAUDE_CONFIG_DIR`; it adds nothing else to the worker's environment.
 - `forgectl config` shows each profile's name and `config_dir` (in `--json`, `surface.profiles` is a list of `{name, config_dir}`), so you can check which accounts workers run under without a launch.
 
 ## Worker GitHub identity
 
-`[surface.identity]` names the GitHub App drain workers will act as instead of you (cameronsjo/forgectl#1309, ADR-0010 2026-10-20 amendment). **Today only `forgectl doctor` reads it**: worker launches still act as you until the launch wiring in `openspec/changes/worker-github-app/` lands.
+`[surface.identity]` names the GitHub App workers will act as instead of you (cameronsjo/forgectl#1309, ADR-0010 2026-10-20 amendment). **Today only `forgectl doctor` reads it**: worker launches still act as you until the launch wiring in `openspec/changes/worker-github-app/` lands.
 
 ```toml
 [surface.identity]
@@ -162,7 +134,9 @@ terminal that answers, about 4.5 s per render on a bare pty that never answers
 (#1099). Piped output never queries.
 
 A bad `[theme]` never stops the binary starting: it is reported by `doctor` and
-`launch doctor`, and the default palette is used. Run `forgectl theme show` to
+`launch doctor`, and the default palette is used. forgectl and `forgectl-docs`
+also print one `[theme] ignored` line on stderr, except under
+`--json`. Run `forgectl theme show` to
 see what actually resolved, including which roles came from an override and
 whether any override is inert. Role names and the contrast column are
 documented in [commands/theme.md](commands/theme.md).

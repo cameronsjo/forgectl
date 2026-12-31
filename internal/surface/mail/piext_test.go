@@ -15,6 +15,18 @@ func TestPiExtensionEmbedded(t *testing.T) {
 	}
 }
 
+// The extension reports turns through the forgectl that launched the worker. By
+// bare name, an older forgectl first on PATH failed every report in silence
+// (forgectl#1193).
+func TestPiExtensionRunsTheLaunchingForgectl(t *testing.T) {
+	if !bytes.Contains(PiExtension, []byte("process.env."+EnvBin)) {
+		t.Errorf("extension does not read %s", EnvBin)
+	}
+	if bytes.Contains(PiExtension, []byte("execFile(\n      \"forgectl\"")) {
+		t.Error("extension still runs forgectl by bare name")
+	}
+}
+
 // Spike S3: on pi 1.0.4 a bare sendUserMessage during a run fails after the
 // extension has answered ok, and agent_end comes before pi is done with the
 // run. The shipped extension must name a mode on every send and call the

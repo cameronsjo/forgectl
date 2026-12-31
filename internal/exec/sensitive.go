@@ -1,5 +1,5 @@
 // Sensitive execution seam. The ordinary Runner logs its argv at debug level
-// and retains it on *CommandError, which is correct for tmux, sesh, and brew
+// and retains it on *CommandError, which is correct for brew
 // plumbing and wrong for anything carrying a path, a prompt, a socket, or a
 // nonce. This file is the other seam: values go in opaque, are revealed once
 // immediately before they fill exec.Cmd, and nothing the runner returns or
@@ -14,7 +14,7 @@
 // API token"; read it as "will not be written down".
 //
 // Killing is process-scoped, not process-group-scoped, and deliberately so:
-// for tmux and cmux the surviving server is the point of the call. A killed
+// a terminal manager's server has to survive the call that started it. A killed
 // command's descendants keep running, and keep their own argv in the process
 // table; the runner bounds the *call*, not the descendant's lifetime.
 package exec
@@ -47,10 +47,7 @@ const Redacted = redact.Marker
 const MaxOutputBytes int64 = 64 << 10
 
 // CaptureMode selects how stdout is retained. The zero mode preserves the raw
-// bounded capture every existing caller uses. CaptureCmuxWorkspaceList is a
-// closed, schema-specific projection for cmux's workspace-list envelope: the
-// runner streams past fields the adapter never reads and retains only workspace
-// id and description values under the same output ceiling. CaptureTail
+// bounded capture every existing caller uses. CaptureTail
 // reads the stream to its end and keeps its last cap bytes, for output whose
 // end is the part that matters (a terminal screen, whose live bottom holds
 // the prompt): a longer stream is not an output-limit failure, and the
@@ -59,7 +56,6 @@ type CaptureMode uint8
 
 const (
 	CaptureRaw CaptureMode = iota
-	CaptureCmuxWorkspaceList
 	CaptureTail
 	captureModeCount
 )
@@ -70,8 +66,6 @@ func (m CaptureMode) String() string {
 	switch m {
 	case CaptureRaw:
 		return "raw"
-	case CaptureCmuxWorkspaceList:
-		return "cmux_workspace_list"
 	case CaptureTail:
 		return "tail"
 	default:
@@ -94,20 +88,6 @@ type CommandKind uint8
 const (
 	// KindUnspecified is the ineligible zero value.
 	KindUnspecified CommandKind = iota
-
-	KindTmuxReadiness
-	KindTmuxSnapshot
-	KindTmuxCreate
-	KindTmuxReconcile
-	KindTmuxProbe
-	KindTmuxCleanup
-
-	KindCmuxReadiness
-	KindCmuxSnapshot
-	KindCmuxCreate
-	KindCmuxReconcile
-	KindCmuxProbe
-	KindCmuxCleanup
 
 	KindHerdrReadiness
 	KindHerdrSnapshot
@@ -170,22 +150,6 @@ const (
 	KindHcKeys
 	KindHcCleanup
 
-	// KindRex* drive Rex's `rex`: readiness is `rex whoami`, preflight is the
-	// `test -d` that proves the target directory exists before Rex is asked
-	// to start in it (Rex starts a missing one in $HOME and reports success),
-	// create is `rex new`, label is `rex block rename`, reconcile is the
-	// listing after an ambiguous create, probe is `rex ls`, `rex block ls`
-	// and `rex block call process`, and cleanup is `rex block close` and
-	// `rex kill`. Preflight and create carry the sealed cwd and display name,
-	// which is why none of them goes through Runner.
-	KindRexReadiness
-	KindRexPreflight
-	KindRexCreate
-	KindRexLabel
-	KindRexReconcile
-	KindRexProbe
-	KindRexCleanup
-
 	// KindSopsEdit drives `sops <file>` with forgectl re-invoked as the
 	// editor. KindSopsExtract is the read-back that proves what landed.
 	//
@@ -207,20 +171,6 @@ const (
 
 var kindNames = [kindCount]string{
 	KindUnspecified: "unspecified",
-
-	KindTmuxReadiness: "tmux.readiness",
-	KindTmuxSnapshot:  "tmux.snapshot",
-	KindTmuxCreate:    "tmux.create",
-	KindTmuxReconcile: "tmux.reconcile",
-	KindTmuxProbe:     "tmux.probe",
-	KindTmuxCleanup:   "tmux.cleanup",
-
-	KindCmuxReadiness: "cmux.readiness",
-	KindCmuxSnapshot:  "cmux.snapshot",
-	KindCmuxCreate:    "cmux.create",
-	KindCmuxReconcile: "cmux.reconcile",
-	KindCmuxProbe:     "cmux.probe",
-	KindCmuxCleanup:   "cmux.cleanup",
 
 	KindHerdrReadiness:   "herdr.readiness",
 	KindHerdrSnapshot:    "herdr.snapshot",
@@ -251,20 +201,9 @@ var kindNames = [kindCount]string{
 	KindHcKeys:      "hc.keys",
 	KindHcCleanup:   "hc.cleanup",
 
-	KindRexReadiness: "rex.readiness",
-	KindRexPreflight: "rex.preflight",
-	KindRexCreate:    "rex.create",
-	KindRexLabel:     "rex.label",
-	KindRexReconcile: "rex.reconcile",
-	KindRexProbe:     "rex.probe",
-	KindRexCleanup:   "rex.cleanup",
-
 	KindSopsEdit:    "sops.edit",
 	KindSopsExtract: "sops.extract",
 }
-
-// isRex reports whether k drives Rex's `rex`.
-func (k CommandKind) isRex() bool { return k >= KindRexReadiness && k <= KindRexCleanup }
 
 // Valid reports whether k names a real operation. The zero value does not.
 func (k CommandKind) Valid() bool { return k > KindUnspecified && k < kindCount }
@@ -448,10 +387,8 @@ func (a Arg) set() bool { return a.v.Set() && a.kind != argUnset }
 // Environment keys the seam is allowed to touch. There is no constructor that
 // takes a key, so an unknown key is unrepresentable rather than rejected.
 const (
-	envKeyCmuxSocketPath = "CMUX_SOCKET_PATH"
-	envKeyCmuxQuiet      = "CMUX_QUIET"
-	envKeyHerdrConfig    = "HERDR_CONFIG_PATH"
-	envKeyTmux           = "TMUX"
+	envKeyHerdrConfig = "HERDR_CONFIG_PATH"
+	envKeyTmux        = "TMUX"
 
 	// The sops editor protocol. Three variables, not five: the work directory
 	// is named once and the value file, the result file, the nonce file, and
@@ -508,18 +445,6 @@ type EnvMutation struct {
 	op    envOp
 }
 
-// ReplaceCmuxSocketPath pins cmux to a resolved endpoint instead of letting it
-// auto-discover one after its identity was fingerprinted.
-func ReplaceCmuxSocketPath(path string) EnvMutation {
-	return EnvMutation{key: envKeyCmuxSocketPath, value: Secret(path), op: envOpReplace}
-}
-
-// SetCmuxQuiet sets the fixed CMUX_QUIET=1. Its value is a constant, so it is
-// the one mutation whose payload is not caller-supplied.
-func SetCmuxQuiet() EnvMutation {
-	return EnvMutation{key: envKeyCmuxQuiet, value: Secret("1"), op: envOpReplace}
-}
-
 // ReplaceHerdrConfigPath replaces HERDR_CONFIG_PATH.
 //
 // It does NOT pin herdr to a server, despite what its name and the #181 plan
@@ -538,8 +463,8 @@ func ReplaceHerdrConfigPath(path string) EnvMutation {
 	return EnvMutation{key: envKeyHerdrConfig, value: Secret(path), op: envOpReplace}
 }
 
-// UnsetTmux removes an inherited TMUX so a tmux call cannot be silently
-// redirected to whichever server the caller happens to be sitting inside.
+// UnsetTmux removes an inherited TMUX, so a child cannot act on the tmux server
+// the caller happens to be sitting inside.
 func UnsetTmux() EnvMutation {
 	return EnvMutation{key: envKeyTmux, op: envOpUnset}
 }
@@ -558,8 +483,6 @@ func UnsetLauncherSessionHandles() EnvMutation {
 // an hc call: an hc core that hc starts implicitly passes its own
 // environment to every terminal it later starts, so it must not carry the
 // launcher's Rex session, block or server (forgectl#1459).
-// SensitiveCommand.validated refuses it on a rex call, which keeps an
-// inherited REX_SERVER (docs/hosts.md).
 func UnsetRexHandles() EnvMutation {
 	return EnvMutation{op: envOpUnsetRex}
 }
@@ -593,9 +516,9 @@ func UnsetLauncherSessionHandlesKeepHcSender() EnvMutation {
 // name the pane (or its tab and workspace) a process runs in (forgectl#1044).
 // It is the one copy: surface launches strip these keys and put back the new
 // pane's own (PaneIdentityEnv), and every hc call drops them
-// (IsLauncherSessionHandle). The variables that name the server stay: TMUX,
-// CMUX_SOCKET_PATH and HERDR_SOCKET_PATH are shared by the launcher and the
-// new pane.
+// (IsLauncherSessionHandle). The variables that name the server are not
+// here: TMUX, CMUX_SOCKET_PATH and HERDR_SOCKET_PATH say where the launcher
+// runs, not which pane, and a plain launch passes them on.
 //
 // tmux sets TMUX_PANE in every pane (tmux(1), ENVIRONMENT). The cmux names
 // were captured from a live cmux pane on 2026-10-19: besides the workspace,
@@ -672,6 +595,12 @@ const claudeEnvPrefix = "CLAUDE_"
 // selects the core the adapter fingerprints.
 const hcTerminalEnvPrefix = "HC_TERMINAL_"
 
+// hcResumeTokenEnv is another value hc sets per terminal, beside
+// HC_TERMINAL_ID (seen in a live hc 0.1.23 terminal). The name says it goes with
+// OSC 7577, the escape sequence a program uses to tell hc how to resume it, so
+// the launcher's must not reach another terminal.
+const hcResumeTokenEnv = "OSC7577_TOKEN" //nolint:gosec // G101: a variable name, not a value
+
 // IsClaudeSessionKey reports whether key is a CLAUDE_ variable outside
 // claudeConfigEnv.
 func IsClaudeSessionKey(key string) bool {
@@ -680,24 +609,23 @@ func IsClaudeSessionKey(key string) bool {
 
 // IsLaunchStripKey reports whether a surface launch strips key as the
 // launcher's: every manager's pane identity (hc's HC_SCOPE included), every
-// HC_TERMINAL_ variable, herdr's custom-command focus, and every CLAUDE_
-// variable outside claudeConfigEnv. The trampoline puts back the new pane's
+// HC_TERMINAL_ variable, hc's resume token, herdr's custom-command focus, and
+// every CLAUDE_ variable outside claudeConfigEnv. The trampoline puts back the new pane's
 // own identity. It is the one copy: internal/cli's surfaceLaunchEnvironment
 // calls it, and every hc call drops these keys too (IsLauncherSessionHandle).
 func IsLaunchStripKey(key string) bool {
 	return IsPaneIdentityKey(key) || IsLauncherFocusKey(key) ||
-		strings.HasPrefix(key, hcTerminalEnvPrefix) || IsClaudeSessionKey(key)
+		strings.HasPrefix(key, hcTerminalEnvPrefix) || key == hcResumeTokenEnv || IsClaudeSessionKey(key)
 }
 
 // rexEnvPrefix covers what Rex sets in every block it runs: REX_SESSION,
 // REX_BLOCK, REX_SERVER and REX_BIN_DIR (0.1.0-preview.19, docs/hosts.md).
 // They name the launcher's Rex session, block and server, so a surface launch
 // strips them (forgectl#1459): the trampoline replaces the new pane's
-// environment with the launch's, so a worker on hc, or in a Rex block of its
-// own, would otherwise act on the launcher's block. The prefix is not in
-// IsLaunchStripKey, because forgectl's own rex calls share that scrub and
-// keep an inherited REX_SERVER (docs/hosts.md); hc calls drop the prefix
-// separately (UnsetRexHandles, RunStreamingScrubbed).
+// environment with the launch's, so a worker on hc would otherwise act on the
+// launcher's block. The prefix is not in IsLaunchStripKey, because a surface
+// launch keeps the two that name the server (docs/hosts.md); hc calls drop
+// the whole prefix separately (UnsetRexHandles, RunStreamingScrubbed).
 const rexEnvPrefix = "REX_"
 
 // IsRexBlockKey reports whether key is one of Rex's REX_ variables.
@@ -912,9 +840,6 @@ func (c SensitiveCommand) validated() (validated.Command, error) {
 		// start something (run, server) must drop them with the rest.
 		if m.op == envOpKeepHcSender && c.Kind != KindHcSend {
 			return validated.Command{}, errors.New("keeping hc's sender keys is permitted only on an hc send")
-		}
-		if m.op == envOpUnsetRex && c.Kind.isRex() {
-			return validated.Command{}, errors.New("dropping REX_ variables is refused on a rex call, which keeps an inherited REX_SERVER")
 		}
 		env[i] = m.toValidated()
 	}

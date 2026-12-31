@@ -15,6 +15,27 @@ type terminal struct {
 	Labels    map[string]string `json:"labels"`
 	Turn      int               `json:"turn"`
 	Status    status            `json:"status"`
+	// ExitCode, Signal and Reason say how a finished terminal's program
+	// ended. hc reports exit_code null with a signal when a signal killed it.
+	ExitCode *int   `json:"exit_code"`
+	Signal   *int   `json:"signal"`
+	Reason   string `json:"reason"`
+}
+
+// exitInterrupted is the status a harness leaves after Ctrl-C.
+const exitInterrupted = 130
+
+// CleanExit reports the exit code of a finished terminal whose program
+// ended on its own: exit 0 or 130 and no signal. Any other ending (a
+// non-zero exit, a signal, hc kill) is a failure, so it returns false.
+func (t terminal) CleanExit() (int, bool) {
+	if t.State != stateFinished || t.Signal != nil || t.ExitCode == nil {
+		return 0, false
+	}
+	if c := *t.ExitCode; c == 0 || c == exitInterrupted {
+		return c, true
+	}
+	return 0, false
 }
 
 // Terminal states hc reports.

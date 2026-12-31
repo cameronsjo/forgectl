@@ -14,10 +14,11 @@ package review
 import (
 	"fmt"
 	"path"
-	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 const (
@@ -70,8 +71,8 @@ type CommitFact struct {
 }
 
 var (
-	reConventional   = regexp.MustCompile(`^([A-Za-z]+)(\([^)]*\))?(!)?: `)
-	reBreakingFooter = regexp.MustCompile(`(?m)^BREAKING[ -]CHANGE: `)
+	reConventional   = lazyregexp.New(`^([A-Za-z]+)(\([^)]*\))?(!)?: `)
+	reBreakingFooter = lazyregexp.New(`(?m)^BREAKING[ -]CHANGE: `)
 	releasableTypes  = map[string]bool{"feat": true, "fix": true, "perf": true}
 )
 

@@ -10,11 +10,11 @@ package theme
 
 import (
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 
 	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // Mode is the [theme].mode a config or Options declares — which background
@@ -152,7 +152,7 @@ func FromConfig(c config.ThemeConfig) (Options, error) {
 			seen[r] = name
 			// The hex is checked HERE, not only in config.ThemeConfig.Validate.
 			// Validate runs on the strict-decode path (ValidatePath, which
-			// doctor uses); config.Load is deliberately tolerant and never
+			// doctor uses); config.LoadPath is deliberately tolerant and never
 			// calls it, so on the startup path an operator's [theme.colors]
 			// value reaches Theme.Hex unvalidated — and Theme.Hex's result is
 			// printed to a terminal by `theme show`. An ESC in a TOML string is
@@ -174,7 +174,7 @@ func FromConfig(c config.ThemeConfig) (Options, error) {
 // overrideHexRe is what a [theme.colors] value may be. An allowlist, because
 // the value reaches a terminal and enumerating the byte sequences a terminal
 // acts on is a list nobody finishes.
-var overrideHexRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+var overrideHexRe = lazyregexp.New(`^#[0-9a-fA-F]{6}$`)
 
 // checkOverrideHex rejects an override value that is not a #rrggbb colour. An
 // empty value is fine — it means "no override for that mode".

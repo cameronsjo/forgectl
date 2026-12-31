@@ -28,7 +28,7 @@ func newPrLocalCmd(client *pr.Client, cfg config.Config) *cobra.Command {
 but entirely offline: it sandboxes the local HEAD of path (default: the
 current directory) into a throwaway worktree, quarantines any AI-instruction
 files, writes a read-only agent allowlist that denies every network CLI, and
-dispatches a review agent into a tmux window. There is no GitHub round-trip:
+dispatches a review agent in a herdr-core (hc) terminal. There is no GitHub round-trip:
 the review reads only committed changes, and findings are written to a
 writable escape-hatch directory rather than posted anywhere.
 
@@ -44,10 +44,7 @@ that — ` + "`gh pr checkout`" + ` puts someone else's commit in your own repo.
 
 The concurrency cap ([pr] max_concurrent in config.toml) governs this command
 too, alongside ` + "`pr <ref>`" + ` and ` + "`pr pick`" + `. At the cap it refuses with nothing
-prepared. There is no --queue here: a local session's findings are never
-persisted to its breadcrumb and a reloaded local session refuses to launch, so
-a queued local review could never be started by the drainer — review it now
-or not at all.`,
+prepared.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			path := "."
@@ -72,7 +69,7 @@ or not at all.`,
 				fmt.Fprintf(out, "plan: local review %s @ %s\n", sess.HeadRef, sess.HeadOid)
 				fmt.Fprintf(out, "  agent: %s\n", displayAgent)
 				fmt.Fprintln(out, "  worktree -> quarantine -> launch agent (local profile: read-only git, no network CLI, one writable findings dir)")
-				fmt.Fprintln(out, "  (dry-run: no workspace, window, or breadcrumb created)")
+				_, _ = fmt.Fprintln(out, "  (dry-run: no workspace, terminal, or breadcrumb created)")
 				return nil
 			}
 
@@ -83,7 +80,7 @@ or not at all.`,
 			// ResolveLocalHead runs the location refusals (option-like path,
 			// clean-room path) and reads HEAD once. The oid it returns is
 			// threaded into PrepareLocal below so the reservation, the record,
-			// the workspace, and the tmux window name all name one commit even
+			// the workspace, and the review name all name one commit even
 			// if HEAD moves mid-run.
 			localRef, headOid, err := client.ResolveLocalHead(ctx, path)
 			if err != nil {
@@ -104,7 +101,7 @@ or not at all.`,
 			})
 			if err != nil {
 				if maxN, liveN, ok := pr.ReviewCapReached(err); ok {
-					return localReviewCapRefusal(maxN, liveN)
+					return reviewCapRefusal(maxN, liveN)
 				}
 				return err
 			}
@@ -132,21 +129,11 @@ or not at all.`,
 	}
 	cmd.Flags().StringVar(&agent, "agent", "", "review agent (env "+prAgentEnv+"; default: claude; codex requires --operator-authored)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "resolve and print the plan without creating anything")
-	cmd.Flags().BoolVar(&noVerify, "no-verify", false, "skip the delayed post-dispatch window check")
+	cmd.Flags().BoolVar(&noVerify, "no-verify", false, "skip the delayed post-dispatch check")
 	cmd.Flags().BoolVar(&operatorAuthored, "operator-authored", false,
 		"assert that you wrote the code under review; required for --agent codex, "+
 			"which permits the reviewer arbitrary shell and host-wide reads")
 	return cmd
-}
-
-// localReviewCapRefusal is `pr local`'s admission refusal at the cap. It has
-// no --queue line: `pr local` never accepts that flag, for the reason its
-// own Long text gives.
-func localReviewCapRefusal(maxN, liveN int) error {
-	return fmt.Errorf("review cap reached (max %d, %d running) — nothing prepared.\n"+
-		"  see them:   forgectl pr list\n"+
-		"  raise it:   [pr] max_concurrent in config.toml",
-		maxN, liveN)
 }
 
 // localProvenance maps the --operator-authored flag onto the provenance axis.

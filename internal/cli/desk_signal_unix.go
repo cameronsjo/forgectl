@@ -8,14 +8,17 @@ import (
 	"context"
 	"fmt"
 	"sync/atomic"
+	"time"
 
 	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/desk"
 	"github.com/cameronsjo/forgectl/internal/herdr"
+	"github.com/cameronsjo/forgectl/internal/herdrapp"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/notify"
 	"github.com/cameronsjo/forgectl/internal/progstatus"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
+	"github.com/cameronsjo/forgectl/internal/tui"
 )
 
 // An item queued by `desk add` raises a signal the operator sees without the
@@ -24,9 +27,10 @@ import (
 // notify_macos turn each off. The pane state is cleared when the item runs or
 // is skipped (attach), and stays while other items from that pane still wait.
 
-// deskSignalTimeout bounds each signal call. A signal is a courtesy: a hung
-// herdr or osascript must not hold up a queue operation.
-const deskSignalTimeout = signalTimeout
+// deskSignalTimeout bounds each herdr call and each banner removal. A signal
+// is a courtesy: a hung herdr must not hold up a queue operation. Posting the
+// macOS notification has its own bound, signalTimeout.
+const deskSignalTimeout = 2 * time.Second
 
 // deskSignalBodyMax caps the notification body, matching herdr.NotificationMaxRunes.
 const deskSignalBodyMax = 200
@@ -42,9 +46,10 @@ var deskMacNotify = func(ctx context.Context, deps module.Deps, m notify.Message
 }
 
 // deskMacRemove clears an item's banner once it has run or been skipped; a
-// seam like deskMacNotify.
-var deskMacRemove = func(ctx context.Context, deps module.Deps, group string) error {
-	return notify.New(deps.Runner).Remove(ctx, group)
+// seam like deskMacNotify. The caller keeps the client: it remembers which
+// sender hung.
+var deskMacRemove = func(ctx context.Context, c *notify.Client, group string) error {
+	return c.Remove(ctx, group)
 }
 
 // deskBannerGroup is the banner group of an item, keyed by the hash it was
@@ -63,7 +68,7 @@ func deskBannerGroup(sha string) string {
 // this process's own, when it runs in one. In a herdr 0.9 pane, or no host
 // at all, the click only brings herdr-app forward.
 func deskClickTerminal() string {
-	if herdr.DetectHost(deskLookupEnv) != herdr.HostApp {
+	if herdrapp.DetectHost(deskLookupEnv) != herdrapp.HostApp {
 		return ""
 	}
 	v, _ := deskLookupEnv("HC_TERMINAL_ID")
@@ -132,11 +137,11 @@ func (s deskSignal) pane() (string, bool) {
 
 // waitingFrom counts pending items, and those queued from pane.
 func waitingFrom(d *desk.Desk, pane string) (total, fromPane int, err error) {
-	snap, err := d.Scan()
+	pending, err := d.ScanPending()
 	if err != nil {
 		return 0, 0, err
 	}
-	for _, it := range snap.Pending {
+	for _, it := range pending {
 		total++
 		if it.Meta.SignalPane == pane {
 			fromPane++
@@ -167,7 +172,7 @@ func (s deskSignal) queued(ctx context.Context, d *desk.Desk, a desk.Added, what
 		switch {
 		case err != nil:
 			failed = append(failed, signalFailure("macOS notification", "notify_macos", err))
-		case sent.Fallback != nil:
+		case sent.Fallback != nil && sent.Sender == notify.SenderOsascript:
 			failed = append(failed, fallbackNotice(sent.Fallback))
 		}
 	}
@@ -201,12 +206,14 @@ func signalFailure(what, setting string, err error) string {
 	return fmt.Sprintf("%s failed (%s); the item is queued. Turn it off with [desk] %s = false", what, failureHint(setting, err), setting)
 }
 
-// fallbackNotice words a banner osascript posted because terminal-notifier
-// failed: the operator was told, but a click opens Script Editor. Its usual
-// cause is terminal-notifier's notification permission being off (exit 3).
+// fallbackNotice words a banner osascript posted because every better sender
+// failed: the operator was told, but a click opens Script Editor. The usual
+// cause is a notification permission that is off (terminal-notifier exits 3).
+// herdr-app failing and terminal-notifier posting is not reported: the app
+// being closed is ordinary, and that banner's click still works.
 func fallbackNotice(cause error) string {
-	return "terminal-notifier did not post the macOS notification (" + termsafe.SafeLineMax(cause.Error(), deskSignalErrMax) +
-		"); osascript posted it instead, so a click opens Script Editor. Allow terminal-notifier in System Settings > Notifications"
+	return "no sender with a working click posted the macOS notification (" + termsafe.SafeLineMax(cause.Error(), deskSignalErrMax) +
+		"); osascript posted it instead, so a click opens Script Editor. For a click that works, open herdr-app or install terminal-notifier, and allow it in System Settings > Notifications"
 }
 
 // failureHint says what to try. For macOS the runner's error is only an exit
@@ -214,7 +221,7 @@ func fallbackNotice(cause error) string {
 // carries herdr's refusal or its own stderr (forgectl#1181).
 func failureHint(setting string, err error) string {
 	if setting == "notify_macos" {
-		return "no sender posted it; check System Settings > Notifications for terminal-notifier and Script Editor"
+		return "no sender posted it; check System Settings > Notifications for herdr-app, terminal-notifier and Script Editor"
 	}
 	return termsafe.SafeLineMax(err.Error(), deskSignalErrMax)
 }
@@ -244,7 +251,9 @@ func (s deskSignal) attach(d *desk.Desk) {
 	// claim path, so a "run all" must not wait on a dead herdr N times. Any
 	// other error (a pane that closed since it queued) says nothing about the
 	// next pane, so it does not trip.
+	// The banner client does the same for each of its senders.
 	var gaveUp atomic.Bool
+	banners := notify.New(s.deps.Runner)
 	refresh := func(m desk.Meta, releaseWhenNone bool) {
 		if m.SignalPane == "" || gaveUp.Load() {
 			return
@@ -270,7 +279,7 @@ func (s deskSignal) attach(d *desk.Desk) {
 	}
 	d.OnLeavePending(func(m desk.Meta) {
 		refresh(m, true)
-		s.clearBanner(m)
+		s.clearBanner(banners, m)
 	})
 	// Re-raising is a new signal, so the setting gates it; clearing is not.
 	d.OnReturnPending(func(m desk.Meta) {
@@ -282,16 +291,16 @@ func (s deskSignal) attach(d *desk.Desk) {
 
 // clearBanner removes the macOS banner raised for an item that has left
 // pending/. Like the pane release it ignores the settings (turning
-// notify_macos off must not strand a banner from before) and drops its
-// failure: the banner is a courtesy, and the sender may be gone.
-func (s deskSignal) clearBanner(m desk.Meta) {
+// notify_macos off must not strand a banner from before). Its failure is
+// dropped: the banner is a courtesy, and the sender may be gone.
+func (s deskSignal) clearBanner(c *notify.Client, m desk.Meta) {
 	group := deskBannerGroup(m.SHA256)
 	if group == "" || !deskMacSupported(s.deps) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), deskSignalTimeout)
 	defer cancel()
-	_ = deskMacRemove(ctx, s.deps, group)
+	_ = deskMacRemove(ctx, c, group)
 }
 
 // deskStatusID is the dashboard's OSC 7501 record id. It is a sibling of the
@@ -304,10 +313,27 @@ func (s deskSignal) clearBanner(m desk.Meta) {
 // record ids, not measured on a host.
 const deskStatusID = "forgectl-desk"
 
-// waitingRow reports the waiting count over OSC 7501 for a host that has no
-// herdr 0.9 CLI (cmux, plain herdr without the fork, anything that reads the
-// Program Status Protocol). It returns the hook for tui.DeskOptions.OnWaiting
-// and a release to defer.
+// deskRow is the dashboard's OSC 7501 record, for a host that has no herdr
+// 0.9 CLI (cmux, herdr-app, plain herdr without the fork, anything that reads
+// the Program Status Protocol). statusRow builds it; tui.DeskOptions takes its
+// methods as hooks.
+//
+// What it reports, from the latest of these:
+//
+//   - items waiting: blocked, kind=permission, "N waiting";
+//   - a TTY item in this terminal: working, "<item> running";
+//   - the last TTY item failed: blocked with no kind, "<item>: exit N · log
+//     <path>". It is the item's outcome, never state=error: a host renders an
+//     error from app=forgectl as forgectl itself having stopped, and offers to
+//     restart it, while the dashboard is healthy and runs the next item
+//     (CAM-2783). It stays until the next TTY item starts or the dashboard
+//     exits, appended to the waiting count while items wait;
+//   - nothing of the above: clear, when the record was raised, and always
+//     once a TTY item hands the terminal back, since a program the item ran
+//     may have written its own record there.
+//
+// The dashboard's own death is the one state=error it sends: "desk stopped
+// unexpectedly", on a panic (exit). Every other return clears the record.
 //
 // Row lifetime: the dashboard process holds the row while it is open. The
 // signals above are raised by short-lived processes (desk add, and the verbs
@@ -315,13 +341,12 @@ const deskStatusID = "forgectl-desk"
 // reporting process exits, so a row set there would vanish at once, and one
 // left behind by a crashed process would stay stale. The dashboard is the one
 // long-lived process that watches the queue, so it sets the row when items are
-// waiting, clears it when none are, and release clears it on
-// every return from the dashboard, a panic included. A killed dashboard leaves
-// its row only where the host does not drop it (docs/commands/workflow.md).
-// The row carries its own record id (deskStatusID). On a host that takes the
-// root record there is no id, so a child's clear still removes the row; the
-// dashboard re-sends the count after each TTY item (tui.DeskOptions.OnWaiting),
-// which puts it back.
+// waiting and clears it when none are. A killed dashboard leaves its row only
+// where the host does not drop it (docs/commands/workflow.md). The row carries
+// its own record id (deskStatusID). On a host that takes the root record there
+// is no id, so the item's programs and the dashboard share one record; a
+// forgectl inside a desk item writes none there (progstatus.New), and the
+// dashboard re-asserts the record when the item ends.
 //
 // It reports nothing exactly when the herdr signal goes out (herdrLive): that
 // path already has the herdr notification and the pane's blocked state, and a
@@ -329,31 +354,101 @@ const deskStatusID = "forgectl-desk"
 // (the herdr CLI is not found, or notify_herdr is false), the row reports, so
 // the session is not left with no signal at all. Opting out
 // (FORGECTL_NO_PROGRAM_STATUS) and the worker-pane guard live in the Reporter.
+// statusRow returns nil then, and every method of a nil *deskRow does nothing.
 //
-// raised is shared by both closures with no lock. That is safe because the
-// hook runs only on the TUI's update loop and release runs only after the
-// dashboard's Run has returned, so the two never run at once.
-func (s deskSignal) waitingRow(r *progstatus.Reporter) (onWaiting func(int), release func()) {
+// The fields are not locked. That is safe because the hooks run only on the
+// TUI's update loop and exit runs only after the dashboard's Run has
+// returned, so they never run at once.
+type deskRow struct {
+	r       *progstatus.Reporter
+	home    string
+	raised  bool
+	waiting int
+	running string // the TTY item in this terminal, if any
+	failed  string // the last failed TTY item's report, if any
+}
+
+// statusRow builds the dashboard's row over r, or nil when nothing reports.
+// home turns a log path's home prefix into "~".
+func (s deskSignal) statusRow(r *progstatus.Reporter, home string) *deskRow {
 	if !r.Enabled() || s.herdrLive() {
-		return nil, func() {}
+		return nil
 	}
-	r = r.WithID(deskStatusID)
-	raised := false
-	onWaiting = func(n int) {
-		switch {
-		case n > 0:
-			r.Blocked(progstatus.KindPermission, fmt.Sprintf("%d waiting", n))
-			raised = true
-		case raised:
-			r.Clear()
-			raised = false
-		}
+	return &deskRow{r: r.WithID(deskStatusID), home: home}
+}
+
+// Waiting is tui.DeskOptions.OnWaiting.
+func (d *deskRow) Waiting(n int) {
+	if d == nil {
+		return
 	}
-	release = func() {
-		if raised {
-			r.Clear()
-			raised = false
-		}
+	d.waiting = n
+	d.show(false)
+}
+
+// ItemStarted is tui.DeskOptions.OnItemStart: a TTY item takes the terminal.
+func (d *deskRow) ItemStarted(name string) {
+	if d == nil {
+		return
 	}
-	return onWaiting, release
+	d.running, d.failed = name, ""
+	d.show(false)
+}
+
+// ItemEnded is tui.DeskOptions.OnItemEnd: the TTY item handed the terminal
+// back with rc; log is where its typescript is.
+func (d *deskRow) ItemEnded(name string, rc int, log string) {
+	if d == nil {
+		return
+	}
+	d.running, d.failed = "", ""
+	if rc != 0 {
+		d.failed = deskItemFailure(name, rc, tui.TildePath(log, d.home))
+	}
+	d.show(true)
+}
+
+// deskItemFailure is a failed item's report: its name, exit code and log.
+func deskItemFailure(name string, rc int, log string) string {
+	return fmt.Sprintf("%s: exit %d · log %s", name, rc, log)
+}
+
+// show reports the row's state. force sends a clear even when the row was
+// not raised: something else may have written the record.
+func (d *deskRow) show(force bool) {
+	switch {
+	case d.running != "":
+		d.r.Working(d.running+" running", -1)
+	case d.waiting > 0 && d.failed != "":
+		d.r.Blocked(progstatus.KindPermission, fmt.Sprintf("%d waiting · %s", d.waiting, d.failed))
+	case d.waiting > 0:
+		d.r.Blocked(progstatus.KindPermission, fmt.Sprintf("%d waiting", d.waiting))
+	case d.failed != "":
+		d.r.Blocked(progstatus.KindNone, d.failed)
+	case d.raised || force:
+		d.r.Clear()
+		d.raised = false
+		return
+	default:
+		return
+	}
+	d.raised = true
+}
+
+// exit ends the row when the dashboard returns: crashed (a panic, recovered
+// by the TUI or still unwinding) reports the dashboard's own death, the one
+// state=error the row sends; anything else clears a raised row.
+func (d *deskRow) exit(crashed bool) {
+	if d == nil {
+		return
+	}
+	if crashed {
+		d.r.Error("desk stopped unexpectedly")
+		d.raised = true
+		return
+	}
+	if d.raised {
+		d.r.Clear()
+		d.raised = false
+	}
 }

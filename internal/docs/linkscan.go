@@ -158,6 +158,11 @@ func scanDocFrom(kind RootKind, r io.Reader, relPath string) (docMeta, error) {
 				scan.links[i].Line += fmLines
 			}
 		}
+		for i := range scan.headings {
+			if scan.headings[i].Line > 0 {
+				scan.headings[i].Line += fmLines
+			}
+		}
 	}
 	blockIDs := scanBlockIDs(body, scan.masked, scan.hidden)
 	// Within the cap the title comes from the parse, in both root kinds, so
@@ -478,9 +483,14 @@ func scanBodyFor(kind RootKind, body []byte) (bodyScan, error) {
 					slug = string(b)
 				}
 			}
+			line := 0
+			if h.Lines().Len() > 0 {
+				line = lines.line(h.Lines().At(0).Start)
+			}
 			headings = append(headings, Heading{
 				Text: headingText(h, body),
 				Slug: slug,
+				Line: line,
 			})
 		case wikilink.Kind:
 			if hasImageAncestor(n) {

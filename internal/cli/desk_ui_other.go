@@ -14,7 +14,7 @@ import (
 func newDeskUICmd(_ *string, _ module.Deps) *cobra.Command {
 	return &cobra.Command{
 		Use:          "ui",
-		Short:        "Answer the asks agents left you, from the keyboard",
+		Short:        "Open the dashboard (the same as forgectl desk)",
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE:         func(*cobra.Command, []string) error { return errDeskUnsupported() },

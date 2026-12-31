@@ -33,18 +33,14 @@ import (
 func swapStartupSentinels(t *testing.T) {
 	t.Helper()
 
-	prevEnv, prevBoundary, prevLogger, prevRoot := captureEnvSnapshot, prepareLegacyBoundary, setupLogger, buildRoot
+	prevEnv, prevLogger, prevRoot := captureEnvSnapshot, setupLogger, buildRoot
 	t.Cleanup(func() {
-		captureEnvSnapshot, prepareLegacyBoundary, setupLogger, buildRoot = prevEnv, prevBoundary, prevLogger, prevRoot
+		captureEnvSnapshot, setupLogger, buildRoot = prevEnv, prevLogger, prevRoot
 	})
 
 	captureEnvSnapshot = func() (config.EnvSnapshot, error) {
 		t.Error("config.CaptureEnvSnapshot ran during a bootstrap invocation")
 		return config.EnvSnapshot{}, nil
-	}
-	prepareLegacyBoundary = func(config.EnvSnapshot, config.MigrationFS) (*config.LegacyMigrationBoundary, error) {
-		t.Error("config.PrepareLegacyMigrationBoundary ran during a bootstrap invocation")
-		return nil, errors.New("sentinel")
 	}
 	setupLogger = func(config.Config) io.Closer {
 		t.Error("config.SetupLogger ran during a bootstrap invocation")

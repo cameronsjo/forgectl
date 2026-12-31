@@ -4,15 +4,19 @@ package cli
 
 import (
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
+	osexec "os/exec"
 	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/cameronsjo/forgectl/internal/ghfail"
 	"github.com/cameronsjo/forgectl/internal/meta"
+	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -36,10 +40,19 @@ import (
 
 // The code strings a generic --json failure object carries.
 const (
-	// jsonCodeUsage: cobra rejected a flag or a positional argument before
-	// the verb ran.
+	// jsonCodeUsage: nothing was attempted and the caller can fix it. Cobra
+	// rejected a flag or a positional argument, or the verb refused the call
+	// itself with the usage exit status (runFailureCode).
 	jsonCodeUsage = "usage_error"
-	// jsonCodeFailed: the verb ran and failed before emitting its verdict.
+	// jsonCodeNotConfigured: something the verb needs is not set up on this
+	// machine: a required setting is unset, or a program is not on PATH. The
+	// exit status is the one the verb already used, 2 or 1.
+	jsonCodeNotConfigured = "not_configured"
+	// jsonCodeUnavailable: a service the verb depends on is set up but did not
+	// answer. The exit status is unchanged; 5 stays reserved (ADR-0015).
+	jsonCodeUnavailable = "unavailable"
+	// jsonCodeFailed: the verb ran and failed before emitting its verdict,
+	// or a setup failure stopped it before fang started (jsonFamilyFailure).
 	jsonCodeFailed = "failed"
 	// jsonCodeUnknownCommand: the verb or subverb named does not exist, so
 	// nothing ran (unknownCommandJSON). It exits as a usage error does.
@@ -99,6 +112,51 @@ func jsonFailure(cmd *cobra.Command, err error, asJSON bool, code string) error 
 	return newSilentCodedError(ExitCode(err))
 }
 
+// runFailureCode is the code for an error a verb's RunE returned. Missing setup
+// and a service that did not answer are read from the error chain, so a verb
+// that wraps its cause with %w needs no code of its own. Otherwise exit 2 means
+// nothing was attempted (ADR-0015), so it reports usage_error; a verb need not
+// say so twice. An error that names its own code (withJSONCode) still wins,
+// in jsonFailure.
+func runFailureCode(err error) string {
+	switch {
+	case missingSetup(err):
+		return jsonCodeNotConfigured
+	case noAnswer(err):
+		return jsonCodeUnavailable
+	}
+	if err != nil && ExitCode(err) == exitUsage {
+		return jsonCodeUsage
+	}
+	return jsonCodeFailed
+}
+
+// missingSetup reports an error caused by a program that is not on PATH. A
+// missing setting has no common error, so its verb names not_configured itself
+// (withJSONCode).
+func missingSetup(err error) bool {
+	return chainIs(err, osexec.ErrNotFound) || chainIs(err, errHcNotOnPath) || ghCause(err) == ghfail.Missing
+}
+
+// noAnswer reports an error caused by a configured service that did not
+// answer: the hc core a worker runs on, or GitHub. hcadapter.ErrCoreElsewhere
+// is not one: that core runs, and the caller's environment selects another.
+func noAnswer(err error) bool {
+	return chainIs(err, hcadapter.ErrCoreNotRunning) ||
+		ghCause(err).NoAnswer()
+}
+
+// ghCause is the gh failure category err carries, or ghfail.Other. It reads
+// only a category a gh caller attached: ghfail.Classify on any other error
+// would take another program's timeout for GitHub's.
+func ghCause(err error) ghfail.Cause {
+	var cat *ghfail.Categorized
+	if chainAs(err, &cat) {
+		return cat.Cause
+	}
+	return ghfail.Other
+}
+
 // jsonErrTextUnavailable stands in for the text of an error whose Error
 // method panicked. It matches termsafe's wording for the same case.
 const jsonErrTextUnavailable = "error text unavailable: its Error method panicked"
@@ -117,6 +175,14 @@ func jsonErrorText(err error) (text string) {
 		}
 	}()
 	return err.Error()
+}
+
+// writeJSON encodes v as indented JSON to out — the shared --json emitter for
+// query verbs' stable, pipeable output.
+func writeJSON(out io.Writer, v any) error {
+	enc := termsafe.JSONEncoder(out)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
 }
 
 // jsonVerdict is (a): the verb has already written its JSON verdict on stdout,
@@ -320,7 +386,7 @@ func jsonFamilyFailure(cmd *cobra.Command, err error) error {
 // declares a boolean --json flag, routes the three places an error can leave
 // cobra through jsonFailure: the flag-error handler (code usage_error, --json
 // read from raw argv), the positional-argument validator (usage_error, parsed
-// flag), and RunE (failed, parsed flag). Each wrapper composes over what the
+// flag), and RunE (runFailureCode, parsed flag). Each wrapper composes over what the
 // command already installed, so a verb with its own contract (env check, the
 // docs verbs) renders first and its silentCodedError passes through.
 //
@@ -352,7 +418,8 @@ func installJSONErrorContract(root *cobra.Command) {
 
 	if prevRunE := cmd.RunE; prevRunE != nil {
 		cmd.RunE = func(c *cobra.Command, args []string) error {
-			return jsonFailure(c, prevRunE(c, args), jsonFlagParsed(c), jsonCodeFailed)
+			err := prevRunE(c, args)
+			return jsonFailure(c, err, jsonFlagParsed(c), runFailureCode(err))
 		}
 	}
 }

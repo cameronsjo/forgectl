@@ -209,3 +209,47 @@ func reviewSignature(r *Review) reviewSig {
 	}
 	return reviewSig{present: true, atHead: r.AtHead, crit: r.Crit, imp: r.Imp}
 }
+
+// Baseline returns the snapshot the next Diff compares against: cur, except
+// that a part of a worker this tick could not read keeps its last good read
+// from prev. A transient hc error keeps the last good state and status, an
+// unreadable brief dir keeps the last good reports, and a PR that could not
+// be read keeps the last PR seen. Without it, an errored tick becomes the baseline: the
+// transition across it is lost (needs_you included), and the next good read
+// replays every finished report and the unchanged PR as new.
+func Baseline(prev, cur Snapshot) Snapshot {
+	prevByName := make(map[string]Worker, len(prev.Workers))
+	for _, w := range prev.Workers {
+		prevByName[w.Name] = w
+	}
+	next := cur
+	next.Workers = slices.Clone(cur.Workers)
+	for i := range next.Workers {
+		w := &next.Workers[i]
+		p, ok := prevByName[w.Name]
+		if !ok || p.Gone() || w.Gone() {
+			continue
+		}
+		if w.HCError != "" && p.HCError == "" {
+			w.State, w.Status, w.HCError = p.State, p.Status, ""
+		}
+		if w.Reports.Error != "" {
+			w.Reports = p.Reports
+		}
+		if w.PR == nil && prReadFailed(*w, p) {
+			w.PR = p.PR
+		}
+	}
+	return next
+}
+
+// prReadFailed reports whether cur has no PR because the read failed, not
+// because the PR is really gone. A "no PR" or "not GitHub" answer, or a branch
+// that changed, is a real result and clears the PR.
+func prReadFailed(cur, prev Worker) bool {
+	switch cur.PRIssue {
+	case PRIssueNoPR, PRIssueNotGitHub:
+		return false
+	}
+	return cur.Branch == "" || cur.Branch == prev.Branch
+}

@@ -294,8 +294,8 @@ func TestCutTail(t *testing.T) {
 	}{
 		{"not cut", "first\nsecond\nEXIT=1\n", false, []string{"first", "second"}},
 		{"cut drops the partial line", "rtial\nwhole\nEXIT=1\n", true, []string{"whole"}},
-		{"one giant line", "end of a giant line: error", true, []string{"…end of a giant line: error"}},
-		{"giant line then EXIT", "end of a giant line: error\nEXIT=1\n", true, []string{"…end of a giant line: error"}},
+		{"one giant line", "end of a giant line: error", true, []string{failCutMark + "end of a giant line: error"}},
+		{"giant line then EXIT", "end of a giant line: error\nEXIT=1\n", true, []string{failCutMark + "end of a giant line: error"}},
 		{"cut and blank", "   \n\nEXIT=1\n", true, nil},
 		{"cut and empty", "", true, nil},
 	}
@@ -304,16 +304,24 @@ func TestCutTail(t *testing.T) {
 			t.Errorf("%s: cutTail = %q, want %q", c.name, got, c.want)
 		}
 	}
-	// A hostile partial line stays as inert as any other tail line.
+	// A hostile partial line stays as inert as any other tail line, as the
+	// panel draws it: failCut swaps the NUL cut marker for its glyph.
 	got := cutTail(termsafetest.Hostile("payload"), true)
-	termsafetest.AssertInert(t, "cut tail", strings.Join(got, "\n"))
+	if len(got) != 1 || !strings.HasPrefix(got[0], failCutMark) {
+		t.Fatalf("hostile cut tail = %q, want one marked line", got)
+	}
+	var shown []string
+	for _, l := range got {
+		shown = append(shown, failCut(l, 1000))
+	}
+	termsafetest.AssertInert(t, "cut tail", strings.Join(shown, "\n"))
 }
 
 // The panel shows a cut line's end, where its error is, and any other line's
 // start (#1589).
 func TestFailCut(t *testing.T) {
 	long := strings.Repeat("x", 50) + " error: at the end"
-	if got, want := failCut(failCutMark+long, 20), failCutMark+long[len(long)-19:]; got != want || ansi.StringWidth(got) != 20 {
+	if got, want := failCut(failCutMark+long, 20), "…"+long[len(long)-19:]; got != want || ansi.StringWidth(got) != 20 {
 		t.Errorf("failCut of a marked line = %q (%d cells)", got, ansi.StringWidth(got))
 	}
 	if got := failCut(long, 20); !strings.HasPrefix(got, "xxxx") || ansi.StringWidth(got) != 20 {
@@ -321,6 +329,36 @@ func TestFailCut(t *testing.T) {
 	}
 	if got := failCut(failCutMark+"short", 20); got != "…short" {
 		t.Errorf("failCut of a short marked line = %q", got)
+	}
+	// A real log line that starts with the glyph is not a cut one: its
+	// start is shown, as any other line's is (CAM-2520).
+	glyph := "…" + long
+	if got := failCut(glyph, 20); !strings.HasPrefix(got, "…xxx") || ansi.StringWidth(got) != 20 {
+		t.Errorf("failCut of a line that starts with the glyph = %q", got)
+	}
+}
+
+// A real log line that starts with "…" and runs past the panel is shown
+// from its start, as any other line is; only a cut line, marked by
+// cutTail, is shown from its end (CAM-2520).
+func TestDeskFrame_FailLinesGlyphLineShowsItsStart(t *testing.T) {
+	st := theme.Default().Styles()
+	it := item("12-canary-probe", desk.KindScript, desk.StateDone)
+	line := "…genuine start " + strings.Repeat("x", 200) + " error: at the end"
+	for _, c := range []struct {
+		name, tail, want string
+	}{
+		{"glyph line", line, "┆ …genuine start xxx"},
+		{"cut line", failCutMark + line, "┆ …xxx"},
+	} {
+		f := deskFrame{opts: DeskFrameOptions{FailTails: map[string][]string{it.Name: {c.tail}}}}
+		got := f.failLines(st, 100, it, 1)
+		if len(got) != 1 || !strings.HasPrefix(ansi.Strip(got[0]), c.want) {
+			t.Errorf("%s: got %q, want it to start %q", c.name, got, c.want)
+		}
+		if strings.Contains(strings.Join(got, ""), failCutMark) {
+			t.Errorf("%s: the cut marker reached the panel: %q", c.name, got)
+		}
 	}
 }
 
@@ -330,7 +368,7 @@ func TestLoadDeskFailures_KeepsAGiantLastLine(t *testing.T) {
 	it.Ended, it.ExitCode = ago(time.Minute), rcPtr(1)
 	r := &failReader{logs: map[string]string{it.Name: "ne: boom\nEXIT=1\n"}, cut: true}
 	tails, _ := LoadDeskFailures(r, &desk.Snapshot{Done: []desk.Item{it}}, deskNow)
-	if got := strings.Join(tails[it.Name], "|"); got != "…ne: boom" {
+	if got := strings.Join(tails[it.Name], "|"); got != failCutMark+"ne: boom" {
 		t.Errorf("tail = %q, want the cut line's end", got)
 	}
 }

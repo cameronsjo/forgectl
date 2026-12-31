@@ -65,7 +65,7 @@ Each carrier SHALL carry anomaly flags: `vendored` inside a dependency directory
 - **THEN** the verb exits 1 and writes one `{"error","code","path"}` object to stderr
 
 ### Requirement: Secrets native checks
-`audit secrets` SHALL always report `env` files (`.env`, `.env.*`, `.envrc`, skipping template suffixes and never matching a directory), `key` files (ssh private key names, `*.p12`, `*.pfx`, `*.keystore`, and a `*.pem` or `*.key` whose first 4 KiB contain `PRIVATE KEY-----`), and `scanner-config` files (`.gitleaks.toml`, `.gitleaksignore`). The header check MUST keep only a yes or no and MUST NOT read a FIFO or non-regular file.
+`audit secrets` SHALL always report `env` files (`.env`, `.env.*`, `.envrc`, skipping template suffixes and never matching a directory), `key` files (ssh private key names, `*.p12`, `*.pfx`, `*.keystore`, and a `*.pem` or `*.key` whose first 4 KiB contain `PRIVATE KEY-----`, read on up to 1 MiB when those 4 KiB hold only certificate blocks), and `scanner-config` files (`.gitleaks.toml`, `.gitleaksignore`). The header check MUST keep only a yes or no and MUST NOT read a FIFO or non-regular file.
 
 #### Scenario: A template env file is skipped
 - **WHEN** a repo holds `.env.example`

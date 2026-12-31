@@ -117,14 +117,21 @@ type launchResolvedView struct {
 	// Effort is "" when no level resolved — the model is unmapped and no
 	// config layer set one, so launch emits no --effort and Claude Code's own
 	// default applies. omitempty keeps that distinct in JSON from a level.
-	Effort         string `json:"effort,omitempty"`
-	ApprovalPolicy string `json:"approval_policy,omitempty"`
-	Sandbox        string `json:"sandbox,omitempty"`
-	PermissionMode string `json:"permission_mode,omitempty"`
-	AllowDanger    *bool  `json:"allow_danger,omitempty"`
-	BinaryLabel    string `json:"binary_label"`
-	BinaryPath     string `json:"binary_path"`
-	Projects       int    `json:"projects"`
+	Effort             string `json:"effort,omitempty"`
+	ApprovalPolicy     string `json:"approval_policy,omitempty"`
+	Sandbox            string `json:"sandbox,omitempty"`
+	PermissionMode     string `json:"permission_mode,omitempty"`
+	AllowDanger        *bool  `json:"allow_danger,omitempty"`
+	AgySkipPermissions *bool  `json:"agy_skip_permissions,omitempty"`
+	BinaryLabel        string `json:"binary_label"`
+	BinaryPath         string `json:"binary_path"`
+	Projects           int    `json:"projects"`
+	// ConfigPath is the file this profile came from, and ConfigNote says why
+	// when it is not simply that file's [launch] section ("legacy",
+	// "missing — built-in defaults"): the same pair `launch which --json`
+	// reports.
+	ConfigPath string `json:"config_path"`
+	ConfigNote string `json:"config_note"`
 	// HomeNote is set when any home-relative ("~") path in [launch] (a
 	// defaults or project add_dir, or a project match) cannot be expanded
 	// because the home directory is unresolved.
@@ -154,7 +161,7 @@ type configReport struct {
 	EnvResolved []envResolvedEntry `json:"env_resolved"`
 }
 
-func newConfigCmd(module.Deps) *cobra.Command {
+func newConfigCmd(deps module.Deps) *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:     "config",
@@ -171,7 +178,7 @@ func newConfigCmd(module.Deps) *cobra.Command {
 			cfg, rep := config.Describe()
 			entries := walkConfig(cfg, rep)
 			hosts := resolveHostView(cfg)
-			resolved := resolveLaunchView(cfg)
+			resolved := effectiveLaunchView(cfg, rep)
 			envResolved := resolveEnvView(cfg, deskGetenv)
 
 			if asJSON {
@@ -461,6 +468,21 @@ func resolveHostView(cfg config.Config) hostResolvedView {
 	}
 }
 
+// effectiveLaunchView is resolveLaunchView over the profile `forgectl launch`
+// would use from config.toml's [launch] section (or built-in defaults).
+func effectiveLaunchView(cfg config.Config, rep config.Report) launchResolvedView {
+	src := launchConfigSource{Path: rep.Path, Note: "did not parse"}
+	switch {
+	case rep.PathErr != nil:
+		src.Note = "unavailable — built-in defaults"
+	case rep.DecodeErr == nil:
+		cfg.Launch, src = resolveLaunchConfigSource(cfg)
+	}
+	view := resolveLaunchView(cfg)
+	view.ConfigPath, view.ConfigNote = src.Path, src.Note
+	return view
+}
+
 // resolveLaunchView reproduces the pre-existing bespoke [launch] block: the
 // resolved defaults profile plus the exec target chosen by launch's own
 // precedence. Kept verbatim in content — only its home moved.
@@ -492,7 +514,25 @@ func resolveLaunchView(cfg config.Config) launchResolvedView {
 		view.BinaryLabel = "launch.pi_bin"
 		view.Provider = ld.Provider
 		bin, err = launch.PiPath(cfg.Launch.Defaults)
+	case "agy":
+		view.BinaryLabel = "launch.agy_bin"
+		view.Effort = ld.Effort
+		view.PermissionMode = ld.PermissionMode
+		allow := ld.AllowDanger
+		view.AllowDanger = &allow
+		skip := ld.AgySkipPermissions && ld.AllowDanger
+		view.AgySkipPermissions = &skip
+		bin, err = launch.AgyPath(cfg.Launch.Defaults)
 	default:
+		if ld.Custom != nil {
+			view.BinaryLabel = "launch.bin"
+			view.Effort = ld.Effort
+			view.PermissionMode = ld.PermissionMode
+			var resolved launch.ResolvedBinary
+			resolved, err = launch.ResolverFor(cfg.Launch)(ld.Harness, cfg.Launch.Defaults)
+			bin = resolved.Path
+			break
+		}
 		// Claude-only: --effort is Claude Code's flag and Codex has no
 		// equivalent, so a Codex profile resolves a level it would never emit.
 		view.Effort = ld.Effort
@@ -576,6 +616,13 @@ func renderConfigText(out io.Writer, entries []configEntry, rep config.Report, h
 	case "codex":
 		_, _ = fmt.Fprintf(out, "  launch.approval      %s\n", safeTitle(resolved.ApprovalPolicy))
 		_, _ = fmt.Fprintf(out, "  launch.sandbox       %s\n", safeTitle(resolved.Sandbox))
+	case "agy":
+		if resolved.Effort != "" {
+			_, _ = fmt.Fprintf(out, "  launch.effort        %s\n", safeTitle(resolved.Effort))
+		}
+		_, _ = fmt.Fprintf(out, "  launch.permission    %s\n", safeTitle(resolved.PermissionMode))
+		_, _ = fmt.Fprintf(out, "  launch.allow_danger  %v\n", resolved.AllowDanger != nil && *resolved.AllowDanger)
+		_, _ = fmt.Fprintf(out, "  launch.agy_skip_permissions  %v\n", resolved.AgySkipPermissions != nil && *resolved.AgySkipPermissions)
 	case "claude":
 		// Spelled out rather than left blank: this block is a fixed field list,
 		// so an empty column would read as "unset" when the operative fact is
@@ -586,7 +633,15 @@ func renderConfigText(out io.Writer, entries []configEntry, rep config.Report, h
 		}
 		_, _ = fmt.Fprintf(out, "  launch.effort        %s\n", safeTitle(effort))
 		_, _ = fmt.Fprintf(out, "  launch.permission    %s\n", safeTitle(resolved.PermissionMode))
-		fmt.Fprintf(out, "  launch.allow_danger  %v\n", resolved.AllowDanger != nil && *resolved.AllowDanger)
+		_, _ = fmt.Fprintf(out, "  launch.allow_danger  %v\n", resolved.AllowDanger != nil && *resolved.AllowDanger)
+	default:
+		// Set only for a harness declared in [launch.harnesses].
+		if resolved.Effort != "" {
+			_, _ = fmt.Fprintf(out, "  launch.effort        %s\n", safeTitle(resolved.Effort))
+		}
+		if resolved.PermissionMode != "" {
+			_, _ = fmt.Fprintf(out, "  launch.permission    %s\n", safeTitle(resolved.PermissionMode))
+		}
 	}
 	// safeText, not a path helper: resolveLaunchView overloads BinaryPath with
 	// "(unresolved: <error>)" when resolution fails, so it is not always a

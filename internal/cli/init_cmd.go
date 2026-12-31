@@ -7,12 +7,12 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
-	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
@@ -47,18 +47,6 @@ const workflowScaffold = `
 # ── workflow: extra strip-list globs (forgectl workflow) ───────────────────
 [workflow]
 strip_globs = [] # ADDED to quarantine.DefaultTargets; to narrow, set globs on the [[step]]
-`
-
-// netScaffold is the [net] section. Values mirror internal/net's own baked
-// constants (defaultProbeHost/-Port/-TTLSeconds/-TimeoutMs), so an untouched
-// scaffold is a no-op posture.
-const netScaffold = `
-# ── net: cached reachability probe (forgectl net) ───────────────────────────
-[net]
-probe_host  = "1.1.1.1" # baked default; public — set an internal-only host for an internal-network answer
-probe_port  = 443       # baked default
-ttl_seconds = 60        # cached result freshness window, seconds
-timeout_ms  = 1000      # probe dial timeout, milliseconds
 `
 
 // proxyScaffold names the schema without installing a machine-specific
@@ -140,6 +128,13 @@ const githubScaffold = `
 # host = "" # GitHub hostname, e.g. "github.example.com"; empty = github.com. Needs: gh auth login --hostname <host>
 `
 
+const githubCacheScaffold = `
+# ── github_cache: how long pr dash, status and projects list reuse a GitHub result ──
+[github_cache]
+# pr_ttl_seconds   = 60  # pull-request searches; 1 to 86400
+# repo_ttl_seconds = 300 # an owner's repository list; 1 to 86400
+`
+
 // projectsScaffold is the [projects] section. Commented rather than active:
 // there is no baked owner to mirror any more — an unset list resolves the
 // authenticated GitHub.com login at run time (internal/githubauth) — so
@@ -208,21 +203,6 @@ const themeScaffold = `
 # danger = { dark = "#e6a8a2", light = "#8a2418" } # table: per-mode override
 `
 
-// herdrScaffold is the [herdr.organize] section. The header is ACTIVE so the
-// section exists (an empty table decodes to no rules, which `forgectl herdr
-// organize` reports by pointing at this section instead of at init), and every
-// key stays commented: a rule names workspaces and paths that are one
-// machine's, so there is no default worth baking in.
-const herdrScaffold = `
-# ── herdr: group herdr tabs into workspaces (forgectl herdr organize) ───────
-[herdr.organize]
-# default = "misc"                     # workspace for tabs no rule matches; required once a rule exists
-# workspace_order = ["forge", "misc"]  # left-to-right order; a label with no workspace yet is skipped
-# [[herdr.organize.rule]]
-# glob      = "*/Projects/forge/* :: *"  # matched against "<cwd> :: <title>"; * also matches /
-# workspace = "forge"
-`
-
 // resumeScaffold is the [resume] section. The header is ACTIVE so the section
 // exists and `forgectl init` does not re-append it, and the one hook stays
 // commented: restart is the hook most operators want, but firing it is a
@@ -262,13 +242,26 @@ const sweepScaffold = `
 `
 
 const surfaceScaffold = `
-# ── surface: how "forgectl surface drain" paces and caps workers ────────────
-[surface.drain]
-# interval = "15s"   # time between ticks; at least 5s
-# cap = 3            # workers holding a slot at once, machine-wide (1-10)
-# per_repo = 1       # of those, how many in one repository
-# notify = true      # notify when a worker needs you
-# idle_minutes = 10  # at the prompt this long with no report: needs-you
+# ── surface: worker launches (forgectl surface) ───────────────────────────────
+[surface]
+# [surface.profiles.work]              # a Claude config directory for surface launch --profile work
+# config_dir = "~/.claude-work"        # absolute, or starting with ~/
+`
+
+// scheduleScaffold is the [schedule] section. Its one job stays commented: a
+// job is a choice, and none runs until `forgectl schedule install`.
+const scheduleScaffold = `
+# ── schedule: recurring jobs (forgectl schedule) ──────────────────────────────
+[schedule]
+# [[schedule.job]]
+# name = "prune-notes"
+# command = ["prune-notes", "/abs/notes"]  # argv, no shell
+# at = "sun 03:00"                         # local time; or every = "7d"
+# dir = "~/"                               # working directory (default: home)
+# timeout_seconds = 0                      # 0 = 3600
+# destructive = true                       # deletes things: runs dry_run instead until enabled
+# dry_run = ["prune-notes", "/abs/notes", "--dry-run"]
+# enabled = false
 `
 
 // initSection is one scaffoldable block: a config.toml section (or, for the
@@ -295,23 +288,23 @@ var initSections = []initSection{
 	{"", "host scalars", hostScalarsScaffold},
 	{"launch", "launch", launchScaffold},
 	{"workflow", "workflow", workflowScaffold},
-	{"net", "net", netScaffold},
 	{"proxy", "proxy", proxyScaffold},
 	{"bench", "bench", benchScaffold},
 	{"clean", "clean", cleanScaffold},
 	{"sessions", "sessions", sessionsScaffold},
 	{"github", "github", githubScaffold},
+	{"github_cache", "github_cache", githubCacheScaffold},
 	{"projects", "projects", projectsScaffold},
 	{"review", "review", reviewScaffold},
 	{"docs", "docs", docsScaffold},
 	{"pr", "pr", prScaffold},
 	{"theme", "theme", themeScaffold},
-	{"herdr", "herdr", herdrScaffold},
 	{"resume", "resume", resumeScaffold},
 	{"desk", "desk", deskScaffold},
 	{"attention", "attention", attentionScaffold},
 	{"sweep", "sweep", sweepScaffold},
 	{"surface", "surface", surfaceScaffold},
+	{"schedule", "schedule", scheduleScaffold},
 }
 
 // initModule declares the full-scaffold convenience extension (ADR-0005). It
@@ -329,7 +322,7 @@ var initModule = module.Manifest{
 // not already present in config.toml. It never overwrites or reflows a
 // section that's already there. --dry-run reports the same plan and writes
 // nothing (forgectl#1151).
-func newInitCmd(deps module.Deps) *cobra.Command {
+func newInitCmd(_ module.Deps) *cobra.Command {
 	var dryRun bool
 	cmd := &cobra.Command{
 		Use:   "init",
@@ -345,18 +338,9 @@ Next: forgectl doctor checks the workbench is wired.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			slog.Debug("Preparing to scaffold config.toml.")
-			if err := refuseConfigMutationForLegacyBoundary(deps.LegacyBoundary); err != nil {
+			path, err := config.ConfigPath()
+			if err != nil {
 				return termsafe.Error(err)
-			}
-			path := ""
-			if deps.LegacyBoundary != nil {
-				path = deps.LegacyBoundary.ConfigPath
-			} else {
-				var err error
-				path, err = config.ConfigPath()
-				if err != nil {
-					return termsafe.Error(err)
-				}
 			}
 			out := cmd.OutOrStdout()
 			if dryRun {
@@ -451,7 +435,7 @@ func hasSection(data []byte, name string) bool {
 
 // hostScalarKeyRe matches a bare host-scalar key assignment at the start of a
 // (trimmed) line.
-var hostScalarKeyRe = regexp.MustCompile(`^(no_icons|log_level|log_file)\s*=`)
+var hostScalarKeyRe = lazyregexp.New(`^(no_icons|log_level|log_file)\s*=`)
 
 // hasHostScalars reports whether data already assigns any of the three
 // host-scalar keys.

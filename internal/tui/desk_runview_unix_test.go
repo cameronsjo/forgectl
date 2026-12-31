@@ -110,10 +110,23 @@ func TestRunViewShowsTheFlowAndTheEvents(t *testing.T) {
 		t.Fatal("r did not open the run view")
 	}
 	out := h.screen()
-	for _, want := range []string{"run " + itemLabel(name), "✗ exit 1", "✓ fetch", "✗ build", "– stage", "✓ check", " → ", "STEP-SKIP stage", "9 events"} {
+	for _, want := range []string{"run " + itemLabel(name), "✗ exit 1", "✓ fetch", "✗ build", "– stage", "✓ check", " → ", "9 events",
+		"run started", "build started · after fetch", "fetch done in 0.5s", "build failed · exit 3 after 1.0s", "stage skipped · build failed", "run failed · exit 1", "o as written"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("run view is missing %q:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, "STEP-") || strings.Contains(out, "log=") {
+		t.Errorf("the events are still raw lines:\n%s", out)
+	}
+	// o shows them as written, and again in plain words (#1490).
+	h.send("o")
+	if out := h.screen(); !strings.Contains(out, "STEP-SKIP stage reason=dep-failed:build") || !strings.Contains(out, "o plain words") {
+		t.Errorf("o did not show the raw events:\n%s", out)
+	}
+	h.send("o")
+	if out := h.screen(); !strings.Contains(out, "stage skipped · build failed") {
+		t.Errorf("o again did not bring the plain words back:\n%s", out)
 	}
 	h.send("q")
 	if h.m.rv != nil {
@@ -235,7 +248,7 @@ func TestRunViewDrawsHostileEventTextInert(t *testing.T) {
 		[]string{"STEP-START id=fetch deps=", "STEP-WARN id=fetch msg=\x1b]0;owned\x07\x1b[2Jgone"}, 0)
 	h.selectItem(name)
 	h.send("r")
-	if out := h.screen(); !strings.Contains(out, "STEP-WARN fetch") || !strings.Contains(out, "gone") {
+	if out := h.screen(); !strings.Contains(out, "fetch warning · ") || !strings.Contains(out, "gone") {
 		t.Fatalf("the hostile event did not reach the screen at all:\n%s", out)
 	}
 	if out := h.m.View().Content; strings.Contains(out, "\x1b]0;") || strings.Contains(out, "\x1b[2J") || strings.ContainsRune(out, 0x07) {

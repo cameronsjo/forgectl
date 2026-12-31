@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/cameronsjo/forgectl/internal/privdir"
 )
 
 // Harness names the agent CLI a worker runs, which picks its Adapter.
@@ -38,16 +40,63 @@ type Worker struct {
 	Harness     Harness `json:"harness"`
 	Worktree    string  `json:"worktree"`
 	Coordinator bool    `json:"coordinator,omitempty"`
+	// Launch identifies the launch that wrote this row (EnvLaunch). Turn
+	// events from any other launch are ignored.
+	Launch string `json:"launch,omitempty"`
+	// OwnerSession is the Claude session id of the coordinator that launched
+	// this worker, whose event feed gets the worker's transitions. Empty on
+	// the coordinator's own row, for a launcher whose id is unknown, and on a
+	// row from before the field.
+	OwnerSession string `json:"owner_session,omitempty"`
+	// Reported is the brief markers of the REPORT lines this worker ended a
+	// turn with (ReportMarker), oldest first and at most maxReported, so one
+	// report counts once.
+	Reported []string `json:"reported_markers,omitempty"`
+	// ReportedLast is set while the worker's latest turn is the one that ended
+	// with a new report. The next prompt or wait clears it; Reported stays.
+	ReportedLast bool `json:"reported_last,omitempty"`
+	// Owed is the transitions not yet known to be in the owner's event feed,
+	// oldest first and at most one of each kind. Each is saved with the state
+	// that made it and removed once the feed has it.
+	Owed []OwedEvent `json:"owed,omitempty"`
 	// Socket is the claude inbox socket when known directly (the coordinator's
-	// own CLAUDE_CODE_MESSAGING_SOCKET), or the pi extension's socket.
+	// own CLAUDE_CODE_MESSAGING_SOCKET, or a worker's, which its turn hook
+	// reports), or the pi extension's socket.
 	Socket string `json:"socket,omitempty"`
 	// ThreadID is the codex thread, learned from its first turn-complete notify.
-	ThreadID string      `json:"thread_id,omitempty"`
-	PaneID   string      `json:"pane_id,omitempty"`
-	State    WorkerState `json:"state,omitempty"`
-	StateAt  time.Time   `json:"state_at"`
+	ThreadID string `json:"thread_id,omitempty"`
+	// DetachedTo is another codex thread that finished a turn in this worker
+	// since ThreadID last did. The operator may have run /new there, which
+	// leaves ThreadID abandoned, so nothing is delivered until a turn on
+	// ThreadID clears it (forgectl#1254).
+	DetachedTo string      `json:"detached_to,omitempty"`
+	PaneID     string      `json:"pane_id,omitempty"`
+	State      WorkerState `json:"state,omitempty"`
+	StateAt    time.Time   `json:"state_at"`
 	// Watchers get one notice from forgectl when this worker next goes idle.
 	Watchers []string `json:"watchers,omitempty"`
+}
+
+// OwedEvent is one transition still to be written to the owner's feed. ID
+// tells it from a later one of the same kind.
+type OwedEvent struct {
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
+}
+
+// maxReported bounds Worker.Reported.
+const maxReported = 32
+
+// Owe adds an event of kind to w.Owed. It takes the place of one already owed
+// of that kind, so a feed that stays broken cannot grow the row.
+func (w *Worker) Owe(kind string) {
+	owed := make([]OwedEvent, 0, len(w.Owed)+1)
+	for _, o := range w.Owed {
+		if o.Kind != kind {
+			owed = append(owed, o)
+		}
+	}
+	w.Owed = append(owed, OwedEvent{ID: newID(), Kind: kind})
 }
 
 // ErrUnknownWorker is returned for a name that is not in the roster.
@@ -187,7 +236,7 @@ func (r FileRoster) locked(fn func(*rosterFile) error) error {
 	if err := os.MkdirAll(r.Dir, 0o700); err != nil {
 		return err
 	}
-	unlock, err := lockFile(r.lockPath())
+	unlock, err := lockFile(r.lockPath(), lockWait)
 	if err != nil {
 		return fmt.Errorf("roster lock: %w", err)
 	}
@@ -205,38 +254,8 @@ func (r FileRoster) locked(fn func(*rosterFile) error) error {
 
 // writeFileAtomic writes data beside path and renames it into place, mode 0600.
 func writeFileAtomic(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	cleanup := func() { _ = os.Remove(name) }
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		cleanup()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		cleanup()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		cleanup()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := os.Rename(name, path); err != nil {
-		cleanup()
-		return err
-	}
-	return nil
+	return privdir.WriteFileAtomic(path, data, privdir.AtomicOpts{
+		Perm:          0o600,
+		CreateDirPerm: 0o700,
+	})
 }

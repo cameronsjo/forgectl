@@ -28,12 +28,12 @@ func runReviewList(cmd *cobra.Command, srcs []review.Source, reviewedPath string
 		return usageFailure(cmd, err, asJSON)
 	}
 	if fields != nil && !asJSON {
-		return errors.New("--fields shapes the JSON rows; add --json")
+		return usageFailure(cmd, errors.New("--fields shapes the JSON rows; add --json"), asJSON)
 	}
 	switch kind {
 	case "", string(review.KindIssue), string(review.KindPR):
 	default:
-		return usageFailure(cmd, WithExitCode(fmt.Errorf("invalid --kind %q (want issue or pr)", kind), exitUsage), asJSON)
+		return usageFailure(cmd, fmt.Errorf("invalid --kind %q (want issue or pr)", kind), asJSON)
 	}
 	if err := checkReviewRepo(repo); err != nil {
 		return usageFailure(cmd, err, asJSON)
@@ -81,7 +81,7 @@ func runReviewList(cmd *cobra.Command, srcs []review.Source, reviewedPath string
 	return nil
 }
 
-// failureWithNotes is an all-sources-failed error with the per-source notes
+// failureWithNotes is a listing error with the per-source notes
 // folded into its text, so the cause and its fix travel in the --json failure
 // object's error field. The notes are categorical (ghfail): they never carry a
 // subprocess's own output.
@@ -101,7 +101,7 @@ func checkReviewRepo(repo string) error {
 	}
 	owner, name, ok := strings.Cut(repo, "/")
 	if !ok || !pr.ValidOwnerRepoPart(owner) || !pr.ValidOwnerRepoPart(name) {
-		return WithExitCode(fmt.Errorf("invalid --repo %s (want owner/name, e.g. --repo cameronsjo/forgectl)", safeLabel(repo)), exitUsage)
+		return fmt.Errorf("invalid --repo %s (want owner/name, e.g. --repo cameronsjo/forgectl)", safeLabel(repo))
 	}
 	return nil
 }
@@ -175,9 +175,9 @@ func emitReviewJSON(out io.Writer, items []review.Item, store *pr.ReviewedStore,
 		if err != nil {
 			return err
 		}
-		return emitListJSON(out, projected, bound, w, reviewNarrowFlags, notes)
+		return emitListJSON(out, projected, bound, w, reviewNarrowFlags, notes, nil)
 	}
-	return emitListJSON(out, rows, bound, w, reviewNarrowFlags, notes)
+	return emitListJSON(out, rows, bound, w, reviewNarrowFlags, notes, nil)
 }
 
 // renderReviewTable writes the KIND/REPO/#/TITLE/LABELS/STATE table to out and

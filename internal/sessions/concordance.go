@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"strings"
 	"time"
 
@@ -26,15 +28,89 @@ type Concordance struct {
 // ConnectConcordance opens a single connection to the operational concordance. The DSN
 // SHOULD omit the password: pgx resolves ~/.pgpass (libpq-compatible), so the
 // secret stays outside repos and config files.
-func ConnectConcordance(ctx context.Context, dsn string) (*Concordance, error) {
-	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
+//
+// A database that did not answer (see noAnswer) matches ErrUnreachable.
+func ConnectConcordance(parent context.Context, dsn string) (*Concordance, error) {
+	ctx, cancel := context.WithTimeout(parent, connectTimeout)
 	defer cancel()
 	conn, err := pgx.Connect(ctx, dsn)
 	if err != nil {
-		return nil, fmt.Errorf("connect to concordance (JSONL WAL is untouched; re-run when reachable): %w", err)
+		wrapped := fmt.Errorf("connect to concordance (JSONL WAL is untouched; re-run when reachable): %w", err)
+		if parent.Err() == nil && noAnswer(err) {
+			return nil, &unreachableError{err: wrapped}
+		}
+		return nil, wrapped
 	}
 	slog.Debug("Successfully connected to the operational concordance.")
 	return &Concordance{conn: conn}, nil
+}
+
+// ErrUnreachable marks a ConnectConcordance error for a database that is
+// configured but did not answer. A DSN that does not parse, a rejected
+// password and a TLS mismatch do not match it: retrying cannot fix those.
+var ErrUnreachable = errors.New("the concordance did not answer")
+
+// unreachableError makes err match ErrUnreachable without changing its text.
+type unreachableError struct{ err error }
+
+func (e *unreachableError) Error() string        { return e.err.Error() }
+func (e *unreachableError) Unwrap() error        { return e.err }
+func (e *unreachableError) Is(target error) bool { return target == ErrUnreachable }
+
+// noAnswer reports whether a connect error means no address the DSN names gave
+// a usable answer. One address that answered no makes the whole error an
+// answer, whatever the others did.
+//
+// Only the last attempt on each address counts: under sslmode=prefer pgx tries
+// TLS and then plain, so "server refused TLS connection" is not the outcome
+// when a plain attempt followed it.
+func noAnswer(err error) bool {
+	last := map[string]error{}
+	for _, attempt := range connectAttempts(err) {
+		// pgx renders an attempt as "address (host): cause" and exports no
+		// address. Any other error is its own key, so it always counts.
+		address, _, _ := strings.Cut(attempt.Error(), " (")
+		last[address] = attempt
+	}
+	for _, attempt := range last {
+		if !attemptNoAnswer(attempt) {
+			return false
+		}
+	}
+	return true
+}
+
+// connectAttempts is the per-attempt errors pgx joined into err, or err itself
+// when it joined none.
+func connectAttempts(err error) []error {
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		if joined, ok := e.(interface{ Unwrap() []error }); ok { //nolint:errorlint // this loop is the chain walk
+			return joined.Unwrap()
+		}
+	}
+	return []error{err}
+}
+
+// attemptNoAnswer reports whether one attempt got no usable answer: the host
+// did not resolve, the dial or an early read failed, the server hung up, or
+// the connect timeout ran out. An error the server sent is an answer, except
+// the two that say it cannot take a connection now.
+func attemptNoAnswer(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		const cannotConnectNow, tooManyConnections = "57P03", "53300"
+		return pgErr.Code == cannotConnectNow || pgErr.Code == tooManyConnections
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return true
+	}
+	// A TLS alert is also an OpError, with Op "remote error" or "local error".
+	var opErr *net.OpError
+	if errors.As(err, &opErr) && (opErr.Op == "dial" || opErr.Op == "read" || opErr.Op == "write") {
+		return true
+	}
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 // Close releases the connection.

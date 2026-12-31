@@ -35,9 +35,9 @@ A `config.toml` that exists but does not parse, cannot be read (permission denie
 `forgectl config` SHALL print every config key as a dotted key, each marked `(set)` when the file supplied it or `(default)` when a built-in fallback applies, and SHALL list unrecognized keys that bound to no field. It MUST NOT accept positional arguments and MUST exit 0 even when it reports a decode error.
 
 #### Scenario: Misspelled key
-- **WHEN** the file sets `[net] probe_hostt = "x"`
-- **THEN** `forgectl config` lists `net.probe_hostt` as unrecognized
-- **AND** `net.probe_host` is marked `(default)`
+- **WHEN** the file sets `[clean] default_roott = "x"`
+- **THEN** `forgectl config` lists `clean.default_roott` as unrecognized
+- **AND** `clean.default_root` is marked `(default)`
 
 ### Requirement: config --json shape
 `forgectl config --json` SHALL write one JSON document to stdout with keys `path`, `found`, `unrecognized` (an array, never null), `entries` (each `{key, group, value, set}`), `host_resolved`, `launch_resolved`, and `env_resolved` (each `{key, value, source}`), plus `path_error`, `decode_error` or `validation_error` when set. The shape MUST only change additively.
@@ -68,8 +68,8 @@ A `config.toml` that exists but does not parse, cannot be read (permission denie
 `forgectl init` SHALL create `config.toml` with every section as a commented template, and on an existing file SHALL add only the missing sections, never editing, reordering or removing a section already present. Rerunning it MUST be a no-op once every section exists. `--dry-run` MUST list what would be added and write nothing.
 
 #### Scenario: Rerun after an edit
-- **WHEN** `config.toml` already has a hand-edited `[net]` section and `forgectl init` is run
-- **THEN** `[net]` is reported as already present and its bytes are unchanged
+- **WHEN** `config.toml` already has a hand-edited `[clean]` section and `forgectl init` is run
+- **THEN** `[clean]` is reported as already present and its bytes are unchanged
 
 #### Scenario: Dry run
 - **WHEN** `forgectl init --dry-run` is run
@@ -88,3 +88,14 @@ Logging SHALL be off unless `log_level` names a level (`debug`, `info`, `warn`, 
 #### Scenario: Default posture
 - **WHEN** no `log_level` is set
 - **THEN** no log file is written
+
+### Requirement: Resolved launch block shows the profile launch would use
+The resolved `[launch]` block of `forgectl config` (`launch_resolved` under `--json`) SHALL show the defaults profile from `config.toml`'s `[launch]` section, or built-in defaults when absent or when `config.toml` does not parse. `launch_resolved` SHALL carry that source as `config_path` and `config_note`.
+
+#### Scenario: Configured launch defaults
+- **WHEN** `config.toml` sets `model = "sonnet"` under `[launch.defaults]` and the operator runs `forgectl config --json`
+- **THEN** `launch_resolved.model` is `sonnet` and `config_path` names `config.toml`
+
+#### Scenario: Config that does not parse
+- **WHEN** `config.toml` does not parse and the operator runs `forgectl config --json`
+- **THEN** `launch_resolved` shows the built-in defaults

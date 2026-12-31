@@ -480,6 +480,110 @@ func TestDeskWatch_SkippedAndMissing(t *testing.T) {
 	wantExit(t, err, deskExitUsage)
 }
 
+// bareCobraError is what a bare cobra command, as these tests run, prints for
+// an error with no text. The binary's error handler prints nothing for it.
+const bareCobraError = "Error: \n"
+
+// watch NAME --json prints desk run's verdict object and no event lines, with
+// the exit codes of the text form and nothing on stderr (forgectl#1095).
+func TestDeskWatch_JSONVerdict(t *testing.T) {
+	fastWatch(t)
+	dir := newDeskDir(t)
+	d := openTestDesk(t, dir)
+	passed, passedSHA := queueItem(t, "pass.sh", "true\n")
+	finishRun(t, d, passed, passedSHA, 0)
+	failed, failedSHA := queueItem(t, "fail.sh", "exit 3\n")
+	finishRun(t, d, failed, failedSHA, 3)
+	lost, lostSHA := queueItem(t, "lost.sh", "echo lost\n")
+	markLost(t, d, dir, lost, lostSHA)
+	skipped, _ := queueItem(t, "skip.sh", "echo skip\n")
+	if err := d.Skip(skipped, "not now"); err != nil {
+		t.Fatal(err)
+	}
+	waiting, _ := queueItem(t, "wait.sh", "echo wait\n")
+	for _, tc := range []struct {
+		name, outcome, rc, resume string
+		exit                      int
+	}{
+		{passed, "finished", "0", "", 0},
+		{failed, "finished", "3", "", 1},
+		{lost, "lost", "null", "", 1},
+		{skipped, "skipped", "null", "", 1},
+		{"55-none", "not_found", "null", "", 1},
+		{waiting, "running", "null", "forgectl desk watch " + waiting + " --skip 0 --deadline 1 --json", deskExitTempFail},
+	} {
+		out, stderr, err := deskRun(t, deskDeps(), "watch", tc.name, "--json", "--deadline", "1")
+		wantExit(t, err, tc.exit)
+		if err != nil && err.Error() != "" {
+			t.Errorf("%s: error %q would print after the verdict", tc.outcome, err)
+		}
+		if stderr = strings.TrimSuffix(stderr, bareCobraError); stderr != "" {
+			t.Errorf("%s: stderr %q", tc.outcome, stderr)
+		}
+		var v struct {
+			Outcome, Resume string
+			RC              json.RawMessage
+			Detail          *deskDetailJSON
+		}
+		if err := json.Unmarshal([]byte(out), &v); err != nil {
+			t.Fatalf("%s: stdout is not one JSON object: %v\n%s", tc.outcome, err, out)
+		}
+		if v.Outcome != tc.outcome || string(v.RC) != tc.rc || v.Resume != tc.resume {
+			t.Errorf("%s: got outcome %q rc %s resume %q, want rc %s resume %q", tc.outcome, v.Outcome, v.RC, v.Resume, tc.rc, tc.resume)
+		}
+		if tc.outcome == "not_found" {
+			if v.Detail != nil {
+				t.Errorf("not_found: detail %+v, want null", v.Detail)
+			}
+		} else if v.Detail == nil || v.Detail.Item.Name != tc.name {
+			t.Errorf("%s: detail %+v, want item %s", tc.outcome, v.Detail, tc.name)
+		}
+	}
+
+	_, _, err := deskRun(t, deskDeps(), "watch", "--responses", "--json", "--deadline", "1")
+	wantExit(t, err, deskExitUsage)
+}
+
+// An interrupted or unread watch --json has no verdict on stdout; its one
+// stderr object carries the resume command.
+func TestDeskWatch_JSONFailureCarriesResume(t *testing.T) {
+	fastWatch(t)
+	dir := newDeskDir(t)
+	waiting, _ := queueItem(t, "wait.sh", "true\n")
+	passed, sha := queueItem(t, "pass.sh", "echo pass\n")
+	finishRun(t, openTestDesk(t, dir), passed, sha, 0)
+	check := func(stderr []byte, resume string) {
+		t.Helper()
+		stderr = bytes.TrimSuffix(stderr, []byte(bareCobraError))
+		var obj deskRunFailureJSON
+		if err := json.Unmarshal(stderr, &obj); err != nil {
+			t.Fatalf("stderr is not one JSON object: %v\n%s", err, stderr)
+		}
+		if obj.Code != jsonCodeFailed || obj.Error == "" || obj.Resume != resume {
+			t.Errorf("failure %+v, want code failed and resume %q", obj, resume)
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	cmd := newDeskCmd(module.Deps{Theme: theme.Default(), Runner: &exec.FakeRunner{}, SensitiveRunner: &exec.FakeSensitiveRunner{}})
+	var out, errOut bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errOut)
+	cmd.SetArgs([]string{"watch", waiting, "--json", "--deadline", "0"})
+	wantExit(t, cmd.ExecuteContext(ctx), deskExitInterrupted)
+	if out.Len() != 0 {
+		t.Errorf("interrupted: stdout %q", out.String())
+	}
+	check(errOut.Bytes(), "forgectl desk watch "+waiting+" --skip 0 --deadline 0 --json")
+
+	pr, pw := io.Pipe()
+	_ = pr.Close()
+	errOut.Reset()
+	wantExit(t, deskRunTo(t, deskDeps(), pw, &errOut, "watch", passed, "--json", "--deadline", "0"), deskExitBrokenPipe)
+	check(errOut.Bytes(), "forgectl desk watch "+passed+" --skip 2 --deadline 0 --json")
+}
+
 // deskWatchHelperEnv makes the test binary run one desk command as a child
 // process, with the real stdout: the args are its JSON value.
 const deskWatchHelperEnv = "FORGECTL_DESK_CLI_HELPER"
@@ -1047,6 +1151,43 @@ func TestDeskStatus_SkippedItemNamesNoMissingEventsFile(t *testing.T) {
 	}
 }
 
+// TestDeskStatus_DetailSaysWhatTheStateLeavesOut pins forgectl#1095: the text
+// detail says a done item failed, as the dashboard and --json's work do, and
+// says whether the events path it names is there yet.
+func TestDeskStatus_DetailSaysWhatTheStateLeavesOut(t *testing.T) {
+	dir := newDeskDir(t)
+	failed, failedSHA := queueItem(t, "f.sh", "false\n")
+	passed, passedSHA := queueItem(t, "p.sh", "true\n")
+	waiting, _ := queueItem(t, "w.sh", "true\n")
+	d, err := desk.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finishRun(t, d, failed, failedSHA, 1)
+	finishRun(t, d, passed, passedSHA, 0)
+	for _, tt := range []struct {
+		name     string
+		want, no []string
+	}{
+		{failed, []string{"state=done\n", "work_status=blocked\n", "work_on=operator\n", "work_reason=failed: exit 1\n"}, []string{"events_exists=false"}},
+		{passed, []string{"state=done\n", "work_status=resolved\n"}, []string{"work_on=", "work_reason="}},
+		{waiting, []string{"state=waiting\n", "events=" + d.EventsPath(waiting) + "\nevents_exists=false\n"}, nil},
+	} {
+		out, _, err := deskRun(t, deskDeps(), "status", tt.name)
+		wantExit(t, err, 0)
+		for _, w := range tt.want {
+			if !strings.Contains(out, w) {
+				t.Errorf("%s: detail lacks %q:\n%s", tt.name, w, out)
+			}
+		}
+		for _, n := range tt.no {
+			if strings.Contains(out, n) {
+				t.Errorf("%s: detail has %q:\n%s", tt.name, n, out)
+			}
+		}
+	}
+}
+
 // TestDeskReadVerbsLeaveANonDeskDirAlone is the review finding on #1270: a
 // project directory that happens to hold a done/ folder is read, never
 // migrated. Its modes and entries are unchanged after every read verb, and
@@ -1127,5 +1268,168 @@ func TestDeskStatus_UnreadablePathIsAnError(t *testing.T) {
 	_, _, err := deskRun(t, deskDeps(), "status", "--json")
 	if err == nil || strings.Contains(err.Error(), "desk add creates one") {
 		t.Errorf("status on a regular file: err = %v; want the real error", err)
+	}
+}
+
+// dropRunEndLine removes RUN-END from done/NAME.events: a run that finished
+// (meta has its exit code, the item is in done/) but whose RUN-END is not
+// written yet.
+func dropRunEndLine(t *testing.T, d *desk.Desk, name string) {
+	t.Helper()
+	p := d.EventsPath(name)
+	data, err := os.ReadFile(p) //nolint:gosec // G304: a test desk under t.TempDir
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keep []string
+	for _, l := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+		if !strings.HasPrefix(l, desk.EventRunEnd+" ") {
+			keep = append(keep, l)
+		}
+	}
+	if err := os.WriteFile(p, []byte(strings.Join(keep, "\n")+"\n"), 0o600); err != nil { //nolint:gosec // G703: test fixtures under t.TempDir
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(p); strings.Contains(string(got), desk.EventRunEnd+" ") { //nolint:gosec // G304: a test desk under t.TempDir
+		t.Fatal("RUN-END was not dropped")
+	}
+}
+
+// A run in done/ with its exit code recorded and no RUN-END yet is ended
+// with that rc, never lost, through desk watch (the path desk run follows).
+func TestDeskWatch_FinishedBeforeRunEndIsEndedNotLost(t *testing.T) {
+	fastWatch(t)
+	dir := newDeskDir(t)
+	d := openTestDesk(t, dir)
+	for _, tc := range []struct{ rc, exit int }{{0, 0}, {3, 1}} {
+		name, sha := queueItem(t, "run.sh", "true\n")
+		finishRun(t, d, name, sha, tc.rc)
+		dropRunEndLine(t, d, name)
+		out, _, err := deskRun(t, deskDeps(), "watch", name)
+		wantExit(t, err, tc.exit)
+		if strings.Contains(out, "RUN-LOST") {
+			t.Errorf("rc %d: output %q says lost", tc.rc, out)
+		}
+	}
+}
+
+// A done/ item whose meta has no exit code stays lost.
+func TestDeskWatch_DoneWithNoExitCodeStaysLost(t *testing.T) {
+	fastWatch(t)
+	dir := newDeskDir(t)
+	d := openTestDesk(t, dir)
+	name, sha := queueItem(t, "run.sh", "true\n")
+	finishRun(t, d, name, sha, 0)
+	dropRunEndLine(t, d, name)
+	p := filepath.Join(dir, desk.DirDone, name+".meta.json")
+	data, err := os.ReadFile(p) //nolint:gosec // G304: a test desk under t.TempDir
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m desk.Meta
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatal(err)
+	}
+	m.ExitCode = nil
+	if data, err = json.Marshal(m); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := deskRun(t, deskDeps(), "watch", name)
+	wantExit(t, err, 1)
+	if !strings.Contains(out, "RUN-LOST id="+name) {
+		t.Errorf("output %q lacks RUN-LOST", out)
+	}
+}
+
+// desk run follows its launched run with followDeskRun. A run in done/ with
+// its exit code recorded and no RUN-END reports finished with that rc.
+func TestFollowDeskRun_FinishedBeforeRunEndReportsItsRC(t *testing.T) {
+	fastWatch(t)
+	dir := newDeskDir(t)
+	d := openTestDesk(t, dir)
+	for _, rc := range []int{0, 3} {
+		name, sha := queueItem(t, "run.sh", "true\n")
+		finishRun(t, d, name, sha, rc)
+		dropRunEndLine(t, d, name)
+		var out bytes.Buffer
+		cmd := &cobra.Command{Use: "run"}
+		cmd.SetOut(&out)
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetContext(t.Context())
+		err := followDeskRun(cmd, dir, name, 30, func() bool { return false }, true)
+		if rc == 0 && err != nil {
+			t.Errorf("rc 0: %v", err)
+		}
+		if rc != 0 {
+			wantExit(t, err, 1)
+		}
+		var v deskRunVerdictJSON
+		if jerr := json.Unmarshal(out.Bytes(), &v); jerr != nil {
+			t.Fatalf("rc %d: verdict %q: %v", rc, out.String(), jerr)
+		}
+		if v.Outcome != deskRunFinished || v.RC == nil || *v.RC != rc {
+			t.Errorf("rc %d: verdict %+v, want finished with rc %d", rc, v, rc)
+		}
+	}
+}
+
+// desk ui without a terminal names its own fallbacks, not the dashboard's
+// (#1095).
+func TestDeskUI_RefusesWithoutATerminalNamingItsOwnFallbacks(t *testing.T) {
+	newDeskDir(t)
+	prev := deskHasTerminal
+	deskHasTerminal = func() bool { return false }
+	t.Cleanup(func() { deskHasTerminal = prev })
+	_, _, err := deskRun(t, deskDeps(), "ui")
+	wantExit(t, err, deskExitUsage)
+	msg := err.Error()
+	if !strings.Contains(msg, "desk ui --frame") || !strings.Contains(msg, "desk asks") || strings.Contains(msg, "dashboard") {
+		t.Errorf("err = %q, want desk ui's own refusal naming desk ui --frame and desk asks", msg)
+	}
+}
+
+func TestDeskStatusSingleItemWithScriptMatchesSnapshotDetail(t *testing.T) {
+	dir := newDeskDir(t)
+	fixedNow := time.Date(2026, 11, 2, 15, 0, 0, 0, time.UTC)
+	prevNow := deskNow
+	deskNow = func() time.Time { return fixedNow }
+	t.Cleanup(func() { deskNow = prevNow })
+
+	waiting, _ := queueItem(t, "wait.sh", "echo waiting\n")
+	done, doneSHA := queueItem(t, "done.sh", "echo finished\n")
+	skipped, _ := queueItem(t, "skip.sh", "echo skipped\n")
+	d := openTestDesk(t, dir)
+	finishRun(t, d, done, doneSHA, 0)
+	if _, _, err := deskRun(t, deskDeps(), "skip", skipped, "--reason", "not needed"); err != nil {
+		t.Fatal(err)
+	}
+
+	ro, err := desk.OpenReadOnly(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ro.Close() })
+	snap, err := ro.Scan()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, name := range []string{waiting, done, skipped} {
+		out, _, err := deskRun(t, deskDeps(), "status", name, "--json", "--script")
+		wantExit(t, err, 0)
+		var got deskDetailJSON
+		if err := json.Unmarshal([]byte(out), &got); err != nil {
+			t.Fatalf("%s: unmarshal: %v\n%s", name, err, out)
+		}
+		want, err := deskDetail(ro, snap, name, fixedNow, true)
+		if err != nil {
+			t.Fatalf("%s: deskDetail: %v", name, err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s: single-item detail mismatch:\ngot:  %+v\nwant: %+v", name, got, want)
+		}
 	}
 }

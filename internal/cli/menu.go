@@ -14,7 +14,6 @@ import (
 	"github.com/cameronsjo/forgectl/internal/meta"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
-	"github.com/cameronsjo/forgectl/internal/tmux"
 	"github.com/cameronsjo/forgectl/internal/tui"
 )
 
@@ -83,11 +82,7 @@ func gatherMenu(ctx context.Context, deps module.Deps, root *cobra.Command) (hub
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	var client *tmux.Client
-	if deps.Runner != nil {
-		client = tmux.New(deps.Runner)
-	}
-	header, entries := hubState(ctx, deps, client)
+	header, entries := hubState(ctx, deps)
 	return collectHubSections(root, configFilePresent(), recentCommands(root, entries, hubRecentLimit)), header
 }
 
@@ -104,15 +99,25 @@ type menuJSON struct {
 // menuHeaderJSON is the hub's status line as data. A field whose source was
 // unavailable (or missed the budget) is null, never a confident zero.
 type menuHeaderJSON struct {
-	Project      *string          `json:"project"`
-	Branch       *string          `json:"branch"`
-	TmuxSessions *int             `json:"tmux_sessions"`
-	Reviews      *menuReviewsJSON `json:"reviews"`
+	Project *string          `json:"project"`
+	Branch  *string          `json:"branch"`
+	Reviews *menuReviewsJSON `json:"reviews"`
+	Desk    *menuDeskJSON    `json:"desk"`
+	Asks    *menuAsksJSON    `json:"asks"`
 }
 
 type menuReviewsJSON struct {
 	Running int `json:"running"`
-	Queued  int `json:"queued"`
+}
+
+// menuDeskJSON counts the desk items waiting for the operator.
+type menuDeskJSON struct {
+	Waiting int `json:"waiting"`
+}
+
+// menuAsksJSON counts the desk's open asks: not answered, not snoozed.
+type menuAsksJSON struct {
+	Open int `json:"open"`
 }
 
 // menuRowJSON is one hub row or drill-down leaf. Argv is the command path
@@ -239,12 +244,14 @@ func menuHeader(h tui.HubHeader) menuHeaderJSON {
 			out.Branch = &branch
 		}
 	}
-	if h.HasTmux && h.TmuxSessions >= 0 {
-		n := h.TmuxSessions
-		out.TmuxSessions = &n
+	if h.HasReviews && h.ReviewsRunning >= 0 {
+		out.Reviews = &menuReviewsJSON{Running: h.ReviewsRunning}
 	}
-	if h.HasReviews && h.ReviewsRunning >= 0 && h.ReviewsQueued >= 0 {
-		out.Reviews = &menuReviewsJSON{Running: h.ReviewsRunning, Queued: h.ReviewsQueued}
+	if h.HasDesk {
+		out.Desk = &menuDeskJSON{Waiting: h.DeskWaiting}
+	}
+	if h.HasAsks {
+		out.Asks = &menuAsksJSON{Open: h.AsksOpen}
 	}
 	return out
 }

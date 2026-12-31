@@ -59,7 +59,7 @@ const reviewSettingSources = ""
 //
 //   - FailIfUnavailable: without it Claude Code prints a warning and runs
 //     commands UNSANDBOXED when the sandbox cannot start. The review runs in
-//     a detached tmux window where nobody reads that warning.
+//     a detached terminal where nobody reads that warning.
 //   - AllowUnsandboxedCommands false: ignore the model's
 //     `dangerouslyDisableSandbox` retry, which is exactly what an injected
 //     reviewer would ask for.
@@ -100,7 +100,9 @@ type sandboxSettings struct {
 // the whole host. Paths are `~/`-rooted, which the sandbox resolves against
 // the home directory (measured on Claude Code 2.1.296 on Linux: `~/x`, `/x`
 // and `//x` spellings of the same directory each made a sandboxed read of a
-// file in it fail). A listed path that does not exist is accepted.
+// file in it fail). A listed path that does not exist is accepted. What a
+// symlink in a store leads to is listed as well, by its absolute real path
+// (credentialLinkTargets).
 //
 // Claude Code's built-in protected paths already refuse `.git/config` and
 // `.git/hooks`, but not the rest of the git directory, and git follows
@@ -147,6 +149,14 @@ func reviewSandbox(workspace, tmpDir, ghHost string) (sandboxSettings, error) {
 	if err != nil {
 		return sandboxSettings{}, err
 	}
+	shared, err := linkedWorktreeGitDir(workspace)
+	if err != nil {
+		return sandboxSettings{}, err
+	}
+	reads, err := reviewDeniedReads(ghHost, workspace, tmpDir, shared)
+	if err != nil {
+		return sandboxSettings{}, err
+	}
 	domains := []string{}
 	if ghHost != "" {
 		domains = ghAPIDomains(ghHost)
@@ -156,7 +166,7 @@ func reviewSandbox(workspace, tmpDir, ghHost string) (sandboxSettings, error) {
 		FailIfUnavailable:        true,
 		AllowUnsandboxedCommands: false,
 		AutoAllowBashIfSandboxed: false,
-		Filesystem:               sandboxFilesystem{DenyWrite: denyWrite, DenyRead: credentialDenyRead(reviewCredentialPaths(ghHost))},
+		Filesystem:               sandboxFilesystem{DenyWrite: denyWrite, DenyRead: credentialDenyRead(reads)},
 		Network:                  sandboxNetwork{AllowedDomains: domains, StrictAllowlist: true},
 	}, nil
 }
@@ -456,10 +466,13 @@ func claudeSandboxSupported() error {
 //
 // Other configured commands remain (diff and filter drivers, gpg.program,
 // among others). Enumerating them is the deny-by-text approach forgectl#694
-// rejects; the sandbox narrows what they can do. GIT_CONFIG_GLOBAL and
-// GIT_CONFIG_PARAMETERS are left alone: they are operator-controlled (the
-// operator's own global config, and whatever the tmux server's environment
-// carries), not PR-supplied, and tmux cannot unset a variable anyway.
+// rejects; the sandbox narrows what they can do. GIT_CONFIG_GLOBAL is left
+// alone: it is the operator's own global config, not PR-supplied.
+//
+// The variables that point git at another repository or carry a parent git's
+// `-c` options (GIT_DIR, GIT_CONFIG_PARAMETERS and the rest) are not pinned
+// here. The herdr-core host removes them from the environment these go on top
+// of (reviewEnvironment in internal/cli).
 var reviewGitEnv = []string{
 	"GIT_CONFIG_NOSYSTEM=1",
 	"GIT_CONFIG_COUNT=2",
@@ -467,6 +480,37 @@ var reviewGitEnv = []string{
 	"GIT_CONFIG_VALUE_0=false",
 	"GIT_CONFIG_KEY_1=core.hooksPath",
 	"GIT_CONFIG_VALUE_1=/dev/null",
+}
+
+// reviewProviderEnv are the operator's variables that say how Claude Code
+// reaches and signs in to its model, and whether it may send anything else. A
+// launch drops CLAUDE_ variables because the user settings file brings the
+// configured ones back, but the reviewer loads no settings file
+// (reviewSettingSources), so for it they would be lost.
+//
+// A variable belongs here when a review can fail without it: it picks the
+// provider, signs in, or makes requests pass a company's gateway or proxy.
+// Names are from https://code.claude.com/docs/en/env-vars. One that names a
+// file holding a credential, as CLAUDE_CODE_CLIENT_KEY does, is also in
+// relocations, which denies reading the file.
+var reviewProviderEnv = []string{
+	"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_SKIP_BEDROCK_AUTH",
+	"CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_SKIP_MANTLE_AUTH",
+	"CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH",
+	"CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_SKIP_VERTEX_AUTH",
+	"CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH",
+	"CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_SKIP_FOUNDRY_AUTH",
+	"CLAUDE_CODE_OAUTH_TOKEN",
+	"CLAUDE_CODE_AWS_CHAIN_RESOLVE_TIMEOUT_MS", "CLAUDE_CODE_GOOGLE_CREDENTIAL_HOSTS",
+	"CLAUDE_CODE_CLIENT_CERT", "CLAUDE_CODE_CLIENT_KEY", "CLAUDE_CODE_CLIENT_KEY_PASSPHRASE",
+	"CLAUDE_CODE_CERT_STORE", "CLAUDE_CODE_DISABLE_LOOPED_CROSS_CERT_DROP",
+	"CLAUDE_CODE_PROXY_RESOLVES_HOSTS",
+	"CLAUDE_CODE_GZIP_REQUEST_BODIES", "CLAUDE_CODE_DISABLE_RESPONSE_COMPRESSION",
+	"CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", "CLAUDE_CODE_DISABLE_STRUCTURED_OUTPUTS",
+	"CLAUDE_CODE_DISABLE_THINKING", "CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK",
+	"CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS",
+	"CLAUDE_CODE_DISABLE_BEDROCK_CONTENT_TYPE_GUARD", "CLAUDE_CODE_DISABLE_BEDROCK_CONTENT_TYPE_DEFAULT",
+	"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
 }
 
 // pinReviewGitEnv returns env with reviewGitEnv applied: any entry env carries

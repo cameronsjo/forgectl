@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/cameronsjo/forgectl/internal/termsafe"
@@ -52,10 +53,33 @@ func DefaultSyncthingConfigPath(home string) string {
 	return ""
 }
 
+// cadenceStateHome is Cadence's state folder: $CADENCE_STATE_HOME, else cadence/
+// under $XDG_STATE_HOME, else ~/.local/state/cadence. A relative value is ignored.
+func cadenceStateHome(home string) string {
+	if dir := os.Getenv("CADENCE_STATE_HOME"); filepath.IsAbs(dir) {
+		return filepath.Clean(dir)
+	}
+	if dir := os.Getenv("XDG_STATE_HOME"); filepath.IsAbs(dir) {
+		return filepath.Join(dir, "cadence")
+	}
+	return filepath.Join(home, ".local", "state", "cadence")
+}
+
+// covers reports whether folder is at, above or below root.
+func covers(folder, root string) bool {
+	return within(folder, root) || within(root, folder)
+}
+
+func within(parent, child string) bool {
+	rel, err := filepath.Rel(parent, child)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
 // CheckSyncthingFolders parses the config and reports every configured folder
-// that covers a forbidden JSONL root — at, above, or below it (an ancestor
-// share syncs the JSONL just as surely). Pure given the file's bytes.
-func CheckSyncthingFolders(configPath, home string) (violations []string, err error) {
+// that covers a ledger or journal root — at, above, or below it (an ancestor
+// share syncs the files just as surely). metricsDir is the run's own ledger
+// folder, or "" for the defaults alone.
+func CheckSyncthingFolders(configPath, home, metricsDir string) (violations []string, err error) {
 	raw, err := os.ReadFile(configPath)
 	if err != nil {
 		return nil, fmt.Errorf("read syncthing config %s: %w", termsafe.QuotePath(configPath), termsafe.Error(err))
@@ -64,9 +88,16 @@ func CheckSyncthingFolders(configPath, home string) (violations []string, err er
 	if err := xml.Unmarshal(raw, &cfg); err != nil {
 		return nil, fmt.Errorf("parse syncthing config %s: %w", termsafe.QuotePath(configPath), termsafe.Error(err))
 	}
+	state := cadenceStateHome(home)
 	forbidden := []string{
 		filepath.Join(home, ".claude", "metrics"),
+		filepath.Join(home, ".claude", "cadence", "metrics"),
 		filepath.Join(home, ".claude", "cadence", "sessions"),
+		filepath.Join(state, "metrics"),
+		filepath.Join(state, "sessions"),
+	}
+	if filepath.IsAbs(metricsDir) && !slices.Contains(forbidden, filepath.Clean(metricsDir)) {
+		forbidden = append(forbidden, filepath.Clean(metricsDir))
 	}
 	for _, f := range cfg.Folders {
 		folder := f.Path
@@ -75,11 +106,9 @@ func CheckSyncthingFolders(configPath, home string) (violations []string, err er
 		}
 		folder = filepath.Clean(folder)
 		for _, root := range forbidden {
-			if folder == root ||
-				strings.HasPrefix(root+string(filepath.Separator), folder+string(filepath.Separator)) ||
-				strings.HasPrefix(folder+string(filepath.Separator), root+string(filepath.Separator)) {
+			if covers(folder, root) {
 				violations = append(violations,
-					fmt.Sprintf("syncthing folder %q covers JSONL root %q", f.Path, root))
+					fmt.Sprintf("syncthing folder %q covers ledger or journal folder %q", f.Path, root))
 			}
 		}
 	}

@@ -14,8 +14,8 @@ import (
 // TestStyledPrintsGoThroughColorOut is the structural guard behind colorOut.
 //
 // It exists because per-call-site wrapping already failed, twice, in the very
-// change that introduced colorOut: `ghostty cheat` and `tmux cheat` printed
-// internal/tui's styled helpers to raw stdout (117 and 23 escape sequences
+// change that introduced colorOut: `ghostty cheat` and a since-removed cheatsheet printed
+// styled helpers to raw stdout (117 and 23 escape sequences
 // piped and under NO_COLOR), and `bench status` reached the same leak through a
 // helper. Lip Gloss v2 emits colour from Style.Render unconditionally — it
 // moved the downgrade into the writer — so an unwrapped writer is a silent

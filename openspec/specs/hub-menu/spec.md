@@ -6,7 +6,7 @@ The hub is the menu bare `forgectl` opens on a terminal, and `forgectl menu` pri
 ## Requirements
 
 ### Requirement: Hub layout
-On a terminal, bare `forgectl` SHALL open the hub: a status line, then the pinned commands (`docs`, `pr`, `projects`, `tmux`, `sessions`) in that order, then up to three recent commands ranked by shell history, then one row per area (`agents`, `repos`, `shell`, `setup`). When no `config.toml` exists, a `forgectl init` row MUST show first.
+On a terminal, bare `forgectl` SHALL open the hub: a status line, then the pinned commands (`pr`, `projects`) in that order, then up to three recent commands ranked by shell history, then one row per area (`agents`, `repos`, `shell`, `setup`). When no `config.toml` exists, a `forgectl init` row MUST show first.
 
 #### Scenario: First run
 - **WHEN** bare `forgectl` opens on a terminal with no `config.toml`
@@ -17,7 +17,7 @@ Keys `1` to `9` SHALL open the pinned rows and then the areas, in order. A keyed
 
 #### Scenario: Press 1 on the hub
 - **WHEN** the operator presses `1` on the top hub screen
-- **THEN** the `docs` row opens its subcommands and nothing runs
+- **THEN** the `pr` row opens its subcommands and nothing runs
 
 #### Scenario: Digits inside an area
 - **WHEN** the operator presses `3` inside an area
@@ -58,13 +58,6 @@ Below 20 columns by 8 rows the hub SHALL say the terminal is too small instead o
 - **WHEN** `forgectl menu | cat` is run
 - **THEN** the hub's contents are printed as plain lines and the exit status is 0
 
-### Requirement: menu reads only local sources
-The status line SHALL come from the checkout's `.git` files, `tmux list-sessions`, and the PR review store, all read locally under the hub's short time budget. `menu` MUST NOT use the network, and the review store MUST be read only when it already exists.
-
-#### Scenario: tmux unavailable
-- **WHEN** tmux is not installed, so `tmux list-sessions` fails
-- **THEN** `menu --json` reports `header.tmux_sessions` as `null`, never `0`
-
 ### Requirement: menu --json shape
 `menu --json` SHALL emit `{"header","first_run","pinned","recent","commands"}` with every key always present and the three sections as arrays, never null. Each row MUST carry `command`, `group`, `argv`, `description`, `usage`, `needs_args` and `leaves`, nested to any depth. Fields MAY be added and existing fields MUST NOT change.
 
@@ -84,7 +77,7 @@ The recent rows SHALL hold command paths only, each resolved against the registe
 - **THEN** a recent row shows at most the command path `env set`, never `TOKEN=abc`
 
 ### Requirement: menu scoped to one group
-`forgectl menu <group>` SHALL accept a command name (keeping rows whose command path starts with it) or an area name (keeping `commands` rows in that area), keeping `header` and `first_run`. A name that is neither MUST be a usage error, exit 1 with code `usage_error` under `--json`, that lists every valid command and area name.
+`forgectl menu <group>` SHALL accept a command name (keeping rows whose command path starts with it) or an area name (keeping `commands` rows in that area), keeping `header` and `first_run`. A name that is neither MUST be a usage error, exit 2 with code `usage_error` under `--json`, that lists every valid command and area name.
 
 #### Scenario: One area
 - **WHEN** `forgectl menu --json repos` is run
@@ -92,4 +85,33 @@ The recent rows SHALL hold command paths only, each resolved against the registe
 
 #### Scenario: Unknown group
 - **WHEN** `forgectl menu --json nosuch` is run
-- **THEN** stdout is empty, stderr holds one object with code `usage_error`, and the exit status is 1
+- **THEN** stdout is empty, stderr holds one object with code `usage_error`, and the exit status is 2
+
+### Requirement: menu reads only local state
+The status line SHALL come from the checkout's `.git` files, the PR review store, the desk and the desk's asks log, all read locally under the hub's short time budget. `menu` MUST NOT use the network, and the review store, the desk and the asks log MUST be read only when they already exist, without creating or changing anything. It MUST NOT wait for a lock; a running desk item's lock MAY be tried once, without blocking, to see whether its run is alive.
+
+#### Scenario: No review store yet
+- **WHEN** no review was ever started, so there is no review store
+- **THEN** `menu --json` reports `header.reviews` as `null`, never a zero count, and no store is created
+
+#### Scenario: No desk yet
+- **WHEN** there is no desk directory
+- **THEN** `menu --json` reports `header.desk` and `header.asks` as `null`, and no desk is created
+
+### Requirement: Status line leads with what waits
+When a desk item waits or a desk ask is open, the hub's status line SHALL start with the counts and the command that opens them: `forgectl desk` when only items wait, `forgectl desk ui` when an ask is open. With nothing waiting, or when a source was not read, the status line MUST leave that count out and MUST NOT say that nothing waits. `menu --json` SHALL carry the counts as `header.desk.waiting` and `header.asks.open`, and `header.desk` or `header.asks` MUST be `null` when it was not read.
+
+#### Scenario: One waiting item
+- **WHEN** one desk item waits, no ask is open, and `forgectl menu` runs
+- **THEN** its first line starts with `forgectl · desk: 1 waiting → forgectl desk`
+
+#### Scenario: Asks on another host
+- **WHEN** `FORGECTL_DESK_ASKS_HOST` names a host and no desk directory variable is set
+- **THEN** `header.asks` is `null` and the status line has no ask count
+
+### Requirement: Root help fits the terminal
+On a terminal, root help SHALL wrap a command or flag description that would run past the terminal's width, and MUST start each further line in the description column. When fewer than 20 columns are left for descriptions, or when stdout is not a terminal, rows MUST be printed whole.
+
+#### Scenario: Laptop split
+- **WHEN** `forgectl --help` runs in an 80-column terminal
+- **THEN** no line is wider than 80 columns and no description line starts left of the description column

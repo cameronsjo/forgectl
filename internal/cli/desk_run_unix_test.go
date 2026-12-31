@@ -114,7 +114,7 @@ func TestDeskRunRefusedKeys_WholeSet(t *testing.T) {
 		"CLAUDE_CONFIG_DIR=", "CLAUDE_CODE_USE_BEDROCK=", "CLAUDE_CODE_USE_VERTEX=",
 		"CLAUDE_CODE_SKIP_BEDROCK_AUTH=", "CLAUDE_CODE_SKIP_VERTEX_AUTH=",
 		"DESK_DIR=", "HC_SESSION=", "HERDR_ENV=", "TMUX=", "FORGECTL_SURFACE_PANE=", "CODEX_HOME=", "PI_HOME=",
-		"HOME=", "PATH=", "SSH_AUTH_SOCK=", "TERM=",
+		"HOME=", "OSC7577_TOKEN=", "PATH=", "SSH_AUTH_SOCK=", "TERM=",
 	}
 	want := []string{
 		"AI_AGENT", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_DESK_DIR",
@@ -127,7 +127,7 @@ func TestDeskRunRefusedKeys_WholeSet(t *testing.T) {
 		"FORGECTL_DESK_ITEM", "FORGECTL_DRAIN_WORKER", "FORGECTL_INBOX", "FORGECTL_LEDGER", "FORGECTL_WORKER",
 		"HC_SCOPE", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET",
 		"HERDR_ACTIVE_PANE_CWD", "HERDR_ACTIVE_PANE_ID", "HERDR_ACTIVE_TAB_ID", "HERDR_ACTIVE_WORKSPACE_ID",
-		"HERDR_PANE_ID", "HERDR_TAB_ID", "HERDR_WORKSPACE_ID",
+		"HERDR_PANE_ID", "HERDR_TAB_ID", "HERDR_WORKSPACE_ID", "OSC7577_TOKEN",
 		"PI_CODING_AGENT", "PI_SESSION_ID", "TMUX_PANE",
 	}
 	if got := deskRunRefusedKeys(env); !slices.Equal(got, want) {
@@ -736,12 +736,24 @@ func TestDeskRunHarness_NotificationsGoToTheStub(t *testing.T) {
 		t.Skip("the macOS signal posts only on darwin; elsewhere Notify spawns nothing")
 	}
 	h := newDeskRunHarness(t)
-	h.add("stub-check.sh", "#!/bin/sh\necho hi\n")
-	b, err := os.ReadFile(h.notifyLog)
-	if err != nil {
-		t.Fatalf("no stub sender ran: %v", err)
+	// signalTimeout gives terminal-notifier about a second. On a busy machine
+	// the stub can be killed before it writes its line, and osascript then
+	// posts instead, so one slow add proves nothing: only a run of them does.
+	const attempts = 10
+	var got string
+	for range attempts {
+		h.add("stub-check.sh", "#!/bin/sh\necho hi\n")
+		b, err := os.ReadFile(h.notifyLog)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		got = string(b)
+		if strings.HasPrefix(got, "terminal-notifier ") && !strings.Contains(got, "osascript ") {
+			return
+		}
+		if err := os.RemoveAll(h.notifyLog); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if got := string(b); !strings.HasPrefix(got, "terminal-notifier ") || strings.Contains(got, "osascript ") {
-		t.Errorf("stub log = %q, want terminal-notifier only", got)
-	}
+	t.Errorf("after %d desk adds the last stub log = %q, want terminal-notifier only", attempts, got)
 }

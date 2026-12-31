@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/privdir"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -43,6 +44,10 @@ func (d *stateDir) createTemp(pattern string) (*os.File, string, error) {
 		return nil, "", err
 	}
 	return f, filepath.Base(f.Name()), nil
+}
+
+func (d *stateDir) writeAtomic(name string, data []byte) error {
+	return privdir.WriteFileAtomic(filepath.Join(d.path, name), data, privdir.AtomicOpts{Perm: 0o600})
 }
 
 // rename renames oldName to newName, both dir-relative, via os.Rename.

@@ -44,7 +44,7 @@ func localGitRunner() *exec.FakeRunner {
 				}
 				return localHeadOid, nil
 			}
-			return "", nil // worktree add / tmux succeed as no-ops
+			return "", nil // worktree add / the review host succeed as no-ops
 		},
 	}
 }
@@ -76,8 +76,8 @@ func TestPrepareLocal_DryRunCreatesNothing(t *testing.T) {
 			t.Errorf("dry-run issued a non-git call: %+v", call)
 		}
 	}
-	if _, ok := findCall(fake.Calls, "tmux"); ok {
-		t.Error("dry-run must not run tmux")
+	if _, ok := findCall(fake.Calls, hostProgram); ok {
+		t.Error("dry-run must not reach the review host")
 	}
 
 	// error ignored: SessionsDir may not exist yet on dry-run, which reads the
@@ -446,7 +446,7 @@ func TestPrepareLocal_RefusesCleanRoomAcrossTMPDIRChange(t *testing.T) {
 	}
 
 	sessionsDir := t.TempDir()
-	c := New(localGitRunner(), WithSessionsDir(sessionsDir), WithTmuxSession("forgectl"))
+	c := New(localGitRunner(), WithSessionsDir(sessionsDir), withRunnerHost())
 
 	// Record the breadcrumb the way a real `forgectl pr <ref>` would.
 	ref := Ref{Owner: "o", Repo: "r", Number: 1}
@@ -495,7 +495,7 @@ func TestPrepareLocal_RefusesCleanRoomFromRecordStrictDecoderRejects(t *testing.
 	}
 
 	sessionsDir := t.TempDir()
-	c := New(localGitRunner(), WithSessionsDir(sessionsDir), WithTmuxSession("forgectl"))
+	c := New(localGitRunner(), WithSessionsDir(sessionsDir), withRunnerHost())
 
 	ref := Ref{Owner: "o", Repo: "r", Number: 1}
 	path, err := writeBreadcrumb(sessionsDir, ref, Breadcrumb{

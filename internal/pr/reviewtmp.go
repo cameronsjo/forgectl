@@ -490,8 +490,7 @@ func writeReviewSettings(workspace, doc string) (path, dir string, err error) {
 }
 
 // pinEnv returns env with set applied and every unset variable removed: any
-// entry env carries for a variable in either list is dropped first. A tmux
-// window cannot unset a variable, so the removal itself is unsetEnvCommand's.
+// entry env carries for a variable in either list is dropped first.
 func pinEnv(env, set, unset []string) []string {
 	drop := make(map[string]bool, len(set)+len(unset))
 	for _, e := range set {
@@ -509,30 +508,4 @@ func pinEnv(env, set, unset []string) []string {
 		}
 	}
 	return append(out, set...)
-}
-
-// envBinary is the env(1) that unsetEnvCommand runs the reviewer under. A
-// seam for tests.
-var envBinary = "/usr/bin/env"
-
-// unsetEnvCommand wraps command so it runs with every variable in unset
-// removed from its environment, inherited from the tmux server or not:
-// `env -u NAME ... -- command`. tmux new-window can set a variable but not
-// unset one, and an empty value is not the same thing to every consumer (an
-// empty CLAUDE_CONFIG_DIR makes Claude Code use the working directory). env
-// execs command, so the pane still runs claude itself.
-func unsetEnvCommand(unset, command []string) ([]string, error) {
-	if len(unset) == 0 {
-		return command, nil
-	}
-	if _, err := os.Stat(envBinary); err != nil {
-		return nil, fmt.Errorf("the review window needs %s to unset credential-store variables: %w", envBinary, err)
-	}
-	out := make([]string, 0, 2+2*len(unset)+len(command))
-	out = append(out, envBinary)
-	for _, k := range unset {
-		out = append(out, "-u", k)
-	}
-	out = append(out, "--")
-	return append(out, command...), nil
 }

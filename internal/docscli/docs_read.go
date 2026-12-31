@@ -230,7 +230,7 @@ func findUnderRoot(idx *docspkg.Index, label, path string) (docspkg.Doc, bool) {
 }
 
 // resolveMdroll resolves mdroll on PATH to an absolute path, the way
-// surface_backend.go resolves tmux, cmux, and herdr: the program that runs is
+// surface_hc.go resolves hc: the program that runs is
 // decided once, here, and never re-resolved by the exec layer. A hit only
 // through a relative PATH entry (exec.ErrDot) is refused, not run: it would
 // execute whatever file of that name sits in the current directory.

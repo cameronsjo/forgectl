@@ -119,7 +119,13 @@ func resolveSweepParams(cfg config.Config, o sweepOpts) (sweepParams, error) {
 	}
 	problems = append(problems, badFlags...)
 	if len(problems) > 0 {
-		return sweepParams{}, sweepUsage("sweep: %s", strings.Join(problems, "; "))
+		err := sweepUsage("sweep: %s", strings.Join(problems, "; "))
+		if len(missing) > 0 && len(problems) == 1 {
+			// Unset keys are the only problem. With a bad value beside them the
+			// caller has a value to correct, so the code stays usage_error.
+			err = withJSONCode(err, jsonCodeNotConfigured)
+		}
+		return sweepParams{}, err
 	}
 	p.since, _ = time.Parse(time.DateOnly, since) // validated above
 	return p, nil

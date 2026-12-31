@@ -88,8 +88,7 @@ The address and creation-time read still runs, so a worker still there
 refuses. --legacy-row has no effect on a row that records its selection, or
 when the core id is unchanged.
 
-Only --surface hc is supported. A herdr worker's close settles a restarted
-server by forgectl's ownership marker.
+Only --surface hc is supported.
 
 Exit 0: the row was removed. Exit 1: refused. Exit 2: a usage or setup error.
 
@@ -109,7 +108,7 @@ Exit 0: the row was removed. Exit 1: refused. Exit 2: a usage or setup error.
 }
 
 // errForgetHcOnly refuses forget on a surface other than hc.
-var errForgetHcOnly = errors.New("forget supports --surface hc only; a herdr worker's close settles a restarted server by forgectl's ownership marker")
+var errForgetHcOnly = errors.New("forget supports --surface hc only")
 
 func runSurfaceForget(cmd *cobra.Command, deps module.Deps, opts forgetOptions) error {
 	if err := refuseInDrainWorker(os.Getenv, "surface forget"); err != nil {
@@ -145,7 +144,9 @@ func runSurfaceForget(cmd *cobra.Command, deps module.Deps, opts forgetOptions) 
 		},
 		remove: func() error { return w.led.RemoveIf(row.Name, worker.SameRow(row)) },
 	})
-	res.Worktree = worker.WorktreePath(w.top, row.Name)
+	if !row.ReadOnly {
+		res.Worktree = worker.WorktreePath(w.top, row.Name)
+	}
 	return reportForget(cmd, res, opts.JSON)
 }
 
@@ -255,7 +256,9 @@ func forgetWorker(ctx context.Context, row worker.Row, now time.Time, legacy boo
 		return refuse("hc could not prove the worker's terminal gone: " + termsafe.SafeLineMax(err.Error(), maxLedgerFailureLen))
 	}
 	res = s.removeRow(res, reason)
-	if res.Forgotten {
+	if res.Forgotten && row.ReadOnly {
+		res.Note = "the worker was read-only, so it left no worktree or branch"
+	} else if res.Forgotten {
 		res.Note = "the worktree and branch are left as they are; save any work and remove the worktree with git worktree remove"
 	}
 	return res

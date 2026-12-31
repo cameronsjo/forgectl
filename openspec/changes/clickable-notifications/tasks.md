@@ -16,7 +16,7 @@
 ## 4. Callers
 
 - [x] 4.1 `desk add`: group by queued hash, click terminal from `HC_TERMINAL_ID` in herdr-app, fallback warning; remove the banner when the item leaves pending
-- [x] 4.2 Drain needs-you: group per worker, removed on Cleared; notify-test names the sender
+- [x] 4.2 Drain needs-you: group per worker, removed on Cleared; notify-test names the sender. Removed again with the work queue (`remove-work-queue`)
 - [x] 4.3 Update watcher and `pr drain` move to the new API
 
 ## 5. Doctor and release

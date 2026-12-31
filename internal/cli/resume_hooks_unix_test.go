@@ -5,8 +5,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"os"
-	"syscall"
 	"testing"
 
 	"github.com/cameronsjo/forgectl/internal/module"
@@ -37,8 +35,8 @@ func TestResumeHooksSIGTERMLeavesUnrecorded(t *testing.T) {
 			if !sent && ev.State == resume.StateWaiting {
 				sent = true
 				// The run's signal.NotifyContext is registered by now, so
-				// this cancels the run rather than killing the test binary.
-				if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+				// this cancels the run.
+				if err := raiseSIGTERM(); err != nil {
 					t.Errorf("send SIGTERM: %v", err)
 				}
 			}

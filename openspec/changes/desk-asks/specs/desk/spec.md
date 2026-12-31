@@ -87,14 +87,14 @@ The desk MUST NOT hold more than 200 open or snoozed asks across all askers, nor
 - **THEN** the watch prints both responses and exits 0 after the reply
 
 ### Requirement: Desk TUI
-`desk ui` SHALL show open asks by bucket, then snoozed and recently answered asks, and the desk's queued scripts read-only with their sha256. It SHALL answer the selected ask with `d` (done, confirmed), `r` (reply), `l` (link) and `s` (snooze), offering only the kinds the ask allows, and refresh as the log changes. Every agent string MUST pass through the terminal-safe renderer.
+The dashboard, which `desk ui` also opens, SHALL show open asks by bucket. It SHALL answer the selected ask with `d` (done, confirmed), `r` (reply), `l` (link) and `s` (snooze), offering only the kinds the ask allows, and refresh as the log changes. Every agent string MUST pass through the terminal-safe renderer.
 
 #### Scenario: Escape sequence in a title
 - **WHEN** an ask title holds an ESC byte
 - **THEN** the TUI draws it escaped and no raw ESC reaches the terminal
 
 ### Requirement: Desk web page access
-`desk serve` SHALL serve the same view as `desk ui` on a loopback address only, refusing any other bind, and MUST NOT offer to run a queued script. It MUST require a session established by POSTing the per-install token from `asks/web.token`, carried in the URL fragment. It MUST refuse a request whose Host is not loopback or a name given with `--allow-host`.
+`desk serve` SHALL serve the asks and the queued scripts on a loopback address only, refusing any other bind, and MUST NOT offer to run a queued script. It MUST require a session established by POSTing the per-install token from `asks/web.token`, carried in the URL fragment. It MUST refuse a request whose Host is not loopback or a name given with `--allow-host`.
 
 #### Scenario: No session
 - **WHEN** a request without a session cookie asks for `/`

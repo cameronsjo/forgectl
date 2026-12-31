@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"charm.land/huh/v2"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"github.com/cameronsjo/forgectl/internal/keymap"
 	"github.com/cameronsjo/forgectl/internal/projects"
@@ -25,24 +27,44 @@ const (
 
 var pickRepoFn = pickRepo
 
+const projectsPickShort = "Pick a project and print its path (clones it if needed)"
+
+// isPickerTTY reports whether `projects pick` can open its picker: it reads
+// stdin and draws on stderr, so stdout is free for the path.
+var isPickerTTY = func() bool {
+	return interactiveTTY(
+		term.IsTerminal(int(os.Stdin.Fd())),
+		term.IsTerminal(int(os.Stderr.Fd())),
+	)
+}
+
 // newProjectsPickCmd is the interactive workhorse over the unified cross-host
 // inventory (local clones + GitHub + Gitea):
 //
 //   - No args: huh.NewSelect over the whole inventory.
-//   - With query: fuzzy match by name; auto-open if unique, filtered selector if
+//   - With query: fuzzy match by name; take it if unique, filtered selector if
 //     multiple, error if nothing matches anywhere.
 //
-// Choosing an uncloned repo clones it (by host) into the projects dir first,
-// then opens it in tmux — same zero-typing affordance as before, now reaching
-// repos that aren't checked out yet.
+// Choosing an uncloned repo clones it (by host) into the projects dir first.
+//
+// stdout carries the chosen folder's path and nothing else, so
+// cd "$(forgectl projects pick)" works: the selector draws on stderr
+// (keymap.Suspendable), and so does the candidate list a caller with no
+// terminal gets.
 func newProjectsPickCmd(client *projects.Client, th theme.Theme) *cobra.Command {
 	return &cobra.Command{
 		Use:   "pick [query]",
-		Short: "Open a project in tmux (interactive or by name; clones if needed)",
-		Long: `Open a project in tmux. With both stdin and stdout attached to terminals,
-ambiguous matches use the existing picker. Otherwise forgectl writes one sanitized
-candidate identity per line to stdout and exits 1; narrow to a unique project name
-when possible, inspect identities with projects list --json, or rerun interactively.`,
+		Short: projectsPickShort,
+		Long: `Pick a project and print its folder's path, cloning it first if it is not
+checked out. The path is the only thing on stdout, so this works in a shell:
+
+  cd "$(forgectl projects pick)"
+
+A query that names one project prints it at once. Otherwise a picker opens; it
+needs a terminal on stdin and stderr, where it draws, and not on stdout. With no
+terminal, forgectl writes one sanitized candidate identity per line to stderr and
+exits 1; narrow to a unique project name when possible, inspect identities with
+projects list --json, or rerun interactively.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -64,7 +86,7 @@ when possible, inspect identities with projects list --json, or rerun interactiv
 					return fmt.Errorf("no project matching %q across local, GitHub, or Gitea", query)
 				}
 				if len(candidates) == 1 {
-					return held.before(func() error { return openOrClone(ctx, client, cmd, candidates[0]) })
+					return held.before(func() error { return printOrClone(ctx, client, cmd, candidates[0]) })
 				}
 				// Multiple matches → interactive selector below.
 			}
@@ -73,13 +95,17 @@ when possible, inspect identities with projects list --json, or rerun interactiv
 			if err != nil {
 				return err
 			}
-			return held.before(func() error { return openOrClone(ctx, client, cmd, chosen) })
+			return held.before(func() error { return printOrClone(ctx, client, cmd, chosen) })
 		},
 	}
 }
 
 func chooseRepo(cmd *cobra.Command, repos []projects.Repo, mode projectSelectionMode, th theme.Theme, held *heldNotes) (projects.Repo, error) {
-	if isInteractiveTTY() {
+	interactive, candidates := isInteractiveTTY(), cmd.OutOrStdout()
+	if mode == projectSelectionPick {
+		interactive, candidates = isPickerTTY(), cmd.ErrOrStderr()
+	}
+	if interactive {
 		notes := held.take()
 		r, err := pickRepoFn(repos, th, notes)
 		if err != nil && !errors.Is(err, huh.ErrUserAborted) && held != nil {
@@ -89,7 +115,7 @@ func chooseRepo(cmd *cobra.Command, repos []projects.Repo, mode projectSelection
 		}
 		return r, err
 	}
-	if err := writeProjectCandidates(cmd.OutOrStdout(), repos); err != nil {
+	if err := writeProjectCandidates(candidates, repos); err != nil {
 		return projects.Repo{}, err
 	}
 	return projects.Repo{}, WithExitCode(projectAmbiguityError(mode, len(repos)), exitFailed)
@@ -175,13 +201,14 @@ func projectAmbiguityError(mode projectSelectionMode, count int) error {
 	case projectSelectionWorktree:
 		return fmt.Errorf("%d projects require a worktree selection, and there is no interactive terminal — get the candidate's sshUrl from `forgectl projects list --json` and pass that URL; owner/repo is exact only for GitHub candidates, and any candidate without an sshUrl (including local-only) requires an interactive rerun; candidates are on stdout", count)
 	default:
-		return fmt.Errorf("%d projects require a selection, and there is no interactive terminal — narrow to a unique project name when possible, or rerun interactively; inspect identities with `forgectl projects list --json`; candidates are on stdout", count)
+		return fmt.Errorf("%d projects require a selection, and there is no interactive terminal — narrow to a unique project name when possible, or rerun interactively; inspect identities with `forgectl projects list --json`; candidates are on stderr", count)
 	}
 }
 
-// openOrClone opens a cloned repo directly, or clones an uncloned one (by host)
-// before opening. The clone progress line is a diagnostic → stderr.
-func openOrClone(ctx context.Context, client *projects.Client, cmd *cobra.Command, r projects.Repo) error {
+// printOrClone prints a repo's folder, cloning it first (by host) when it is not
+// checked out. The clone progress line is a diagnostic → stderr. The path is
+// printed as `projects clone` prints one: exact, so a shell can use it.
+func printOrClone(ctx context.Context, client *projects.Client, cmd *cobra.Command, r projects.Repo) error {
 	dir := r.LocalPath
 	if !r.Cloned {
 		// Best-effort diagnostic write, same as every stderr note here.
@@ -192,7 +219,8 @@ func openOrClone(ctx context.Context, client *projects.Client, cmd *cobra.Comman
 		}
 		dir = d
 	}
-	return client.Open(ctx, dir)
+	_, err := fmt.Fprintln(cmd.OutOrStdout(), dir)
+	return err
 }
 
 // pickRepo runs huh.NewSelect over the inventory and returns the chosen repo.

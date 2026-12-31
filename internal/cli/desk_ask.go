@@ -13,6 +13,8 @@ type deskAskOpts struct {
 	title, stepsFile, bucket, from, notify, allow string
 	links                                         []string
 	asJSON                                        bool
+	// watch makes the watch= line wait with no deadline (--deadline 0).
+	watch bool
 }
 
 func newDeskAskCmd(dir *string, deps module.Deps) *cobra.Command {
@@ -22,7 +24,7 @@ func newDeskAskCmd(dir *string, deps module.Deps) *cobra.Command {
 		Short: "Ask the operator for something that is not a script",
 		Long: `ask queues a request for the operator: a login, a purchase, a device check,
 anything that needs a person and is not a script to run. The operator answers
-it in ` + "`forgectl desk ui`" + ` or ` + "`forgectl desk serve`" + ` with one of the responses you
+it on the dashboard (` + "`forgectl desk`" + `) or ` + "`forgectl desk serve`" + ` with one of the responses you
 allow: done, a free-text reply, a link, or a snooze.
 
 Each response is appended to the desk's asks log. Block on it with
@@ -37,7 +39,12 @@ Titles are one line (at most 200 characters); steps are markdown (at most
 link as URL or LABEL=URL.
 
 ask prints id=, bucket= and watch= lines (or one JSON object with --json) and
-exits 0 only when the ask is recorded.`,
+exits 0 only when the ask is recorded. The watch= line carries --deadline 540.
+With --watch it carries --deadline 0 instead, and --json adds a "watch"
+field: run that command in the background to hear the answer however long the
+operator takes. --deadline 0 turns off the 540-second bound a watch without a
+terminal otherwise gets, so it ends only when the ask is answered (exit 0) or
+withdrawn (79).`,
 		Example: `  forgectl desk ask --title "Approve the new deploy key" --steps-file steps.md \
     --bucket now --link "Settings=https://example.com/keys" --notify self`,
 		Args: cobra.NoArgs,
@@ -54,6 +61,7 @@ exits 0 only when the ask is recorded.`,
 	f.StringVar(&o.notify, "notify", "", "tell your own hc terminal about each response: self, or the value of $HC_TERMINAL_ID; other addresses are refused")
 	f.StringVar(&o.allow, "allow", "done,reply,link,snooze", "the responses the operator may give")
 	f.BoolVar(&o.asJSON, "json", false, "print the recorded ask as JSON")
+	f.BoolVar(&o.watch, "watch", false, "make the watch= line wait with no deadline (--deadline 0), to run in the background until the ask is answered")
 	return cmd
 }
 
@@ -84,14 +92,14 @@ func newDeskRespondCmd(dir *string, deps module.Deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "respond <ask-id> <done|reply|link|snooze> [<text|url|duration>]",
 		Short: "Answer an ask from the command line",
-		Long: `respond records the operator's answer to an ask, as desk ui and desk serve
+		Long: `respond records the operator's answer to an ask, as the dashboard and desk serve
 do, and tells the asking agent when the ask has a notify address. DURATION is
 a Go duration (90m, 4h) or Nd for days, at most 30 days.
 
 Any local process can run respond, so its answers are recorded with origin
 "agent", and the asking agent is told it did not come through an operator
 front end.
-The operator answers in desk ui or desk serve. Agents must not answer their
+The operator answers on the dashboard or in desk serve. Agents must not answer their
 own asks.`,
 		Example: `  forgectl desk respond ask-1a2b3c4d done
   forgectl desk respond ask-1a2b3c4d reply "Use the staging account"

@@ -1,7 +1,6 @@
 // Package fangsafe runs fang without its terminal-background query where
 // forgectl's policy refuses one. Every binary that renders through fang uses
-// it: forgectl (internal/cli) and the forgectl-tmux, forgectl-herdr and
-// forgectl-docs plugins (internal/tmuxcli, internal/herdrcli, internal/docscli).
+// it: forgectl (internal/cli) and the forgectl-docs plugin (internal/docscli).
 //
 // fang v1.0.0 asks the terminal for its background (an OSC 11 and a DA1
 // query) every time it renders help or an error to a stdout TTY, and has no
@@ -30,6 +29,8 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/fang"
@@ -95,17 +96,45 @@ func PluginOptions(version string, th theme.Theme) []fang.Option {
 	}
 }
 
-// ThemeFromConfig resolves [theme] the way forgectl's own resolveTheme does:
-// an explicit mode picks light or dark, auto resolves dark without a probe.
+// warnMaxRunes caps the [theme] warning line, the same cap the binaries use
+// for their own text output (cli textMaxRunes).
+const warnMaxRunes = 1280
+
+// ThemeFromConfig resolves [theme] for forgectl (cli resolveTheme) and its
+// plugins: an explicit mode picks light or dark, auto resolves dark without
+// a probe.
 // A bad [theme] is named once on warn, prefixed with the binary's name, and
-// the default theme is used.
+// the default theme is used. A caller asked for --json passes io.Discard: its
+// stderr holds only the JSON failure object, and colors change nothing it
+// prints (#1567). doctor and launch doctor still report the bad section.
 func ThemeFromConfig(c config.ThemeConfig, warn io.Writer, binary string) theme.Theme {
 	opts, err := theme.FromConfig(c)
 	if err != nil {
-		_, _ = fmt.Fprintln(warn, binary+": "+termsafe.SafeLineMax("[theme] ignored: "+err.Error(), 1280))
+		_, _ = fmt.Fprintln(warn, binary+": "+termsafe.SafeLineMax("[theme] ignored: "+err.Error(), warnMaxRunes))
 		return theme.Default()
 	}
 	return theme.New(opts, theme.Detect(opts.Mode, theme.Env{}, nil))
+}
+
+// ArgvAsksJSON reports whether args ask for --json before any `--`: a bare
+// --json, or --json=<bool>, the last one winning. It knows no flag table, so
+// a --json that is another flag's value counts too; a caller with the target
+// command at hand asks that command first.
+func ArgvAsksJSON(args []string) bool {
+	want := false
+	for _, a := range args {
+		switch {
+		case a == "--":
+			return want
+		case a == "--json":
+			want = true
+		case strings.HasPrefix(a, "--json="):
+			if v, err := strconv.ParseBool(strings.TrimPrefix(a, "--json=")); err == nil {
+				want = v
+			}
+		}
+	}
+	return want
 }
 
 // Execute is fang.Execute when unsafe is false, and the probe-free run when

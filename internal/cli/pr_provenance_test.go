@@ -17,21 +17,8 @@ import (
 	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/gitenv/gitenvtest"
-	netpkg "github.com/cameronsjo/forgectl/internal/net"
 	"github.com/cameronsjo/forgectl/internal/theme"
 )
-
-// findCLICallVerb finds the first call to name whose first arg is verb — for
-// separating a tmux MUTATION (new-window) from the read-only capability probes
-// that legitimately precede a refusal.
-func findCLICallVerb(calls []exec.Call, name, verb string) (exec.Call, bool) {
-	for _, c := range calls {
-		if c.Name == name && len(c.Args) > 0 && c.Args[0] == verb {
-			return c, true
-		}
-	}
-	return exec.Call{}, false
-}
 
 // detachedPrLocalFakeRunner is prLocalFakeRunner on a DETACHED HEAD — the state
 // `gh pr checkout` leaves behind, and the one forgectl#232 was filed about.
@@ -64,8 +51,8 @@ func TestPrLocalCmd_CodexRefusedWithoutFlag(t *testing.T) {
 		{"detached", detachedPrLocalFakeRunner},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fake := tc.runner()
-			cmd := newPrLocalCmd(newPrLocalTestClient(t, fake), config.Config{})
+			ledger := newReviewLedger()
+			cmd := newPrLocalCmd(ledger.client(t, tc.runner()), config.Config{})
 			var out, errOut bytes.Buffer
 			cmd.SetOut(&out)
 			cmd.SetErr(&errOut)
@@ -85,14 +72,11 @@ func TestPrLocalCmd_CodexRefusedWithoutFlag(t *testing.T) {
 			if strings.Contains(out.String(), "prepared local clean-room review") {
 				t.Errorf("a refused run printed success output: %q", out.String())
 			}
-			// tmux MUTATIONS specifically. `tmux -V` and the session lookup are
-			// #242's read-only dispatch-capability preflight, which the CLI runs
-			// before PrepareLocal and this change deliberately leaves in place.
-			// What must not happen is a window being created.
-			for _, verb := range []string{"new-window", "new-session"} {
-				if _, ok := findCLICallVerb(fake.Calls, "tmux", verb); ok {
-					t.Errorf("a refused run issued `tmux %s`", verb)
-				}
+			// The host check is #242's read-only dispatch-capability preflight,
+			// which the CLI runs before PrepareLocal. What must not happen is a
+			// review being started.
+			if names := ledger.startedNames(); len(names) != 0 {
+				t.Errorf("a refused run started reviews: %v", names)
 			}
 		})
 	}
@@ -170,7 +154,7 @@ func TestPrLocalCmd_ClaudeUnaffectedByFlag(t *testing.T) {
 func TestPrRefCmd_CodexAlwaysRefused(t *testing.T) {
 	fake := prLocalFakeRunner()
 	cmd := newPrCmdForClient(config.Config{}, newPrLocalTestClient(t, fake),
-		netpkg.New(fake), filepath.Join(t.TempDir(), "reviewed.json"), theme.Theme{})
+		filepath.Join(t.TempDir(), "reviewed.json"), theme.Theme{})
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(new(bytes.Buffer))

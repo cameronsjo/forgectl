@@ -4,8 +4,8 @@ import "github.com/spf13/cobra"
 
 // applyAliases sets each subcommand's Cobra aliases from a canonical-verb →
 // aliases map — the single source of truth per module. It replaces the seven
-// per-module clones (tmux/projects/launch/workflow/bench/docker/y) with one
-// helper. Two tokens are skipped: "-" (tmux last's shorthand — an
+// per-module clones (projects/launch/workflow/bench/docker/y) with one
+// helper. Two tokens are skipped: "-" (an
 // argv-normalization spelling handled in dispatch.go, not a valid standalone
 // Cobra command name) and the subcommand's own name (a self-alias is noise).
 func applyAliases(parent *cobra.Command, subAliases map[string][]string) {

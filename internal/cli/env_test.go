@@ -510,6 +510,55 @@ func TestEnvSetCmd_TTYPrompt_ViaSeam(t *testing.T) {
 	assertNoSecretInOutput(t, sentinel, stdout.String(), stderr.String())
 }
 
+// TestEnvSetCmd_WarnsWhenAValueLineLooksLikeAKey: a value written over several
+// lines puts each line where a line-based reader (docker --env-file) reads it
+// as an assignment. The warning names the key and none of the value.
+func TestEnvSetCmd_WarnsWhenAValueLineLooksLikeAKey(t *testing.T) {
+	cases := map[string]struct {
+		file, value string
+		warns       bool
+	}{
+		"assignment line":     {"", "s3cr3t\nINNER=x\nend", true},
+		"last line":           {"", "s3cr3t\nINNER=x", true},
+		"export, indented":    {"", "s3cr3t\n  export INNER=x", true},
+		"in double quotes":    {"", "it's s3cr3t\nINNER=x", true},
+		"existing key":        {"KEY='old' # note\n", "s3cr3t\nINNER=x", true},
+		"only first line":     {"", "INNER=s3cr3t\nend", false},
+		"one line":            {"", "INNER=s3cr3t", false},
+		"no assignment":       {"", "s3cr3t\nINNER x=\n=y", false},
+		"CRLF keeps one line": {"KEY=old\r\n", "s3cr3t\nINNER=x", false},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			repo := t.TempDir()
+			initEnvGitRepo(t, repo)
+			t.Chdir(repo)
+			forceNonTTY(t)
+			if c.file != "" {
+				if err := os.WriteFile(filepath.Join(repo, ".env"), []byte(c.file), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			client, _ := envFixture()
+			cmd := newEnvTestCmd(client, theme.Theme{})
+			var stdout, stderr bytes.Buffer
+			cmd.SetIn(strings.NewReader(c.value + "\n"))
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			cmd.SetArgs([]string{"set", "KEY"})
+			if err := cmd.ExecuteContext(t.Context()); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got := strings.Contains(stderr.String(), "warning: KEY spans several lines"); got != c.warns {
+				t.Errorf("stderr = %q, warned = %v, want %v", stderr.String(), got, c.warns)
+			}
+			for _, part := range []string{"s3cr3t", "INNER"} {
+				assertNoSecretInOutput(t, part, stdout.String(), stderr.String())
+			}
+		})
+	}
+}
+
 func TestEnvSetCmd_NewFile_0600(t *testing.T) {
 	repo := t.TempDir()
 	initEnvGitRepo(t, repo)

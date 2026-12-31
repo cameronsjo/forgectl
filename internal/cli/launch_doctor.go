@@ -17,7 +17,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/theme"
 )
 
-func newLaunchDoctorCmd(boundary *config.LegacyMigrationBoundary, cfg config.Config, th theme.Theme) *cobra.Command {
+func newLaunchDoctorCmd(cfg config.Config, th theme.Theme) *cobra.Command {
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "doctor",
@@ -33,14 +33,9 @@ func newLaunchDoctorCmd(boundary *config.LegacyMigrationBoundary, cfg config.Con
 			}
 			healthy := true
 
-			// Same rule as launchExec: the opt-in is whatever config.toml
-			// declared at process start, never what a migration produced.
 			usageEnabled := cfg.Launch.UsageStats
-
-			effLaunch, notice, effFrom := autoMigrateOrWarnLegacyLaunch(boundary, cfg)
-			cfg.Launch = effLaunch
-
-			lc, src := resolveLaunchConfig(boundary, cfg, effFrom)
+			unknownWarn := cfg.LaunchUnknownKeysWarning()
+			lc, src := resolveLaunchConfigSource(cfg)
 
 			// On a home failure DefaultsProfile still returns the usable
 			// defaults, so the harness check below validates those rather
@@ -57,14 +52,24 @@ func newLaunchDoctorCmd(boundary *config.LegacyMigrationBoundary, cfg config.Con
 				healthy = false
 				rec.add("profile", doctor.StateFail, "launch profile cannot be resolved: "+safeText(homeErr.Error()))
 			}
-			if err := profile.Validate(); err != nil {
+			for _, m := range launch.RelativeMatches(lc) {
+				healthy = false
+				rec.add("profile", doctor.StateFail, "[[launch.project]] match "+termsafe.QuotePath(m)+
+					" is relative and never matches; write it absolute or starting with ~/")
+			}
+			for _, err := range launch.CheckHarnesses(lc) {
+				healthy = false
+				rec.add("profile", doctor.StateFail, safeText(err.Error()))
+			}
+			// An invalid table is already reported above.
+			if err := profile.Validate(); err != nil && !errors.Is(err, launch.ErrHarnessTable) {
 				healthy = false
 				rec.add("profile", doctor.StateFail, "launch profile invalid: "+safeText(err.Error()))
 			}
 			// [pr] effort is validated separately because it never enters the
 			// resolved [launch] profile above — it is applied inside the review
 			// dispatch. Without this, the one setting whose failure is INVISIBLE
-			// at runtime (a review runs in a detached tmux window, so a value
+			// at runtime (a review runs in a background terminal, so a value
 			// claude rejects is an empty pane and no error) is also the one
 			// doctor cannot pre-flight. Harness is pinned to claude because the
 			// review dispatch forces it there regardless of the ambient profile.
@@ -74,7 +79,7 @@ func newLaunchDoctorCmd(boundary *config.LegacyMigrationBoundary, cfg config.Con
 					rec.add("pr_config", doctor.StateFail, "[pr] config invalid: "+safeText(err.Error()))
 				}
 			}
-			resolvedBinary, binaryErr := launch.ResolveBinary(profile.Harness, lc.Defaults)
+			resolvedBinary, binaryErr := launch.ResolverFor(lc)(profile.Harness, lc.Defaults)
 			binaryPath := resolvedBinary.Path
 			if binaryErr == nil {
 				rec.add("harness", doctor.StateOK, safeLabel(profile.Harness)+" found: "+termsafe.QuotePath(binaryPath))
@@ -83,48 +88,23 @@ func newLaunchDoctorCmd(boundary *config.LegacyMigrationBoundary, cfg config.Con
 				rec.add("harness", doctor.StateFail, safeText(binaryErr.Error()))
 			}
 
-			configPath := ""
-			if boundary != nil {
-				configPath = boundary.ConfigPath
-			} else {
-				configPath, _ = config.ConfigPath()
-			}
-			var parseErr error
-			if boundary == nil || !errors.Is(boundary.Refusal, config.ErrLegacyPathControl) {
-				parseErr = config.ValidatePath(configPath)
-			}
-			// The notice prints ahead of the switch, not inside one arm. A
-			// legacy file forgectl models nothing of leaves lc zero, which
-			// takes the "no launch profiles configured" arm — so gating the
-			// notice on the default arm silently dropped it for the exact
-			// input class #417 is about (#418 review).
-			if notice != "" {
-				rec.add("legacy_migration", doctor.StateWarn, safeText(notice))
-			}
+			configPath, _ := config.ConfigPath()
+			parseErr := config.ValidatePath(configPath)
 			switch {
 			case parseErr != nil:
 				healthy = false
 				rec.add("config", doctor.StateFail, "config failed to parse: "+safeText(parseErr.Error()))
 			case !cfg.HasLaunchSection() && lc.IsZero():
-				var legacyErr error
-				if boundary != nil && boundary.Status != config.BoundaryNoSource {
-					_, legacyErr = boundary.LoadReadOnlyLegacy()
-				}
-				if legacyErr != nil {
-					healthy = false
-					rec.add("config", doctor.StateFail, "legacy claunch config failed to parse: "+safeText(legacyErr.Error()))
-				} else {
-					rec.add("config", doctor.StateWarn, "no launch profiles configured — using built-in defaults (run `forgectl launch init`)")
-				}
-				// #417: name a config file in the legacy directory that
-				// forgectl cannot migrate, so "no profiles configured" does
-				// not read as "nothing is there".
-				if sibling := boundary.UnmigratableSiblingPath(); sibling != "" {
-					rec.add("config", doctor.StateWarn, termsafe.QuotePath(sibling)+
-						" is present but forgectl cannot migrate it — it migrates the historical claunch.conf format only")
-				}
+				rec.add("config", doctor.StateWarn, "no launch profiles configured — using built-in defaults (run `forgectl launch init`)")
 			default:
-				rec.add("config", doctor.StateOK, fmt.Sprintf("launch config: %s (%d project profile(s))", termsafe.QuotePath(src), len(lc.Projects)))
+				rec.add("config", doctor.StateOK, fmt.Sprintf("launch config: %s (%d project profile(s))", termsafe.QuotePath(src.label()), len(lc.Projects)))
+			}
+
+			// An ignored key under [launch] applies the built-in value in its
+			// place, so doctor must not call that config healthy (#1699).
+			if unknownWarn != "" {
+				healthy = false
+				rec.add("config", doctor.StateFail, unknownWarn)
 			}
 
 			if !rec.usageStats(usageEnabled) {

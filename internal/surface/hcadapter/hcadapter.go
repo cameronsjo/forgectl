@@ -18,6 +18,7 @@
 package hcadapter
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -55,9 +56,9 @@ const maxSpaceIDLen = 64
 // ErrBadSpace reports a herdr-app space id forgectl will not pass to hc.
 var ErrBadSpace = errors.New("hc: a herdr-app space id is 1-64 letters, digits, hyphens or underscores, such as one herdr-app ls prints")
 
-// ledgerPrefix keeps an hc session's worker ledger apart from a herdr session
+// LedgerPrefix keeps an hc session's worker ledger apart from a herdr session
 // of the same name: the ledger is keyed by the session string alone.
-const ledgerPrefix = "hc:"
+const LedgerPrefix = "hc:"
 
 // defaultSession is the session name used when HC_SESSION is unset. It only
 // names the ledger and seeds the fingerprint; hc itself is never told it.
@@ -113,6 +114,18 @@ type Adapter struct {
 	agent AgentIdentity
 	// selection is the digest of what picks the core (SelectionDigest).
 	selection string
+	// labels are further key=value labels Start stamps (LabelReview).
+	labels []string
+	// wantCore, when valid, is the only core Start will create on (RequireCore).
+	wantCore backend.ServerID
+	// getenv is the environment New read; CoreAnswers reads the selection from it.
+	getenv func(string) string
+	// guard, when set, keeps every call that locates a worker from starting a
+	// core (ForWorker).
+	guard *coreGuard
+	// cache shares core checks, readiness, and an optional list prefilter
+	// across ForWorker copies taken from this adapter.
+	cache *workerCache
 }
 
 // selectionKeys are the variables that can choose which hc core a call
@@ -237,7 +250,7 @@ func New(run exec.SensitiveRunner, hcPath string, getenv func(string) string) (*
 		}
 		session, source = s, backend.HcNamedSessionServer()
 	}
-	return &Adapter{run: run, hcPath: hcPath, session: session, source: source, selection: selectionDigest(session, getenv)}, nil
+	return &Adapter{run: run, hcPath: hcPath, session: session, source: source, selection: selectionDigest(session, getenv), getenv: getenv, cache: newWorkerCache()}, nil
 }
 
 // Selection is the digest of the hc core the environment selects, the same
@@ -296,7 +309,13 @@ func (a *Adapter) Kind() backend.Kind { return backend.KindHc }
 
 // Session is the worker-ledger key for this adapter's core: "hc:" and the
 // session name, so it never collides with a herdr session's ledger.
-func (a *Adapter) Session() string { return ledgerPrefix + a.session }
+func (a *Adapter) Session() string { return LedgerPrefix + a.session }
+
+// LedgerSession is Session for the core getenv's HC_SESSION selects, for a
+// caller that names a ledger's session without opening hc.
+func LedgerSession(getenv func(string) string) string {
+	return LedgerPrefix + cmp.Or(getenv("HC_SESSION"), defaultSession)
+}
 
 // ErrBadName reports a display name hc would refuse.
 var ErrBadName = errors.New("hc: the name must be 1-32 of a-z 0-9 - _ ., start with a letter or digit, and not look like a terminal address (t7)")
@@ -400,8 +419,8 @@ func errorKind(out exec.BoundedOutput) string {
 }
 
 // classifyRunError maps a runner error onto the closed failure vocabulary, by
-// the seam's sentinels (see tmuxadapter.classifyRunError for why not
-// context's).
+// the seam's sentinels, not context's: *exec.SensitiveError never unwraps to
+// those.
 func classifyRunError(err error) backend.StartCause {
 	switch {
 	case errors.Is(err, exec.ErrCanceled):

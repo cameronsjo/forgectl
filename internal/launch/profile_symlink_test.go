@@ -2,6 +2,9 @@ package launch
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -84,6 +87,11 @@ func symlinkFixture(t *testing.T) string {
 	}
 	if err := os.Symlink(base, filepath.Join(base, ".probe")); err != nil {
 		t.Skipf("symlinks unavailable: %v", err)
+	}
+	// Every fixture assumes base sits outside any git worktree; a $TMPDIR
+	// inside one would refuse every symlink the tests expect followed.
+	if wt, ok, err := enclosingWorktree(base); err == nil && ok {
+		t.Skipf("temp dir %s is inside git worktree %s", base, wt)
 	}
 	return base
 }
@@ -210,6 +218,88 @@ func TestResolve_RepoSymlinkDoesNotWiden(t *testing.T) {
 	}
 }
 
+// TestResolve_RepoSymlinkWarnsOnlyWhereTheBlockWouldApply pins forgectl#1571
+// item 3: a refused in-repo symlink warns only on a launch the followed
+// block would have covered, not on every launch from anywhere.
+func TestResolve_RepoSymlinkWarnsOnlyWhereTheBlockWouldApply(t *testing.T) {
+	base := symlinkFixture(t)
+	repo := filepath.Join(base, "src", "foo")
+	other := filepath.Join(base, "elsewhere")
+	mkdirs(t, filepath.Join(repo, ".git"), other)
+	symlink(t, "..", filepath.Join(repo, "scratch"))
+	lc := config.LaunchConfig{Projects: []config.LaunchProject{{Match: filepath.Join(repo, "scratch")}}}
+
+	buf := captureSlog(t)
+	if _, proj, err := resolveMatched(lc, other, os.UserHomeDir); err != nil || proj != nil {
+		t.Fatalf("resolve from %s = %v, %v; want no block", other, proj, err)
+	}
+	if logged := buf.String(); strings.Contains(logged, "symlink inside a git worktree") {
+		t.Errorf("a launch the block could never cover warned: %q", logged)
+	}
+	if _, proj, err := resolveMatched(lc, repo, os.UserHomeDir); err != nil || proj != nil {
+		t.Fatalf("resolve from %s = %v, %v; want no block", repo, proj, err)
+	}
+	if logged := buf.String(); !strings.Contains(logged, "symlink inside a git worktree") {
+		t.Errorf("a launch the followed block would cover did not warn: %q", logged)
+	}
+}
+
+// TestResolve_RepoSymlinkToRootWarnsOnlyAtRoot pins the root edge of
+// forgectl#1571 item 3: a block matching "/" applies only in "/" itself, so a
+// refused link to it is quiet everywhere else.
+func TestResolve_RepoSymlinkToRootWarnsOnlyAtRoot(t *testing.T) {
+	base := symlinkFixture(t)
+	repo := filepath.Join(base, "src", "foo")
+	mkdirs(t, filepath.Join(repo, ".git"))
+	root := string(filepath.Separator)
+	symlink(t, root, filepath.Join(repo, "scratch"))
+	lc := config.LaunchConfig{Projects: []config.LaunchProject{{Match: filepath.Join(repo, "scratch")}}}
+
+	buf := captureSlog(t)
+	if _, proj, err := resolveMatched(lc, repo, os.UserHomeDir); err != nil || proj != nil {
+		t.Fatalf("resolve from %s = %v, %v; want no block", repo, proj, err)
+	}
+	if logged := buf.String(); strings.Contains(logged, "symlink inside a git worktree") {
+		t.Errorf("a refused link to the root warned below it: %q", logged)
+	}
+	if _, proj, err := resolveMatched(lc, root, os.UserHomeDir); err != nil || proj != nil {
+		t.Fatalf("resolve from %s = %v, %v; want no block", root, proj, err)
+	}
+	if logged := buf.String(); !strings.Contains(logged, "symlink inside a git worktree") {
+		t.Errorf("a refused link to the root did not warn at the root: %q", logged)
+	}
+}
+
+// TestResolve_FailedWorktreeCheckWarnsOnlyWhereTheBlockWouldApply pins the
+// other branch of forgectl#1571 item 3: when the worktree check itself fails,
+// the refusal warns only on a launch the followed block would have covered.
+func TestResolve_FailedWorktreeCheckWarnsOnlyWhereTheBlockWouldApply(t *testing.T) {
+	base := symlinkFixture(t)
+	dir := filepath.Join(base, "src", "foo")
+	other := filepath.Join(base, "elsewhere")
+	mkdirs(t, dir, other)
+	symlink(t, "..", filepath.Join(dir, "scratch"))
+	orig := findWorktree
+	findWorktree = func(string) (string, bool, error) { return "", false, errors.New("probe failed") }
+	t.Cleanup(func() { findWorktree = orig })
+	lc := config.LaunchConfig{Projects: []config.LaunchProject{{Match: filepath.Join(dir, "scratch")}}}
+
+	const warning = "may be inside a git worktree"
+	buf := captureSlog(t)
+	if _, proj, err := resolveMatched(lc, other, os.UserHomeDir); err != nil || proj != nil {
+		t.Fatalf("resolve from %s = %v, %v; want no block", other, proj, err)
+	}
+	if logged := buf.String(); strings.Contains(logged, warning) {
+		t.Errorf("a launch the block could never cover warned: %q", logged)
+	}
+	if _, proj, err := resolveMatched(lc, dir, os.UserHomeDir); err != nil || proj != nil {
+		t.Fatalf("resolve from %s = %v, %v; want no block", dir, proj, err)
+	}
+	if logged := buf.String(); !strings.Contains(logged, warning) {
+		t.Errorf("a launch the followed block would cover did not warn: %q", logged)
+	}
+}
+
 // TestResolve_RepoSymlinkCannotChooseBlockThroughCWD pins the cwd side
 // (attack shape 2): the cwd is matched physically, so a repo under a loose
 // block that commits `prod -> <strict dir>` gets the strict dir's posture when
@@ -288,10 +378,131 @@ func TestResolveMatchPath_LoopErrors(t *testing.T) {
 		t.Fatal("a symlink loop resolved")
 	}
 	buf := captureSlog(t)
-	if got, ok := physicalMatch(filepath.Join(base, "l1")); !ok || got != filepath.Join(base, "l1") {
+	if got, ok := physicalMatch(filepath.Join(base, "l1"), base); !ok || got != filepath.Join(base, "l1") {
 		t.Errorf("physicalMatch(loop) = %q, %v; want the path, true", got, ok)
 	}
 	if !strings.Contains(buf.String(), "cannot be resolved") {
 		t.Errorf("no warning for a symlink loop; log = %q", buf.String())
+	}
+}
+
+// TestResolve_RelativeMatchWarns pins forgectl#1700: a relative match such as
+// `Projects/foo` is compared against the absolute cwd and never matches. A
+// block that tightens posture would then silently never apply, so the launch
+// warns, naming the match.
+func TestResolve_RelativeMatchWarns(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lc := config.LaunchConfig{
+		Projects: []config.LaunchProject{{Match: "Projects/foo", Model: "sonnet"}},
+	}
+	var buf bytes.Buffer
+	orig := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(orig) })
+
+	if _, proj, err := resolveMatched(lc, base, os.UserHomeDir); err != nil || proj != nil {
+		t.Fatalf("resolveMatched = %v, %v; want no match and no error", proj, err)
+	}
+	if !strings.Contains(buf.String(), "relative") || !strings.Contains(buf.String(), "Projects/foo") {
+		t.Errorf("no warning naming the relative match; log = %q", buf.String())
+	}
+}
+
+// TestRelativeMatches lists exactly the matches that can never prefix an
+// absolute cwd: not absolute and not ~-relative. `~user` is not expanded, so
+// it is relative too.
+func TestRelativeMatches(t *testing.T) {
+	lc := config.LaunchConfig{Projects: []config.LaunchProject{
+		{Match: "/abs/path"}, {Match: "~"}, {Match: "~/work"},
+		{Match: ""}, {Match: "Projects/foo"}, {Match: "~other/x"}, {Match: "./here"},
+	}}
+	got := RelativeMatches(lc)
+	want := []string{"Projects/foo", "~other/x", "./here"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("RelativeMatches = %q; want %q", got, want)
+	}
+}
+
+// TestRefusedMatches lists exactly what Resolve warns about, without warning:
+// only blocks that would cover the cwd, in config order, with the match as
+// configured.
+func TestRefusedMatches(t *testing.T) {
+	base := symlinkFixture(t)
+	repo := filepath.Join(base, "repo")
+	mkdirs(t, filepath.Join(repo, ".git"), filepath.Join(base, "real"), filepath.Join(base, "other"))
+	symlink(t, "..", filepath.Join(repo, "up"))
+	symlink(t, filepath.Join(base, "real"), filepath.Join(base, "outside"))
+	t.Setenv("HOME", base)
+	lc := config.LaunchConfig{Projects: []config.LaunchProject{
+		{Match: ""},
+		{Match: "relative/path"},
+		{Match: filepath.Join(base, "missing")},
+		{Match: filepath.Join(base, "outside")},
+		{Match: "~/repo/up"},
+		{Match: filepath.Join(repo, "up", "real")},
+	}}
+
+	buf := captureSlog(t)
+	got, err := RefusedMatches(lc, filepath.Join(base, "other"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(repo, "up")
+	if len(got) != 1 || got[0] != (RefusedMatch{Match: "~/repo/up", Symlink: link, Worktree: repo}) {
+		t.Errorf("RefusedMatches = %+v, want only ~/repo/up", got)
+	}
+	if got, _ := RefusedMatches(lc, filepath.Join(base, "real")); len(got) != 2 {
+		t.Errorf("RefusedMatches in real = %+v, want both refused blocks", got)
+	}
+	if buf.Len() != 0 {
+		t.Errorf("RefusedMatches logged: %q", buf.String())
+	}
+
+	orig := findWorktree
+	probe := errors.New("probe failed")
+	findWorktree = func(string) (string, bool, error) { return "", false, probe }
+	t.Cleanup(func() { findWorktree = orig })
+	if got, _ := RefusedMatches(lc, filepath.Join(base, "other")); len(got) != 1 || !errors.Is(got[0].Err, probe) || got[0].Worktree != "" {
+		t.Errorf("RefusedMatches with a failing check = %+v, want the error and no worktree", got)
+	}
+}
+
+// TestMatchProject_MemoizesSharedPrefixLstats proves that resolving 30 project
+// blocks under a shared directory hierarchy probes each shared ancestor once
+// rather than N times.
+func TestMatchProject_MemoizesSharedPrefixLstats(t *testing.T) {
+	base := symlinkFixture(t)
+	shared := filepath.Join(base, "workspace", "projects", "wing")
+	projects := make([]config.LaunchProject, 30)
+	var targetDir string
+	for i := range projects {
+		dir := filepath.Join(shared, fmt.Sprintf("repo-%02d", i))
+		mkdirs(t, dir)
+		projects[i] = config.LaunchProject{Match: dir, Model: fmt.Sprintf("model-%02d", i)}
+		if i == 17 {
+			targetDir = dir
+		}
+	}
+	lc := config.LaunchConfig{Projects: projects}
+
+	lstats := 0
+	resolver := newMatchPathResolverWith(func(p string) (fs.FileInfo, error) {
+		lstats++
+		return os.Lstat(p)
+	})
+	win := matchProject(lc, filepath.Join(targetDir, "sub"), base, resolver.physicalMatch)
+	if win == nil || win.Model != "model-17" {
+		t.Fatalf("matchProject winner = %+v, want model-17", win)
+	}
+	// Shared ancestors of `shared` are Lstat'ed once each (~7 components on
+	// macOS temp dirs) plus 30 leaf repo dirs (~37 total), well below the
+	// unmemoized ~210+ Lstats (7+ * 30).
+	baseDepth := len(splitPath(strings.TrimPrefix(shared, filepath.VolumeName(shared))))
+	maxExpected := baseDepth + len(projects)
+	if lstats > maxExpected {
+		t.Errorf("Lstat count across 30 projects = %d, want <= %d (shared prefixes memoized)", lstats, maxExpected)
 	}
 }

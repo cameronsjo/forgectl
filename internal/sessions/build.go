@@ -151,17 +151,24 @@ func BuildSessions(ledger []LedgerRow, att CommitAttribution, machine string) (r
 			row.CostUSD = a.latest.CostUSD
 			row.CostSource = CostFromSessions
 		}
+		// CostSource names the ledger behind cost_usd. The estimate may come
+		// from the other ledger, so it names the source only when there is
+		// no cost_usd for it to contradict (forgectl#1709).
+		estimateSource := ""
 		if estimated, ok := att.EstimatedCosts[id]; ok {
 			value := estimated
 			row.EstimatedCostUSD = &value
 			row.PricingSource = att.PricingSources[id]
 			row.PricingVerifiedAt = att.PricingVerifiedAt[id]
-			row.CostSource = CostFromCommits
+			estimateSource = CostFromCommits
 		} else if a.latest.EstimatedCostUSD != nil {
 			row.EstimatedCostUSD = a.latest.EstimatedCostUSD
 			row.PricingSource = a.latest.PricingSource
 			row.PricingVerifiedAt = a.latest.PricingVerifiedAt
-			row.CostSource = CostFromSessions
+			estimateSource = CostFromSessions
+		}
+		if row.CostSource == "" {
+			row.CostSource = estimateSource
 		}
 		rows = append(rows, row)
 	}

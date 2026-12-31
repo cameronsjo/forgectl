@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/cameronsjo/forgectl/internal/module"
+	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
 	"github.com/cameronsjo/forgectl/internal/surface/worker"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
@@ -41,7 +43,7 @@ type readResult struct {
 
 type readOptions struct {
 	Repo string
-	// Surface is the worker surface: herdr (the default) or hc.
+	// Surface is the worker surface: hc, the default and the only one accepted.
 	Surface string
 	Name    string
 	Lines   int
@@ -65,7 +67,8 @@ worker's own claim; check it against git (git -C <worktree> status, git log)
 before trusting it.
 
 Exit 0: printed (with --report, a report was found). Exit 1: no report yet,
-or the pane could not be read. Exit 2: a usage or setup error, including
+or the pane could not be read (the reason says so when the worker's hc core is
+not running; read never starts one). Exit 2: a usage or setup error, including
 --report for a worker with no recorded brief.
 
   forgectl surface read fix-login
@@ -99,8 +102,11 @@ func runSurfaceRead(cmd *cobra.Command, deps module.Deps, opts readOptions) erro
 	// end as unreadable, not hang.
 	ctx, cancel := context.WithTimeout(cmd.Context(), readTimeout)
 	defer cancel()
-	s, err := w.readLast(ctx)
+	s, complete, err := w.readLast(ctx)
 	if err != nil {
+		if down := hcadapter.CoreDown(err); down != nil {
+			return WithExitCode(down, exitFailed)
+		}
 		reason := "the worker's pane could not be read"
 		if workerIsGone(err) {
 			reason = goneReason(err)
@@ -111,11 +117,20 @@ func runSurfaceRead(cmd *cobra.Command, deps module.Deps, opts readOptions) erro
 	res := readResult{Name: w.row.Name, Harness: w.row.Harness, Agent: s.Agent, Status: s.Status}
 	if opts.Report {
 		report, found := worker.FindReport(s.Text, w.row.Brief.Marker)
+		if reportCutOff(found, complete) {
+			return WithExitCode(errors.New("the worker's pane could not be read: hc returned only part of a finished worker's history, so its REPORT line may be cut off"), exitFailed)
+		}
 		res.Marker, res.Found, res.Report = w.row.Brief.Marker, &found, report
 		return reportRead(cmd, res, opts)
 	}
 	res.Text = tailLines(s.Text, opts.Lines)
 	return reportRead(cmd, res, opts)
+}
+
+// reportCutOff reports a missing REPORT line that proves nothing: the read
+// was partial, so the line may sit in the part hc did not return.
+func reportCutOff(found, complete bool) bool {
+	return !found && !complete
 }
 
 // tailLines returns the last n lines of text.

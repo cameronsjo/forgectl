@@ -2,10 +2,14 @@
   "header": {
     "project": "forgectl",
     "branch": "main",
-    "tmux_sessions": 3,
     "reviews": {
-      "running": 1,
-      "queued": 2
+      "running": 1
+    },
+    "desk": {
+      "waiting": 1
+    },
+    "asks": {
+      "open": 0
     }
   },
   "first_run": false,

@@ -3,11 +3,11 @@
 package tui
 
 import (
-	"regexp"
 	"strings"
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/desk"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // deskFailTailBytes is how much of a failed run's log the focus panel reads:
@@ -15,7 +15,7 @@ import (
 const deskFailTailBytes = 8 << 10
 
 // exitLine is the line the runner ends a log with.
-var exitLine = regexp.MustCompile(`^EXIT=-?[0-9]+$`)
+var exitLine = lazyregexp.New(`^EXIT=-?[0-9]+$`)
 
 // deskFailReader is the part of *desk.Desk LoadDeskFailures reads through.
 type deskFailReader interface {

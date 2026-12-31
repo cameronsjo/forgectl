@@ -37,18 +37,19 @@ func newDoctorCmdForDeps(d doctor.Deps, th theme.Theme) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:   "doctor",
-		Short: "Check the workbench: claude, tmux, gh, config, bench, forgectl",
+		Short: "Check the workbench: claude, gh, config, bench, forgectl",
 		Long: `doctor is forgectl's ecosystem health check. It orchestrates the checks
 each domain already knows how to make — it never reimplements one:
 
   claude          claude on PATH (or [launch.defaults].binary_path / $FORGECTL_CLAUDE_BIN)
   config          config.toml present and parseable
   log path        the resolved log path's parent directory exists or can be created
-  tmux/ghostty/cmux   present on PATH
+  ghostty         present on PATH
   gh              installed and authenticated
   gitleaks        its version, as forgectl audit secrets would run it (optional)
   hearth/chronicle        the local bench's health (forgectl bench status)
   trust store     the workflow-blessing trust store, if you use blessed workflows
+  schedule        a failed or overdue [[schedule.job]], or no agent to run them
   forgectl version   the Homebrew tap's reachability + forgectl's own currency
 
 Every check runs independently — one failing check never hides another. An
@@ -69,7 +70,9 @@ Exit codes: 0 every check ok, warn, or skipped; 1 at least one check failed.`,
 				// payload and must never pass through a colour writer, the
 				// same split pr_prs.go and review_list.go make.
 				if err := writeDoctorJSON(cmd.OutOrStdout(), report); err != nil {
-					return WithExitCode(err, 2)
+					// The checks ran; only the write failed. doctor's legacy 2
+					// is not a usage error here.
+					return withJSONCode(WithExitCode(err, 2), jsonCodeFailed)
 				}
 			} else {
 				out := th.Writer(cmd.OutOrStdout(), os.Environ())

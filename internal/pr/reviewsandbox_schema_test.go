@@ -28,7 +28,10 @@ import (
 	"encoding/json"
 	"os"
 	osexec "os/exec"
+	"os/user"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -98,6 +101,45 @@ func emittedDocuments(t *testing.T) map[string]string {
 	}
 	docs["local relocated"] = doc
 	return docs
+}
+
+// TestReviewProviderEnv_CoversTheSchemasProviders fails when a refreshed schema
+// names a model provider the reviewer's environment would drop. Every provider
+// has a CLAUDE_CODE_SKIP_<name>_AUTH beside its CLAUDE_CODE_USE_<name>.
+func TestReviewProviderEnv_CoversTheSchemasProviders(t *testing.T) {
+	data, err := os.ReadFile(filepath.Clean(filepath.Join("testdata", "claude-code-settings.schema.json")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema struct {
+		Properties struct {
+			Env struct {
+				Properties map[string]json.RawMessage `json:"properties"`
+			} `json:"env"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(data, &schema); err != nil {
+		t.Fatal(err)
+	}
+	providers := 0
+	for key := range schema.Properties.Env.Properties {
+		name, ok := strings.CutPrefix(key, "CLAUDE_CODE_SKIP_")
+		if !ok {
+			continue
+		}
+		if name, ok = strings.CutSuffix(name, "_AUTH"); !ok {
+			continue
+		}
+		providers++
+		for _, want := range []string{key, "CLAUDE_CODE_USE_" + name} {
+			if !slices.Contains(reviewProviderEnv, want) {
+				t.Errorf("reviewProviderEnv lacks %s", want)
+			}
+		}
+	}
+	if providers < 5 {
+		t.Fatalf("found %d providers in the schema, want at least 5: the names changed, so this test covers nothing", providers)
+	}
 }
 
 func decodeInstance(t *testing.T, doc string) map[string]any {
@@ -188,17 +230,7 @@ func TestSettingsSchema_RejectsTheShapesThatVoidTheDocument(t *testing.T) {
 // physical path), or a reworded "Invalid settings" heading, would pass every
 // document unread.
 func TestReviewSettingsJSON_ClaudeDoctorAcceptsIt(t *testing.T) {
-	required := os.Getenv("FORGECTL_REQUIRE_CLAUDE_CONTRACT") == "1"
-	claude, err := osexec.LookPath("claude")
-	if err != nil {
-		if required {
-			t.Fatalf("claude is not on PATH and FORGECTL_REQUIRE_CLAUDE_CONTRACT=1")
-		}
-		t.Skip("claude is not on PATH; set FORGECTL_REQUIRE_CLAUDE_CONTRACT=1 to make this a failure")
-	}
-	if !required && testing.Short() {
-		t.Skip("-short: the claude contract check starts claude")
-	}
+	claude := liveClaude(t)
 
 	docs := emittedDocuments(t)
 	bad := decodeInstance(t, docs["local"])
@@ -217,6 +249,48 @@ func TestReviewSettingsJSON_ClaudeDoctorAcceptsIt(t *testing.T) {
 			t.Errorf("%s: claude rejects the reviewer's settings document, so it would drop all of it:%s", name, block)
 		}
 	}
+}
+
+// liveClaude returns the installed claude for a contract test, or skips.
+// FORGECTL_REQUIRE_CLAUDE_CONTRACT=1 turns a skip into a failure when claude
+// is missing, and runs the test in the cases it would otherwise sit out.
+//
+// It skips when HOME is not the account's own home on macOS. claude looks for
+// its login in the keychain under HOME, and with none there macOS puts a
+// "keychain cannot be found" dialog on the screen of whoever is at the machine.
+func liveClaude(t *testing.T) string {
+	t.Helper()
+	required := os.Getenv("FORGECTL_REQUIRE_CLAUDE_CONTRACT") == "1"
+	claude, err := osexec.LookPath("claude")
+	if err != nil {
+		if required {
+			t.Fatalf("claude is not on PATH and FORGECTL_REQUIRE_CLAUDE_CONTRACT=1")
+		}
+		t.Skip("claude is not on PATH; set FORGECTL_REQUIRE_CLAUDE_CONTRACT=1 to make this a failure")
+	}
+	if required {
+		return claude
+	}
+	if testing.Short() {
+		t.Skip("-short: the claude contract check starts claude")
+	}
+	if runtime.GOOS == "darwin" {
+		account, err := user.Current()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if home := os.Getenv("HOME"); !sameFile(home, account.HomeDir) {
+			t.Skipf("HOME is %q, not the account's home, so claude would raise a macOS keychain dialog", home)
+		}
+	}
+	return claude
+}
+
+// sameFile reports whether a and b both exist and are the same file.
+func sameFile(a, b string) bool {
+	ai, errA := os.Stat(a) //nolint:gosec // G703: a is HOME, stat'ed to compare and never opened
+	bi, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(ai, bi)
 }
 
 // doctorFlags writes doc as a project settings file in a fresh scratch

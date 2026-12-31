@@ -8,9 +8,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/cameronsjo/forgectl/internal/herdr/ready"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/resume"
+	"github.com/cameronsjo/forgectl/internal/surface/ready"
 	"github.com/cameronsjo/forgectl/internal/surface/worker"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
@@ -45,11 +45,15 @@ type waitResult struct {
 	// Report reports that the last brief's REPORT line is on screen.
 	Report   bool  `json:"report"`
 	WaitedMS int64 `json:"waited_ms"`
+	// Finished and ExitCode are set when the worker's program exited cleanly
+	// (exit 0 or 130, no signal). State stays "gone" and the exit code 1.
+	Finished bool `json:"finished,omitempty"`
+	ExitCode *int `json:"exit_code,omitempty"`
 }
 
 type waitOptions struct {
 	Repo string
-	// Surface is the worker surface: herdr (the default) or hc.
+	// Surface is the worker surface: hc, the default and the only one accepted.
 	Surface  string
 	Name     string
 	Timeout  time.Duration
@@ -65,19 +69,21 @@ func newSurfaceWaitCmd(deps module.Deps) *cobra.Command {
 		Use:   "wait <name>",
 		Short: "Wait until a worker's turn settles at its input prompt",
 		Long: `wait waits until the named worker's turn has settled: the worker is at its
-input prompt (the same three signals surface ready reads) and has stayed there
+input prompt (the same signals surface ready reads) and has stayed there
 for --settle.
 
 A worker can sit at its prompt before its turn starts, so wait also needs one
-of: herdr reported it working during the wait, the last brief's REPORT line
+of: hc reported it working during the wait, the last brief's REPORT line
 is on screen, or it has sat at its prompt for --quiet. The screen text itself
 is not compared for stability: a harness's status line changes every second.
-With --surface hc, "working" is hc's reported status, and the ready verdict
-needs that status and the harness's prompt on screen.
 
 A blocking screen (a permission prompt, the plan-approval dialog) ends the
 wait at once with exit 1, naming it; answer it in the worker's pane. wait
 never answers a dialog.
+
+A worker whose program has exited is gone; one that exited cleanly (exit 0 or
+130, no signal) says "the worker has finished (exit N)", and --json adds
+"finished": true and "exit_code" with the state still "gone".
 
 Exit 0: settled. Exit 1: blocked, gone, unreadable, or not settled by
 --timeout. Exit 2: a usage or setup error.
@@ -96,7 +102,7 @@ Exit 0: settled. Exit 1: blocked, gone, unreadable, or not settled by
 	cmd.Flags().DurationVar(&opts.Interval, "interval", defaultWaitInterval, "how often to read the pane")
 	cmd.Flags().DurationVar(&opts.Settle, "settle", defaultWaitSettle, "how long the worker must stay at its prompt")
 	cmd.Flags().DurationVar(&opts.Quiet, "quiet", defaultWaitQuiet, "settle after this long at the prompt even with no turn or report seen")
-	cmd.Flags().BoolVar(&opts.JSON, "json", false, `print {"name","harness","state","blocking","reason","turn_seen","report","waited_ms"} as JSON`)
+	cmd.Flags().BoolVar(&opts.JSON, "json", false, `print {"name","harness","state","blocking","reason","turn_seen","report","waited_ms"} as JSON, plus "finished" and "exit_code" when the worker exited cleanly`)
 	return cmd
 }
 
@@ -154,14 +160,21 @@ func waitSettled(ctx context.Context, l waitLoop) waitResult {
 		switch {
 		case workerIsGone(err):
 			last.State, last.Reason = readyStateGone, goneReason(err)
+			if code, ok := workerFinished(err); ok {
+				last.Finished, last.ExitCode, last.Reason = true, &code, finishedReason(code)
+			}
 			return finishWait(last, start, l.now())
 		case err != nil && ctx.Err() != nil && last.State != "":
 			last.Reason = fmt.Sprintf("not settled after %s: %s", l.timeout, last.Reason)
 			return finishWait(last, start, l.now())
 		case err != nil:
-			last.State, last.Blocking = readyStateUnreadable, ""
-			last.Reason = termsafe.SafeLineMax(err.Error(), maxLedgerFailureLen)
+			state, ends := unreadableState(err, last.State == "")
+			last.State, last.Blocking = state, ""
+			last.Reason = unreadableReason(err)
 			readySince = time.Time{}
+			if ends {
+				return finishWait(last, start, l.now())
+			}
 		default:
 			if s.Status == "working" {
 				last.TurnSeen = true

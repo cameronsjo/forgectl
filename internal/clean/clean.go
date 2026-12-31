@@ -24,10 +24,12 @@ package clean
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -296,17 +298,26 @@ func (c *Client) ApplyReport(ctx context.Context, resolvedRoot string, report Re
 
 	result := Result{}
 	// Memoized per project root: a project with several matched targets
-	// (e.g. node_modules AND dist) only needs one `git status` call, not one
-	// per target. The value is the skip reason, "" for a clean tree.
-	skipCache := make(map[string]string)
+	// (e.g. node_modules, dist, and dozens of __pycache__ directories) runs at
+	// most one `git status` and one `git ls-files -z`, not one per target.
+	skipCache := make(map[string]*projectSkipState)
+	stateFor := func(projectRoot string) *projectSkipState {
+		ps, ok := skipCache[projectRoot]
+		if !ok {
+			ps = &projectSkipState{}
+			skipCache[projectRoot] = ps
+		}
+		return ps
+	}
 
 	for _, t := range report.Targets {
 		item := Item{Target: t}
 		result.TotalScanned += t.Size
 
 		if !opts.Force && t.ProjectRoot != "" {
-			reason, cached := skipCache[t.ProjectRoot]
-			if !cached {
+			ps := stateFor(t.ProjectRoot)
+			if !ps.dirtyChecked {
+				ps.dirtyChecked = true
 				d, derr := gitDirty(ctx, c.run, t.ProjectRoot)
 				switch {
 				case derr != nil:
@@ -319,13 +330,25 @@ func (c *Client) ApplyReport(ctx context.Context, resolvedRoot string, report Re
 					// rather than claiming it is dirty (#1005).
 					slog.Warn("Could not confirm git tree is clean; skipping conservatively.",
 						"project", t.ProjectRoot, "target", t.Path, "error", derr)
-					reason = unknownTreeSkipReason
+					ps.dirtyReason = unknownTreeSkipReason
 				case d:
-					reason = dirtyTreeSkipReason
+					ps.dirtyReason = dirtyTreeSkipReason
 				}
-				skipCache[t.ProjectRoot] = reason
 			}
-			if reason != "" {
+			if ps.dirtyReason != "" {
+				item.Skipped = true
+				item.SkipReason = ps.dirtyReason
+				result.Items = append(result.Items, item)
+				continue
+			}
+		}
+
+		// A target holding tracked files is source the repository commits
+		// (a vendored tree, a source build/), not a reclaimable output, so it
+		// is skipped even under --force, which overrides only the dirty-tree
+		// check. A failed check skips too (forgectl#1691).
+		if t.ProjectRoot != "" {
+			if reason := trackedSkipCached(ctx, c.run, stateFor(t.ProjectRoot), t); reason != "" {
 				item.Skipped = true
 				item.SkipReason = reason
 				result.Items = append(result.Items, item)
@@ -424,10 +447,98 @@ func containsGitComponent(target string) bool {
 
 // dirtyTreeSkipReason and unknownTreeSkipReason are why ApplyReport skips a
 // target: its project's git status reported changes, or could not be read.
+// trackedSkipReason and unknownTrackedSkipReason are why it skips a target
+// that holds tracked files, or whose tracked files could not be listed.
 const (
-	dirtyTreeSkipReason   = "dirty/uncommitted git tree (pass --force to override)"
-	unknownTreeSkipReason = "git tree state unknown: git status failed or timed out (pass --force to override)"
+	dirtyTreeSkipReason      = "dirty/uncommitted git tree (pass --force to override)"
+	unknownTreeSkipReason    = "git tree state unknown: git status failed or timed out (pass --force to override)"
+	trackedSkipReason        = "holds git-tracked files"
+	unknownTrackedSkipReason = "tracked files unknown: git ls-files failed or timed out"
 )
+
+// projectSkipState memoizes git dirty-tree and tracked-file listings per
+// ProjectRoot across targets in one ApplyReport pass.
+type projectSkipState struct {
+	dirtyChecked   bool
+	dirtyReason    string
+	trackedChecked bool
+	trackedFiles   []string // sorted, slash-separated index paths from `git ls-files -z`
+	trackedErr     bool
+}
+
+// trackedSkipCached returns the reason to skip t when it holds files its
+// project's repository tracks, or when that cannot be confirmed; "" when it
+// holds none. The repository's index is listed at most once into ps.
+func trackedSkipCached(ctx context.Context, run exec.Runner, ps *projectSkipState, t Target) string {
+	if !ps.trackedChecked {
+		ps.trackedChecked = true
+		files, err := listTrackedFiles(ctx, run, t.ProjectRoot)
+		if err != nil {
+			slog.Warn("Could not list tracked files; skipping conservatively.",
+				"project", t.ProjectRoot, "target", t.Path, "error", err)
+			ps.trackedErr = true
+		} else {
+			ps.trackedFiles = files
+		}
+	}
+	if ps.trackedErr {
+		return unknownTrackedSkipReason
+	}
+	rel, err := filepath.Rel(t.ProjectRoot, t.Path)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		slog.Warn("Could not relate target to project root; skipping conservatively.",
+			"project", t.ProjectRoot, "target", t.Path, "error", err)
+		return unknownTrackedSkipReason
+	}
+	if hasTrackedPath(ps.trackedFiles, filepath.ToSlash(rel)) {
+		return trackedSkipReason
+	}
+	return ""
+}
+
+// listTrackedFiles lists every path tracked in dir's index with one local
+// `git ls-files -z` call (`ls-files` reads only the index, running no hooks or
+// clean filters) and returns the non-empty slash-separated entries sorted for
+// binary search.
+func listTrackedFiles(ctx context.Context, run exec.Runner, dir string) ([]string, error) {
+	if gitenv.Blocks(dir) {
+		return nil, errors.New("repository .git or HEAD is not a regular file")
+	}
+	bctx, cancel := gitenv.Bounded(ctx)
+	defer cancel()
+	out, err := gitenv.Run(bctx, run, gitenv.Local, "-C", dir, "ls-files", "-z")
+	if err != nil {
+		return nil, fmt.Errorf("git ls-files in %s: %w", termsafe.QuotePath(dir), termsafe.Error(err))
+	}
+	if out == "" {
+		return nil, nil
+	}
+	parts := strings.Split(out, "\x00")
+	files := parts[:0]
+	for _, p := range parts {
+		if p != "" {
+			files = append(files, p)
+		}
+	}
+	slices.Sort(files)
+	return files, nil
+}
+
+// hasTrackedPath reports whether sorted index paths files contains relSlash
+// itself (a gitlink or file) or any entry beneath relSlash/. Literal byte
+// comparison matches glob metacharacters in directory names strictly as
+// themselves.
+func hasTrackedPath(files []string, relSlash string) bool {
+	if len(files) == 0 || relSlash == "" {
+		return false
+	}
+	if _, ok := slices.BinarySearch(files, relSlash); ok {
+		return true
+	}
+	prefix := relSlash + "/"
+	idx, _ := slices.BinarySearch(files, prefix)
+	return idx < len(files) && strings.HasPrefix(files[idx], prefix)
+}
 
 // gitDirty runs `git status --porcelain` in dir and reports whether the
 // working tree has any uncommitted changes (modified, staged, or untracked

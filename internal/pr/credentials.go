@@ -39,6 +39,7 @@ var credentialPaths = []credentialPath{
 	{"~/.aws", true},
 	{"~/.azure", true},
 	{"~/.config/gcloud", true},
+	{"~/.config/anthropic", true},
 	{"~/.kube", true},
 	{"~/.docker", true},
 	{"~/.config/sops", true},
@@ -90,7 +91,7 @@ type relocation struct {
 // sees.
 var relocations = []relocation{
 	{variable: "XDG_CONFIG_HOME", targets: []credentialPath{
-		{"gcloud", true}, {"sops", true}, {"hub", true}, {"rclone", true}, {"op", true}, {"git/credentials", false},
+		{"gcloud", true}, {"anthropic", true}, {"sops", true}, {"hub", true}, {"rclone", true}, {"op", true}, {"git/credentials", false},
 	}},
 	{variable: "XDG_CONFIG_HOME", targets: []credentialPath{{"gh", true}}, localOnly: true},
 	{variable: "XDG_DATA_HOME", targets: []credentialPath{{"keyrings", true}}},
@@ -98,7 +99,12 @@ var relocations = []relocation{
 	{variable: "CLOUDSDK_CONFIG", targets: []credentialPath{{"", true}}},
 	{variable: "AWS_SHARED_CREDENTIALS_FILE", targets: []credentialPath{{"", false}}},
 	{variable: "AWS_CONFIG_FILE", targets: []credentialPath{{"", false}}},
+	{variable: "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE", targets: []credentialPath{{"", false}}},
+	{variable: "AWS_WEB_IDENTITY_TOKEN_FILE", targets: []credentialPath{{"", false}}},
+	{variable: "GOOGLE_APPLICATION_CREDENTIALS", targets: []credentialPath{{"", false}}},
 	{variable: "AZURE_CONFIG_DIR", targets: []credentialPath{{"", true}}},
+	{variable: "AZURE_CLIENT_CERTIFICATE_PATH", targets: []credentialPath{{"", false}}},
+	{variable: "AZURE_FEDERATED_TOKEN_FILE", targets: []credentialPath{{"", false}}},
 	{variable: "KUBECONFIG", targets: []credentialPath{{"", false}}, list: true},
 	{variable: "GNUPGHOME", targets: []credentialPath{{"", true}}},
 	{variable: "DOCKER_CONFIG", targets: []credentialPath{{"", true}}},
@@ -112,12 +118,15 @@ var relocations = []relocation{
 	{variable: "TF_CLI_CONFIG_FILE", targets: []credentialPath{{"", false}}},
 	{variable: "SOPS_AGE_KEY_FILE", targets: []credentialPath{{"", false}}},
 	{variable: "CLAUDE_CONFIG_DIR", targets: []credentialPath{{".credentials.json", false}}},
+	{variable: "ANTHROPIC_CONFIG_DIR", targets: []credentialPath{{"", true}}},
+	{variable: "ANTHROPIC_IDENTITY_TOKEN_FILE", targets: []credentialPath{{"", false}}},
+	{variable: "CLAUDE_CODE_CLIENT_KEY", targets: []credentialPath{{"", false}}},
 	{variable: "CODEX_HOME", targets: []credentialPath{{"auth.json", false}}},
 }
 
 // credentialEnv is how the relocation variables are read: forgectl's own
 // environment. reviewRelocationEnv pins the same values into the review
-// window, which would otherwise inherit the tmux server's, so the two cannot
+// window, which could otherwise get another process's, so the two cannot
 // disagree. A seam for tests.
 var credentialEnv = os.LookupEnv
 
@@ -167,7 +176,8 @@ func hasDotDot(path string) bool {
 
 // reviewCredentialPaths are the credential paths a review denies reads of:
 // credentialPaths, the same stores where an environment variable moved
-// them, and gh's config dir for a local review (ghHost "").
+// them, and gh's config dir for a local review (ghHost ""). They are as
+// spelled; reviewDeniedReads adds what their symlinks lead to.
 func reviewCredentialPaths(ghHost string) []credentialPath {
 	local := ghHost == ""
 	paths := append([]credentialPath{}, credentialPaths...)
@@ -197,9 +207,9 @@ func reviewCredentialPaths(ghHost string) []credentialPath {
 
 // reviewRelocationEnv is how the review window carries every relocation
 // variable: set holds `KEY=VALUE` for each one forgectl has a usable value
-// for, and unset names the rest. A tmux window otherwise inherits the tmux
-// server's environment, which can name a store forgectl never saw: with
-// CODEX_HOME=/data/codex in the server and unset in forgectl, only
+// for, and unset names the rest. A review could otherwise inherit an
+// environment that names a store forgectl never saw: with
+// CODEX_HOME=/data/codex there and unset in forgectl, only
 // ~/.codex/auth.json would be denied and /data/codex/auth.json read freely.
 //
 // unset is a real unset (launchInline runs claude under `env -u`), not an

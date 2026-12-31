@@ -1,6 +1,6 @@
 ---
-status: in-flight
-next: "T8.5 built on feat/worker-profile-model (profiles, --model, claude-slots gate); needs its PR and review. Then the full-harness + scoped-SendMessage PR"
+status: done
+next: "Shipped, then removed on 2026-12-22 with the rest of the work queue."
 branch: plan/atelier-p2-drain
 pr: cameronsjo/forgectl#1137
 updated: 2026-10-08

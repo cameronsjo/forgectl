@@ -34,6 +34,8 @@ type launchResult struct {
 	TerminalID  string `json:"terminal_id,omitempty"`
 	// Worker is set for a --worktree launch.
 	Worker *launchedWorkerResult `json:"worker,omitempty"`
+	// Handoff is set for a handoff launch (--brief without --worktree).
+	Handoff *handoffPlan `json:"handoff,omitempty"`
 }
 
 // launchedWorkerResult is the worker half of launchResult, from the ledger
@@ -46,6 +48,9 @@ type launchedWorkerResult struct {
 	Transcript string `json:"transcript,omitempty"`
 	// Marker is the first brief's REPORT marker, when --brief was given.
 	Marker string `json:"marker,omitempty"`
+	// ReadOnly is set for a --read-only launch, whose worker runs in Repo:
+	// worktree and branch are then empty.
+	ReadOnly bool `json:"read_only,omitempty"`
 }
 
 // terminalReader is implemented by the herdr adapter.

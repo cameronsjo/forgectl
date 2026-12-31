@@ -68,14 +68,15 @@ func stepContributions(deps module.Deps) []step.Registry {
 
 // newWorkflowCmd builds the `workflow` parent command (alias `flow`). Verbs
 // are attached as subcommands: `run` executes a workflow file, `list` shows
-// the resolvable names. Mirrors newLaunchCmd's parent/subcommand shape.
+// the built-in names only (not user workflows). Mirrors newLaunchCmd's
+// parent/subcommand shape.
 func newWorkflowCmd(deps module.Deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "workflow",
 		Aliases: []string{"flow"},
 		Short:   "Run declarative workflows composing forgectl's other verbs",
 		Long: `workflow parses a TOML step list and executes it against the local
-toolset (git, claude, tmux) — orchestration as data, not one-off scripts.
+toolset (git, claude, herdr-core) — orchestration as data, not one-off scripts.
 
   forgectl workflow run <name>              run a workflow by name
   forgectl workflow run <name> --dry-run    print the resolved plan, run nothing
@@ -86,7 +87,8 @@ toolset (git, claude, tmux) — orchestration as data, not one-off scripts.
 
 Workflow files live in <config-dir>/workflows/<name>.workflow.toml — the same
 base as config.toml (macOS: ~/Library/Application Support/forgectl, Linux:
-~/.config/forgectl) — or fall back to a shipped built-in of the same name.
+$XDG_CONFIG_HOME/forgectl, which defaults to ~/.config/forgectl) — or fall
+back to a shipped built-in of the same name.
 
 --dry-run prints every step's fields in full, a run step's args included: it
 is the review of a file you are about to trust, so it hides nothing the file

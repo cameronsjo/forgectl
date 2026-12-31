@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cameronsjo/forgectl/internal/bench"
 	"github.com/cameronsjo/forgectl/internal/bless"
@@ -17,7 +18,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/githubapp"
 	"github.com/cameronsjo/forgectl/internal/meta"
-	"github.com/cameronsjo/forgectl/internal/resume"
+	"github.com/cameronsjo/forgectl/internal/schedule"
 )
 
 // redirectConfigDir points os.UserConfigDir() at a fresh temp dir for the
@@ -147,10 +148,10 @@ func TestCheckLogPath(t *testing.T) {
 }
 
 func TestCheckBinary(t *testing.T) {
-	d := Deps{LookPath: fakeLookPath("tmux")}
+	d := Deps{LookPath: fakeLookPath("rg")}
 
-	if check := checkBinary(d, "tmux", "install tmux"); check.State != StateOK {
-		t.Errorf("tmux present: state = %q, want ok", check.State)
+	if check := checkBinary(d, "rg", "install rg"); check.State != StateOK {
+		t.Errorf("rg present: state = %q, want ok", check.State)
 	}
 	if check := checkBinary(d, "ghostty", "install ghostty"); check.State != StateWarn || check.Hint != "install ghostty" {
 		t.Errorf("ghostty absent: state = %q, hint = %q; want warn with the given hint", check.State, check.Hint)
@@ -503,7 +504,7 @@ func TestRun_AggregatesAllChecksAndFailsOnAnyFailure(t *testing.T) {
 	d := Deps{
 		Cfg:      config.Config{Launch: config.LaunchConfig{Defaults: config.LaunchDefaults{BinaryPath: fakeClaude}}},
 		Runner:   &exec.FakeRunner{},
-		LookPath: fakeLookPath("tmux", "ghostty", "cmux"), // gh deliberately absent
+		LookPath: fakeLookPath("ghostty"), // gh deliberately absent
 		TrustedStore: func() (bless.Store, error) {
 			return bless.Store{}, bless.ErrTrustStoreMissing
 		},
@@ -529,131 +530,6 @@ func TestRun_AggregatesAllChecksAndFailsOnAnyFailure(t *testing.T) {
 	}
 	if !sawGh {
 		t.Error("Run() report has no gh check")
-	}
-}
-
-// resumeFixture builds a throwaway ~/.claude plus a forgectl store and returns
-// Deps wired to it, so the resume check never reads the developer's real tree.
-func resumeFixture(t *testing.T) (resume.Paths, Deps) {
-	t.Helper()
-	root := t.TempDir()
-	p := resume.Paths{
-		ClaudeHome: filepath.Join(root, ".claude"),
-		StoreDir:   filepath.Join(root, "store"),
-	}
-	for _, d := range []string{
-		filepath.Join(p.ClaudeHome, "tasks"),
-		filepath.Join(p.ClaudeHome, "sessions"),
-		p.StoreDir,
-	} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			t.Fatalf("mkdir %s: %v", d, err)
-		}
-	}
-	return p, Deps{ResumePaths: func() (resume.Paths, error) { return p, nil }}
-}
-
-// mkTaskDir creates one ~/.claude/tasks/<name>/ holding a single task body.
-func mkTaskDir(t *testing.T, p resume.Paths, name string) {
-	t.Helper()
-	dir := filepath.Join(p.ClaudeHome, "tasks", name)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatalf("mkdir %s: %v", dir, err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "1.json"), []byte(`{"id":"1","subject":"x"}`), 0o600); err != nil {
-		t.Fatalf("write task: %v", err)
-	}
-}
-
-// TestCheckResumeTasks covers the check `forgectl resume`'s own plan calls the
-// tripwire for its one version coupling with Claude Code. DriftCheck is tested
-// in isolation over in internal/resume; this pins the doctor WIRING — that each
-// condition maps to the state an operator acts on.
-func TestCheckResumeTasks(t *testing.T) {
-	t.Run("no paths configured skips", func(t *testing.T) {
-		if got := checkResumeTasks(Deps{}); got.State != StateSkip {
-			t.Errorf("state = %q, want skip when ResumePaths is nil", got.State)
-		}
-	})
-
-	t.Run("a paths error skips rather than failing", func(t *testing.T) {
-		d := Deps{ResumePaths: func() (resume.Paths, error) {
-			return resume.Paths{}, errors.New("no home directory")
-		}}
-		if got := checkResumeTasks(d); got.State != StateSkip {
-			t.Errorf("state = %q, want skip — an unresolvable home is not a broken install", got.State)
-		}
-	})
-
-	t.Run("empty tree skips", func(t *testing.T) {
-		_, d := resumeFixture(t)
-		got := checkResumeTasks(d)
-		if got.State != StateSkip {
-			t.Errorf("state = %q (%s), want skip on a tree with no task dirs", got.State, got.Detail)
-		}
-	})
-
-	t.Run("per-session dialect present is ok", func(t *testing.T) {
-		p, d := resumeFixture(t)
-		mkTaskDir(t, p, "11111111-2222-3333-4444-555555555555")
-		got := checkResumeTasks(d)
-		if got.State != StateOK {
-			t.Errorf("state = %q (%s), want ok", got.State, got.Detail)
-		}
-	})
-
-	t.Run("only team dialect warns", func(t *testing.T) {
-		p, d := resumeFixture(t)
-		mkTaskDir(t, p, "session-abcd1234")
-		got := checkResumeTasks(d)
-		if got.State != StateWarn {
-			t.Fatalf("state = %q (%s), want warn — restore would write where nothing reads", got.State, got.Detail)
-		}
-		if got.Hint == "" {
-			t.Error("drift warning carries no hint; the operator needs the next action")
-		}
-	})
-
-	// The capture-wiring branch is the one that actually costs data: an
-	// unwired Stop hook is otherwise undetectable, because snapshot always
-	// exits 0 and a missing capture looks exactly like a successful one until
-	// a session exits and its tasks are gone.
-	t.Run("live sessions with an empty store warns about capture", func(t *testing.T) {
-		p, d := resumeFixture(t)
-		mkTaskDir(t, p, "11111111-2222-3333-4444-555555555555")
-		writeLiveRegistry(t, p, os.Getpid())
-
-		got := checkResumeTasks(d)
-		if got.State != StateWarn {
-			t.Fatalf("state = %q (%s), want warn — a live session with no snapshot means capture is not wired", got.State, got.Detail)
-		}
-		if !strings.Contains(got.Detail, "no snapshots stored") {
-			t.Errorf("detail = %q, want it to name the empty store", got.Detail)
-		}
-	})
-
-	t.Run("live sessions with a populated store is ok", func(t *testing.T) {
-		p, d := resumeFixture(t)
-		mkTaskDir(t, p, "11111111-2222-3333-4444-555555555555")
-		writeLiveRegistry(t, p, os.Getpid())
-		if err := resume.Save(p.StoreDir, &resume.Record{ID: "11111111-2222-3333-4444-555555555555"}); err != nil {
-			t.Fatalf("seed store: %v", err)
-		}
-		if got := checkResumeTasks(d); got.State != StateOK {
-			t.Errorf("state = %q (%s), want ok once capture has produced a record", got.State, got.Detail)
-		}
-	})
-}
-
-// writeLiveRegistry plants a registry file for a pid that is genuinely running
-// (the test process itself), so the liveness probe reports it live without any
-// stubbing.
-func writeLiveRegistry(t *testing.T, p resume.Paths, pid int) {
-	t.Helper()
-	body := fmt.Sprintf(`{"pid":%d,"sessionId":"11111111-2222-3333-4444-555555555555","cwd":"/tmp","version":"2.1.220"}`, pid)
-	path := filepath.Join(p.ClaudeHome, "sessions", fmt.Sprintf("%d.json", pid))
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		t.Fatalf("write registry: %v", err)
 	}
 }
 
@@ -742,29 +618,6 @@ func TestCheckClaude_DetailOmitsConfiguredPath(t *testing.T) {
 	}
 	if check.Detail != "claude binary not found or not usable" {
 		t.Errorf("detail = %q, want the categorical message", check.Detail)
-	}
-}
-
-// TestCheckResumeTasks_DirNameIsBounded: the drifted task directory name is
-// disk text; it is quoted and capped, never rendered whole (#716).
-func TestCheckResumeTasks_DirNameIsBounded(t *testing.T) {
-	home := t.TempDir()
-	long := "team-" + strings.Repeat("x", 200)
-	if err := os.MkdirAll(filepath.Join(home, "tasks", long), 0o750); err != nil {
-		t.Fatal(err)
-	}
-	d := Deps{ResumePaths: func() (resume.Paths, error) {
-		return resume.Paths{ClaudeHome: home, StoreDir: filepath.Join(home, "store")}, nil
-	}}
-	check := checkResumeTasks(d)
-	if check.State != StateWarn {
-		t.Fatalf("state = %q (detail %q), want warn for a drifted dialect", check.State, check.Detail)
-	}
-	if strings.Contains(check.Detail, strings.Repeat("x", 81)) {
-		t.Errorf("detail renders the whole %d-rune directory name: %q", len(long), check.Detail)
-	}
-	if !strings.Contains(check.Detail, "…") {
-		t.Errorf("detail = %q, want the capped name's ellipsis", check.Detail)
 	}
 }
 
@@ -872,4 +725,90 @@ func writeTempConfig(t *testing.T, body string) string {
 		t.Fatal(err)
 	}
 	return p
+}
+
+func TestCheckSchedule_ConfigOthersCanWrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte("[[schedule.job]]\nname = \"a\"\ncommand = [\"x\"]\nevery = \"1h\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o666); err != nil { //nolint:gosec // G302: the test needs a loose mode to prove it is reported
+		t.Fatal(err)
+	}
+	check := checkSchedule(t.Context(), Deps{Cfg: config.LoadPath(path)})
+	if check.State != StateFail || !strings.Contains(check.Detail, "writable by group or other") {
+		t.Errorf("%+v, want fail naming the mode", check)
+	}
+}
+
+func TestCheckSchedule_NeverSeenJob(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	path, err := config.ConfigPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := schedule.Agent{GOOS: "linux", Runner: &exec.FakeRunner{}, Home: home, ConfigHome: home, Store: schedule.Store{Dir: filepath.Join(home, "schedule")}}
+	timer := agent.Status(t.Context()).Path
+	hourAgo := time.Now().Add(-time.Hour)
+	for file, body := range map[string]string{path: "[[schedule.job]]\nname = \"a\"\ncommand = [\"x\"]\nevery = \"1h\"\n", timer: ""} {
+		if err := schedule.WriteFile(file, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(file, hourAgo, hourAgo); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := Deps{Cfg: config.LoadPath(path), ScheduleAgent: func(exec.Runner) (schedule.Agent, error) { return agent, nil }}
+	if check := checkSchedule(t.Context(), d); check.State != StateWarn || !strings.Contains(check.Detail, "never seen by the agent: a") {
+		t.Errorf("%+v, want a warning naming the job", check)
+	}
+	if err := os.Chtimes(path, time.Time{}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if check := checkSchedule(t.Context(), d); check.State != StateOK {
+		t.Errorf("just declared: %+v, want ok", check)
+	}
+}
+
+// Where no agent can be installed, the row must still find a job no tick runs,
+// and must not name `schedule install`, which refuses there.
+func TestCheckSchedule_NoAgentSupport(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	path, err := config.ConfigPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := schedule.WriteFile(path, []byte("[[schedule.job]]\nname = \"a\"\ncommand = [\"x\"]\nevery = \"1h\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	agent := schedule.Agent{GOOS: "freebsd", Runner: &exec.FakeRunner{}, Home: home, ConfigHome: home, Store: schedule.Store{Dir: filepath.Join(home, "schedule")}}
+	d := Deps{Cfg: config.LoadPath(path), ScheduleAgent: func(exec.Runner) (schedule.Agent, error) { return agent, nil }}
+	state := func(firstSeen time.Time) {
+		t.Helper()
+		data := `{"a":{"schedule":"every 1h","first_seen":"` + firstSeen.UTC().Format(time.RFC3339) + `"}}`
+		if err := schedule.WriteFile(filepath.Join(agent.Store.Dir, "state.json"), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := func(what string, state State, detail string) {
+		t.Helper()
+		c := checkSchedule(t.Context(), d)
+		if c.State != state || !strings.Contains(c.Detail, detail) || strings.Contains(c.Detail+c.Hint, "schedule install") || !strings.Contains(c.Detail+c.Hint, "forgectl schedule tick") {
+			t.Errorf("%s: %+v, want %v with %q, and schedule tick named", what, c, state, detail)
+		}
+	}
+	want("just declared", StateOK, "1 job(s)")
+	hourAgo := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(path, hourAgo, hourAgo); err != nil {
+		t.Fatal(err)
+	}
+	want("never ticked", StateWarn, "never seen by a tick: a")
+	state(time.Now())
+	want("ticked", StateOK, "1 job(s)")
+	state(time.Now().Add(-3 * time.Hour))
+	want("overdue", StateWarn, "overdue: a")
 }

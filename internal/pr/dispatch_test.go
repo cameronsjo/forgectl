@@ -3,38 +3,24 @@ package pr
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
-
-	internalexec "github.com/cameronsjo/forgectl/internal/exec"
 )
 
-func dispatchWindowRow(pid, start, id, session, name string) string {
-	return strings.Join([]string{pid, start, id, "$1", session, "1", name, "0", "1"}, "\x1f")
-}
-
-func TestVerifyDispatched_ExactGenerationSessionAndName(t *testing.T) {
+func TestVerifyDispatched_ExactIdentityAndName(t *testing.T) {
 	refLive := Ref{Owner: "o", Repo: "r", Number: 1}
-	refRestarted := Ref{Owner: "o", Repo: "r", Number: 2}
+	refReplaced := Ref{Owner: "o", Repo: "r", Number: 2}
 	refDuplicate := Ref{Owner: "o", Repo: "r", Number: 3}
-	rows := strings.Join([]string{
-		dispatchWindowRow("10", "20", "@1", "reviews", mustWindowName(t, refLive)),
-		dispatchWindowRow("99", "20", "@0", "reviews", mustWindowName(t, refRestarted)),
-		dispatchWindowRow("10", "20", "@7", "reviews", mustWindowName(t, refDuplicate)),
-	}, "\n")
-	fake := &internalexec.FakeRunner{RunFunc: func(_ string, args []string) (string, error) {
-		if args[0] == "list-windows" {
-			return rows, nil
-		}
-		return "", nil
-	}}
+	host := &countingHost{fakeHost: &fakeHost{}}
+	live := host.put(mustWindowName(t, refLive), StateLive)
+	host.put(mustWindowName(t, refReplaced), StateLive) // another review under its name
+	duplicate := host.put(mustWindowName(t, refDuplicate), StateLive)
 	waits := 0
-	c := New(fake, WithTmuxSession("reviews"), WithDispatchWait(func(context.Context) error { waits++; return nil }))
+	c := hostClient(t, host, WithDispatchWait(func(context.Context) error { waits++; return nil }))
 	dispatches := []Dispatch{
-		{Ref: refLive, WindowID: "10\x1f20\x1f@1"},
-		{Ref: refRestarted, WindowID: "10\x1f20\x1f@0"},
-		{Ref: refDuplicate, WindowID: "10\x1f20\x1f@7"},
-		{Ref: refDuplicate, WindowID: "10\x1f20\x1f@7"},
+		{Ref: refLive, WindowID: live.ID},
+		{Ref: refReplaced, WindowID: testHcID(1, false)},
+		{Ref: refDuplicate, WindowID: duplicate.ID},
+		{Ref: refDuplicate, WindowID: duplicate.ID},
 	}
 	gone, err := c.VerifyDispatched(context.Background(), dispatches)
 	if err != nil {
@@ -43,17 +29,11 @@ func TestVerifyDispatched_ExactGenerationSessionAndName(t *testing.T) {
 	if waits != 1 {
 		t.Errorf("waits = %d, want 1", waits)
 	}
-	listCalls := 0
-	for _, call := range fake.Calls {
-		if len(call.Args) > 0 && call.Args[0] == "list-windows" {
-			listCalls++
-		}
+	if host.lists != 1 {
+		t.Errorf("listings = %d, want 1", host.lists)
 	}
-	if listCalls != 1 {
-		t.Errorf("list calls = %d, want 1", listCalls)
-	}
-	if len(gone) != 1 || gone[0].Ref != refRestarted {
-		t.Fatalf("gone = %+v, want restarted ref only", gone)
+	if len(gone) != 1 || gone[0].Ref != refReplaced {
+		t.Fatalf("gone = %+v, want the replaced ref only", gone)
 	}
 }
 
@@ -64,18 +44,13 @@ func TestVerifyDispatched_ExactGenerationSessionAndName(t *testing.T) {
 func TestVerifyDispatched_PreservesDuplicateGoneMultiplicity(t *testing.T) {
 	refLive := Ref{Owner: "o", Repo: "r", Number: 1}
 	refGone := Ref{Owner: "o", Repo: "r", Number: 2}
-	rows := dispatchWindowRow("10", "20", "@1", "reviews", mustWindowName(t, refLive))
-	fake := &internalexec.FakeRunner{RunFunc: func(_ string, args []string) (string, error) {
-		if args[0] == "list-windows" {
-			return rows, nil
-		}
-		return "", nil
-	}}
-	c := New(fake, WithTmuxSession("reviews"), WithDispatchWait(func(context.Context) error { return nil }))
-	goneDispatch := Dispatch{Ref: refGone, WindowID: "10\x1f20\x1f@2"}
+	host := &fakeHost{}
+	live := host.put(mustWindowName(t, refLive), StateLive)
+	c := hostClient(t, host)
+	goneDispatch := Dispatch{Ref: refGone, WindowID: testHcID(2, false)}
 	gone, err := c.VerifyDispatched(context.Background(), []Dispatch{
 		goneDispatch,
-		{Ref: refLive, WindowID: "10\x1f20\x1f@1"},
+		{Ref: refLive, WindowID: live.ID},
 		goneDispatch,
 	})
 	if err != nil {
@@ -87,30 +62,30 @@ func TestVerifyDispatched_PreservesDuplicateGoneMultiplicity(t *testing.T) {
 }
 
 func TestVerifyDispatched_EmptyDoesNotWaitOrList(t *testing.T) {
-	fake := &internalexec.FakeRunner{}
+	host := &countingHost{fakeHost: &fakeHost{}}
 	waits := 0
-	c := New(fake, WithDispatchWait(func(context.Context) error { waits++; return nil }))
+	c := hostClient(t, host, WithDispatchWait(func(context.Context) error { waits++; return nil }))
 	gone, err := c.VerifyDispatched(context.Background(), nil)
 	if err != nil || gone != nil {
 		t.Fatalf("VerifyDispatched(nil) = (%v,%v), want nil,nil", gone, err)
 	}
-	if waits != 0 || len(fake.Calls) != 0 {
-		t.Fatalf("waits=%d calls=%v, want zero", waits, fake.Calls)
+	if waits != 0 || host.lists != 0 {
+		t.Fatalf("waits=%d listings=%d, want zero", waits, host.lists)
 	}
 }
 
 func TestVerifyDispatched_WaitAndListErrorsAreUnknown(t *testing.T) {
 	waitErr := errors.New("wait canceled")
-	c := New(&internalexec.FakeRunner{}, WithDispatchWait(func(context.Context) error { return waitErr }))
-	gone, err := c.VerifyDispatched(context.Background(), []Dispatch{{Ref: Ref{Owner: "o", Repo: "r", Number: 1}, WindowID: "1\x1f2\x1f@3"}})
+	dispatches := []Dispatch{{Ref: Ref{Owner: "o", Repo: "r", Number: 1}, WindowID: testHcID(1, false)}}
+	c := hostClient(t, &fakeHost{}, WithDispatchWait(func(context.Context) error { return waitErr }))
+	gone, err := c.VerifyDispatched(context.Background(), dispatches)
 	if gone != nil || !errors.Is(err, waitErr) {
 		t.Fatalf("wait result = (%v,%v), want nil wrapping sentinel", gone, err)
 	}
 
 	listErr := errors.New("list failed")
-	fake := &internalexec.FakeRunner{RunFunc: func(string, []string) (string, error) { return "", listErr }}
-	c = New(fake, WithDispatchWait(func(context.Context) error { return nil }))
-	gone, err = c.VerifyDispatched(context.Background(), []Dispatch{{Ref: Ref{Owner: "o", Repo: "r", Number: 1}, WindowID: "1\x1f2\x1f@3"}})
+	c = hostClient(t, &fakeHost{listErr: listErr})
+	gone, err = c.VerifyDispatched(context.Background(), dispatches)
 	if gone != nil || !errors.Is(err, listErr) {
 		t.Fatalf("list result = (%v,%v), want nil wrapping sentinel", gone, err)
 	}

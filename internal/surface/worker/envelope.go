@@ -1,11 +1,13 @@
 package worker
 
 import (
-	"regexp"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // forgectl wraps all conversation text it puts into an agent session in an
@@ -15,7 +17,11 @@ import (
 // shape under its own element name, so a reader can tell the two senders
 // apart:
 //
-//	<forgectl from="t1k" kind="brief">Run the tests. When you finish, …</forgectl>
+//	<forgectl from="t1k" kind="brief">Run the tests. When done, …</forgectl>
+//
+// When forgectl does not know the terminal that launched it, the from
+// attribute is left out (<forgectl kind="brief">…</forgectl>) rather than
+// filled with a shared name (CAM-1027).
 //
 // A launch prompt puts the tags on lines of their own around a multi-line
 // body. The envelope is a convention that lowers the standing of automated
@@ -31,20 +37,32 @@ const (
 	KindLaunch = "launch"
 	// KindBrief marks a brief typed into a running worker.
 	KindBrief = "brief"
+	// KindMail marks a `surface send` message, written by mail.Render: from
+	// there names a roster worker, not a terminal.
+	KindMail = "mail"
 )
 
-// DefaultSender is the from value when forgectl does not know which terminal
-// launched it.
-const DefaultSender = "forgectl"
+// reservedSender is forgectl's own name, which mail's system notices use as
+// their sender (mail.SystemSender). It is never a launcher identity, so a
+// terminal id spelled like it, in any case, is not written into from
+// (CAM-1027).
+const reservedSender = EnvelopeElement
 
 // maxSenderLen bounds a sender name taken from the environment.
 const maxSenderLen = 32
 
 // senderShape is what a terminal id from the environment must look like to
 // be written into the from attribute: hc ids ("t1k") and herdr pane ids
-// ("w1-p2") both fit. Anything else, a quote or a space included, falls back
-// to DefaultSender.
-var senderShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]*$`)
+// ("w1-p2") both fit. Anything else, a quote or a space included, is not
+// written.
+var senderShape = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9._:-]*$`)
+
+// validSender reports whether from may be written into the envelope's from
+// attribute: a plain id of at most maxSenderLen bytes that is not forgectl's
+// reserved name.
+func validSender(from string) bool {
+	return len(from) <= maxSenderLen && senderShape.MatchString(from) && !strings.EqualFold(from, reservedSender)
+}
 
 // HcSenderEnv names the hc terminal a process runs in. hc's own envelope
 // names the sending terminal from it.
@@ -54,14 +72,17 @@ const HcSenderEnv = "HC_TERMINAL_ID"
 const herdrSenderEnv = "HERDR_PANE_ID"
 
 // Sender names the terminal that caused this forgectl run, for the envelope's
-// from attribute: the hc terminal, else the herdr pane, else DefaultSender.
+// from attribute: the hc terminal, else the herdr pane, else "" when forgectl
+// does not know the launching terminal (a plain shell, cron, tmux). There is
+// no fallback name: a shared one would make two unrelated launchers look like
+// one to a worker (CAM-1027).
 func Sender(getenv func(string) string) string {
 	for _, key := range []string{HcSenderEnv, herdrSenderEnv} {
-		if v := getenv(key); len(v) <= maxSenderLen && senderShape.MatchString(v) {
+		if v := getenv(key); validSender(v) {
 			return v
 		}
 	}
-	return DefaultSender
+	return ""
 }
 
 // hcElement is hc's envelope element. A body forgectl hands to hc to wrap
@@ -74,15 +95,15 @@ const hcElement = "hc"
 // NFKC leaves alone. NFKC has already turned fullwidth letters, brackets and
 // slashes, and the compatibility spaces, into ASCII. The word boundary keeps
 // <html> and the like.
-var envelopeTagLike = regexp.MustCompile(`(?i)[<〈‹˂⟨]` + `[\s\p{Zs}]*[/⁄∕]?[\s\p{Zs}]*(?:` + EnvelopeElement + `|` + hcElement + `)\b`)
+var envelopeTagLike = lazyregexp.New(`(?i)[<〈‹˂⟨]` + `[\s\p{Zs}]*[/⁄∕]?[\s\p{Zs}]*(?:` + EnvelopeElement + `|` + hcElement + `)\b`)
 
-// neutralizeEnvelope rewrites each tag-like run of body so it cannot close an
+// NeutralizeEnvelope rewrites each tag-like run of body so it cannot close an
 // envelope early or open a forged one: the bracket becomes "&lt;", which no
 // reader takes for a tag. Matching runs on each rune's NFKC fold, as
 // mail.CleanBody folds a message, so a fullwidth or spaced spelling is
 // caught; only the matched runes are rewritten (to their fold), and every
 // other rune of the body keeps its own spelling.
-func neutralizeEnvelope(body string) string {
+func NeutralizeEnvelope(body string) string {
 	// folded is body with each rune NFKC-folded on its own; owner[k] is the
 	// byte offset in body of the rune folded byte k came from.
 	var fb strings.Builder
@@ -131,15 +152,19 @@ func neutralizeEnvelope(body string) string {
 }
 
 // Envelope wraps body in forgectl's envelope. from is a Sender value and kind
-// is KindLaunch or KindBrief. A launch body may span lines, so its tags sit on
-// lines of their own; a brief is typed on one line and stays on one.
+// is KindLaunch or KindBrief. The from attribute is written only for a valid
+// sender (validSender); an empty, malformed or reserved one leaves it out, so
+// the envelope never names a launcher it does not know. A launch body may
+// span lines, so its tags sit on lines of their own; a brief is typed on one
+// line and stays on one.
 func Envelope(from, kind, body string) string {
-	if len(from) > maxSenderLen || !senderShape.MatchString(from) {
-		from = DefaultSender
+	open := "<" + EnvelopeElement
+	if validSender(from) {
+		open += ` from="` + from + `"`
 	}
-	open := "<" + EnvelopeElement + ` from="` + from + `" kind="` + kind + `">`
+	open += ` kind="` + kind + `">`
 	end := "</" + EnvelopeElement + ">"
-	body = neutralizeEnvelope(body)
+	body = NeutralizeEnvelope(body)
 	if kind == KindLaunch {
 		return open + "\n" + body + "\n" + end
 	}
@@ -151,11 +176,15 @@ func Envelope(from, kind, body string) string {
 // the longest sender name, so it is the same whichever terminal runs
 // forgectl. A forgectl or hc tag written in the text grows by 3 when it is
 // neutralized, which the cap counts and this figure does not.
-var typedBriefRoom = MaxTypedBrief - (utf8.RuneCountInString(TypedBrief("x", strings.Repeat("0", 2*markerBytes), strings.Repeat("x", maxSenderLen))) - 1)
+//
+// Computed lazily so TypedBrief does not run at package init and force
+// senderShape / envelopeTagLike regex compilation on every forgectl startup.
+var typedBriefRoom = sync.OnceValue(func() int {
+	return MaxTypedBrief - (utf8.RuneCountInString(TypedBrief("x", strings.Repeat("0", 2*markerBytes), strings.Repeat("x", maxSenderLen))) - 1)
+})
 
-// TypedBriefRoom returns typedBriefRoom, the most characters a typed brief's
-// own text may have.
-func TypedBriefRoom() int { return typedBriefRoom }
+// TypedBriefRoom returns the most characters a typed brief's own text may have.
+func TypedBriefRoom() int { return typedBriefRoom() }
 
 // TypedBrief is the one line forgectl types into a worker for a brief: the
 // text with its report instruction (Compose), in forgectl's envelope.
@@ -168,7 +197,11 @@ func TypedBrief(text, marker, from string) string {
 // keeps the launcher's HC_TERMINAL_ID and HC_SCOPE
 // (exec.UnsetLauncherSessionHandlesKeepHcSender), so hc may also wrap it in
 // its own <hc from=…> tag; forgectl's envelope is written either way, so
-// the text is never bare whatever hc does (forgectl#1466).
-func BriefLine(text, marker string, getenv func(string) string) string {
+// the text is never bare whatever hc does (forgectl#1466). readOnly is
+// whether the worker is read-only (ComposeReadOnly).
+func BriefLine(text, marker string, readOnly bool, getenv func(string) string) string {
+	if readOnly {
+		return Envelope(Sender(getenv), KindBrief, ComposeReadOnly(text, marker, ViaTyped))
+	}
 	return TypedBrief(text, marker, Sender(getenv))
 }

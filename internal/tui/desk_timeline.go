@@ -38,24 +38,24 @@ func deskTimeline(snap *desk.Snapshot) []tlEntry {
 	}
 	var out []tlEntry
 	for _, it := range snap.Pending {
-		out = append(out, tlEntry{queueRow{pendingRowKind(it), it}, metaTime(it.Meta.AddedAt)})
+		out = append(out, tlEntry{queueRow{kind: pendingRowKind(it), item: it}, metaTime(it.Meta.AddedAt)})
 	}
 	for _, it := range snap.Running {
 		k := rowRunning
 		if it.State == desk.StateLost {
 			k = rowLost
 		}
-		out = append(out, tlEntry{queueRow{k, it}, firstTime(it.Started, metaTime(it.Meta.ClaimedAt), metaTime(it.Meta.AddedAt))})
+		out = append(out, tlEntry{queueRow{kind: k, item: it}, firstTime(it.Started, metaTime(it.Meta.ClaimedAt), metaTime(it.Meta.AddedAt))})
 	}
 	for _, it := range snap.Done {
-		out = append(out, tlEntry{queueRow{doneKind(it), it}, firstTime(it.Ended, it.Started, metaTime(it.Meta.AddedAt))})
+		out = append(out, tlEntry{queueRow{kind: doneKind(it), item: it}, firstTime(it.Ended, it.Started, metaTime(it.Meta.AddedAt))})
 	}
 	for _, it := range snap.Skipped {
 		k := rowSkipped
 		if it.Meta.SkipReason == desk.SkipChanged {
 			k = rowChanged
 		}
-		out = append(out, tlEntry{queueRow{k, it}, firstTime(metaTime(it.Meta.SkippedAt), metaTime(it.Meta.EndedAt), metaTime(it.Meta.AddedAt))})
+		out = append(out, tlEntry{queueRow{kind: k, item: it}, firstTime(metaTime(it.Meta.SkippedAt), metaTime(it.Meta.EndedAt), metaTime(it.Meta.AddedAt))})
 	}
 	// What needs the operator first, then the rest; each newest first, an
 	// unknown time last; the name breaks ties so a frame is the same bytes

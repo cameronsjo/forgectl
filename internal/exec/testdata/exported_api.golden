@@ -3,9 +3,6 @@ file internal/exec/exec.go build=any
 file internal/exec/fake.go build=any
 file internal/exec/internal/sealed/sealed.go build=any
 file internal/exec/internal/validated/validated.go build=any
-file internal/exec/launchscript.go build=any
-file internal/exec/launchscript_owner_other.go build="!unix"
-file internal/exec/launchscript_owner_unix.go build="unix"
 file internal/exec/mask.go build=any
 file internal/exec/opaque.go build=any
 file internal/exec/pgroup.go build=any
@@ -15,20 +12,11 @@ file internal/exec/sensitive.go build=any
 file internal/exec/sensitive_fake.go build=any
 file internal/exec/sensitive_run.go build=any
 file internal/exec/streaming.go build=any
-file internal/exec/transform.go build=any
-file internal/tmux/tmuxesc/tmuxesc.go build=any
-const CaptureCmuxWorkspaceList CaptureMode
 const CaptureRaw CaptureMode
 const CaptureTail CaptureMode
 const EnvSopsNonce untyped string
 const EnvSopsPath untyped string
 const EnvSopsWorkdir untyped string
-const KindCmuxCleanup CommandKind
-const KindCmuxCreate CommandKind
-const KindCmuxProbe CommandKind
-const KindCmuxReadiness CommandKind
-const KindCmuxReconcile CommandKind
-const KindCmuxSnapshot CommandKind
 const KindHcCleanup CommandKind
 const KindHcCreate CommandKind
 const KindHcKeys CommandKind
@@ -56,21 +44,8 @@ const KindHerdrScreenRead CommandKind
 const KindHerdrSendKeys CommandKind
 const KindHerdrSendText CommandKind
 const KindHerdrSnapshot CommandKind
-const KindRexCleanup CommandKind
-const KindRexCreate CommandKind
-const KindRexLabel CommandKind
-const KindRexPreflight CommandKind
-const KindRexProbe CommandKind
-const KindRexReadiness CommandKind
-const KindRexReconcile CommandKind
 const KindSopsEdit CommandKind
 const KindSopsExtract CommandKind
-const KindTmuxCleanup CommandKind
-const KindTmuxCreate CommandKind
-const KindTmuxProbe CommandKind
-const KindTmuxReadiness CommandKind
-const KindTmuxReconcile CommandKind
-const KindTmuxSnapshot CommandKind
 const KindUnspecified CommandKind
 const MaxOutputBytes int64
 const OutcomeCanceled Outcome
@@ -98,13 +73,10 @@ func IsPaneIdentityKey(key string) bool
 func IsRexBlockKey(key string) bool
 func LauncherFocusEnv() []string
 func LauncherSessionHandleNames() (keys []string, prefixes []string)
-func MapOpaque(a Arg, t Transform) Arg
 func MustFixed(v constantArg) Arg
-func NewLaunchScript(base string, line Arg) (LaunchScript, error)
 func NewOSSensitiveRunner() *OSSensitiveRunner
 func Opaque(v string) Arg
 func PaneIdentityEnv(backend string) []string
-func ReplaceCmuxSocketPath(path string) EnvMutation
 func ReplaceHerdrConfigPath(path string) EnvMutation
 func ReplaceSopsEditor(command string) EnvMutation
 func ReplaceSopsNonce(nonce string) EnvMutation
@@ -113,9 +85,6 @@ func ReplaceSopsTmpdir(path string) EnvMutation
 func ReplaceSopsWorkdir(path string) EnvMutation
 func Secret(v string) SecretArg
 func SensitiveErrorForTest(kind CommandKind, outcome Outcome) *SensitiveError
-func SetCmuxQuiet() EnvMutation
-func TmuxDirOperand() Transform
-func TmuxSubcommand(args []string) []string
 func UnsetLauncherSessionHandles() EnvMutation
 func UnsetLauncherSessionHandlesKeepHcSender() EnvMutation
 func UnsetRexHandles() EnvMutation
@@ -134,7 +103,6 @@ method (*FakeRunner) Run(_ context.Context, name string, args ...string) (string
 method (*FakeRunner) RunInteractive(_ context.Context, name string, args ...string) error
 method (*FakeRunner) RunWithEnv(_ context.Context, env map[string]string, name string, args ...string) (string, error)
 method (*FakeRunner) RunWithEnvFiltered(_ context.Context, env map[string]string, unset []string, name string, args ...string) (string, error)
-method (*FakeRunner) RunWithEnvFilteredInDir(_ context.Context, dir string, env map[string]string, unset []string, name string, args ...string) (string, error)
 method (*FakeRunner) RunWithInput(_ context.Context, stdin string, name string, args ...string) (string, error)
 method (*FakeRunner) answer(call Call, args []string) (string, error)
 method (*FakeSensitiveRunner) Calls() []SensitiveCommand
@@ -187,7 +155,6 @@ method (CaptureMode) String() string
 method (CaptureMode) valid() bool
 method (CommandKind) String() string
 method (CommandKind) Valid() bool
-method (CommandKind) isRex() bool
 method (EnvMutation) Equal(other EnvMutation) bool
 method (EnvMutation) Format(f fmt.State, verb rune)
 method (EnvMutation) GoString() string
@@ -196,19 +163,15 @@ method (EnvMutation) MarshalJSON() ([]byte, error)
 method (EnvMutation) MarshalText() ([]byte, error)
 method (EnvMutation) String() string
 method (EnvMutation) toValidated() github.com/cameronsjo/forgectl/internal/exec/internal/validated.Env
-method (LaunchScript) Consumed() (bool, error)
-method (LaunchScript) Dir() string
-method (LaunchScript) Path() string
-method (LaunchScript) Remove() error
 method (OSRunner) Run(ctx context.Context, name string, args ...string) (string, error)
 method (OSRunner) RunDiscardingStdout(ctx context.Context, name string, args ...string) error
 method (OSRunner) RunInteractive(ctx context.Context, name string, args ...string) error
+method (OSRunner) RunInteractiveScrubbed(ctx context.Context, name string, args ...string) error
 method (OSRunner) RunStreaming(ctx context.Context, stdin io.Reader, stdout io.Writer, stderr io.Writer, name string, args ...string) error
 method (OSRunner) RunStreamingScrubbed(ctx context.Context, stdout io.Writer, stderr io.Writer, name string, args ...string) error
 method (OSRunner) RunStreamingWithEnv(ctx context.Context, env map[string]string, stdout io.Writer, stderr io.Writer, name string, args ...string) error
 method (OSRunner) RunWithEnv(ctx context.Context, env map[string]string, name string, args ...string) (string, error)
 method (OSRunner) RunWithEnvFiltered(ctx context.Context, env map[string]string, unset []string, name string, args ...string) (string, error)
-method (OSRunner) RunWithEnvFilteredInDir(ctx context.Context, dir string, env map[string]string, unset []string, name string, args ...string) (string, error)
 method (OSRunner) RunWithInput(ctx context.Context, stdin string, name string, args ...string) (string, error)
 method (OSRunner) ceiling() int
 method (Outcome) String() string
@@ -274,17 +237,15 @@ method (onceCloser) WriteString(s string) (n int, err error)
 method (onceCloser) WriteTo(w io.Writer) (n int64, err error)
 type Arg struct{v github.com/cameronsjo/forgectl/internal/exec/internal/sealed.Value; kind argKind}
 type BoundedOutput struct{buf *outputBuf; overflow bool; forced bool; headDropped bool}
-type Call struct{Name string; Args []string; TmuxUTF8 bool; Interactive bool; Input string; Env map[string]string; UnsetEnv []string; Dir string}
+type Call struct{Name string; Args []string; Interactive bool; Input string; Env map[string]string; UnsetEnv []string}
 type CaptureMode uint8
 type CommandError struct{Name string; Args []string; Stderr string; StderrDropped int64; Output string; ExitCode int; Err error; span opaqueSpan}
 type CommandKind uint8
-type DirRunner interface{RunWithEnvFilteredInDir(ctx context.Context, dir string, env map[string]string, unset []string, name string, args ...string) (string, error)}
 type DiscardingRunner interface{RunDiscardingStdout(ctx context.Context, name string, args ...string) error}
 type EnvMutation struct{key string; value SecretArg; op envOp}
 type EnvStreamingRunner interface{RunStreamingWithEnv(ctx context.Context, env map[string]string, stdout io.Writer, stderr io.Writer, name string, args ...string) error}
 type FakeRunner struct{RunFunc func(name string, args []string) (string, error); InteractiveErr error; mu sync.Mutex; Calls []Call}
 type FakeSensitiveRunner struct{RunFunc func(cmd SensitiveCommand) (SensitiveResult, error); mu sync.Mutex; calls []SensitiveCommand}
-type LaunchScript struct{dir string; path string}
 type OSRunner struct{stdoutCeiling int}
 type OSSensitiveRunner struct{env []string; retireBound time.Duration; killDrainBound time.Duration; started sync/atomic.Int64; stdoutTap func(io.Reader) io.Reader}
 type Outcome uint8
@@ -296,7 +257,6 @@ type SensitiveError struct{Kind CommandKind; Outcome Outcome; ExitCode int; Stdo
 type SensitiveResult struct{Stdout BoundedOutput; Stderr BoundedOutput; ExitCode int}
 type SensitiveRunner interface{RunSensitive(ctx context.Context, cmd SensitiveCommand) (SensitiveResult, error)}
 type StreamingRunner interface{RunStreaming(ctx context.Context, stdin io.Reader, stdout io.Writer, stderr io.Writer, name string, args ...string) error}
-type Transform struct{t github.com/cameronsjo/forgectl/internal/exec/internal/sealed.Transform}
 type argKind = github.com/cameronsjo/forgectl/internal/exec/internal/validated.ArgKind
 type argMask struct{get func() maskData}
 type bitset []uint64
@@ -313,33 +273,26 @@ type opaqueKey struct{}
 type opaqueSpan struct{from int; n int}
 type outputBuf struct{n int; read func() []byte}
 type processGroupKey struct{}
-type projectedCmuxWorkspace struct{ID string "json:\"id\""; Description string "json:\"description\""}
 type streamPipes struct{childEnds []*os.File; readEnds []*onceCloser; stdinW *onceCloser; outputs []copyJob; stdin io.Reader; results chan copyResult; nOut int; nIn int}
 type tailBuffer struct{limit int; buf []byte; dropped int64}
 var ErrCanceled error
 var ErrInvalidCommand error
-var ErrLaunchScript error
 var ErrNonzeroExit error
 var ErrOutputLimit error
 var ErrOutputTooLarge error
-var ErrRelativeDir error
 var ErrStartFailed error
 var ErrTimeout error
 sealed: func New(v string) Value
 sealed: func Start(path Value, args []Value, env []string, set []EnvVar, stdout *os.File, stderr *os.File) (*Proc, error)
-sealed: func TmuxDirOperand() Transform
-sealed: func WriteNewFile(path string, prefix string, v Value, suffix string) error
 sealed: method (*Proc) Kill() error
 sealed: method (*Proc) Wait() error
 sealed: method (Value) Equal(other Value) bool
 sealed: method (Value) IsAbs() bool
 sealed: method (Value) LeadsWithDash() bool
-sealed: method (Value) Map(t Transform) Value
 sealed: method (Value) Present() bool
 sealed: method (Value) Set() bool
 sealed: type EnvVar struct{Key string; Value Value}
 sealed: type Proc struct{wait func() error; kill func() error}
-sealed: type Transform struct{apply func(string) string}
 sealed: type Value struct{reveal func() string}
 validated: const ArgEndOfOptions ArgKind
 validated: const ArgFixed ArgKind

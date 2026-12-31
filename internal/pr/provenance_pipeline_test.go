@@ -6,11 +6,11 @@ package pr
 // things:
 //
 //  1. At initial preparation, an ineligible Codex request refuses before ANY
-//     new workspace, findings dir, allowlist, breadcrumb, or tmux state exists.
+//     new workspace, findings dir, allowlist, breadcrumb, or review exists.
 //     The two read-only `git rev-parse` probes are pinned to PRECEDE the
 //     refusal, so an unborn HEAD still reports its own error.
 //  2. At reconstructed Launch, the workspace and breadcrumb ALREADY exist.
-//     Refusal guarantees zero NEW launch-time mutations — no tmux session or
+//     Refusal guarantees zero NEW launch-time mutations — no review or
 //     window, no process — while deliberately preserving prior state so Claude,
 //     manage, and teardown keep working. It is not a claim of zero mutation.
 
@@ -242,7 +242,7 @@ func TestPrepare_RemoteRecordsThirdParty(t *testing.T) {
 // TestLaunch_ReconstructedIneligibleCodexMakesNoNewMutation is BOUNDARY 2, and
 // the authoritative gate. A session rebuilt from a breadcrumb never re-enters
 // preparation, so Launch is the only point it passes. Refusal must create no
-// tmux session, no window, and no process — while leaving the pre-existing
+// review and no process — while leaving the pre-existing
 // workspace and breadcrumb untouched for Claude and teardown.
 func TestLaunch_ReconstructedIneligibleCodexMakesNoNewMutation(t *testing.T) {
 	for _, provenance := range []ReviewProvenance{

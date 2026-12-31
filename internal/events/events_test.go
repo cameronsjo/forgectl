@@ -5,9 +5,14 @@ package events
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/githubauth"
 )
 
 const (
@@ -62,6 +67,11 @@ func TestDiff(t *testing.T) {
 		want string
 	}{
 		{"first look is not news", nil, open, ""},
+		{"first look, no checks", nil, snap("OPEN", shaA, ""), ""},
+		{"first look, checks already green", nil, snap("OPEN", shaA, "SUCCESS"), KindChecks},
+		{"first look, checks already red", nil, snap("OPEN", shaA, "FAILURE"), KindChecks},
+		{"first look already merged", nil, snap("MERGED", shaA, "SUCCESS"), KindMerged},
+		{"first look already closed", nil, snap("CLOSED", shaA, "FAILURE"), KindClosed},
 		{"nothing changed", &open, open, ""},
 		{"checks finish", &open, snap("OPEN", shaA, "SUCCESS"), KindChecks},
 		{"checks back to pending is not news", ptr(snap("OPEN", shaA, "FAILURE")), open, ""},
@@ -237,12 +247,12 @@ func TestParsePR(t *testing.T) {
 
 func TestLoginAcceptsManagedUsers(t *testing.T) {
 	for _, l := range []string{"me", "mona-cat_octo"} {
-		if !loginRe.MatchString(l) {
+		if !githubauth.ValidViewerLogin(l) {
 			t.Errorf("%q rejected", l)
 		}
 	}
 	for _, l := range []string{"", "a b", "x\"y"} {
-		if loginRe.MatchString(l) {
+		if githubauth.ValidViewerLogin(l) {
 			t.Errorf("%q accepted", l)
 		}
 	}
@@ -277,5 +287,190 @@ func TestPollsDoNotOverlap(t *testing.T) {
 	case <-second:
 	case <-time.After(2 * time.Second):
 		t.Fatal("the second poll never ran")
+	}
+}
+
+// TestFirstPollOfMergedPR checks that a PR merged before its first poll
+// still reaches its watchers' feeds as pr.merged as it leaves their lists
+// (#1712).
+func TestFirstPollOfMergedPR(t *testing.T) {
+	st := NewStore(t.TempDir())
+	ref, _ := ParseRef("o/r#7")
+	if err := st.Watch("sess", []Ref{ref}); err != nil {
+		t.Fatal(err)
+	}
+	f := fakeFetcher{"o/r#7": snap("MERGED", shaA, "SUCCESS")}
+	if _, err := Poll(context.Background(), st, f, func() time.Time { return t0 }); err != nil {
+		t.Fatal(err)
+	}
+	evs, _, _, err := st.Feed("sess", 0)
+	if err != nil || kindsOf(evs) != KindMerged {
+		t.Fatalf("feed = %q %v, want pr.merged", kindsOf(evs), err)
+	}
+	if w, _ := st.Watched(); len(w["sess"]) != 0 {
+		t.Fatalf("merged PR still watched: %v", w)
+	}
+}
+
+// TestRefCaseFolds checks that one PR spelled with a different owner/repo
+// case is one ref: watched once, polled once, and found by either spelling
+// (#1713).
+func TestRefCaseFolds(t *testing.T) {
+	upper, err := ParseRef("Owner/Repo#12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lower, _ := ParseRef("https://github.com/owner/repo/pull/12")
+	if upper != lower {
+		t.Fatalf("ParseRef case: %v and %v are different refs", upper, lower)
+	}
+	st := NewStore(t.TempDir())
+	if err := st.Watch("s", []Ref{upper, lower}); err != nil {
+		t.Fatal(err)
+	}
+	w, err := st.Watched()
+	if err != nil || len(w.Refs()) != 1 {
+		t.Fatalf("watched refs = %v %v, want one", w.Refs(), err)
+	}
+	s := PRState{Repo: upper.Repo, Number: 12, State: "OPEN", PolledAt: t0.Format(time.RFC3339)}
+	if _, err := st.Record(t0, []PRState{s}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := st.State(lower); !ok || err != nil {
+		t.Fatalf("State(%v) = %v %v, want the snapshot", lower, ok, err)
+	}
+}
+
+// TestRefCaseReadsMixedCaseStore checks that a store written before refs
+// were folded, with mixed-case keys, still reads (#1713).
+func TestRefCaseReadsMixedCaseStore(t *testing.T) {
+	base := t.TempDir()
+	st := NewStore(base)
+	if err := st.Watch("s", []Ref{{Repo: "o/r", Number: 1}}); err != nil { // creates the dir
+		t.Fatal(err)
+	}
+	dir := st.Dir()
+	writeFile := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	polled := t0.Format(time.RFC3339)
+	writeFile(watchName, `{"sessions":{"s":["Owner/Repo#12"]}}`)
+	writeFile(stateName, `{"seq":3,"prs":{"Owner/Repo#12":{"repo":"Owner/Repo","number":12,"state":"OPEN","citl":false,"polled_at":"`+polled+`"}}}`)
+
+	ref, _ := ParseRef("owner/repo#12")
+	w, err := st.Watched()
+	if err != nil || len(w["s"]) != 1 || w["s"][0] != ref {
+		t.Fatalf("watch list = %v %v, want [%v]", w["s"], err, ref)
+	}
+	if got, ok, err := st.State(ref); !ok || err != nil || got.State != "OPEN" {
+		t.Fatalf("State = %+v %v %v, want the old snapshot", got, ok, err)
+	}
+	merged := PRState{Repo: ref.Repo, Number: 12, State: "MERGED", PolledAt: polled}
+	evs, err := st.Record(t0, []PRState{merged})
+	if err != nil || kindsOf(evs) != KindMerged || evs[0].Seq != 4 {
+		t.Fatalf("Record over an old snapshot = %v %v, want pr.merged seq 4", evs, err)
+	}
+}
+
+func TestGitHubFetchBatchAndPartialFallback(t *testing.T) {
+	st := NewStore(t.TempDir())
+	r1, _ := ParseRef("o/r#7")
+	r2, _ := ParseRef("o/r#8")
+	r3, _ := ParseRef("missing/repo#9")
+	if err := st.Watch("sess", []Ref{r1, r2, r3}); err != nil {
+		t.Fatal(err)
+	}
+
+	graphqlCalls := 0
+	singleCalls := 0
+	runner := &exec.FakeRunner{RunFunc: func(name string, args []string) (string, error) {
+		joined := strings.Join(args, " ")
+		if strings.Contains(joined, "viewer { login }") {
+			return `{"data":{"viewer":{"login":"me"}}}`, nil
+		}
+		graphqlCalls++
+		// Batch query has aliases r0/r1 and p0/p1/p2.
+		if strings.Contains(joined, "p0: pullRequest") {
+			partial := `{"data":{` +
+				`"r0":null,` +
+				`"r1":{"mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":false,` +
+				`"p1":{"number":7,"state":"OPEN","isDraft":false,"headRefOid":"` + shaA + `","labels":{"nodes":[]},"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]},"reviews":{"nodes":[]}},` +
+				`"p2":{"number":8,"state":"MERGED","isDraft":false,"headRefOid":"` + shaB + `","labels":{"nodes":[]},"commits":{"nodes":[]},"reviews":{"nodes":[]}}}` +
+				`},"errors":[{"path":["r0"]}]}`
+			return "", &exec.CommandError{ExitCode: 1, Output: partial}
+		}
+		singleCalls++
+		return "", errors.New("repository not found")
+	}}
+
+	gh := &GitHub{Run: runner, Now: func() time.Time { return t0 }}
+	res, err := Poll(context.Background(), st, gh, func() time.Time { return t0 })
+	if err != nil {
+		t.Fatalf("Poll: %v", err)
+	}
+	if res.Read != 2 || res.Skipped != 1 {
+		t.Fatalf("PollResult = %+v, want Read=2 Skipped=1", res)
+	}
+	if singleCalls != 1 || graphqlCalls != 2 {
+		t.Errorf("graphqlCalls=%d singleCalls=%d, want 1 batch + 1 per-PR fallback", graphqlCalls, singleCalls)
+	}
+	if kindsOf(res.Events) != KindChecks+","+KindMerged {
+		t.Errorf("events = %s, want pr.checks,pr.merged in ref order", kindsOf(res.Events))
+	}
+}
+
+func TestRecordSkipsUnchangedStateRewriteAndFeedFastPathsEmpty(t *testing.T) {
+	st := NewStore(t.TempDir())
+	ref, _ := ParseRef("o/r#7")
+	if err := st.Watch("sess", []Ref{ref}); err != nil {
+		t.Fatal(err)
+	}
+	initial := snap("OPEN", shaA, "PENDING")
+	if evs, err := st.Record(t0, []PRState{initial}); err != nil || len(evs) != 0 {
+		t.Fatalf("initial Record: %v %v", evs, err)
+	}
+	statePath := filepath.Join(st.Dir(), stateName)
+	old := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(statePath, old, old); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Steady-state poll with identical PR facts within 24h writes no events and does not rewrite state.json.
+	unchanged := initial
+	unchanged.PolledAt = t0.Add(90 * time.Second).Format(time.RFC3339)
+	if evs, err := st.Record(t0.Add(90*time.Second), []PRState{unchanged}); err != nil || len(evs) != 0 {
+		t.Fatalf("second Record: %v %v", evs, err)
+	}
+	after, err := os.Stat(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(before, after) || !after.ModTime().Equal(old) {
+		t.Errorf("unchanged Record rewrote state.json: mtime %v -> %v", before.ModTime(), after.ModTime())
+	}
+
+	// Empty feed file fast-paths cleanly, while a non-regular entry at feed.<session>.jsonl still fails closed.
+	feedPath := filepath.Join(st.Dir(), feedName("sess"))
+	if err := os.WriteFile(feedPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if evs, last, skipped, err := st.Feed("sess", 9); err != nil || len(evs) != 0 || last != 9 || skipped != 0 {
+		t.Errorf("0-byte Feed = %v, %d, %d, %v", evs, last, skipped, err)
+	}
+	if err := os.Remove(feedPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/etc/hosts", feedPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := st.Feed("sess", 0); err == nil {
+		t.Error("Feed accepted a symlinked feed file")
 	}
 }

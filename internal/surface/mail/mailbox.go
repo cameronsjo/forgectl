@@ -1,7 +1,6 @@
 package mail
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -10,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/cameronsjo/forgectl/internal/jsonl"
 )
 
 // Status is where a message is in its life.
@@ -18,8 +19,10 @@ type Status string
 const (
 	// StatusQueued has not reached the recipient's harness yet.
 	StatusQueued Status = "queued"
-	// StatusSent was handed to the recipient's harness. Whether the agent has
-	// read it is the harness's business.
+	// StatusSent was taken by the recipient's harness. It never means the agent
+	// read it: Claude Code can hold a message for approval, or drop it, and
+	// says neither; Codex stores one for a TUI that has quit until the thread
+	// is resumed (forgectl#1194). Detail names that limit where it applies.
 	StatusSent Status = "sent"
 	// StatusFailed will not be retried; Detail says why.
 	StatusFailed Status = "failed"
@@ -72,10 +75,15 @@ func (b Mailbox) lockPath() string { return filepath.Join(b.Dir, "mailbox.lock")
 // Locked runs fn holding the mailbox's exclusive lock, so no other forgectl
 // process sends or flushes at the same time.
 func (b Mailbox) Locked(fn func(tx *Tx) error) error {
+	return b.lockedFor(lockWait, fn)
+}
+
+// lockedFor is Locked with its own limit on the wait for the lock.
+func (b Mailbox) lockedFor(wait time.Duration, fn func(tx *Tx) error) error {
 	if err := os.MkdirAll(b.Dir, 0o700); err != nil {
 		return err
 	}
-	unlock, err := lockFile(b.lockPath())
+	unlock, err := lockFile(b.lockPath(), wait)
 	if err != nil {
 		return fmt.Errorf("mailbox lock: %w", err)
 	}
@@ -104,9 +112,12 @@ func (t *Tx) Load() ([]Entry, error) {
 
 	var entries []Entry
 	index := make(map[string]int)
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64*1024), maxRecord)
+	sc := jsonl.NewScanner(f, maxRecord)
 	for sc.Scan() {
+		if sc.TooLong() {
+			t.Skipped++
+			continue
+		}
 		var r record
 		if err := json.Unmarshal(sc.Bytes(), &r); err != nil {
 			t.Skipped++

@@ -46,7 +46,8 @@ var (
 // says (ErrStillThere). A reference taken under another HC_SESSION
 // selection, or a core or terminal hc cannot read, wraps ErrUnreadable.
 //
-// It never kills, removes, or types anything. Like every hc call, its
+// It never kills, removes, or types anything. Unlike the calls of an adapter
+// from ForWorker, its
 // `hc server status` starts a core when none answers the selection
 // (measured on hc 0.1.15; hc has no read that does not); that core inherits
 // no launcher handles (command).

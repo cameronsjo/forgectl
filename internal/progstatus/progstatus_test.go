@@ -183,6 +183,32 @@ func TestRootReportOnHerdrCoreHosts(t *testing.T) {
 	}
 }
 
+// TestDeskItemOnARootHostReportsNothing: a forgectl run from a desk TTY item
+// shares the dashboard's terminal. On a root host that terminal has one
+// record, the dashboard's, and a failing command's error there reads as
+// forgectl itself having stopped (CAM-2783), so it reports nothing. With an
+// id it keeps its own record and still reports.
+func TestDeskItemOnARootHostReportsNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		env   map[string]string
+		wants bool
+	}{
+		{"desk item on a herdr-app terminal", map[string]string{"HC_TERMINAL_ID": "t5b", "FORGECTL_DESK_ITEM": "232-eval"}, false},
+		{"herdr-app terminal outside a desk item", map[string]string{"HC_TERMINAL_ID": "t5b"}, true},
+		{"desk item on an id'd host", map[string]string{"FORGECTL_DESK_ITEM": "232-eval"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			forceTTY(t, true)
+			r, out := capture(t, tc.env)
+			r.Error("workflow x: failed")
+			if got := out(); (got != "") != tc.wants {
+				t.Errorf("wrote %q, want a report = %v", got, tc.wants)
+			}
+		})
+	}
+}
+
 // TestRootReporterExactBytes pins the bytes: no id, same app, same msg.
 func TestRootReporterExactBytes(t *testing.T) {
 	var sb strings.Builder

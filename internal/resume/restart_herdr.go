@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	osexec "os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -61,6 +64,33 @@ func (e SystemRestartEnv) herdrBin() string {
 // errHerdrBound is the private cause attached to a herdr call's own deadline.
 var errHerdrBound = errors.New("herdr call bound expired")
 
+// isHerdrMissing reports whether err indicates that the herdr 0.9 binary is
+// absent on this host (such as an Astrolabe/hc-only host).
+func isHerdrMissing(err error) bool {
+	return errors.Is(err, osexec.ErrNotFound) || errors.Is(err, fs.ErrNotExist)
+}
+
+// checkHerdrAvailable verifies the herdr 0.9 binary exists in-process before
+// OSRunner forks a subprocess. Non-OS test runners skip this check so unit
+// tests can script fake herdr replies without a binary on disk.
+func (e SystemRestartEnv) checkHerdrAvailable() error {
+	if _, isOS := e.runner.(exec.OSRunner); !isOS {
+		return nil
+	}
+	if e.herdr != "" {
+		fi, err := os.Stat(e.herdr)
+		if err != nil {
+			return err
+		}
+		if fi.IsDir() {
+			return fmt.Errorf("%s is a directory: %w", e.herdr, fs.ErrNotExist)
+		}
+		return nil
+	}
+	_, err := osexec.LookPath("herdr")
+	return err
+}
+
 // runHerdr runs one herdr call in a process group of its own, bounded by
 // HerdrCallTimeout. A restart run survives SIGHUP on purpose, so a closed
 // terminal cannot strand a session between its stop and its relaunch; in the
@@ -70,6 +100,9 @@ var errHerdrBound = errors.New("herdr call bound expired")
 // call's whole group is killed; a call killed at the bound returns an error
 // wrapping ErrHerdrTimeout.
 func (e SystemRestartEnv) runHerdr(ctx context.Context, args ...string) (string, error) {
+	if err := e.checkHerdrAvailable(); err != nil {
+		return "", err
+	}
 	limit := e.callTimeout
 	if limit <= 0 {
 		limit = HerdrCallTimeout
@@ -145,26 +178,24 @@ func (e SystemRestartEnv) LiveSession(sessionID string) (RegistryEntry, bool) {
 
 // Prepare implements RestartEnv. It is the last step allowed to refuse, so
 // everything the relaunch needs is settled here, before the signal: the
-// relaunch line renders, and the session is findable by `forgectl resume`
-// once its registry file is gone.
-//
-// It runs the same capture the Stop hook runs at every turn end, so the
-// resumed session gets its /rename name and task bodies back, then confirms
-// the store holds the session: a session that arrived through /clear can be
-// absent from history.jsonl, and once its registry file is gone the store is
-// the only place `forgectl resume` could find it.
+// relaunch line renders, and the session is durably recorded in Claude Code's
+// transcripts or history so `forgectl resume` will find it once its registry
+// file is gone.
 func (e SystemRestartEnv) Prepare(sessionID string) error {
 	if _, err := e.relaunchLine(sessionID); err != nil {
 		return err
 	}
-	res := Snapshot(e.paths, time.Now())
-	if _, ok := Load(e.paths.StoreDir, sessionID); !ok {
-		if len(res.Errs) > 0 {
-			return fmt.Errorf("snapshot store has no record for it: %w", errors.Join(res.Errs...))
-		}
-		return errors.New("snapshot store has no record for it")
+	cwd := ""
+	if reg, ok := readRegistryID(e.paths.registryDir(), sessionID); ok {
+		cwd = reg.Cwd
 	}
-	return nil
+	if hasTranscript(e.paths, sessionID, cwd, nil) {
+		return nil
+	}
+	if s, err := scanHistoryID(e.paths.historyPath(), sessionID); err == nil && s != nil {
+		return nil
+	}
+	return errors.New("no transcript or history record found for it, so forgectl resume could not find it after stop")
 }
 
 // Pane implements RestartEnv with two read-only herdr calls.

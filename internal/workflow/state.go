@@ -186,57 +186,14 @@ func WriteState(st RunState) error {
 		return err
 	}
 
-	// Pin the state directory by an O_DIRECTORY|O_NOFOLLOW fd, then do every
-	// subsequent op (create / rename / dir-sync) openat-relative to it. A
-	// same-user adversary who swaps .state for a symlink after this handle opens
-	// cannot redirect the write — the fd already names the real inode (#128).
 	d, err := openStateDir()
 	if err != nil {
 		return err
 	}
-	// LIFO: register close BEFORE remove so the temp is unlinked first, then the
-	// dir handle closed — and so syncDir (below, not deferred) still runs on a
-	// live fd before close fires at return.
 	defer d.close() //nolint:errcheck
 
-	tmp, tmpName, err := d.createTemp(st.Workflow + ".state.*.tmp")
-	if err != nil {
-		return fmt.Errorf("create temp state file: %w", err)
-	}
-	// Best-effort cleanup of the temp file on any error path before the rename.
-	// After a successful rename the temp no longer exists, so remove ignores the
-	// resulting ENOENT and this is a no-op.
-	defer d.remove(tmpName) //nolint:errcheck
-
-	// Each failure path below Closes tmp best-effort: we are already returning the
-	// causal (write/chmod/sync) error, so a Close error would only mask it, and
-	// the deferred remove above discards the temp file regardless.
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close() //nolint:errcheck
-		return fmt.Errorf("write temp state file: %w", err)
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close() //nolint:errcheck
-		return fmt.Errorf("chmod temp state file: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close() //nolint:errcheck
-		return fmt.Errorf("sync temp state file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close temp state file: %w", err)
-	}
-	// The final name is the base of the StatePath already computed above — deriving
-	// it from path keeps the ".state.toml" convention defined only in StatePath.
-	if err := d.rename(tmpName, filepath.Base(path)); err != nil {
+	if err := d.writeAtomic(filepath.Base(path), data); err != nil {
 		return fmt.Errorf("commit state file %s: %w", termsafe.QuotePath(path), termsafe.Error(err))
-	}
-	// The rename is atomic, but the parent directory entry stays in the page
-	// cache until the directory itself is fsynced — so a crash right after the
-	// rename could still drop the new checkpoint and let a completed step re-run
-	// on resume. Flush the directory to make the rename durable, not just atomic.
-	if err := d.syncDir(); err != nil {
-		return err
 	}
 	slog.Debug("Wrote workflow run state.", "workflow", st.Workflow, "path", path, "stepCount", len(st.Steps))
 	return nil

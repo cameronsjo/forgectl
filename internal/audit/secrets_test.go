@@ -457,3 +457,40 @@ func TestScanSecrets_CappedListingStillSeesGitAndScannerConfig(t *testing.T) {
 		t.Errorf("truncated=%v repos=%v unsafe=%v, want true, [r], [r]", r.Truncated, r.Repos, r.UnsafeScannerConfig)
 	}
 }
+
+// fakeCert is a PEM certificate block of about 2 KiB; its body is filler,
+// not a real certificate, which the sniff never parses.
+var fakeCert = "-----BEGIN CERTIFICATE-----\n" +
+	strings.Repeat(strings.Repeat("A", 64)+"\n", 32) + "-----END CERTIFICATE-----\n"
+
+// TestScanSecrets_CertFirstPemReadPastWindow: a combined PEM whose
+// certificates fill the first sniff window still reports the private key
+// after them (forgectl#1711), up to certChainSniffBytes; a window of
+// anything but certificates stays capped (TestScanSecrets_SniffIsCapped).
+//
+// Mutation that turns it red: return after the first window whatever it
+// holds.
+func TestScanSecrets_CertFirstPemReadPastWindow(t *testing.T) {
+	root := t.TempDir()
+	chain := strings.Repeat(fakeCert, 3)
+	if len(chain) <= 4096 {
+		t.Fatalf("fixture chain is %d bytes; it must overflow the 4 KiB window", len(chain))
+	}
+	// The documented 1 MiB cap, spelled here rather than read from the
+	// constant.
+	const documentedCap = 1 << 20
+	longChain := strings.Repeat(fakeCert, documentedCap/len(fakeCert)+1)
+	writeMode(t, root, "combined.pem", chain+pemKey, 0o600)
+	writeMode(t, root, "huge.pem", longChain+pemKey, 0o600)
+	writeMode(t, root, "certs.pem", chain, 0o600)
+	got := secretsByPath(scanSecrets(t, root))
+	if _, ok := got[filepath.Join(root, "combined.pem")]; !ok {
+		t.Error("a private key after a certificate chain was missed")
+	}
+	if _, ok := got[filepath.Join(root, "huge.pem")]; ok {
+		t.Error("a private key past the 1 MiB cap was seen: the extended read is not capped")
+	}
+	if _, ok := got[filepath.Join(root, "certs.pem")]; ok {
+		t.Error("a certificate-only .pem was reported as a key")
+	}
+}

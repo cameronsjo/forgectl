@@ -108,7 +108,7 @@ type lineReader struct {
 func (r lineReader) begin() Delta {
 	d := Delta{Live: LiveUnknown}
 	if r.lens != nil {
-		d.Defs = r.lens.Steps()
+		d.Defs, d.Counters, d.Layout = r.lens.Steps(), r.lens.Counters(), r.lens.Layout()
 		if r.lens.Ends() {
 			d.Live = "" // the fold knows when the run ends
 		}

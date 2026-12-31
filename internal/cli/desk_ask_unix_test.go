@@ -7,11 +7,16 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/cameronsjo/forgectl/internal/desk"
+	"github.com/cameronsjo/forgectl/internal/desk/ask"
+	"github.com/cameronsjo/forgectl/internal/tui"
 )
 
 // recordingNotifier stands in for hc in every ask test, so none reaches a
@@ -240,5 +245,81 @@ func TestDeskAsk_NotifyOnlyTheAskersOwnTerminal(t *testing.T) {
 		if tc.code == 0 && !strings.Contains(out, `"notify":"t9z"`) {
 			t.Errorf("--notify %s recorded %q", tc.flag, out)
 		}
+	}
+}
+
+// desk ui is the dashboard by another name, and both list the open asks
+// (#1481), also on a desk that holds asks and no queue yet.
+func TestDeskFrame_ListsAsksAndUIIsAnAlias(t *testing.T) {
+	newDeskDir(t)
+	stubAskNotifier(t)
+	if _, _, err := deskRun(t, deskDeps(), "ask", "--title", "Approve the deploy key", "--bucket", "now"); err != nil {
+		t.Fatal(err)
+	}
+	prev := deskNow
+	now := prev()
+	deskNow = func() time.Time { return now }
+	t.Cleanup(func() { deskNow = prev })
+	want := []string{"◇ 1 ask", "now · Approve the deploy key"}
+	for _, queued := range []bool{false, true} {
+		if queued {
+			f := writeTemp(t, "fix.sh", "#!/bin/bash\necho hi\n")
+			if _, _, err := deskRun(t, deskDeps(), "add", f, "--what", "Fix it", "--why", "You own it"); err != nil {
+				t.Fatal(err)
+			}
+			want = append(want, "01 fix", "1 waiting")
+		}
+		desk, _, err := deskRun(t, deskDeps(), "--frame")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ui, _, err := deskRun(t, deskDeps(), "ui", "--frame")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if desk != ui {
+			t.Errorf("queued %v: desk ui --frame differs from desk --frame:\n%s\n%s", queued, ui, desk)
+		}
+		for _, w := range want {
+			if !strings.Contains(desk, w) {
+				t.Errorf("queued %v: frame lacks %q:\n%s", queued, w, desk)
+			}
+		}
+	}
+}
+
+// desk ui starts the dashboard itself, with the asks log to answer in. A log
+// that cannot be opened does not stop it.
+func TestDeskUI_RunsTheDashboard(t *testing.T) {
+	dir := newDeskDir(t)
+	stubAskNotifier(t)
+	stubDeskEnv(t, map[string]string{"DESK_DIR": dir, "TERM": "xterm-256color"})
+	t.Setenv("TERM", "xterm-256color")
+	prevTTY, prevRun := deskHasTerminal, deskRunTUI
+	t.Cleanup(func() { deskHasTerminal, deskRunTUI = prevTTY, prevRun })
+	deskHasTerminal = func() bool { return true }
+	var got []tui.DeskOptions
+	deskRunTUI = func(_ context.Context, _ *desk.Desk, opts tui.DeskOptions) error {
+		got = append(got, opts)
+		return nil
+	}
+	if _, _, err := deskRun(t, deskDeps(), "ui"); err != nil {
+		t.Fatal(err)
+	}
+	asks := filepath.Join(dir, ask.SubDir)
+	if err := os.RemoveAll(asks); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), asks); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := deskRun(t, deskDeps(), "ui"); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Asks == nil || got[0].AsksErr != nil {
+		t.Fatalf("dashboard runs: %+v, want the first with an asks store", got)
+	}
+	if got[1].Asks != nil || got[1].AsksErr == nil {
+		t.Fatalf("with asks/ a symlink: %+v, want no store and the reason", got[1])
 	}
 }

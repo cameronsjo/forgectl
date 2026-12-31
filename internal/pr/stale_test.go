@@ -44,7 +44,7 @@ func TestTeardown_StaleBreadcrumbIsRemovable(t *testing.T) {
 		t.Errorf("workspace %q must stay absent; a stale teardown creates nothing", ws)
 	}
 	if len(fake.Calls) != 0 {
-		t.Errorf("a stale teardown must issue ZERO Runner calls (no git, no tmux); got %+v", fake.Calls)
+		t.Errorf("a stale teardown must issue ZERO Runner calls (no git, no host); got %+v", fake.Calls)
 	}
 }
 

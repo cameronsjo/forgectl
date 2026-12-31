@@ -65,6 +65,9 @@ func (obsidianFlavor) Extend(m goldmark.Markdown) {
 			// After commentTransformer, so a heading's id is settled
 			// before any wikilink in it is replaced.
 			util.Prioritized(wikilinkTransformer{}, 600),
+			// Last: it reads the block id and the wikilink nodes the two
+			// above leave.
+			util.Prioritized(calloutFoldTransformer{}, 650),
 		),
 	)
 	m.Renderer().AddOptions(renderer.WithNodeRenderers(
@@ -928,6 +931,8 @@ func (obsidianRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
 	reg.Register(kindTag, renderTag)
 	reg.Register(wikilink.Kind, renderWikilinkSource)
 	reg.Register(kindWikilink, renderResolvedWikilink)
+	reg.Register(kindCalloutFold, renderCalloutFold)
+	reg.Register(kindCalloutTitle, renderCalloutTitle)
 }
 
 // renderWikilinkSource renders a wikilink wikilinkTransformer left in the

@@ -177,14 +177,14 @@ func TestRenderVault_CalloutAliases(t *testing.T) {
 	cases := []struct{ marker, tier, label string }{
 		{"[!info]", "note", "Info"},
 		{"[!abstract]", "note", "Abstract"},
-		{"[!summary]-", "note", "Summary"},
+		{"[!summary]", "note", "Summary"},
 		{"[!bug]", "danger", "Bug"},
 		{"[!success]", "tip", "Success"},
 		{"[!question]", "note", "Question"},
 		{"[!Quote]", "note", "Quote"},
 		{"[!NOTE]", "note", "Note"},
 		{"[!caution]", "danger", "Caution"},
-		{"[!attention]+", "warning", "Attention"},
+		{"[!attention]", "warning", "Attention"},
 	}
 	for _, c := range cases {
 		out := renderKind(t, "> "+c.marker+"\n> body\n", RootVault)
@@ -194,7 +194,8 @@ func TestRenderVault_CalloutAliases(t *testing.T) {
 		if !strings.Contains(out, "</svg> "+c.label+"</div>") {
 			t.Errorf("%s: want label %s, got %s", c.marker, c.label, out)
 		}
-		// The marker, fold sign included, must not leak into the body.
+		// The marker must not leak into the body. Fold signs are
+		// calloutfold_test.go's.
 		if !strings.Contains(out, "</div><p>body") {
 			t.Errorf("%s: marker text left in the body: %s", c.marker, out)
 		}
@@ -1016,7 +1017,6 @@ func TestRenderCallout_CustomTitle(t *testing.T) {
 		body       string
 	}{
 		{RootVault, "> [!tip] My title\n> body\n", "My title", "<p>body</p>"},
-		{RootVault, "> [!tip]- Folded title\n> body\n", "Folded title", "<p>body</p>"},
 		{RootVault, "> [!info] A & B\n> body\n", "A &amp; B", "<p>body</p>"},
 		{RootVault, "> [!info] \\<b\\>x\\</b\\>\n> body\n", "&lt;b&gt;x&lt;/b&gt;", "<p>body</p>"},
 		{RootVault, "> [!tip] Hard  \n> body\n", "Hard", "<p>body</p>"},

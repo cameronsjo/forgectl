@@ -21,8 +21,12 @@ permissions:
   contents: read
 
 jobs:
-  build-test:
+  # The Linux checks run as two jobs side by side: `linux-test` runs the tests,
+  # `linux-vet` builds, vets for three systems and checks formatting.
+  # `build-test` below is the required check and passes only when both do.
+  linux-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
         # Pinned to a commit SHA: a mutable tag is a supply-chain seam. This job
@@ -32,6 +36,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
+        id: go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26'
@@ -39,12 +44,30 @@ jobs:
           # a runner image with an older 1.26 cached would fail every job.
           # Release and Vulncheck resolve the newest patch the same way.
           check-latest: true
+          # The build cache is restored below instead.
+          cache: false
 
-      - name: Install tmux
-        # internal/tmux's *Isolated tests measure tmux's real -t target grammar
-        # against a private socket — the only check that would catch a future
-        # tmux restoring forgectl#237. They self-skip when tmux is absent, so
-        # without this step they never ran here (#237 review).
+      - name: Restore the Go build cache
+        # setup-go's own cache is keyed on go.sum alone, so it is written once
+        # and then goes stale: every later run recompiles almost everything.
+        # This one is refreshed by each push to main, and a PR starts from the
+        # newest main copy. One per job, because each compiles different things.
+        id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-test-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-test-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}-
+            go-test-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
+
+      - name: Install ripgrep
+        # internal/docs' TestSearchRealRg runs `docs search`'s real rg against
+        # the two measured escapes (a RIPGREP_CONFIG_PATH turning on --follow,
+        # a query parsed as an rg flag). It skips without rg, so without this
+        # step it would never run here.
         #
         # Bounded because this step does not fail when the apt mirror is
         # unreachable — it stops making progress. Observed wedging for 6 to 17
@@ -55,16 +78,7 @@ jobs:
         # fast and legibly, which is a state a re-run can actually clear. The
         # install normally completes in seconds, so this is generous.
         timeout-minutes: 3
-        run: sudo apt-get update && sudo apt-get install -y tmux
-
-      - name: Install ripgrep
-        # internal/docs' TestSearchRealRg runs `docs search`'s real rg against
-        # the two measured escapes (a RIPGREP_CONFIG_PATH turning on --follow,
-        # a query parsed as an rg flag). It skips without rg, so without this
-        # step it would never run here. The apt index is already fresh from
-        # the tmux step; bounded for the same reason that step is.
-        timeout-minutes: 3
-        run: sudo apt-get install -y ripgrep
+        run: sudo apt-get update && sudo apt-get install -y ripgrep
 
       - name: Install sops and age
         # internal/sops' integration tests drive the real sops binary: they
@@ -77,7 +91,7 @@ jobs:
         # Installed from the release tarballs rather than apt, because Ubuntu's
         # archive carries neither at a usable version.
         #
-        # Bounded for the same reason the tmux step is: a download step that
+        # Bounded for the same reason the ripgrep step is: a download step that
         # stops making progress leaves a PR with no Linux signal while reading
         # as "CI is slow".
         # Both downloads are CHECKSUM-VERIFIED before anything is installed.
@@ -103,6 +117,77 @@ jobs:
           sops --version --disable-version-check
           age-keygen --version
 
+      - name: Test
+        # Each FORGECTL_REQUIRE_* turns a tool-absent skip into a failure: on a
+        # runner where these tests are meant to run, a skip and a pass must not
+        # look alike. The env gate is what enforces that, not the install step
+        # above — a step is a file anyone can edit in a PR, and deleting it
+        # would otherwise just make the tests quietly stop running.
+        env:
+          FORGECTL_REQUIRE_SOPS_INTEGRATION: '1'
+          FORGECTL_REQUIRE_RG: '1'
+        #
+        # -count=1: the restored cache also holds old test results, and this
+        # job must run every test, not report one that passed on main.
+        run: go test -count=1 ./...
+
+      - name: Real-sops integration tests (named)
+        # Same tests, -v: the run log naming each Integration test as PASS is
+        # the readable proof they executed rather than skipped.
+        env:
+          FORGECTL_REQUIRE_SOPS_INTEGRATION: '1'
+        run: go test -v -count=1 -run Integration ./internal/sops
+
+      - name: Save the Go build cache
+        # main only: a PR's cache is no use to any other PR and would push
+        # main's copies out of the 10 GB the repository gets.
+        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
+
+  linux-vet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        # Pinned to a commit SHA: a mutable tag is a supply-chain seam. This job
+        # only builds and tests, so it keeps no credential in .git/config either.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        id: go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26'
+          # go.mod requires go1.26.8 and setup-go exports GOTOOLCHAIN=local, so
+          # a runner image with an older 1.26 cached would fail every job.
+          # Release and Vulncheck resolve the newest patch the same way.
+          check-latest: true
+          # The build cache is restored below instead.
+          cache: false
+
+      - name: Restore the Go build cache
+        # setup-go's own cache is keyed on go.sum alone, so it is written once
+        # and then goes stale: every later run recompiles almost everything.
+        # This one is refreshed by each push to main, and a PR starts from the
+        # newest main copy. One per job, because each compiles different things.
+        id: go-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-vet-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-vet-${{ runner.os }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}-
+            go-vet-${{ runner.os }}-${{ steps.go.outputs.go-version }}-
+
       - name: Build
         run: go build ./...
 
@@ -125,32 +210,6 @@ jobs:
           GOOS: freebsd
         run: go vet ./...
 
-      - name: Test
-        # Each FORGECTL_REQUIRE_* turns a tool-absent skip into a failure: on a
-        # runner where these tests are meant to run, a skip and a pass must not
-        # look alike. The env gate is what enforces that, not the install step
-        # above — a step is a file anyone can edit in a PR, and deleting it
-        # would otherwise just make the tests quietly stop running.
-        env:
-          FORGECTL_REQUIRE_TMUX: '1'
-          FORGECTL_REQUIRE_SOPS_INTEGRATION: '1'
-          FORGECTL_REQUIRE_RG: '1'
-        run: go test ./...
-
-      - name: Real-sops integration tests (named)
-        # Same tests, -v: the run log naming each Integration test as PASS is
-        # the readable proof they executed rather than skipped.
-        env:
-          FORGECTL_REQUIRE_SOPS_INTEGRATION: '1'
-        run: go test -v -count=1 -run Integration ./internal/sops
-
-      - name: Real-tmux grammar tests (named)
-        # Same tests, -v: the run log naming each *Isolated test as PASS is the
-        # readable proof they executed rather than skipped.
-        env:
-          FORGECTL_REQUIRE_TMUX: '1'
-        run: go test -v -count=1 -run Isolated ./internal/tmux
-
       - name: Check formatting
         run: |
           unformatted="$(gofmt -l .)"
@@ -160,87 +219,35 @@ jobs:
             exit 1
           fi
 
-  tmux-escaped-rendering:
-    # The real-tmux check of the unreadable-row path (forgectl#826, #836,
-    # #815). Only a tmux that renders the 0x1F field separator as the text
-    # `\037` can build an unreadable row from a hand-named window or session.
-    # tmux 3.4 does; the build-test job's tmux (3.6a on ubuntu-26.04) renders
-    # it raw and macos-test's (3.8) refuses the name, so on both the three
-    # tests assert the readable outcome and skip.
-    #
-    # debt: this leg exists only while GitHub offers an ubuntu-24.04 runner
-    # (tmux 3.4). When that image is retired the job can no longer be scheduled,
-    # which most likely shows as a check that stays pending or errors on an
-    # unsupported label (not verified), and the coverage is gone with it.
-    # cameronsjo/forgectl#1591 tracks replacing it with a pinned tmux 3.4: build
-    # tmux 3.4 from source in the job, or run it in a pinned
-    # `container: ubuntu:24.04`. A current tmux offers no other route
-    # (cameronsjo/forgectl#1461): a hand-set window or session name carrying
-    # 0x1F is stored as the text `\037` on 3.4 to 3.6a and refused on 3.7 and
-    # later. A window named by automatic-rename after `exec -a` was measured
-    # escaped on 3.4 only (an argv[0] of "a<0x1F>b" gives a 3-byte
-    # #{pane_current_command} but a 6-byte #{window_name}); on 3.6a that is
-    # inferred from the shared window_set_name path, not measured. So only the
-    # pane test is known to build its unreadable row on a raw-rendering tmux.
-    #
-    # It reruns every *Isolated test, not only the three, on purpose: the other
-    # tmux grammar tests then also run on a second tmux version. The cost is
-    # about a minute.
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
+      - name: Save the Go build cache
+        # main only: a PR's cache is no use to any other PR and would push
+        # main's copies out of the 10 GB the repository gets.
+        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: ${{ steps.go-cache.outputs.cache-primary-key }}
+
+  build-test:
+    # Required by the branch ruleset under this name. `if: always()` matters: a
+    # job skipped because a `needs` failed counts as passed, so without it a
+    # broken Linux build could merge.
+    if: ${{ always() }}
+    needs: [linux-test, linux-vet]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.26'
-          # Same reason as build-test: go.mod requires go1.26.8 and setup-go
-          # exports GOTOOLCHAIN=local.
-          check-latest: true
-
-      - name: Install tmux
-        # Bounded for the same reason as the build-test tmux step
-        # (forgectl#358): an unreachable apt mirror stops progress rather than
-        # failing.
-        timeout-minutes: 3
-        run: sudo apt-get update && sudo apt-get install -y tmux
-
-      - name: Real-tmux unreadable-row tests (tmux 3.4)
-        # FORGECTL_REQUIRE_ESCAPED_SEPARATOR makes a skip in the three
-        # field-separator tests a failure (skipOrRequireEscaped), so this leg
-        # cannot go quiet by the image moving to a tmux that renders raw: a
-        # skip and a pass must not look alike here. FORGECTL_REQUIRE_TMUX does
-        # the same for a missing tmux. The grep then names each test, so a
-        # renamed or deleted test fails the leg too instead of dropping out of
-        # `-run Isolated` unnoticed. It names the pane test as well: that one
-        # builds an unreadable pane through `exec -a` and skips quietly where
-        # the platform reports a different command name, so a skip on this
-        # leg must fail it too. The test log goes to a file and is read back:
-        # a pipe into grep -q would turn a match into a SIGPIPE failure under
-        # pipefail.
+      - name: Check that both Linux jobs passed
         env:
-          FORGECTL_REQUIRE_TMUX: '1'
-          FORGECTL_REQUIRE_ESCAPED_SEPARATOR: '1'
+          TEST_RESULT: ${{ needs.linux-test.result }}
+          VET_RESULT: ${{ needs.linux-vet.result }}
         run: |
-          set -euo pipefail
-          tmux -V
-          go test -v -count=1 -run Isolated ./internal/tmux | tee "$RUNNER_TEMP/tmux-isolated.log"
-          for name in \
-            TestOnlyWindowWithFieldSepIsAnEmptyListingIsolated \
-            TestNeverAttachedUnreadableSessionIsEmptyIsolated \
-            TestWindowWithFieldSepIsCountedIsolated \
-            TestPaneWithFieldSepCommandIsCountedIsolated; do
-            grep -F -- "--- PASS: $name " "$RUNNER_TEMP/tmux-isolated.log" > /dev/null || {
-              echo "::error::$name did not PASS on this leg (skipped, missing, or failed)"
-              exit 1
-            }
-          done
+          echo "linux-test: $TEST_RESULT"
+          echo "linux-vet: $VET_RESULT"
+          [ "$TEST_RESULT" = success ] && [ "$VET_RESULT" = success ]
 
   openspec:
     # openspec/ holds the capability specs and the change proposals (#1305).
@@ -320,13 +327,11 @@ jobs:
           go-version: '1.26'
           check-latest: true
 
-      - name: Install tmux
-        # Same reason as the ubuntu job: the *Isolated tmux-grammar tests skip
-        # themselves without a tmux on PATH. Darwin is also where the socket-path
-        # length constraint isolatedTmux works around actually bites.
+      - name: Install ripgrep
+        # Same reason as the ubuntu job: TestSearchRealRg skips without rg.
         # `brew list ||` keeps the step reentrant: the runner image may already
-        # ship tmux, and `brew install` over a present formula is not reliably
-        # exit 0.
+        # ship ripgrep, and `brew install` over a present formula is not
+        # reliably exit 0.
         #
         # Bounded for the same reason as the ubuntu job's. This one has not been
         # observed hanging, and it gets the bound anyway: a package install over
@@ -334,12 +339,6 @@ jobs:
         # applied only where a hang has already been seen is one that arrives
         # after the outage rather than before it. Higher than ubuntu's because
         # brew genuinely can take longer when the formula is not in the image.
-        timeout-minutes: 5
-        run: brew list tmux || brew install tmux
-
-      - name: Install ripgrep
-        # Same reason as the ubuntu job: TestSearchRealRg skips without rg.
-        # `brew list ||` and the bound follow the tmux step above.
         timeout-minutes: 5
         run: brew list ripgrep || brew install ripgrep
 
@@ -388,7 +387,6 @@ jobs:
         # PASS is the proof this coverage exists. Each FORGECTL_REQUIRE_* makes
         # a missing tool a failure rather than a silent skip.
         env:
-          FORGECTL_REQUIRE_TMUX: '1'
           FORGECTL_REQUIRE_SOPS_INTEGRATION: '1'
           FORGECTL_REQUIRE_RG: '1'
         run: go test -v ./...

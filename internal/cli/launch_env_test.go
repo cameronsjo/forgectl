@@ -21,11 +21,10 @@ func proxyLaunchCfg() config.Config {
 	}}
 }
 
-// TestInjectedWindowEnv_EmitsRemovalsAsEmpty pins the one place the tmux sink
-// deliberately differs from the exec paths. tmux new-window can set a variable
-// and cannot unset one, so a variable the composer wants gone is emitted empty
-// — which still overrides whatever the tmux server has been holding since it
-// started, and which behaves the same for the HTTP clients this exists for.
+// TestInjectedWindowEnv_EmitsRemovalsAsEmpty pins the one place the
+// review sink deliberately differs from the exec paths: a variable the composer
+// wants gone is emitted empty, which overrides an inherited value, and which
+// behaves the same for the HTTP clients this exists for.
 func TestInjectedWindowEnv_EmitsRemovalsAsEmpty(t *testing.T) {
 	entries, err := injectedWindowEnv(proxyLaunchCfg())
 	if err != nil {
@@ -39,10 +38,10 @@ func TestInjectedWindowEnv_EmitsRemovalsAsEmpty(t *testing.T) {
 	}
 	for _, want := range []string{"HTTP_PROXY=", "http_proxy=", "ALL_PROXY=", "all_proxy="} {
 		if !slices.Contains(entries, want) {
-			t.Errorf("entries are missing %q; a stale tmux-server value would survive into the review", want)
+			t.Errorf("entries are missing %q; an inherited value would survive into the review", want)
 		}
 	}
-	// Every entry must be a well-formed assignment, because the tmux boundary
+	// Every entry must be a well-formed assignment, because the review launch
 	// refuses anything else and a refusal here would kill the review.
 	for _, e := range entries {
 		if key, _, found := strings.Cut(e, "="); !found || key == "" {
@@ -57,7 +56,7 @@ func TestInjectedWindowEnv_IsEmptyWithoutAnyInjection(t *testing.T) {
 		t.Fatalf("injectedWindowEnv: %v", err)
 	}
 	if entries != nil {
-		t.Fatalf("entries = %v, want nil so the window keeps inheriting the tmux server env", entries)
+		t.Fatalf("entries = %v, want nil so the review keeps the inherited environment", entries)
 	}
 }
 
@@ -72,9 +71,9 @@ func TestInjectedWindowEnv_CarriesTheRefusal(t *testing.T) {
 	}
 }
 
-// TestInjectedWindowEnv_RefusesCredentialsOnArgv pins the argv sink's own
-// check. Window entries reach tmux as `-e KEY=VAL` arguments, readable by any
-// local user through ps. The launch-profile refusal covers the proxy values;
+// TestInjectedWindowEnv_RefusesCredentialsOnArgv pins the sink's own check.
+// Before reviews moved to herdr-core these entries were command-line arguments,
+// readable by any local user through ps, and the refusal stays. The launch-profile refusal covers the proxy values;
 // this covers every other injected URL, such as a telemetry endpoint.
 func TestInjectedWindowEnv_RefusesCredentialsOnArgv(t *testing.T) {
 	cfg := config.Config{Bench: config.BenchConfig{ //nolint:gosec // G101: a fake credential the refusal must catch

@@ -56,7 +56,7 @@ func newLaunchUsageEvent(harness, model, sessionMode, posture string) launch.Usa
 		SchemaVersion: launch.UsageSchemaVersion,
 		TS:            launch.UsageTimestamp(usageNow()),
 		Event:         launch.UsageEventExecAttempt,
-		Harness:       harness,
+		Harness:       launch.UsageHarness(harness),
 		Model:         model,
 		SessionMode:   sessionMode,
 		Posture:       posture,

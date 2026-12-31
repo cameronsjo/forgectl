@@ -23,6 +23,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/cameronsjo/forgectl/internal/desk"
+	"github.com/cameronsjo/forgectl/internal/desk/ask"
 	"github.com/cameronsjo/forgectl/internal/meta"
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/progstatus"
@@ -165,20 +166,53 @@ func runDeskDashboard(cmd *cobra.Command, deps module.Deps, dirFlag string, fram
 	d.SetRunBy(desk.RunByDashboard)
 	home, _ := deskUserHome() // display only: no home shows the full path
 	ascii := deskNoIcons(cmd, deps)
-	onWaiting, release := newDeskSignal(deps).waitingRow(newProgramStatus())
-	defer release() // the row must not outlive the dashboard
-	return tui.RunDesk(cmd.Context(), d, tui.DeskOptions{Version: meta.Version, Home: home, Theme: deps.Theme, ASCII: ascii, OnWaiting: onWaiting})
+	row := newDeskSignal(deps).statusRow(newProgramStatus(), home)
+	opts := tui.DeskOptions{Version: meta.Version, Home: home, Theme: deps.Theme, ASCII: ascii}
+	// An asks log that cannot be opened is said on the dashboard; the scripts
+	// still show and run.
+	if s, _, err := openAskStore(dirFlag); err != nil {
+		opts.AsksErr = err
+	} else {
+		opts.Asks = s
+	}
+	if row != nil {
+		opts.OnWaiting, opts.OnItemStart, opts.OnItemEnd = row.Waiting, row.ItemStarted, row.ItemEnded
+	}
+	return runDeskWithRow(row, func() error { return deskRunTUI(cmd.Context(), d, opts) })
+}
+
+// deskRunTUI is the dashboard's event loop; a seam for tests.
+var deskRunTUI = tui.RunDesk
+
+// runDeskWithRow runs the dashboard and ends its row however it returns: a
+// crash (a panic the TUI recovered, or one still unwinding) reports the
+// dashboard's own death, and every other return clears the row, so it never
+// outlives the dashboard.
+func runDeskWithRow(row *deskRow, run func() error) (err error) {
+	returned := false
+	defer func() { row.exit(!returned || tui.DeskCrashed(err)) }()
+	err = run()
+	returned = true
+	return err
 }
 
 // runDeskFrame is `desk --frame`: one frame, read through a read-only open, so
 // it creates, chmods and writes nothing. A directory that is not a desk prints
-// a note on stderr and a not-found line, exit 0, as desk status does.
+// a note on stderr and a not-found line, exit 0, as desk status does, unless
+// asks are open there: desk ask makes only asks/, not a queue.
 func runDeskFrame(cmd *cobra.Command, deps module.Deps, dirFlag string) error {
+	dir, err := resolveDeskDir(dirFlag)
+	if err != nil {
+		return err
+	}
+	home, _ := deskUserHome() // display only: no home shows the full path
+	out := deps.Theme.Writer(cmd.OutOrStdout(), os.Environ())
+	opts := tui.DeskFrameOptions{Dir: tui.TildePath(dir, home), Theme: &deps.Theme, ASCII: deskNoIcons(cmd, deps)}
+	opts.Asks, opts.AsksNote = readOpenAsks(dir)
 	d, err := openReadDeskFor(dirFlag, "desk")
 	if errors.Is(err, errNoDesk) {
-		dir, derr := resolveDeskDir(dirFlag)
-		if derr != nil {
-			return derr
+		if len(opts.Asks) > 0 || opts.AsksNote != "" {
+			return writeDeskFrame(out, &desk.Snapshot{}, opts)
 		}
 		if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "note: desk not found at %s; nothing queued (desk add creates it; forgectl config shows desk.dir)\n", safePath(dir)); err != nil {
 			return err
@@ -189,9 +223,18 @@ func runDeskFrame(cmd *cobra.Command, deps module.Deps, dirFlag string) error {
 	if err != nil {
 		return err
 	}
-	defer d.Close()           //nolint:errcheck // read-only
-	home, _ := deskUserHome() // display only: no home shows the full path
-	return printDeskFrame(deps.Theme.Writer(cmd.OutOrStdout(), os.Environ()), d, deps, home, deskNoIcons(cmd, deps))
+	defer d.Close() //nolint:errcheck // read-only
+	return printDeskFrame(out, d, opts)
+}
+
+// readOpenAsks reads the asks log in dir through a read-only open, which
+// creates nothing: the open asks, and what is wrong with the log, or "".
+func readOpenAsks(dir string) ([]ask.Item, string) {
+	s, err := ask.OpenReadOnly(dir, ask.WithClock(deskNow))
+	if err != nil {
+		return nil, "cannot open the asks log: " + safeText(err.Error())
+	}
+	return tui.LoadDeskAsks(s, deskNow())
 }
 
 // deskNoIcons reports whether the desk draws in ASCII: the root's
@@ -201,26 +244,14 @@ func deskNoIcons(cmd *cobra.Command, deps module.Deps) bool {
 	return deps.Cfg.NoIcons || (err == nil && flag)
 }
 
-// printDeskFrame draws one frame the way the dashboard would, sized by
-// $COLUMNS and $LINES. out is the theme's writer, so NO_COLOR and a pipe
-// both drop the colour.
-func printDeskFrame(out io.Writer, d *desk.Desk, deps module.Deps, home string, ascii bool) error {
+// printDeskFrame draws one frame of d the way the dashboard would. out is
+// the theme's writer, so NO_COLOR and a pipe both drop the colour.
+func printDeskFrame(out io.Writer, d *desk.Desk, opts tui.DeskFrameOptions) error {
 	snap, err := d.Scan()
 	if err != nil {
 		return err
 	}
-	opts := tui.DeskFrameOptions{
-		Version: meta.Version,
-		Dir:     tui.TildePath(d.Path(), home),
-		Steps:   map[string][]desk.StepStatus{},
-		Records: map[string][]byte{},
-		ASCII:   ascii,
-	}
-	if h, err := os.Hostname(); err == nil {
-		opts.Host = h
-	}
-	th := deps.Theme
-	opts.Theme = &th
+	opts.Steps, opts.Records = map[string][]desk.StepStatus{}, map[string][]byte{}
 	for _, it := range snap.Running {
 		if data, _, err := d.Record(it.Name); err == nil {
 			opts.Records[it.Name] = data
@@ -234,10 +265,15 @@ func printDeskFrame(out io.Writer, d *desk.Desk, deps module.Deps, home string, 
 	tails, failSteps := tui.LoadDeskFailures(d, snap, deskNow())
 	opts.FailTails = tails
 	maps.Copy(opts.Steps, failSteps)
+	return writeDeskFrame(out, snap, opts)
+}
+
+// writeDeskFrame prints one frame sized by $COLUMNS and $LINES.
+func writeDeskFrame(out io.Writer, snap *desk.Snapshot, opts tui.DeskFrameOptions) error {
 	width := envSize("COLUMNS", deskFrameWidth)
 	height := envSize("LINES", deskFrameHeight)
 	frame := tui.RenderDeskFrame(snap, width, height, deskNow(), opts)
-	_, err = io.WriteString(out, frame+"\n")
+	_, err := io.WriteString(out, frame+"\n")
 	return err
 }
 
@@ -265,6 +301,9 @@ type deskAddJSON struct {
 	// "failed" (see warnings), or "none-enabled" (no signal can go out, so
 	// none was sent and the item is not marked signalled).
 	Signal string `json:"signal"`
+	// Watch is the desk watch command to run in the background, set only
+	// with --watch.
+	Watch string `json:"watch,omitempty"`
 }
 
 // The values of deskAddJSON.Signal.
@@ -293,6 +332,13 @@ func deskSignalState(signalNow bool, failures int, enabled bool) string {
 func runDeskAdd(cmd *cobra.Command, deps module.Deps, dirFlag, file string, o deskAddOpts) error {
 	if err := checkAddFlags(file, o); err != nil {
 		return err
+	}
+	// The watch= line must name the same desk; a --dir that cannot be
+	// written as one shell word is refused before anything is queued.
+	if o.watch {
+		if _, err := deskWatchDirWords(dirFlag); err != nil {
+			return deskUsage("desk add: --dir %w, so a watch= line could not name it", err)
+		}
 	}
 	src := file
 	if file == "-" {
@@ -373,9 +419,15 @@ func runDeskAdd(cmd *cobra.Command, deps module.Deps, dirFlag, file string, o de
 			warnings = append(warnings, "could not record that the operator was signalled: "+termsafe.SafeLineMax(err.Error(), deskWhatCols))
 		}
 	}
+	watch := ""
+	if o.watch {
+		// Checked before the add, so it cannot fail here.
+		dirWords, _ := deskWatchDirWords(dirFlag)
+		watch = "forgectl desk watch " + a.Name + " --deadline 0" + dirWords
+	}
 	out := cmd.OutOrStdout()
 	if o.asJSON {
-		return writeJSON(out, deskAddJSON{Name: a.Name, Kind: string(a.Kind), SHA256: a.SHA256, Path: a.Path, Warnings: warnings, Duplicate: duplicate, Signal: signal})
+		return writeJSON(out, deskAddJSON{Name: a.Name, Kind: string(a.Kind), SHA256: a.SHA256, Path: a.Path, Warnings: warnings, Duplicate: duplicate, Signal: signal, Watch: watch})
 	}
 	ew := &stickyWriter{w: cmd.ErrOrStderr()}
 	for _, w := range warnings {
@@ -383,6 +435,9 @@ func runDeskAdd(cmd *cobra.Command, deps module.Deps, dirFlag, file string, o de
 	}
 	w := &stickyWriter{w: out}
 	w.printf("name=%s\nkind=%s\nsha256=%s\nduplicate=%t\n", a.Name, a.Kind, a.SHA256, duplicate)
+	if watch != "" {
+		w.printf("watch=%s\n", watch)
+	}
 	if duplicate {
 		switch {
 		case !signalNow:
@@ -706,15 +761,15 @@ func runDeskStatus(cmd *cobra.Command, deps module.Deps, dirFlag, name string, a
 		return err
 	}
 	defer d.Close() //nolint:errcheck // Scan's own writes are synced
-	snap, err := d.Scan()
-	if err != nil {
-		return err
-	}
 	now := deskNow().UTC()
 	out := cmd.OutOrStdout()
 	if name != "" {
-		name = resolveName(name, func(n string) bool { return snapshotHasItem(snap, n) })
-		return printDeskDetail(out, d, snap, name, now, asJSON, withScript)
+		name = resolveName(name, d.HasItem)
+		return printDeskItemDetail(out, d, name, now, asJSON, withScript)
+	}
+	snap, err := d.Scan()
+	if err != nil {
+		return err
 	}
 	if asJSON {
 		return writeJSON(out, deskStatusJSON{
@@ -864,6 +919,11 @@ func deskDetail(d *desk.Desk, snap *desk.Snapshot, name string, now time.Time, w
 	if !ok {
 		return deskDetailJSON{}, deskNotFound("desk status", "item", name, "waiting", waitingNames(d))
 	}
+	return deskDetailForItem(d, it, now, withScript, false), nil
+}
+
+func deskDetailForItem(d *desk.Desk, it desk.Item, now time.Time, withScript, freshContent bool) deskDetailJSON {
+	name := it.Name
 	events, eventsExist, _ := detailEvents(d, it)
 	res := deskDetailJSON{
 		Item: itemView(it, now), Log: d.LogPath(name), Events: events, EventsExists: eventsExist,
@@ -873,29 +933,34 @@ func deskDetail(d *desk.Desk, snap *desk.Snapshot, name string, now time.Time, w
 		},
 	}
 	var script []byte
+	var scriptSum string
 	readScript := false
 	switch it.State {
 	case desk.StateWaiting, desk.StateHeld, desk.StateRefused:
 		// The hash compared is the one in the meta on disk: a read-only scan
 		// hashes a hand-dropped item in memory, but until a writing verb
 		// records it there is no queued hash to match.
-		info, ierr := d.PendingItem(name)
-		if data, err := d.PendingBytes(name); err == nil {
-			script, readScript = data, true
-			if ierr == nil && info.InPending && info.HasMeta && info.Meta.SHA256 != "" {
-				res.HashMatches = new(desk.SHA256Hex(data) == info.Meta.SHA256)
+		if freshContent && it.Content != nil && it.Meta.SHA256 != "" {
+			script, scriptSum, readScript = it.Content, it.Meta.SHA256, true
+		} else if data, err := d.PendingBytes(name); err == nil {
+			script, scriptSum, readScript = data, desk.SHA256Hex(data), true
+		}
+		if readScript {
+			if metaSHA, ok := d.PendingMetaSHA(name); ok {
+				res.HashMatches = new(scriptSum == metaSHA)
 			}
 		}
 	default:
 		if data, _, err := d.Record(name); err == nil {
-			res.Record = &deskRecordDigest{SHA256: desk.SHA256Hex(data), Bytes: len(data)}
+			sum := desk.SHA256Hex(data)
+			res.Record = &deskRecordDigest{SHA256: sum, Bytes: len(data)}
 			if it.State == desk.StateRunning || it.State == desk.StateLost || it.State == desk.StateDone {
-				script, readScript = data, true
+				script, scriptSum, readScript = data, sum, true
 			}
 		}
 	}
 	if readScript {
-		res.ScriptSHA256 = new(desk.SHA256Hex(script))
+		res.ScriptSHA256 = new(scriptSum)
 		res.ScriptUTF8 = new(utf8.Valid(script))
 		res.ScriptHiddenRunes = new(hiddenRunes(script))
 		if withScript {
@@ -925,7 +990,7 @@ func deskDetail(d *desk.Desk, snap *desk.Snapshot, name string, now time.Time, w
 	if res.Steps == nil {
 		res.Steps = []deskStepJSON{}
 	}
-	return res, nil
+	return res
 }
 
 // hiddenRunes counts the characters in data that termsafe classes as
@@ -955,15 +1020,30 @@ func trimToRuneStart(b []byte) []byte {
 	return b
 }
 
+func printDeskItemDetail(out io.Writer, d *desk.Desk, name string, now time.Time, asJSON, withScript bool) error {
+	it, ok, err := d.Item(name)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return deskNotFound("desk status", "item", name, "waiting", waitingNames(d))
+	}
+	return writeDeskDetail(out, d, it, deskDetailForItem(d, it, now, withScript, true), asJSON)
+}
+
 func printDeskDetail(out io.Writer, d *desk.Desk, snap *desk.Snapshot, name string, now time.Time, asJSON, withScript bool) error {
 	res, err := deskDetail(d, snap, name, now, withScript)
 	if err != nil {
 		return err
 	}
+	it, _ := findItem(snap, name)
+	return writeDeskDetail(out, d, it, res, asJSON)
+}
+
+func writeDeskDetail(out io.Writer, d *desk.Desk, it desk.Item, res deskDetailJSON, asJSON bool) error {
 	if asJSON {
 		return writeJSON(out, res)
 	}
-	it, _ := findItem(snap, name)
 	_, _, showEvents := detailEvents(d, it)
 	v := res.Item
 	w := &stickyWriter{w: out}
@@ -993,6 +1073,16 @@ func printDeskDetail(out io.Writer, d *desk.Desk, snap *desk.Snapshot, name stri
 	} else if v.State == string(desk.StateDone) {
 		kv("exit", "none recorded")
 	}
+	// state is done whatever the exit was; the shared status says whether it
+	// failed, as the dashboard does (forgectl#1095). Same words as --json's
+	// work object.
+	for _, f := range []struct{ k, v string }{
+		{"work_status", string(v.Work.Status)}, {"work_on", string(v.Work.On)}, {"work_reason", v.Work.Reason},
+	} {
+		if f.v != "" {
+			kv(f.k, f.v)
+		}
+	}
 	if v.Stale {
 		kv("stale", "true")
 	}
@@ -1012,6 +1102,9 @@ func printDeskDetail(out io.Writer, d *desk.Desk, snap *desk.Snapshot, name stri
 	}
 	if showEvents {
 		kv("events", safeText(res.Events))
+		if !res.EventsExists {
+			kv("events_exists", "false")
+		}
 	}
 	if res.Summary != nil {
 		s := res.Summary
@@ -1074,7 +1167,7 @@ func stepView(r desk.StepStatus) deskStepJSON {
 	return s
 }
 
-func runDeskWatch(cmd *cobra.Command, deps module.Deps, dirFlag, name string, deadline, skip int) (retErr error) {
+func runDeskWatch(cmd *cobra.Command, deps module.Deps, dirFlag, name string, deadline, skip int, asJSON bool) (retErr error) {
 	if err := checkDeskName(name); err != nil {
 		return err
 	}
@@ -1095,6 +1188,7 @@ func runDeskWatch(cmd *cobra.Command, deps module.Deps, dirFlag, name string, de
 	}
 	defer d.Close() //nolint:errcheck // read side
 	name = resolveDeskName(d, name)
+	keepZero := deadline == 0
 	deadline = deskWatchDeadline(deadline)
 	ctx, watchCtx, stopWatch, release := deskFollowContexts(cmd.Context(), deadline)
 	defer release()
@@ -1104,7 +1198,13 @@ func runDeskWatch(cmd *cobra.Command, deps module.Deps, dirFlag, name string, de
 	// re-raise handler is installed here (it would race the resume= line).
 	status := newProgramStatus()
 	finished := false // false at the deferred report means a panic is unwinding
-	defer func() { reportDeskWatchOutcome(status, name, retErr, finished) }()
+	var cause error   // what a --json exit hides: its error carries only the code
+	defer func() {
+		if cause == nil {
+			cause = retErr
+		}
+		reportDeskWatchOutcome(status, name, cause, finished)
+	}()
 	var rc *int
 	printed := 0
 	emit := func(line string) {
@@ -1112,7 +1212,9 @@ func runDeskWatch(cmd *cobra.Command, deps module.Deps, dirFlag, name string, de
 		if w.err != nil {
 			return
 		}
-		w.printf("%s\n", safeText(line))
+		if !asJSON {
+			w.printf("%s\n", safeText(line))
+		}
 		if w.err != nil {
 			// Nobody is reading: stop now rather than watch a run for no one.
 			stopWatch()
@@ -1125,26 +1227,42 @@ func runDeskWatch(cmd *cobra.Command, deps module.Deps, dirFlag, name string, de
 	}
 	state, seen, err := d.WatchNotify(watchCtx, name, skip, deskWatchInterval, emit, func(st desk.WatchState) { reportDeskWatchState(status, name, st) })
 	stopped := deskFollowStopped(ctx, err)
+	// Under --json the verdict goes on stdout and err only sets the exit code.
+	verdict := func(outcome string, rc *int, err error) error {
+		if !asJSON {
+			return err
+		}
+		cause = err
+		return reportDeskWatchJSON(cmd, dirFlag, name, outcome, rc, watchResume(name, seen, deadline, keepZero, dirFlag)+" --json", err)
+	}
 	switch {
 	case w.err != nil:
 		// stdout is gone, so the resume point goes in the error, on stderr.
-		return deskStdoutClosed("desk watch", w.err, watchResume(name, skip+printed, deadline, dirFlag))
+		return deskStdoutClosed("desk watch", w.err, watchResume(name, skip+printed, deadline, keepZero, dirFlag))
 	case stopped == deskFollowDeadline:
-		w.printf("resume=%s\n", watchResume(name, seen, deadline, dirFlag))
-		return WithExitCode(fmt.Errorf("desk watch: %s did not finish within %ds", name, deadline), deskExitTempFail)
+		if !asJSON {
+			w.printf("resume=%s\n", watchResume(name, seen, deadline, keepZero, dirFlag))
+		}
+		return verdict(deskRunRunning, nil, WithExitCode(fmt.Errorf("desk watch: %s did not finish within %ds", name, deadline), deskExitTempFail))
+	case stopped == deskFollowInterrupted && asJSON:
+		cause = fmt.Errorf("desk watch: interrupted while watching %s", name)
+		return writeDeskRunFailure(cmd, deskRunFailureJSON{
+			Error: cause.Error(), Code: jsonCodeFailed,
+			Resume: watchResume(name, seen, deadline, keepZero, dirFlag) + " --json",
+		}, deskExitInterrupted)
 	case stopped == deskFollowInterrupted:
-		w.printf("resume=%s\n", watchResume(name, seen, deadline, dirFlag))
+		w.printf("resume=%s\n", watchResume(name, seen, deadline, keepZero, dirFlag))
 		return WithExitCode(fmt.Errorf("desk watch: interrupted while watching %s", name), deskExitInterrupted)
 	case errors.Is(err, desk.ErrNotFound):
-		return deskNotFound("desk watch", "item", name, "waiting", waitingNames(d))
+		return verdict(deskRunNotFound, nil, deskNotFound("desk watch", "item", name, "waiting", waitingNames(d)))
 	case err != nil:
 		return err
 	}
 	switch state {
 	case desk.WatchLost:
-		return fmt.Errorf("desk watch: %s is lost: its supervisor is gone with no RUN-END (clear it with forgectl desk skip %s --reason <why>)", name, name)
+		return verdict(deskRunLost, nil, fmt.Errorf("desk watch: %s is lost: its supervisor is gone with no RUN-END (clear it with forgectl desk skip %s --reason <why>)", name, name))
 	case desk.WatchSkipped:
-		return fmt.Errorf("desk watch: %s was skipped and will not run", name)
+		return verdict(deskRunSkipped, nil, fmt.Errorf("desk watch: %s was skipped and will not run", name))
 	case desk.WatchEnded:
 	default:
 		return fmt.Errorf("desk watch: %s stopped in state %s", name, state)
@@ -1162,12 +1280,37 @@ func runDeskWatch(cmd *cobra.Command, deps module.Deps, dirFlag, name string, de
 	}
 	switch {
 	case rc == nil:
-		return fmt.Errorf("desk watch: %s finished with no exit recorded", name)
+		return verdict(deskRunFinished, nil, fmt.Errorf("desk watch: %s finished with no exit recorded", name))
 	case *rc != 0:
-		return fmt.Errorf("desk watch: %s finished with exit %d", name, *rc)
+		return verdict(deskRunFinished, rc, fmt.Errorf("desk watch: %s finished with exit %d", name, *rc))
+	}
+	if err := verdict(deskRunFinished, rc, nil); err != nil {
+		return err
 	}
 	finished = true
 	return nil
+}
+
+// reportDeskWatchJSON prints a stopped watch as desk run's verdict object and
+// returns watchErr's exit code with nothing rendered after it. resume is the
+// command that picks the watch up again; the verdict carries it only for
+// deskRunRunning.
+func reportDeskWatchJSON(cmd *cobra.Command, dirFlag, name, outcome string, rc *int, resume string, watchErr error) error {
+	out := deskRunVerdictJSON{Outcome: outcome, RC: rc}
+	if outcome == deskRunRunning {
+		out.Resume = resume
+	}
+	if outcome != deskRunNotFound {
+		if det, ok := deskRunDetail(dirFlag, name); ok {
+			out.Detail = &det
+		}
+	}
+	if err := writeJSON(cmd.OutOrStdout(), out); err != nil {
+		return writeDeskRunFailure(cmd, deskRunFailureJSON{
+			Error: fmt.Sprintf("desk watch: stdout closed (%v)", err), Code: jsonCodeFailed, Resume: resume,
+		}, deskExitBrokenPipe)
+	}
+	return jsonVerdict(watchErr, true)
 }
 
 // deskWatchDeadline applies desk watch's rule to a --deadline that was not
@@ -1298,12 +1441,40 @@ func runEndRC(line string) (int, bool) {
 	return 0, false
 }
 
-// watchResume is the command that picks a watch up after seen lines.
-func watchResume(name string, seen, deadline int, dirFlag string) string {
-	s := fmt.Sprintf("forgectl desk watch %s --skip %d", name, seen)
-	if deadline > 0 {
-		s += " --deadline " + strconv.Itoa(deadline)
+// deskWatchDirWords is " --dir <quoted>" for a watch command printed by add
+// or ask --watch, so it names the same desk, or "" with no --dir. It fails
+// when the desk dir cannot be written as one shell word.
+func deskWatchDirWords(dirFlag string) (string, error) {
+	if dirFlag == "" {
+		return "", nil
 	}
+	dir, err := resolveDeskDir(dirFlag)
+	if err != nil {
+		return "", err
+	}
+	q, err := shellQuote(dir)
+	if err != nil {
+		return "", err
+	}
+	return " --dir " + q, nil
+}
+
+// resumeDeadlineWords is the --deadline a resume= line carries: the deadline
+// when one applied, and --deadline 0 when the watch was given --deadline 0
+// (keepZero), so a resumed watch with no terminal does not fall back to the
+// default bound.
+func resumeDeadlineWords(deadline int, keepZero bool) string {
+	if deadline > 0 || (deadline == 0 && keepZero) {
+		return " --deadline " + strconv.Itoa(deadline)
+	}
+	return ""
+}
+
+// watchResume is the command that picks a watch up after seen lines.
+// keepZero: the watch was given --deadline 0, and the resumed one keeps it.
+func watchResume(name string, seen, deadline int, keepZero bool, dirFlag string) string {
+	s := fmt.Sprintf("forgectl desk watch %s --skip %d", name, seen)
+	s += resumeDeadlineWords(deadline, keepZero)
 	if dirFlag != "" {
 		// runDeskWatch refused a --dir that cannot be quoted before it
 		// started, so neither step fails here.

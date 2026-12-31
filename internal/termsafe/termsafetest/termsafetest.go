@@ -1,9 +1,8 @@
 // Package termsafetest holds the terminal-inertness contract that every
 // output-boundary test asserts, in one place.
 //
-// Three packages render text forgectl did not compose — internal/tmux assembles
-// the session tree, internal/cli prints the listing tables, internal/tui draws
-// the screens — and each needs the same two things: a hostile fixture, and an
+// Several packages render text forgectl did not compose — internal/cli prints
+// the listing tables, internal/tui draws the screens — and each needs the same two things: a hostile fixture, and an
 // assertion that nothing unsafe reached the output. Spelled once here, they
 // cannot drift into three subtly different notions of "safe", which is the
 // failure this whole boundary exists to prevent.

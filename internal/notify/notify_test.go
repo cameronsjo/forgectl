@@ -21,6 +21,7 @@ package notify
 //   [x] A terminal-notifier that hangs to its deadline leaves osascript time
 //       inside the caller's deadline
 //   [x] A value starting with a plist delimiter is escaped
+//   [x] herdr-app: see herdrapp_test.go
 // Client.Remove
 //   [x] Runs -remove with the group; nothing without terminal-notifier or
 //       for an invalid group
@@ -62,8 +63,20 @@ func osascriptOnly(fake exec.Runner, extra ...Option) *Client {
 	return New(fake, opts...)
 }
 
+// oldApp answers `herdr-app commands` with a list that has no app.notify,
+// unrecorded, and passes every other call on. It is the herdr-app of every
+// test about the senders after it; herdrapp_test.go covers one that has it.
+type oldApp struct{ exec.Runner }
+
+func (o oldApp) Run(ctx context.Context, name string, args ...string) (string, error) {
+	if name == appPath && len(args) == 1 && args[0] == "commands" {
+		return `[{"name":"app.help","args":[],"about":""}]`, nil
+	}
+	return o.Runner.Run(ctx, name, args...)
+}
+
 func withTN(fake exec.Runner, found map[string]string) *Client {
-	return New(fake, WithGOOS("darwin"), WithLookPath(look(found)),
+	return New(oldApp{fake}, WithGOOS("darwin"), WithLookPath(look(found)),
 		WithExecutable(func() (string, error) { return selfPath, nil }))
 }
 

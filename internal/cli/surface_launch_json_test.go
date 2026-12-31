@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -164,48 +163,4 @@ func TestFailedWorkerLaunchShowsNoName(t *testing.T) {
 	if called {
 		t.Error("a failed launch showed a name")
 	}
-}
-
-// list reads present workers' terminal_ids after the probes, each under its
-// own deadline, and stops at the first failed read.
-func TestFillTerminalIDs(t *testing.T) {
-	encoded, err := testHerdrRef(t).MarshalJSON()
-	if err != nil {
-		t.Fatal(err)
-	}
-	rows := []worker.Row{{Name: "a", Ref: encoded}, {Name: "b", Ref: encoded}, {Name: "c", Ref: encoded}, {Name: "d", Ref: encoded}}
-	out := []listRow{{State: workerPresent}, {State: workerGone}, {State: workerPresent}, {State: workerPresent}}
-	reader := &scriptedTerminals{replies: []error{nil, errors.New("timed out"), nil}}
-	fillTerminalIDs(t.Context(), reader, rows, out)
-	if out[0].TerminalID != "term-1" || out[1].TerminalID != "" || out[2].TerminalID != "" || out[3].TerminalID != "" {
-		t.Errorf("terminal ids = %q %q %q %q, want only the first", out[0].TerminalID, out[1].TerminalID, out[2].TerminalID, out[3].TerminalID)
-	}
-	if reader.calls != 2 {
-		t.Errorf("reads = %d, want 2 (the gone row skipped, nothing after the failure)", reader.calls)
-	}
-	if !reader.hadDeadline {
-		t.Error("a terminal read had no deadline of its own")
-	}
-	// An undecodable reference is a failed read, never a herdr call.
-	out = []listRow{{State: workerPresent}}
-	reader = &scriptedTerminals{}
-	fillTerminalIDs(t.Context(), reader, []worker.Row{{Name: "a", Ref: []byte(`{}`)}}, out)
-	if reader.calls != 0 || out[0].TerminalID != "" {
-		t.Errorf("undecodable ref: calls %d, id %q", reader.calls, out[0].TerminalID)
-	}
-}
-
-type scriptedTerminals struct {
-	replies     []error
-	calls       int
-	hadDeadline bool
-}
-
-func (s *scriptedTerminals) TerminalID(ctx context.Context, _ backend.Ref) (string, error) {
-	s.calls++
-	_, s.hadDeadline = ctx.Deadline()
-	if s.calls <= len(s.replies) && s.replies[s.calls-1] != nil {
-		return "", s.replies[s.calls-1]
-	}
-	return "term-" + strconv.Itoa(s.calls), nil
 }

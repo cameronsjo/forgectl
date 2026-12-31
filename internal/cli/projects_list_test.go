@@ -706,3 +706,43 @@ func TestProjectRowsJSON_RepeatsLocalPathInSnakeCase(t *testing.T) {
 		t.Errorf("ssh_url present with no sshUrl: %v", got[0])
 	}
 }
+
+// TestListCmd_JSONFailureIsOneObject (forgectl#1150): under --json a failed
+// list writes one object and nothing before it. The notes, and the line that
+// names a non-default GitHub host, travel in its error text.
+func TestListCmd_JSONFailureIsOneObject(t *testing.T) {
+	down := func(string, []string) (string, error) { return "", errors.New("down") }
+	for _, tt := range []struct {
+		name string
+		run  func(string, []string) (string, error)
+		root string // PROJECTS_DIR, when not the fixture's empty one
+		args []string
+		want []string
+	}{
+		{"every source failed", down, filepath.Join(t.TempDir(), "absent"), nil,
+			[]string{"no project source could be read", "github host: ghe.example.test", "projects directory not found"}},
+		{"unknown --host on a partial inventory", degradedGitHubRunFunc, "", []string{"--host", "bogus"},
+			[]string{"unknown --host", "query failed"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			isolateJSONContractEnv(t)
+			root := tt.root
+			if root == "" {
+				root = t.TempDir()
+			}
+			t.Setenv("PROJECTS_DIR", root)
+			client := projects.New(&exec.FakeRunner{RunFunc: tt.run}, projects.WithGitHubHost("ghe.example.test"))
+			args := append([]string{"list", "--json"}, tt.args...)
+			stdout, stderr, err := runJSONThroughFang(t, wrapJSONRoot(newProjectsListCmd(client)), args...)
+			if ExitCode(err) != 1 || stdout != "" {
+				t.Fatalf("exit = %d, stdout = %q; want 1 and empty", ExitCode(err), stdout)
+			}
+			msg, _ := decodeOneStderrObject(t, stderr)["error"].(string)
+			for _, w := range tt.want {
+				if !strings.Contains(msg, w) {
+					t.Errorf("error = %q, want it to contain %q", msg, w)
+				}
+			}
+		})
+	}
+}

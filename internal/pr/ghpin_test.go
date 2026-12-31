@@ -87,7 +87,7 @@ func TestLaunch_EnterprisePRWindowIsPinned(t *testing.T) {
 	fake := successfulLaunchRunner()
 	c := New(fake,
 		WithSessionsDir(os.TempDir()),
-		WithTmuxSession("forgectl"),
+		withRunnerHost(),
 		WithWindowEnv(func() ([]string, error) {
 			return []string{"HTTPS_PROXY=http://sentinel.example:8080"}, nil
 		}),
@@ -127,7 +127,7 @@ func TestLaunchCodex_EnterprisePRWindowIsPinned(t *testing.T) {
 	t.Setenv("FORGECTL_CODEX_BIN", fakeHarnessBin(t, "codex"))
 
 	fake := successfulLaunchRunner()
-	c := New(fake, WithSessionsDir(os.TempDir()), WithTmuxSession("forgectl"))
+	c := New(fake, WithSessionsDir(os.TempDir()), withRunnerHost())
 	sess := Session{
 		Ref:       Ref{Host: "ghe.corp.example", Owner: "base", Repo: "r", Number: 42},
 		Workspace: fakeWorkspace(t),

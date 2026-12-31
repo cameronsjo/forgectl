@@ -56,25 +56,15 @@ type NotificationResult struct {
 const ReasonRateLimited = "rate_limited"
 
 // Err is the failure for a notification herdr did not show, or nil. The
-// desk's signal and the drain's needs-you read a result through it, so both
-// treat the reasons alike (the desk TUI's own reminder ignores the result). rate_limited is not a failure: herdr
-// showed another notification moments ago, so the operator was alerted, and
-// a burst of signals must not read as a burst of errors. [NotificationResult.Note]
-// names it instead.
+// desk's signal reads a result through it (the desk TUI's own reminder
+// ignores the result). rate_limited is not a failure: herdr showed another
+// notification moments ago, so the operator was alerted, and a burst of
+// signals must not read as a burst of errors.
 func (r NotificationResult) Err() error {
 	if r.Shown || r.Reason == ReasonRateLimited {
 		return nil
 	}
 	return fmt.Errorf("herdr did not show the notification: %s", r.Reason)
-}
-
-// Note is a remark on a result that is not a failure, or "": a rate-limited
-// notification was not shown, but another one was moments ago.
-func (r NotificationResult) Note() string {
-	if !r.Shown && r.Reason == ReasonRateLimited {
-		return "herdr did not show it: rate_limited (it showed another notification moments ago)"
-	}
-	return ""
 }
 
 // NotificationArgs is the argv, after the binary and any --session pin, of

@@ -1,6 +1,7 @@
 # 0005 — Module architecture: internal compile-time modules with two extension planes
 
 - **Status:** Accepted (2026-07-11)
+- **Superseded in part** (2026-12-22): the `tmux` module, its session jumper and its hub row are removed, so what this ADR says about them is history. The module architecture and the hub stand.
 - **Context:** forgectl grew to 16 top-level command groups (~63 commands) wired by hand.
   Related: 0001–0004 (workflow DSL); docs/plans/2026-07-11-module-architecture.md.
 

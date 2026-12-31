@@ -8,8 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -111,17 +113,44 @@ func checkDeskName(name string) error {
 	return nil
 }
 
-func newDeskCmd(deps module.Deps) *cobra.Command {
-	var dir string
-	var frame bool
-	cmd := &cobra.Command{
-		Use:   "desk",
-		Short: "Operator queue: scripts Claude stages for you to approve",
-		Long: `desk is a queue of scripts Claude will not run itself. Claude stages an item
+var deskKeysHelp = sync.OnceValue(func() string {
+	return tui.DeskKeysHelp(deskHelpWidth)
+})
+
+type deskHelpFlagValue struct {
+	val    bool
+	onHelp func()
+}
+
+func (b *deskHelpFlagValue) String() string {
+	if b.val {
+		return "true"
+	}
+	return "false"
+}
+
+func (b *deskHelpFlagValue) Set(s string) error {
+	v, err := strconv.ParseBool(s)
+	if err != nil {
+		return err
+	}
+	b.val = v
+	if v && b.onHelp != nil {
+		b.onHelp()
+	}
+	return nil
+}
+
+func (b *deskHelpFlagValue) Type() string     { return "bool" }
+func (b *deskHelpFlagValue) IsBoolFlag() bool { return true }
+
+func deskLongText(keys string) string {
+	return `desk is a queue of scripts Claude will not run itself. Claude stages an item
 with ` + "`desk add`" + `; you read it on the dashboard, check its short sha256
 against the one Claude reported, and press y to run it, or s to skip it. Each
 item's sha256 is fixed when it is queued, and an item whose bytes change
-afterwards is skipped as "changed" instead of run.
+afterwards is skipped as "changed" instead of run. The dashboard also lists the
+open asks agents left you and answers them (d done, r reply, l link, s snooze).
 
   forgectl desk                  the dashboard (needs a terminal)
   forgectl desk --frame          one frame to stdout, sized by $COLUMNS/$LINES
@@ -140,8 +169,8 @@ afterwards is skipped as "changed" instead of run.
   forgectl desk respond ID KIND  answer an ask: done, reply TEXT, link URL, snooze DUR
   forgectl desk watch --responses [ID]
                                  block until an ask is answered (JSON lines)
-  forgectl desk ui               asks and scripts in one live TUI; answer with d r l s
-  forgectl desk serve            the same as a local web page (phone via tailscale serve)
+  forgectl desk ui               another name for the dashboard
+  forgectl desk serve            asks as a local web page (phone via tailscale serve)
   forgectl desk layout           herdr split: Claude left, the desk right
   forgectl desk prune            delete done/ and skipped/ entries older than N days
 
@@ -156,18 +185,40 @@ over ssh, so one always-on machine holds every machine's asks. Scripts, the
 dashboard, ui and serve stay on this machine. See docs/commands/desk.md.
 
 Dashboard keys (? lists them; in the run view, ? lists its own):
-` + tui.DeskKeysHelp(deskHelpWidth) + `
+` + keys + `
 
 The desk defends against accidents (an item edited after it was queued, an item
 run twice, hostile text in a header); it does not defend against another
 process of yours pressing keys or editing files. The hash covers the item's own
-bytes, not anything the script sources, calls or downloads.`,
+bytes, not anything the script sources, calls or downloads.`
+}
+
+func isDeskHelpArg(a string) bool {
+	return a == "help" || a == "--help" || a == "-h"
+}
+
+func newDeskCmd(deps module.Deps) *cobra.Command {
+	var dir string
+	var frame bool
+	initialKeys := ""
+	if slices.ContainsFunc(processArgs(), isDeskHelpArg) || slices.ContainsFunc(buildRootArgs, isDeskHelpArg) {
+		initialKeys = deskKeysHelp()
+	}
+	cmd := &cobra.Command{
+		Use:          "desk",
+		Short:        "Operator queue: scripts Claude stages for you to approve",
+		Long:         deskLongText(initialKeys),
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runDeskDashboard(cmd, deps, dir, frame)
 		},
 	}
+	helpFlag := cmd.Flags().VarPF(&deskHelpFlagValue{onHelp: func() {
+		cmd.Long = deskLongText(deskKeysHelp())
+	}}, "help", "h", "help for desk")
+	helpFlag.NoOptDefVal = "true"
+	_ = cmd.Flags().SetAnnotation("help", cobra.FlagSetByCobraAnnotation, []string{"true"})
 	cmd.PersistentFlags().StringVar(&dir, "dir", "", "desk directory (default: $DESK_DIR, $CLAUDE_DESK_DIR, then the XDG state dir)")
 	cmd.Flags().BoolVar(&frame, "frame", false, "print one frame to stdout and exit; size from $COLUMNS and $LINES (default 80x40)")
 	cmd.AddCommand(
@@ -201,6 +252,9 @@ type deskAddOpts struct {
 	after []string
 	// allowDuplicate queues the item even when an identical one is waiting.
 	allowDuplicate bool
+	// watch prints the watch= line: the desk watch command, with --deadline
+	// 0, that follows the item until its run ends.
+	watch bool
 }
 
 func newDeskAddCmd(dir *string, deps module.Deps) *cobra.Command {
@@ -210,11 +264,10 @@ func newDeskAddCmd(dir *string, deps module.Deps) *cobra.Command {
 		Short: "Queue a script (.sh) or batch manifest (.manifest) for the operator",
 		Long: `add copies FILE into pending/ as the next NN-<name>, with "# WHAT:" and
 "# WHY:" header lines inserted (after a shebang), and fixes its sha256. It
-prints name=, kind= and sha256= lines. Report the name and the sha256 to the
-operator: the dashboard's focus panel shows the selected item's first 12 hex
+prints name=, kind=, sha256= and duplicate= lines, and watch= with --watch.
+Report the name and the sha256 to the operator: the dashboard's focus panel shows the selected item's first 12 hex
 characters ("17 merge-1201 · sha256 3f1a9c0d2b7e · unchanged since queued
-12m ago") for the operator to match before pressing y; a, which runs several
-items, asks first and lists each with its full hash.
+12m ago") for the operator to match before pressing y.
 
 --what and --why are one line of plain text each: a control character
 (newline, CR, ESC, C1) or a bidi control exits 2. The file must not already
@@ -269,10 +322,18 @@ A retry after a timeout therefore finds the first attempt and does not leave
 it unannounced. An item that is running, done or skipped does not count: it is
 queued again. --allow-duplicate queues another anyway.
 
+--watch adds a last line, watch=forgectl desk watch NAME --deadline 0 (with
+--dir when one was given), and a "watch" field under --json. Run that command
+in the background to hear when the run ends: --deadline 0 turns off the
+` + strconv.Itoa(deskWatchDefaultDeadline) + `-second bound a watch without a terminal otherwise gets, so
+it waits however long the operator takes to approve, and exits 0 when the
+run ends with rc=0, or 1 when it ends with another rc, is lost or is skipped.
+
 Exit codes: 0 queued, or already waiting (duplicate); 1 refused (unreadable or
 non-regular file, bad manifest, no free number); 2 usage (missing, empty or
 unsafe --what/--why, a bad --name).`,
 		Example: `  forgectl desk add ./merge-1201.sh --what "Merge PR 1201 once green" --why "You own merges"
+  forgectl desk add ./merge-1201.sh --what "Merge PR 1201 once green" --why "You own merges" --watch
   printf 'echo hi\n' | forgectl desk add - --name hi.sh --what "Say hi" --why "A test"`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -286,6 +347,7 @@ unsafe --what/--why, a bad --name).`,
 	cmd.Flags().StringSliceVar(&o.after, "after", nil, "run only after this item (NN-name) has finished with exit 0; repeatable")
 	cmd.Flags().BoolVar(&o.asJSON, "json", false, `print the queued item as {"name","kind","sha256","path","warnings","duplicate","signal"} JSON; duplicate is true when an identical item was already waiting; signal is sent, already-sent, failed or none-enabled; signal warnings go in warnings[]`)
 	cmd.Flags().BoolVar(&o.allowDuplicate, "allow-duplicate", false, "queue the item even when an identical one is already waiting")
+	cmd.Flags().BoolVar(&o.watch, "watch", false, "also print watch=forgectl desk watch NAME --deadline 0, to run in the background until the run ends")
 	return cmd
 }
 
@@ -395,7 +457,9 @@ A waiting or running item's line ends in what="...", cut at 72 characters;
 
 With NAME it prints that item in detail as key=value lines, including the full
 sha256 and, for a batch, its steps (the run's summary.json once it has
-finished).
+finished). state=done covers a failed run too: work_status says resolved, or
+blocked with the reason in work_reason. events_exists=false after an events=
+path means that file does not exist.
 
 status only reads: it creates, moves, chmods and writes nothing. A pending
 item whose bytes changed shows as refused until the dashboard or a run moves
@@ -422,7 +486,7 @@ Exit codes: 0 shown; 1 no such item, or the desk could not be read; 2 usage.`,
 
 func newDeskWatchCmd(dir *string, deps module.Deps) *cobra.Command {
 	var deadline, skip int
-	var responses bool
+	var responses, asJSON bool
 	var since int64
 	cmd := &cobra.Command{
 		Use:   "watch <name> | watch --responses [ASK-ID]",
@@ -434,8 +498,11 @@ operator takes to approve it, and reads no input.
 
 From a script or an agent, pass --deadline S: the watch stops after S seconds
 with exit 75 and a resume= line. With no terminal on stdin and no
---deadline, it stops after ` + strconv.Itoa(deskWatchDefaultDeadline) + ` seconds the same way; --deadline 0 waits
-for the run with no limit.
+--deadline, it stops after ` + strconv.Itoa(deskWatchDefaultDeadline) + ` seconds the same way. --deadline 0 means
+no deadline: the watch waits for the run however long approval takes, and
+ends only with the run (0 or 1), a skip (1), or a signal (130). desk add
+--watch and desk ask --watch print such a command for an agent to run in the
+background.
 
 Exit codes:
    0  RUN-END with rc=0
@@ -445,12 +512,20 @@ Exit codes:
   75  --deadline passed first; the last line is
       resume=forgectl desk watch NAME --skip N ...
       which picks up after the N lines already printed
- 130  interrupted (SIGINT or SIGTERM); the last line is resume=...
+ 130  interrupted (SIGINT or SIGTERM); the last line is resume=...,
+      which keeps --deadline 0 when the watch was given it
  141  stdout closed (a write failed); the watch stops at once and the
       resume= command is in the error on stderr
 
 --skip N leaves out the first N event lines, the resume point a previous
-watch printed.` + deskWatchResponsesHelp,
+watch printed.
+
+With --json, NAME's watch prints no event lines. When it stops, stdout is one
+object {"outcome","rc","resume","detail"}, the shape desk run --json prints:
+outcome is finished, lost, skipped, not_found or running (the deadline passed;
+resume picks the watch up again). The exit codes are the same. On 130 and 141
+the resume command is in the JSON error on stderr. --json is refused with
+--responses, which prints JSON lines already.` + deskWatchResponsesHelp,
 		Example: `  forgectl desk watch 17-merge-1201 --deadline 540
   forgectl desk watch --responses ask-1a2b3c4d --deadline 540`,
 		Args: cobra.RangeArgs(0, 1),
@@ -464,6 +539,9 @@ watch printed.` + deskWatchResponsesHelp,
 			if responses {
 				if cmd.Flags().Changed("skip") {
 					return deskUsage("desk watch: --skip is for a run; a --responses watch resumes with --since")
+				}
+				if asJSON {
+					return deskUsage("desk watch: --json is for a run; a --responses watch prints JSON lines already")
 				}
 				id := ""
 				if len(args) == 1 {
@@ -480,9 +558,10 @@ watch printed.` + deskWatchResponsesHelp,
 			if len(args) != 1 {
 				return deskUsage("desk watch: name the item to watch, or pass --responses")
 			}
-			return runDeskWatch(cmd, deps, *dir, args[0], deadline, skip)
+			return runDeskWatch(cmd, deps, *dir, args[0], deadline, skip, asJSON)
 		},
 	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, `with NAME: print {"outcome","rc","resume","detail"} as one JSON object when the watch stops, instead of event lines; detail is desk status NAME --json without the script text`)
 	cmd.Flags().BoolVar(&responses, "responses", false, "follow the asks log: one ask's responses (ASK-ID), or every response")
 	cmd.Flags().Int64Var(&since, "since", 0, "with --responses: start at this log offset (a previous watch's resume point)")
 	cmd.Flags().IntVar(&deadline, "deadline", 0, "stop after S seconds with exit 75 and a resume= line (0: wait for the run; unset: "+strconv.Itoa(deskWatchDefaultDeadline)+" when stdin is not a terminal)")

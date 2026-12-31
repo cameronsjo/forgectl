@@ -146,13 +146,15 @@ forgectl audit secrets --timeout=2m         # one budget for every git and gitle
 
 These read metadata only, with one exception: a `*.pem` or `*.key` file is
 opened through the root and its first 4 KiB checked for `PRIVATE KEY-----`.
+When those 4 KiB hold only certificate blocks, as in a combined PEM with the
+chain first, the check reads on up to 1 MiB to find a key after the chain.
 The check keeps a yes or no and nothing of the bytes. The open never blocks on
 a FIFO, and anything that is not a regular file once opened is refused.
 
 | Kind | What matches (by basename, ASCII case-insensitive) |
 | --- | --- |
 | `env` | `.env`, `.env.*` and `.envrc`. A name ending `.example`, `.sample`, `.template`, `.tmpl` or `.dist` is a template and is skipped. A directory is never a match (a Python virtualenv is often named `.env`), and it is walked. |
-| `key` | `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, `id_ecdsa_sk` and `id_ed25519_sk` (not `.pub`); any `*.p12`, `*.pfx` or `*.keystore`; a `*.pem` or `*.key` only when the 4 KiB check finds a private-key header. |
+| `key` | `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, `id_ecdsa_sk` and `id_ed25519_sk` (not `.pub`); any `*.p12`, `*.pfx` or `*.keystore`; a `*.pem` or `*.key` only when the header check finds a private-key header. |
 | `scanner-config` | `.gitleaks.toml` and `.gitleaksignore`. A repo can use either to hide findings from a scanner, so their presence is reported. |
 
 A symlink whose name matches is reported as type `symlink` and is never read or
@@ -276,9 +278,10 @@ overruns its own 5-minute cap fails that repo (`repos_timed_out`, counted in
   so that hiding is visible.
 - gitleaks skips a file it cannot read and still reports the pass as `ran`.
 - History is not scanned.
-- The 4 KiB check sees only a header in a file's first 4 KiB, so it misses a
-  private key placed after a long certificate chain in the same `.pem`. It
-  matches `PRIVATE KEY-----`, so a PGP `PRIVATE KEY BLOCK` is not recognized.
+- The check sees only a header in a file's first 4 KiB, or its first 1 MiB
+  when the first 4 KiB are certificates, so it misses a key after anything
+  else that fills the first 4 KiB, or after more than 1 MiB of certificates.
+  It matches `PRIVATE KEY-----`, so a PGP `PRIVATE KEY BLOCK` is not recognized.
 - A symlinked `*.pem` or `*.key` is listed as a key without being checked (see
   above).
 - The per-repo caps bound one repo, not the run: a repo whose scanner config is

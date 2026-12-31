@@ -87,3 +87,38 @@ func (a *Adapter) StreamEvents(ctx context.Context, s EventStreamer, w io.Writer
 	}
 	return s.RunStreamingScrubbed(ctx, w, io.Discard, a.hcPath, "events", "--json")
 }
+
+// HistoryLines is the --lines ReadHistory passes. hc's default is the screen
+// alone, which cuts the start off anything longer than one screen.
+const HistoryLines = "100000"
+
+// ReadHistory writes what a terminal printed, its history and its screen, to w
+// as text. It is untrusted, as in ReadText. It goes through s because the
+// sensitive runner keeps no more than exec.MaxOutputBytes.
+func (a *Adapter) ReadHistory(ctx context.Context, s EventStreamer, w io.Writer, address string) error {
+	if !ValidAddress(address) {
+		return ErrBadAddress
+	}
+	return s.RunStreamingScrubbed(ctx, w, io.Discard, a.hcPath, "read", "--lines", HistoryLines, "--", address)
+}
+
+// ErrBadAddress reports a terminal address forgectl will not pass to hc.
+var ErrBadAddress = errors.New("hc: a terminal address is t and digits or letters, such as t7")
+
+// InteractiveRunner runs a command on this process's own terminal with the
+// launching session's handles removed from its environment. exec.OSRunner
+// satisfies it.
+type InteractiveRunner interface {
+	RunInteractiveScrubbed(ctx context.Context, name string, args ...string) error
+}
+
+// Attach puts this terminal on the one at address. It runs the adapter's hc path
+// with the handles every other call drops, so it reaches the core those calls
+// checked: with HC_TERMINAL_SOCKET left in, hc could pick the core of the
+// terminal forgectl runs in instead.
+func (a *Adapter) Attach(ctx context.Context, r InteractiveRunner, address string) error {
+	if !ValidAddress(address) {
+		return ErrBadAddress
+	}
+	return r.RunInteractiveScrubbed(ctx, a.hcPath, "attach", address)
+}

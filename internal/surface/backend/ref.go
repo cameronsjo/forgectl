@@ -112,6 +112,10 @@ func TmuxDefaultServer() ServerSource { return ServerSource{code: sourceTmuxDefa
 // TmuxCurrentServer selects the server named by the inherited TMUX variable.
 func TmuxCurrentServer() ServerSource { return ServerSource{code: sourceTmuxCurrent} }
 
+// CmuxDefaultServer and CmuxEnvServer are the two sources a saved cmux
+// reference names. Nothing drives cmux any more; they stay so such a reference
+// still decodes.
+//
 // CmuxDefaultServer selects cmux's default socket.
 func CmuxDefaultServer() ServerSource { return ServerSource{code: sourceCmuxDefault} }
 
@@ -146,10 +150,8 @@ func HcDefaultSessionServer() ServerSource { return ServerSource{code: sourceHcD
 // reference taken under one session does not match a core selected by another.
 func HcNamedSessionServer() ServerSource { return ServerSource{code: sourceHcNamedSession} }
 
-// RexDefaultServer selects the Rex server a bare `rex` command reaches: no -S
-// flag, so Rex's own home-server choice. The adapter accepts only a local
-// (unix-socket) server there, and the server it reaches goes into the
-// fingerprint, so a reference taken on one Rex server does not match another.
+// RexDefaultServer is the source a saved Rex reference names. Nothing drives
+// Rex any more; the source stays so such a reference still decodes.
 func RexDefaultServer() ServerSource { return ServerSource{code: sourceRexDefault} }
 
 // Valid reports whether s names a real selection chain.
@@ -225,6 +227,10 @@ func (t RecoveryTag) String() string { return t.hex }
 // OwnershipName is the native object name forgectl creates. It contains the
 // tag and nothing else: no repository slug, no directory, no display label.
 func (t RecoveryTag) OwnershipName() string { return ownershipPrefix + t.hex }
+
+// ParseOwnershipName is parseOwnershipName for an adapter that reads the name
+// back off an object it did not just create.
+func ParseOwnershipName(name string) (RecoveryTag, error) { return parseOwnershipName(name) }
 
 // parseOwnershipName recovers the tag from a native object name, refusing
 // anything outside forgectl's namespace.
@@ -358,32 +364,6 @@ func FingerprintHcCore(session, coreID string) (ServerID, error) {
 	writeField(h, []byte(hcCoreDomain))
 	writeField(h, []byte(session))
 	writeField(h, []byte(coreID))
-	return ServerID{digest: hex.EncodeToString(h.Sum(nil))}, nil
-}
-
-// rexServerDomain separates a Rex server fingerprint from every other digest
-// in this package.
-const rexServerDomain = "forgectl-rex-server\x00"
-
-// FingerprintRexServer binds a reference to one Rex server process: the
-// endpoint `rex whoami` reports, its host_id, and its instance_id.
-//
-// instance_id is what turns over: Rex reports one per server process
-// (measured on 0.1.0-preview.19), so a restarted server is a new incarnation
-// and every reference taken on the old one stops matching. That is the
-// fail-closed direction: a restart that kept the block alive would make
-// close refuse rather than act, and a restart that lost it cannot be told
-// apart from a server that never ran it. The version is left out: it says
-// nothing about which process holds the blocks.
-func FingerprintRexServer(endpoint, hostID, instanceID string) (ServerID, error) {
-	if endpoint == "" || hostID == "" || instanceID == "" {
-		return ServerID{}, ErrInvalidServerID
-	}
-	h := sha256.New()
-	writeField(h, []byte(rexServerDomain))
-	writeField(h, []byte(endpoint))
-	writeField(h, []byte(hostID))
-	writeField(h, []byte(instanceID))
 	return ServerID{digest: hex.EncodeToString(h.Sum(nil))}, nil
 }
 
@@ -608,14 +588,6 @@ func (i RexIdentity) Block() string { return i.block }
 
 // CreatedMS is the block's creation time, in Unix milliseconds, from its id.
 func (i RexIdentity) CreatedMS() int64 { return i.createdMS }
-
-// RexSessionCreatedMS reports the creation time a Rex session id embeds, and
-// false when s is not "session:" and a lowercase UUIDv7.
-func RexSessionCreatedMS(s string) (int64, bool) { return rexIDCreatedMS(rexSessionPrefix, s) }
-
-// RexBlockCreatedMS reports the creation time a Rex block id embeds, and false
-// when s is not "block:" and a lowercase UUIDv7.
-func RexBlockCreatedMS(s string) (int64, bool) { return rexIDCreatedMS(rexBlockPrefix, s) }
 
 // rexIDCreatedMS parses prefix + a UUIDv7 and returns its timestamp.
 //

@@ -25,12 +25,15 @@ type HubHeader struct {
 	Project string
 	Branch  string
 
-	HasTmux      bool
-	TmuxSessions int
-
 	HasReviews     bool
 	ReviewsRunning int
-	ReviewsQueued  int
+
+	// DeskWaiting counts the desk items that wait for the operator, AsksOpen
+	// the desk's open asks.
+	HasDesk     bool
+	DeskWaiting int
+	HasAsks     bool
+	AsksOpen    int
 
 	HasDoctor    bool
 	DoctorResult string
@@ -46,17 +49,17 @@ const hubHeaderValueMax = 32
 // when nothing is available, and the caller then shows the plain title.
 func (h HubHeader) Line() string {
 	var parts []string
+	if phrase := h.deskPhrase(); phrase != "" {
+		parts = append(parts, phrase) // first: it is what needs the operator
+	}
 	if project := capSafe(h.Project, hubHeaderValueMax); project != "" {
 		if branch := capSafe(h.Branch, hubHeaderValueMax); branch != "" {
 			project += " @ " + branch
 		}
 		parts = append(parts, project)
 	}
-	if h.HasTmux && h.TmuxSessions >= 0 {
-		parts = append(parts, fmt.Sprintf("%d tmux", h.TmuxSessions))
-	}
-	if h.HasReviews && h.ReviewsRunning >= 0 && h.ReviewsQueued >= 0 {
-		if phrase := reviewsPhrase(h.ReviewsRunning, h.ReviewsQueued); phrase != "" {
+	if h.HasReviews && h.ReviewsRunning >= 0 {
+		if phrase := reviewsPhrase(h.ReviewsRunning); phrase != "" {
 			parts = append(parts, phrase)
 		}
 	}
@@ -72,24 +75,40 @@ func (h HubHeader) Line() string {
 	return strings.Join(parts, " · ")
 }
 
-// reviewsPhrase renders the lifecycle store's counts in the mockup's words.
-func reviewsPhrase(running, queued int) string {
-	plural := func(n int) string {
-		if n == 1 {
-			return ""
-		}
-		return "s"
+// deskPhrase says what waits on the desk and which command opens it (`desk`,
+// or its alias `desk ui` once an ask is open), or "" when nothing is known to
+// wait.
+func (h HubHeader) deskPhrase() string {
+	var counts []string
+	open := meta.AppName + " desk"
+	if h.HasDesk && h.DeskWaiting > 0 {
+		counts = append(counts, fmt.Sprintf("%d waiting", h.DeskWaiting))
 	}
+	if h.HasAsks && h.AsksOpen > 0 {
+		noun := "asks"
+		if h.AsksOpen == 1 {
+			noun = "ask"
+		}
+		counts = append(counts, fmt.Sprintf("%d %s", h.AsksOpen, noun))
+		open += " ui"
+	}
+	if len(counts) == 0 {
+		return ""
+	}
+	return "desk: " + strings.Join(counts, ", ") + " → " + open
+}
+
+// reviewsPhrase renders the lifecycle store's running count in the mockup's
+// words.
+func reviewsPhrase(running int) string {
 	switch {
-	case running > 0 && queued > 0:
-		return fmt.Sprintf("%d review%s running, %d queued", running, plural(running), queued)
-	case running > 0:
-		return fmt.Sprintf("%d review%s running", running, plural(running))
-	case queued > 0:
-		return fmt.Sprintf("%d review%s queued", queued, plural(queued))
+	case running == 1:
+		return "1 review running"
+	case running > 1:
+		return fmt.Sprintf("%d reviews running", running)
 	default:
-		// Nothing running or queued is the usual state, not news; the
-		// header spends no width on it (forgectl#1074).
+		// Nothing running is the usual state, not news; the header spends no
+		// width on it (forgectl#1074).
 		return ""
 	}
 }
@@ -144,7 +163,7 @@ type ArgSource func(ctx context.Context) []string
 // ArgvBuilder turns a picker choice into the argv that runs. The caller
 // supplies one that knows the live command tree (RunOptions.BuildArgv): it
 // must refuse a value that would dispatch to any command other than the one
-// the row names — a typed "drain" under `pr <ref>` is `forgectl pr drain`,
+// the row names — a typed "list" under `pr <ref>` is `forgectl pr list`,
 // not a ref. PickerArgv is the tree-blind default and the validation every
 // builder starts from.
 type ArgvBuilder func(prefix []string, arg string, optional bool) ([]string, error)
@@ -374,49 +393,10 @@ func PickerArgv(prefix []string, arg string, optional bool) ([]string, error) {
 }
 
 // DisplayArgv renders argv for the "$ forgectl …" line so it shows exactly
-// the elements that will run. A token that is plain is shown as is; one that
-// holds a terminal-unsafe rune is shown Go-quoted, with the rune visibly
-// escaped; any other token that a shell would split or expand is
-// single-quoted. The line is display only — nothing ever parses it back.
+// the elements that will run. It is termsafe.QuoteArgv; the line is display
+// only — nothing ever parses it back.
 func DisplayArgv(argv []string) string {
-	out := make([]string, 0, len(argv))
-	for _, tok := range argv {
-		out = append(out, displayToken(tok))
-	}
-	return strings.Join(out, " ")
-}
-
-func displayToken(tok string) string {
-	if tok == "" {
-		return "''"
-	}
-	if !utf8.ValidString(tok) {
-		return termsafe.QuoteText(tok)
-	}
-	for _, r := range tok {
-		if termsafe.IsUnsafeTerminalRune(r) {
-			return termsafe.QuoteText(tok)
-		}
-	}
-	plain := tok[0] != '#' && tok[0] != '~' && tok[0] != '='
-	for _, r := range tok {
-		if !isPlainShellRune(r) {
-			plain = false
-			break
-		}
-	}
-	if plain {
-		return tok
-	}
-	return termsafe.SafeLine("'" + strings.ReplaceAll(tok, "'", `'\''`) + "'")
-}
-
-func isPlainShellRune(r rune) bool {
-	switch {
-	case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-		return true
-	}
-	return strings.ContainsRune("-_./:@#%+=,", r)
+	return termsafe.QuoteArgv(argv)
 }
 
 // dollarLine is the "$ forgectl …" text for argv.

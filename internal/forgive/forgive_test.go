@@ -30,8 +30,7 @@ func TestNormalize(t *testing.T) {
 	}
 }
 
-// testAliases mirrors the tmux vocabulary (internal/cli's tmuxAliases) — the
-// richest real map, kept inline because forgive cannot import cli. The
+// testAliases is a map with every shape a module's aliases take. The
 // resolver semantics under test are map-independent; the cases are the same
 // ones the old package-level Canonical carried.
 var testAliases = map[string][]string{

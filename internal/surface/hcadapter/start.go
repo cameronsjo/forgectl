@@ -25,6 +25,9 @@ func (a *Adapter) Start(ctx context.Context, spec backend.StartSpec) backend.Sta
 	if cause != nil {
 		return backend.NewNotMutated(*cause)
 	}
+	if a.wantCore.Valid() && !a.wantCore.Matches(server) {
+		return backend.NewNotMutated(backend.NewStartCause(backend.FailureIdentityMismatch, ErrCoreChanged))
+	}
 	owner := spec.OwnershipName()
 
 	args := []exec.Arg{
@@ -46,6 +49,9 @@ func (a *Adapter) Start(ctx context.Context, spec backend.StartSpec) backend.Sta
 	}
 	if a.space != "" {
 		args = append(args, exec.MustFixed("--label"), exec.Opaque(spaceLabel+"="+a.space))
+	}
+	for _, kv := range a.labels {
+		args = append(args, exec.MustFixed("--label"), exec.Opaque(kv))
 	}
 	for _, kv := range a.agent.pairs() {
 		args = append(args, exec.MustFixed("--label"), exec.Opaque(kv))
@@ -138,7 +144,8 @@ func (a *Adapter) reconcile(ctx context.Context, tag backend.RecoveryTag, server
 
 // readiness runs `hc server status` and fingerprints the core it reports.
 // The status call starts a core when none runs, which `hc run` would do
-// anyway; forgectl never stops or restarts one.
+// anyway; forgectl never stops or restarts one. A read or close of a worker
+// checks that one is running first (ForWorker).
 func (a *Adapter) readiness(ctx context.Context) (backend.ServerID, *backend.StartCause) {
 	res, err := a.run.RunSensitive(ctx, a.command(exec.KindHcReadiness,
 		exec.MustFixed("server"),

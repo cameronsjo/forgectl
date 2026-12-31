@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"io"
 	"strings"
 	"testing"
 
@@ -14,11 +15,8 @@ import (
 // the manager on the operator's behalf is choosing where their work appears.
 func TestParseBackendKind_IsAClosedSet(t *testing.T) {
 	accepted := map[string]backend.Kind{
-		"tmux":  backend.KindTmux,
-		"cmux":  backend.KindCmux,
 		"herdr": backend.KindHerdr,
 		"hc":    backend.KindHc,
-		"rex":   backend.KindRex,
 	}
 	for name, want := range accepted {
 		t.Run(name, func(t *testing.T) {
@@ -33,7 +31,7 @@ func TestParseBackendKind_IsAClosedSet(t *testing.T) {
 	}
 
 	// No prefix, no case folding, no whitespace tolerance, no detection.
-	for _, name := range []string{"", "tm", "TMUX", "tmux ", "screen", "auto", "tmux,cmux"} {
+	for _, name := range []string{"", "tmux", "HC", "hc ", "cmux", "rex", "screen", "auto", "tmux,cmux"} {
 		t.Run("refuses "+name, func(t *testing.T) {
 			if _, err := parseBackendKind(name); !errors.Is(err, errUnknownBackend) {
 				t.Errorf("parseBackendKind(%q) = %v, want errUnknownBackend", name, err)
@@ -56,13 +54,12 @@ func TestParseBackendKind_RefusalNeverEchoesTheName(t *testing.T) {
 }
 
 // TestSurfaceAdapterFor_DrivesNativeBackendsAndRefusesLegacy pins the honest
-// state of this build (#1518): only hc and rex are native surfaces, legacy
-// herdr/cmux/tmux return an actionable error pointing to plugins, and an
+// state of this build (#1518): hc is the only native surface, the
+// legacy herdr name returns an actionable error pointing to its plugin, and an
 // unrecognised name reports errUnknownBackend.
 func TestSurfaceAdapterFor_DrivesNativeBackendsAndRefusesLegacy(t *testing.T) {
 	driven := map[string]backend.Kind{
-		"hc":  backend.KindHc,
-		"rex": backend.KindRex,
+		"hc": backend.KindHc,
 	}
 	for name, want := range driven {
 		t.Run(name, func(t *testing.T) {
@@ -91,7 +88,7 @@ func TestSurfaceAdapterFor_DrivesNativeBackendsAndRefusesLegacy(t *testing.T) {
 		})
 	}
 
-	for _, legacy := range []string{"tmux", "cmux", "herdr"} {
+	for _, legacy := range []string{"herdr"} {
 		t.Run("legacy "+legacy, func(t *testing.T) {
 			adapter, err := surfaceAdapterFor(legacy)
 			if adapter != nil {
@@ -100,8 +97,8 @@ func TestSurfaceAdapterFor_DrivesNativeBackendsAndRefusesLegacy(t *testing.T) {
 			if !errors.Is(err, errBackendNotImplemented) || !errors.Is(err, errLegacyBackend) {
 				t.Fatalf("surfaceAdapterFor(%s) = %v, want errBackendNotImplemented + errLegacyBackend", legacy, err)
 			}
-			if !strings.Contains(err.Error(), "plugins") {
-				t.Errorf("legacy refusal should mention plugins: %q", err.Error())
+			if !strings.Contains(err.Error(), "plugin") {
+				t.Errorf("legacy refusal should mention the plugin: %q", err.Error())
 			}
 		})
 	}
@@ -109,6 +106,56 @@ func TestSurfaceAdapterFor_DrivesNativeBackendsAndRefusesLegacy(t *testing.T) {
 	// And an unrecognised name still reports itself as one.
 	if _, err := surfaceAdapterFor("screen"); !errors.Is(err, errUnknownBackend) {
 		t.Errorf("an unknown backend = %v, want errUnknownBackend", err)
+	}
+}
+
+// TestSurfaceAdapterFor_RemovedNameReadsAsUnknown: a removed surface name is
+// refused exactly as a name that never existed, and the refusal names hc.
+func TestSurfaceAdapterFor_RemovedNameReadsAsUnknown(t *testing.T) {
+	_, unknown := surfaceAdapterFor("screen")
+	for _, name := range []string{"tmux", "cmux", "rex"} {
+		_, removed := surfaceAdapterFor(name)
+		if !errors.Is(removed, errUnknownBackend) || removed.Error() != unknown.Error() {
+			t.Fatalf("%s = %v, an unknown name = %v; want the same errUnknownBackend", name, removed, unknown)
+		}
+		if !strings.Contains(removed.Error(), "hc") {
+			t.Errorf("the %s refusal does not name hc: %q", name, removed.Error())
+		}
+		worker := checkWorkerSurface(name)
+		if !errors.Is(worker, errUnknownWorkerSurface) || !strings.Contains(worker.Error(), "hc") {
+			t.Errorf("checkWorkerSurface(%s) = %v, want the unknown-surface error naming hc", name, worker)
+		}
+	}
+}
+
+// TestSurfaceLaunchWorktree_RemovedNameReadsAsUnknown: a worker launch
+// refuses a removed surface name exactly as a name that never existed, with
+// and without --parent.
+//
+// Mutation that turns it red: list a removed name beside herdr in
+// runWorkerLaunch.
+func TestSurfaceLaunchWorktree_RemovedNameReadsAsUnknown(t *testing.T) {
+	launchErr := func(t *testing.T, name string, extra ...string) error {
+		t.Helper()
+		cmd := newSurfaceLaunchCmd(module.Deps{})
+		cmd.SetArgs(append([]string{".", "--surface", name, "--worktree", "f/x", "--name", "x"}, extra...))
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		err := cmd.Execute()
+		if err == nil {
+			t.Fatalf("launch --worktree --surface %s %v was accepted", name, extra)
+		}
+		return err
+	}
+	for _, extra := range [][]string{nil, {"--parent", "t7"}} {
+		unknown := launchErr(t, "screen", extra...)
+		for _, name := range []string{"tmux", "cmux", "rex"} {
+			removed := launchErr(t, name, extra...)
+			if removed.Error() != unknown.Error() || ExitCode(removed) != ExitCode(unknown) {
+				t.Errorf("%s %v = %v (exit %d), an unknown name = %v (exit %d); want the same",
+					name, extra, removed, ExitCode(removed), unknown, ExitCode(unknown))
+			}
+		}
 	}
 }
 
@@ -121,9 +168,9 @@ func TestTheSurfaceFlagHelpNamesExactlyTheDrivenBackends(t *testing.T) {
 	}
 	help := flag.Usage
 
-	for _, name := range []string{"tmux", "cmux", "herdr", "hc", "rex"} {
+	for _, name := range []string{"tmux", "herdr", "hc"} {
 		_, err := surfaceAdapterFor(name)
-		driven := !errors.Is(err, errBackendNotImplemented)
+		driven := !errors.Is(err, errBackendNotImplemented) && !errors.Is(err, errUnknownBackend)
 		named := strings.Contains(help, name)
 
 		switch {

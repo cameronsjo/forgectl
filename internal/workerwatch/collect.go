@@ -55,6 +55,12 @@ type Worker struct {
 	// AgeSeconds is how long ago its terminal started.
 	AgeSeconds int64  `json:"age_seconds,omitempty"`
 	Model      string `json:"model,omitempty"`
+	// Finished is true, with ExitCode set, when the terminal's program ended
+	// cleanly (exit 0 or 130, no signal). Removed adds that the terminal then
+	// left hc: its last state was a clean finish, and it is gone now.
+	Finished bool `json:"finished,omitempty"`
+	ExitCode *int `json:"exit_code,omitempty"`
+	Removed  bool `json:"removed,omitempty"`
 	// HCError says why hc could not be read for this worker.
 	HCError string `json:"hc_error,omitempty"`
 
@@ -146,6 +152,7 @@ type Collector struct {
 	details    map[string]detail    // hc get by address: start time, model
 	detailFail map[string]time.Time // when a get for detailKey last failed
 	cosSeen    map[string]bool      // cos-* names seen live in this watch
+	finished   map[string]int       // name -> exit code, for a worker whose last hc read was a clean finish
 }
 
 // detail is one address's `hc get`, with what identifies the terminal it
@@ -260,6 +267,7 @@ func (c *Collector) Collect(ctx context.Context, force bool) Snapshot {
 		if listed[i] {
 			c.fromList(w, live[w.Name], now)
 		}
+		c.noteFinish(w)
 		if w.HCError != "" && w.HCError != hcGoneText {
 			unreachable++
 		}
@@ -326,7 +334,7 @@ func (c *Collector) list(ctx context.Context) (map[string]Terminal, error) {
 
 // discover lists every live cos-* terminal not already in have, plus every
 // cos-* name seen live earlier in this watch, so a worker that exits or
-// crashes stays on screen as exited (or gone) rather than vanishing.
+// crashes stays on screen as finished or exited (or gone) rather than vanishing.
 func (c *Collector) discover(live map[string]Terminal, have []Entry) []Entry {
 	if c.cosSeen == nil {
 		c.cosSeen = map[string]bool{}
@@ -411,6 +419,8 @@ func (c *Collector) fromList(w *rowBuild, t Terminal, now time.Time) {
 	}
 	w.Address, w.State, w.Status = t.Address, t.State, t.Status
 	w.Model = d.Model
+	t.ExitCode, t.Signal = firstExit(t, d)
+	w.Finished, w.ExitCode = finishOf(t)
 	if age := d.Age(now); age > 0 {
 		w.AgeSeconds = int64(age / time.Second)
 	}
@@ -420,6 +430,27 @@ func (c *Collector) fromList(w *rowBuild, t Terminal, now time.Time) {
 	}
 	if strings.HasPrefix(cwd, "/") {
 		w.cwdFallback = cwd
+	}
+}
+
+// noteFinish keeps what the watch last read of each worker's ending. A worker
+// whose last read was a clean finish and which hc no longer knows reads as
+// finished and removed. One last seen at any other state, "done" included,
+// that disappears stays plain gone, and a watch started after the removal has
+// no history to say otherwise.
+func (c *Collector) noteFinish(w *rowBuild) {
+	if c.finished == nil {
+		c.finished = map[string]int{}
+	}
+	switch {
+	case w.Finished && w.ExitCode != nil:
+		c.finished[w.Name] = *w.ExitCode
+	case w.Gone():
+		if code, ok := c.finished[w.Name]; ok {
+			w.Finished, w.Removed, w.ExitCode = true, true, &code
+		}
+	case w.HCError == "":
+		delete(c.finished, w.Name)
 	}
 }
 
@@ -439,12 +470,32 @@ func (c *Collector) readHC(ctx context.Context, w *rowBuild, now time.Time) {
 		return
 	}
 	w.Address, w.State, w.Status, w.Model = t.Address, t.State, t.Status, t.Model
+	w.Finished, w.ExitCode = finishOf(t)
 	if age := t.Age(now); age > 0 {
 		w.AgeSeconds = int64(age / time.Second)
 	}
 	if strings.HasPrefix(t.Cwd, "/") {
 		w.cwdFallback = t.Cwd
 	}
+}
+
+// firstExit is the exit report of t, or of d (the cached `hc get`) when `hc ls`
+// carried none.
+func firstExit(t, d Terminal) (*int, *int) {
+	if t.ExitCode != nil || t.Signal != nil {
+		return t.ExitCode, t.Signal
+	}
+	return d.ExitCode, d.Signal
+}
+
+// finishOf is the Finished and ExitCode fields for t: set only for a clean
+// finish.
+func finishOf(t Terminal) (bool, *int) {
+	if !t.CleanFinish() {
+		return false, nil
+	}
+	code := *t.ExitCode
+	return true, &code
 }
 
 // readPRs fills each worker's PR from the cache, refreshing at most

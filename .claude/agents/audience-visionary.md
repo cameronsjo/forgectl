@@ -23,7 +23,7 @@ their seats.
 ## This project
 
 forgectl is a personal dev-experience CLI for a headless macOS workbench —
-tmux, projects, pr, launch, workflow, bench, sessions, env modules under a
+projects, pr, launch, workflow, bench, sessions, env modules under a
 declarative TOML workflow DSL; every commit and issue from one operator. It
 absorbed a bash script, claunch, and four dotfiles helpers. The roadmap lives in
 the open issues (`gh issue list --state open`).

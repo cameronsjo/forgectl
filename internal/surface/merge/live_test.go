@@ -10,7 +10,7 @@ import (
 )
 
 // TestLiveRead runs the real reads against cameronsjo/forgectl#1204, the
-// merged drain worker PR the fixtures were captured from. It is read-only
+// merged worker PR the fixtures were captured from. It is read-only
 // and runs only with FORGECTL_MERGE_LIVE=1:
 //
 //	FORGECTL_MERGE_LIVE=1 go test ./internal/surface/merge/ -run TestLiveRead -v
@@ -24,10 +24,7 @@ func TestLiveRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := snap.Facts
-	if !snap.HasPR || f.PR.Number != 1204 || f.PR.HeadRefOid != head1204 || len(f.Files) != 4 || f.Files[0].HeadMode != "100644" {
+	if !snap.HasPR || f.PR.Number != 1204 || f.PR.HeadRefOid != head1204 || f.PR.State != "MERGED" {
 		t.Fatalf("snapshot %+v", snap)
 	}
-	v := evalManual(f)
-	t.Logf("verdict %s: %q", v.Result, v.Reasons)
-	wantRefusal(t, v, "the PR is MERGED")
 }

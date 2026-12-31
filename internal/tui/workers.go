@@ -750,13 +750,25 @@ func (m workersModel) cell(kind int, selected bool, w workerwatch.Worker) (strin
 	return "", s.Muted
 }
 
+// finishedWord is how the screen pane says a finished terminal ended.
+func finishedWord(w workerwatch.Worker) string {
+	if w.Finished {
+		return "finished"
+	}
+	return "exited"
+}
+
 func (m workersModel) statusCell(w workerwatch.Worker) (string, lipgloss.Style) {
 	s := m.styles
 	switch {
+	case w.Gone() && w.Removed:
+		return "finished, removed", s.Muted
 	case w.Gone():
 		return "gone", s.Warn
 	case w.HCError != "":
 		return "unread", s.Warn
+	case w.Finished:
+		return "finished", s.Muted
 	case w.State == "finished":
 		return "exited", s.Muted
 	case w.Status == workerwatch.StatusWorking:
@@ -897,7 +909,7 @@ func (m workersModel) tailBlock(room int) []string {
 	case w.HCError != "":
 		lines = []string{m.styles.Warn.Render("  " + safeText(w.HCError))}
 	case w.State == "finished":
-		lines = []string{m.styles.Muted.Render("  the terminal has exited")}
+		lines = []string{m.styles.Muted.Render("  the terminal has " + finishedWord(w))}
 	case m.tailErr != "" && m.tailAddr == w.Address:
 		lines = []string{m.styles.Warn.Render("  " + m.tailErr)}
 	case m.tailAddr != w.Address:

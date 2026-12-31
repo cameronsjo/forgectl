@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	neturl "net/url"
@@ -17,12 +18,12 @@ import (
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/ghcache"
 	"github.com/cameronsjo/forgectl/internal/gitenv"
 	"github.com/cameronsjo/forgectl/internal/githubauth"
 	"github.com/cameronsjo/forgectl/internal/pr"
 	"github.com/cameronsjo/forgectl/internal/redact"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
-	"github.com/cameronsjo/forgectl/internal/tmux"
 )
 
 // fanOut applies f to every element of in, bounded to discoverConcurrency()
@@ -140,6 +141,10 @@ type Client struct {
 	// wings is the resolved [[projects.wings]] placement table. The zero value
 	// is a valid empty table — every repo falls to the host tree.
 	wings WingTable
+
+	// listCache is what CachedInventory reads GitHub through; nil asks
+	// GitHub every time (WithListCache).
+	listCache *ghcache.Cache
 }
 
 // Option configures a Client at construction. Options exist so the GitHub
@@ -169,6 +174,11 @@ func WithGitHubHost(host string) Option {
 			c.gitHubHost = host
 		}
 	}
+}
+
+// WithListCache gives CachedInventory its cache. Nothing else reads through it.
+func WithListCache(cache *ghcache.Cache) Option {
+	return func(c *Client) { c.listCache = cache }
 }
 
 // WithWings sets the resolved [[projects.wings]] placement table. The table
@@ -441,7 +451,58 @@ func discoverCandidates(dir string) ([]discoverCandidate, error) {
 // The rule is the .git marker, not merely being a directory. That is what
 // keeps an OWNER directory — which sits at the same depth and holds repos but
 // is not one — from matching.
-func isWingMember(dir string) bool { return isGitRepo(dir) }
+//
+// A submodule is not a member: its .git marker is real, but it belongs to the
+// checkout above it, pinned at a commit that checkout records. Listing it as
+// its own project let `projects pull-all` rebase it off that commit
+// (forgectl#1698). An independent checkout inside a checkout wing — the
+// cadence-ecosystem shape, whose members are gitignored, not submodules —
+// stays a member.
+func isWingMember(dir string) bool {
+	return isGitRepo(dir) && !isDeclaredSubmodule(dir)
+}
+
+// maxGitmodulesBytes bounds the .gitmodules read. A real one is a few lines
+// per submodule; anything larger is not worth parsing to answer one question.
+const maxGitmodulesBytes = 1 << 20
+
+// isDeclaredSubmodule reports whether the parent directory's .gitmodules
+// declares dir (by its base name) as a submodule path. A missing, unreadable,
+// or oversized .gitmodules declares nothing.
+func isDeclaredSubmodule(dir string) bool {
+	return declaredSubmodules(filepath.Dir(dir))[filepath.Base(dir)]
+}
+
+// declaredSubmodules parses parent's .gitmodules once and returns the set of
+// cleaned submodule path entries. A missing, unreadable, or oversized
+// .gitmodules returns nil.
+func declaredSubmodules(parent string) map[string]bool {
+	f, err := os.Open(filepath.Join(parent, ".gitmodules")) //nolint:gosec // G304: a file beside a directory under the operator's projects root
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxGitmodulesBytes+1))
+	if err != nil || len(data) > maxGitmodulesBytes {
+		return nil
+	}
+	var subs map[string]bool
+	for _, line := range strings.Split(string(data), "\n") {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if !ok || strings.TrimSpace(key) != "path" {
+			continue
+		}
+		cleaned := filepath.Clean(strings.Trim(strings.TrimSpace(value), `"`))
+		if cleaned == "" || cleaned == "." {
+			continue
+		}
+		if subs == nil {
+			subs = make(map[string]bool)
+		}
+		subs[cleaned] = true
+	}
+	return subs
+}
 
 // discoverWingCandidates walks a potential wing directory (Dir/<wing>) ONE
 // level deep, collecting every child that isWingMember accepts. Returns nil
@@ -465,13 +526,24 @@ func discoverWingCandidates(wingDir string) []discoverCandidate {
 	if err != nil {
 		return nil
 	}
-	var out []discoverCandidate
+	var (
+		submodules     map[string]bool
+		submodulesRead bool
+		out            []discoverCandidate
+	)
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
 		}
 		child := filepath.Join(wingDir, e.Name())
-		if !isWingMember(child) {
+		if !isGitRepo(child) {
+			continue
+		}
+		if !submodulesRead {
+			submodules = declaredSubmodules(wingDir)
+			submodulesRead = true
+		}
+		if submodules[e.Name()] {
 			continue
 		}
 		out = append(out, discoverCandidate{e.Name(), child})
@@ -527,30 +599,6 @@ func isGitRepo(dir string) bool {
 	return err == nil
 }
 
-// Open attaches to the tmux session named after dir's basename, creating it
-// detached first if it does not exist.
-//
-// The whole flow lives in internal/tmux, which is the single owner of tmux
-// targeting. The version here used to be its own: `has-session -t <name>`
-// followed by `new-session`/`attach-session` on that same bare name. Every one
-// of those operands went through tmux's target grammar, so opening a project
-// called `forge` while a `forge-review` session existed found the sibling and
-// attached to it — the project never opened, and nothing reported a problem
-// (forgectl#237).
-//
-// tmux stores ':' and '.' in a session name as '_', so directories named
-// a.b, a:b and a_b share one session, the same way two directories with one
-// basename already do (forgectl#815).
-func (c *Client) Open(ctx context.Context, dir string) error {
-	name := filepath.Base(dir)
-	client := tmux.New(c.run)
-	session, err := client.EnsureSession(ctx, name, dir)
-	if err != nil {
-		return fmt.Errorf("opening tmux session %s: %w", name, err)
-	}
-	return client.AttachSession(ctx, session)
-}
-
 // localRepos walks the local clones under Dir and attributes each by its origin
 // remote — host/owner/name parsed from `git remote get-url origin`, never the
 // bare directory name. A dir with no git repo or no origin remote becomes a
@@ -596,7 +644,7 @@ func (c *Client) localRepos(ctx context.Context) ([]Repo, error) {
 // ErrNoSourceReadable is Inventory's error when no source answered: the local
 // walk, GitHub, and an installed Gitea all failed. An empty list then would
 // read as "you have no projects" when nothing was actually searched.
-var ErrNoSourceReadable = errors.New("no project source could be read (local, GitHub, Gitea); the notes above say why")
+var ErrNoSourceReadable = errors.New("no project source could be read (local, GitHub, Gitea); the notes say why")
 
 // Inventory builds the unified cross-host project list: local clones merged with
 // every repo on GitHub and Gitea, deduped by Repo.Key() with the local clone
@@ -609,7 +657,28 @@ var ErrNoSourceReadable = errors.New("no project source could be read (local, Gi
 // answered, and otherwise non-nil only for a catastrophic local failure that
 // isn't a missing projects dir; notes carries per-host degradation messages
 // for the caller to surface on stderr, and is returned with the error too.
+//
+// It always asks GitHub, because pick, clone and worktree act on its rows.
 func (c *Client) Inventory(ctx context.Context) ([]Repo, []string, error) {
+	repos, notes, _, err := c.inventory(ctx, nil, false)
+	return repos, notes, err
+}
+
+// CachedInventory is Inventory for a caller that only displays the rows: the
+// GitHub listing is read through WithListCache's cache, and the Freshness says
+// how old it is. Local and Gitea rows are always read now. refresh asks GitHub
+// even when the cached listing is fresh. wait is for a caller that cannot show
+// the Freshness: a stale listing another process is refetching is waited for,
+// and is returned only with a note.
+func (c *Client) CachedInventory(ctx context.Context, refresh, wait bool) ([]Repo, []string, ghcache.Freshness, error) {
+	cache := c.listCache
+	if wait {
+		cache = cache.WaitForRefetch()
+	}
+	return c.inventory(ctx, cache, refresh)
+}
+
+func (c *Client) inventory(ctx context.Context, cache *ghcache.Cache, refresh bool) ([]Repo, []string, ghcache.Freshness, error) {
 	slog.Debug("Preparing to build inventory.", "projectsDir", c.Dir)
 	start := time.Now()
 	var notes []string
@@ -624,6 +693,7 @@ func (c *Client) Inventory(ctx context.Context) ([]Repo, []string, error) {
 		host  string
 		repos []Repo
 		notes []string
+		fresh ghcache.Freshness
 		err   error
 	}
 	const remoteHosts = 2
@@ -638,12 +708,12 @@ func (c *Client) Inventory(ctx context.Context) ([]Repo, []string, error) {
 		sourceGitea  = "gitea"
 	)
 	go func() {
-		r, n, e := githubList(ctx, c.run, c.githubOwners, c.effectiveGitHubHost())
-		ch <- hostResult{sourceGitHub, r, n, e}
+		r, n, f, e := githubList(ctx, c.run, cache, refresh, c.githubOwners, c.effectiveGitHubHost())
+		ch <- hostResult{sourceGitHub, r, n, f, e}
 	}()
 	go func() {
 		r, e := giteaList(ctx, c.run, c.effectiveGitHubHost())
-		ch <- hostResult{sourceGitea, r, nil, e}
+		ch <- hostResult{host: sourceGitea, repos: r, err: e}
 	}()
 
 	// readable counts the sources that answered. An empty inventory from
@@ -672,6 +742,7 @@ func (c *Client) Inventory(ctx context.Context) ([]Repo, []string, error) {
 		res := <-ch
 		fetched[res.host] = res
 	}
+	fresh := fetched[sourceGitHub].fresh
 	var remote []Repo
 	for _, host := range []string{sourceGitHub, sourceGitea} {
 		res := fetched[host]
@@ -702,9 +773,9 @@ func (c *Client) Inventory(ctx context.Context) ([]Repo, []string, error) {
 		slog.Warn("Every project source failed.", "notes", len(notes))
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			// Keep the cancel or deadline visible to errors.Is.
-			return nil, notes, errors.Join(ErrNoSourceReadable, ctxErr)
+			return nil, notes, fresh, errors.Join(ErrNoSourceReadable, ctxErr)
 		}
-		return nil, notes, ErrNoSourceReadable
+		return nil, notes, fresh, ErrNoSourceReadable
 	}
 
 	seen := make(map[string]bool, len(local))
@@ -731,7 +802,7 @@ func (c *Client) Inventory(ctx context.Context) ([]Repo, []string, error) {
 		return out[i].Owner < out[j].Owner
 	})
 	slog.Info("Successfully built inventory.", "total", len(out), "local", len(local), "duration", time.Since(start).Round(time.Millisecond))
-	return out, notes, nil
+	return out, notes, fresh, nil
 }
 
 // ListOrg returns every GitHub repo owned by org (a user or org login), for
@@ -946,7 +1017,7 @@ func Placement(root string, r Repo, wing string) (string, error) {
 // produce such values, but the guard keeps a malformed list row, a
 // user-supplied clone target (`clone owner/repo`, `clone --org <login>`), or a
 // hand-crafted Repo from turning a clone into a path-traversal, a flag
-// injection, or a tmux session on the projects root.
+// injection, or a picked path outside the projects tree.
 func validPathSegment(s string) bool {
 	return s != "" && s != "." && s != ".." &&
 		!strings.HasPrefix(s, "-") &&

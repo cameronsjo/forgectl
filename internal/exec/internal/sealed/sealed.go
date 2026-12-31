@@ -20,18 +20,14 @@
 // read through the operating system, is the residual-risk paragraph of
 // internal/exec's startSealed doc.
 //
-// A payload leaves in two ways. Start puts it into a child process's path,
+// A payload leaves in one way. Start puts it into a child process's path,
 // argv and environment and hands back a *Proc that can only wait for or kill
-// that process. WriteNewFile puts one payload, between two fixed strings,
-// into a file it creates exclusively with mode 0600, for a terminal manager
-// that records the command it is given (internal/exec's NewLaunchScript is
-// its one caller). Neither hands the plaintext back. The *exec.Cmd holding the plaintext is built and kept
-// inside this package; nothing exported returns it, and Proc holds only
-// closures over it, which no ordinary reflection accessor reads (the
-// UnsafePointer route above does). Everything else is a fixed
-// one-bit predicate (Set, Present, IsAbs, LeadsWithDash), a comparison
-// (Equal), or a re-spelling over the closed Transform set that yields another
-// sealed Value (Map).
+// that process. It never hands the plaintext back. The *exec.Cmd holding the
+// plaintext is built and kept inside this package; nothing exported returns
+// it, and Proc holds only closures over it, which no ordinary reflection
+// accessor reads (the UnsafePointer route above does). Everything else is a
+// fixed one-bit predicate (Set, Present, IsAbs, LeadsWithDash) or a comparison
+// (Equal).
 //
 // Two things the package boundary does not stop, and the guard tests in
 // internal/exec still refuse: a //go:linkname directive, which binds to any
@@ -46,8 +42,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-
-	"github.com/cameronsjo/forgectl/internal/tmux/tmuxesc"
 )
 
 // Value is one sealed payload: a path, a socket, a nonce, a prompt, an argv
@@ -100,34 +94,6 @@ func (v Value) Equal(other Value) bool {
 	return v.reveal() == other.reveal()
 }
 
-// Transform is a re-spelling applied to a sealed payload, for a backend that
-// reads the value in its own syntax: tmux format-expands a -c directory, so
-// the tmux adapter must escape its sealed cwd (forgectl#839).
-//
-// The set is CLOSED by the compiler. apply is unexported, so only a
-// constructor in this package can set it, and every constructor here names a
-// fixed, pure escape from the leaf package tmuxesc. A conversion from an
-// identical struct declared elsewhere does not compile either, because an
-// unexported field name from another package is a different field.
-type Transform struct {
-	apply func(string) string
-}
-
-// TmuxDirOperand escapes a directory for a tmux -c operand: format expansion
-// and the trailing-';' command split (tmuxesc.DirOperand).
-func TmuxDirOperand() Transform { return Transform{apply: tmuxesc.DirOperand} }
-
-// Map returns a new Value holding t applied to v's payload. t runs ONCE, here,
-// and the result is closed over as an immutable string, so the new Value's
-// reveal stays pure and repeatable. A zero v or a zero t maps to the zero
-// Value.
-func (v Value) Map(t Transform) Value {
-	if v.reveal == nil || t.apply == nil {
-		return Value{}
-	}
-	return New(t.apply(v.reveal()))
-}
-
 // EnvVar is one environment entry Start appends as Key=Value. The key is not
 // a payload: internal/exec draws it from a closed set of constants.
 type EnvVar struct {
@@ -166,9 +132,8 @@ func (p *Proc) Wait() error { return p.wait() }
 // Kill kills the process (os.Process.Kill); it does not wait for it.
 func (p *Proc) Kill() error { return p.kill() }
 
-// Start is the reveal boundary for processes, one of the two places a payload
-// leaves its wrapper (WriteNewFile is the other): here it leaves into a child
-// process and nowhere else. It builds the command
+// Start is the reveal boundary for processes, the one place a payload leaves
+// its wrapper: here it leaves into a child process and nowhere else. It builds the command
 // (see command), connects stdout and stderr, and starts it. On failure it
 // returns errNotStarted and never the os/exec error, whose text names the
 // path. Every Value must be set; the caller validates before calling.
@@ -197,44 +162,6 @@ func Start(path Value, args []Value, env []string, set []EnvVar, stdout, stderr 
 		wait: cmd.Wait,
 		kill: func() error { return cmd.Process.Kill() },
 	}, nil
-}
-
-// errNotWritten is the only error WriteNewFile returns. The os error names
-// the path, and a refusal must not say what was wrong with the payload.
-var errNotWritten = errors.New("sealed: file was not written")
-
-// WriteNewFile is the second reveal boundary: it creates path exclusively
-// (O_CREATE|O_EXCL, so an existing file or a symlink at path refuses), with
-// mode 0600, and writes prefix, v's payload and suffix to it, and nothing
-// else. prefix and suffix are the caller's fixed text, not payloads.
-//
-// It refuses a payload that is empty or holds a NUL, a carriage return or a
-// newline. The one caller writes the payload as one line of a shell script,
-// and a line break inside it would start a second command the payload's
-// author never quoted.
-//
-// On any failure after the file exists it removes the file, so no partial
-// payload is left behind, and it returns errNotWritten, never the os error.
-// The plaintext exists here and in the file; the caller gets neither.
-func WriteNewFile(path, prefix string, v Value, suffix string) error {
-	if v.reveal == nil {
-		return errNotWritten
-	}
-	payload := v.reveal()
-	if payload == "" || strings.ContainsAny(payload, "\x00\r\n") {
-		return errNotWritten
-	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // G304: the path is the caller's freshly made private directory; O_EXCL refuses anything already there
-	if err != nil {
-		return errNotWritten
-	}
-	_, werr := f.WriteString(prefix + payload + suffix)
-	cerr := f.Close()
-	if werr != nil || cerr != nil {
-		_ = os.Remove(path)
-		return errNotWritten
-	}
-	return nil
 }
 
 // command builds the *exec.Cmd Start runs: Path and Args from path and args,

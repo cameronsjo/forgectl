@@ -27,7 +27,7 @@ func stubDeskRaise(t *testing.T) *[]syscall.Signal {
 func TestDeskInterruptible_FiresAndReRaises(t *testing.T) {
 	raised := stubDeskRaise(t)
 	ctx, fired, stop := deskInterruptible(t.Context())
-	if err := syscall.Kill(syscall.Getpid(), syscall.SIGTERM); err != nil {
+	if err := raiseSIGTERM(); err != nil {
 		t.Fatal(err)
 	}
 	select {

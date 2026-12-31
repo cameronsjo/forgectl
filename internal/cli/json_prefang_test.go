@@ -13,18 +13,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/spf13/cobra"
 
-	"github.com/cameronsjo/forgectl/internal/config"
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/module"
-	"github.com/cameronsjo/forgectl/internal/pr"
 )
 
 // The --json contract for failures Execute raises before fang starts
-// (forgectl#873 items 1, 4-7), plus the pr drain --watch verdict site (item 2).
+// (forgectl#873 items 1, 4-7).
 
 // writeMalformedUserConfig writes a config.toml that does not parse where
 // Execute will look for it, under a scratch $HOME.
@@ -290,50 +287,5 @@ func TestChainAs_RecoveryLogsDebug(t *testing.T) {
 	out := logs.String()
 	if !strings.Contains(out, "level=DEBUG") || !strings.Contains(out, "panic_type=") || !strings.Contains(out, "error_type=*fmt.wrapError") {
 		t.Errorf("log = %q, want one Debug line naming the error and panic types", out)
-	}
-}
-
-// TestPrDrain_WatchJSONRefusalLimitIsVerdict is item 2: under --watch --json
-// three refused passes write three reports on stdout, then exit 1 with no
-// failure object on stderr, because the last report is the verdict.
-//
-// Mutation that turns it red: drop jsonVerdict from runDrainWatch's
-// refusal-limit return.
-func TestPrDrain_WatchJSONRefusalLimitIsVerdict(t *testing.T) {
-	inner := prDrainRunner(nil)
-	run := &exec.FakeRunner{RunFunc: func(name string, args []string) (string, error) {
-		if name == "tmux" && len(args) > 0 && args[0] == "-V" {
-			return "tmux 1.8", nil // below the generation floor: every pass refuses
-		}
-		return inner.RunFunc(name, args)
-	}}
-	client, _ := drainCmdClient(t, run)
-	root := wrapJSONRoot(newPrDrainCmd(client, config.Config{}))
-	var out, errOut bytes.Buffer
-	root.SetOut(&out)
-	root.SetErr(&errOut)
-	root.SetArgs([]string{"drain", "--watch", "--interval", time.Millisecond.String(), "--json"})
-	err := root.ExecuteContext(context.Background())
-
-	if ExitCode(err) != 1 {
-		t.Fatalf("exit code = %d (err %v), want 1", ExitCode(err), err)
-	}
-	dec := json.NewDecoder(&out)
-	passes := 0
-	for dec.More() {
-		var report pr.DrainReport
-		if jerr := dec.Decode(&report); jerr != nil {
-			t.Fatalf("stdout report %d did not decode: %v\n%s", passes+1, jerr, out.String())
-		}
-		passes++
-		if report.Refusal == "" || report.Pass != passes {
-			t.Errorf("report %d = pass %d, refusal %q; want a refused pass %d", passes, report.Pass, report.Refusal, passes)
-		}
-	}
-	if passes != drainWatchRefusalLimit {
-		t.Errorf("stdout carried %d reports, want %d", passes, drainWatchRefusalLimit)
-	}
-	if obj := stderrJSONObject(errOut.String()); obj != "" {
-		t.Errorf("stderr carries a failure object on top of the verdict: %q", obj)
 	}
 }

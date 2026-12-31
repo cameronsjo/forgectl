@@ -17,7 +17,7 @@ import (
 
 // hubPinned is the hub's first section (forgectl#730 item 2): the commands
 // the hub most often routes to, in this order, ahead of everything else.
-var hubPinned = []string{"pr", "projects", "sessions"}
+var hubPinned = []string{"pr", "projects"}
 
 // hubRecentLimit is how many rows the "recent" section shows, and
 // hubRecentWindow how many of the newest forgectl lines in shell history rank
@@ -38,8 +38,8 @@ var hubGroups = []struct {
 	names []string
 }{
 	{"agents", []string{"launch", "resume", "desk", "attention", "events", "sweep", "surface", "workflow"}},
-	{"repos", []string{"status", "review", "branch", "clean", "audit"}},
-	{"shell", []string{"env"}},
+	{"repos", []string{"status", "review", "clean", "audit"}},
+	{"shell", []string{"env", "creds", "slot", "schedule"}},
 	{"setup", []string{"doctor", "config", "init", "upgrade"}},
 }
 
@@ -83,9 +83,9 @@ func (s hubSections) rest() []tui.HubEntry {
 // Name/Short come straight off root's constructed children; tier and registry
 // order are read back off the hubTierAnnotation and hubOrderAnnotation root.go
 // stamped onto each command at construction — it deliberately never calls
-// allModules() itself, because a module.Manifest.New closure that did (tmux's
-// hub row needs the hub) would create a package initialization cycle back
-// through tmuxModule's own var initializer.
+// allModules() itself, because a module.Manifest.New closure that did
+// would create a package initialization cycle back through that module's own
+// var initializer.
 func collectHubSections(root *cobra.Command, configPresent bool, recent []*cobra.Command) hubSections {
 	sec := hubSections{firstRun: !configPresent}
 	modules := hubModules(root)

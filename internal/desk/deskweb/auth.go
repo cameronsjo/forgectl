@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/cameronsjo/forgectl/internal/desk/ask"
+	"github.com/cameronsjo/forgectl/internal/privdir"
 )
 
 // TokenName is the per-install token file inside the asks directory.
@@ -100,30 +101,19 @@ func writeToken(p string) (string, error) {
 		return "", err
 	}
 	tok := hex.EncodeToString(b[:])
-	tmp, err := os.CreateTemp(filepath.Dir(p), ".web.token-*")
-	if err != nil {
-		return "", fmt.Errorf("deskweb: create the token file: %w", err)
-	}
-	name := tmp.Name()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(name)
+	if err := writePrivate(p, tok+"\n"); err != nil {
 		return "", err
-	}
-	if _, err := tmp.WriteString(tok + "\n"); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(name)
-		return "", err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(name)
-		return "", err
-	}
-	if err := os.Rename(name, p); err != nil {
-		_ = os.Remove(name)
-		return "", fmt.Errorf("deskweb: install the token file: %w", err)
 	}
 	return tok, nil
+}
+
+// writePrivate replaces p with a 0600 file holding content, through an O_EXCL
+// temp file, fsync, rename, and directory sync.
+func writePrivate(p, content string) error {
+	if err := privdir.WriteFileAtomic(p, []byte(content), privdir.AtomicOpts{Perm: 0o600}); err != nil {
+		return fmt.Errorf("deskweb: install %s: %w", filepath.Base(p), err)
+	}
+	return nil
 }
 
 // keys holds the secrets derived from the install token. Rotating the token
@@ -155,7 +145,8 @@ func (k keys) tokenOK(presented string) bool {
 
 // newSession returns a signed cookie value: v2.<port>.<expiry>.<random>.<mac>.
 // It is stateless, so a session survives a server restart on the same port
-// and ends when it expires, the token rotates, or the port changes.
+// and ends when it expires, the token rotates, or the port changes. Signing
+// out ends one early (signOuts).
 func (k keys) newSession(now time.Time) (string, error) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -189,6 +180,15 @@ func (k keys) sessionOK(v string, now time.Time) bool {
 	}
 	exp, err := strconv.ParseInt(parts[2], 10, 64)
 	return err == nil && now.Unix() < exp
+}
+
+// sessionExpiry is the expiry a cookie accepted by sessionOK carries.
+func sessionExpiry(v string) (int64, error) {
+	parts := strings.Split(v, ".")
+	if len(parts) != 5 {
+		return 0, errors.New("deskweb: not a session cookie")
+	}
+	return strconv.ParseInt(parts[2], 10, 64)
 }
 
 // csrfFor is the form token bound to one session cookie.

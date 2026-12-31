@@ -21,12 +21,11 @@ import (
 // an explicit --limit.
 const humanListLimit = 100
 
-// usageFailure renders a flag-value error (a bad --limit, an unknown --fields
-// name) under the --json contract with the same usage_error code an unknown
-// flag gets. It changes no exit code: jsonFailure keeps the one err already
-// carries (1 for these plain errors).
+// usageFailure reports a value a verb refused before doing any work (a bad
+// --limit, an unknown --fields name) as an unknown flag is reported: the exit
+// code usageExitFor gives cmd, and code usage_error under --json (ADR-0015).
 func usageFailure(cmd *cobra.Command, err error, asJSON bool) error {
-	return jsonFailure(cmd, err, asJSON, jsonCodeUsage)
+	return jsonFailure(cmd, WithExitCode(err, usageExitFor(cmd)), asJSON, jsonCodeUsage)
 }
 
 // listBound is the --limit/--fields behaviour shared by the list verbs
@@ -163,7 +162,10 @@ type boundedJSON struct {
 	Limit     int      `json:"limit"`
 	Hint      string   `json:"hint,omitempty"`
 	Notes     []string `json:"notes"`
-	Items     any      `json:"items"`
+	// GitHub says how old the GitHub rows are, on a verb that reads them
+	// through the shared cache.
+	GitHub *ghFreshnessJSON `json:"github,omitempty"`
+	Items  any              `json:"items"`
 }
 
 func newBoundedJSON(items any, w listWindow, hint string, notes []string) boundedJSON {
@@ -232,12 +234,15 @@ func projectRows[T any](rows []T, fields []string) ([]orderedRow, error) {
 
 // emitListJSON writes a list verb's --json document: the bare array of rows
 // (unchanged from before --limit existed) unless --limit was given, then the
-// boundedJSON document. rows is already capped by the caller.
-func emitListJSON(out io.Writer, items any, b *listBound, w listWindow, narrow string, notes []string) error {
+// boundedJSON document. rows is already capped by the caller. github is nil for
+// a verb that always asks GitHub.
+func emitListJSON(out io.Writer, items any, b *listBound, w listWindow, narrow string, notes []string, github *ghFreshnessJSON) error {
 	enc := termsafe.JSONEncoder(out)
 	enc.SetIndent("", "  ")
 	if !b.set {
 		return enc.Encode(items)
 	}
-	return enc.Encode(newBoundedJSON(items, w, w.narrowHint(narrow), notes))
+	doc := newBoundedJSON(items, w, w.narrowHint(narrow), notes)
+	doc.GitHub = github
+	return enc.Encode(doc)
 }

@@ -116,6 +116,13 @@ jobs:
       # build step's `run:` read one source — no duplicated expression, and the
       # whole pipeline stays DORMANT until APPLE_CERTIFICATE_P12 is set.
       HAS_CERT: ${{ secrets.APPLE_CERTIFICATE_P12 != '' }}
+      # HAS_NOTARY arms notarization (scripts/notarize-macos.sh) the same way:
+      # job level, derived from the secrets, DORMANT until they are set. It is
+      # true when EITHER of the two is set, so a partial Apple ID configuration
+      # fails the "Configure notarytool credentials" step instead of silently
+      # skipping notarization. Goreleaser's darwin post-hook inherits it from
+      # the job environment.
+      HAS_NOTARY: ${{ secrets.APPLE_ID != '' || secrets.APPLE_APP_PASSWORD != '' }}
     steps:
       - name: Checkout
         # This job handles signing material and write-scoped tokens, so every
@@ -211,6 +218,45 @@ jobs:
           # search list — the helper step and goreleaser's post-hook read it here.
           echo "SIGN_KEYCHAIN=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
 
+      # Store the Apple ID app-specific password as a notarytool keychain
+      # profile, in the ephemeral signing keychain the import step created, so
+      # "Delete signing keychain" removes it with the certificate. Never the
+      # login keychain. Fails closed on a partial configuration, and when the
+      # signing cert is missing: Apple rejects an ad-hoc-signed binary, so that
+      # release would fail at notarization anyway, minutes later and less
+      # clearly. Exports NOTARY_PROFILE and NOTARY_PROFILE_KEYCHAIN to the job env for
+      # scripts/notarize-macos.sh (the helper step and goreleaser's post-hook).
+      - name: Configure notarytool credentials
+        if: env.HAS_NOTARY == 'true'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          # Arms goreleaser's codesign post-hook; without it the forgectl
+          # binaries reach notarization unsigned. notarytool also needs it.
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [ -n "$APPLE_ID" ] || missing+=(APPLE_ID)
+          [ -n "$APPLE_APP_PASSWORD" ] || missing+=(APPLE_APP_PASSWORD)
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::notarization is partly configured; missing secret(s): ${missing[*]}"
+            exit 1
+          fi
+          if [ "$HAS_CERT" != "true" ] || [ -z "$APPLE_TEAM_ID" ]; then
+            echo "::error::notary secrets are set but signing is not fully armed (APPLE_CERTIFICATE_P12 and APPLE_TEAM_ID); notarization needs a Developer ID signature"
+            exit 1
+          fi
+          : "${SIGN_KEYCHAIN:?import step did not export a keychain}"
+          NOTARY_PROFILE=forgectl-notary
+          xcrun notarytool store-credentials "$NOTARY_PROFILE" \
+            --apple-id "$APPLE_ID" \
+            --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_PASSWORD" \
+            --keychain "$SIGN_KEYCHAIN"
+          echo "NOTARY_PROFILE=$NOTARY_PROFILE" >> "$GITHUB_ENV"
+          echo "NOTARY_PROFILE_KEYCHAIN=$SIGN_KEYCHAIN" >> "$GITHUB_ENV"
+
       # The helper reports the release version from its own `version` verb, so
       # stamp it from the tag before compiling. Mirrors the -X ldflags the Go
       # binary gets from goreleaser.
@@ -279,6 +325,14 @@ jobs:
             -R '=anchor apple generic and certificate leaf[subject.OU] = "5H883FMW6H"' \
             "$GITHUB_WORKSPACE/dist-helper/forgectl-bless-helper"
 
+      # Notarize the signed helper before goreleaser archives it. The script
+      # skips (exit 0) while HAS_NOTARY is false and fails the release on any
+      # notarization failure once it is true. The forgectl binaries are
+      # notarized by the darwin build's post-hook in .goreleaser.yaml. It reads
+      # HAS_NOTARY, NOTARY_PROFILE and NOTARY_PROFILE_KEYCHAIN from the job env.
+      - name: Notarize bless helper
+        run: sh scripts/notarize-macos.sh "$GITHUB_WORKSPACE/dist-helper/forgectl-bless-helper"
+
       # The "Stamp helper version" step modifies the tracked Version.swift, which
       # leaves the tree dirty and makes GoReleaser abort its clean-state check.
       # The helper binary already embeds the stamped version (it's compiled in
@@ -295,7 +349,10 @@ jobs:
           # run whatever GoReleaser publishes next without review
           # (cadence-ecosystem release-rhythm security review I-1).
           version: 'v2.18.2'
-          args: release --clean
+          # goreleaser's default --timeout is 30m, and the darwin post-hooks
+          # wait on Apple's notary queue (up to 40m each, run in parallel), so
+          # raise it or a slow queue ends as a bare context-deadline error.
+          args: release --clean --timeout 75m
         env:
           # Publishes this repo's release only. The cask is written to dist/
           # (homebrew_casks skip_upload) and pushed by the `tap` job.
@@ -303,6 +360,9 @@ jobs:
           # Arms the darwin build's post-hook codesign. A SECRET (following
           # cameronsjo/minute), empty until set, so the hook is a no-op until then.
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # The darwin post-hook's notarization (scripts/notarize-macos.sh)
+          # reads HAS_NOTARY, NOTARY_PROFILE and NOTARY_PROFILE_KEYCHAIN from the job
+          # env, set by "Configure notarytool credentials".
 
       # The tap job pushes this file. It gets the cask and nothing else from
       # this job, and checks it against the release's own asset digests.
@@ -315,12 +375,14 @@ jobs:
           retention-days: 7
 
       # The ephemeral keychain holds the Developer ID private key with a partition
-      # list that lets codesign use it unattended. Delete it whether or not the
+      # list that lets codesign use it unattended, and the notarytool profile
+      # (Apple ID app-specific password). Delete it whether or not the
       # release succeeded, rather than leaving it in $RUNNER_TEMP until the next
       # job start clears it. Guarded on HAS_CERT: with no cert there is no keychain.
       - name: Delete signing keychain
         if: always() && env.HAS_CERT == 'true'
         run: security delete-keychain "$RUNNER_TEMP/app-signing.keychain-db" || true
+
 
   # The App key is used here, away from the build: this job checks out
   # nothing and runs no repository code, only pinned actions, jq and gh (#780).

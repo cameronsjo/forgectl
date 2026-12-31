@@ -20,7 +20,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
-// `surface close <name>` closes a worker's herdr workspace, then removes its
+// `surface close <name>` closes a worker's hc terminal, then removes its
 // worktree only when that provably loses no work. It never deletes the branch.
 
 const (
@@ -48,6 +48,7 @@ const (
 	closeWorktreeRemoved   = "removed"
 	closeWorktreeKept      = "kept"
 	closeWorktreeGone      = "gone"
+	closeWorktreeNone      = "none"
 	closeWorktreeUntouched = "untouched"
 
 	// Preview values (--dry-run): what close would do, not what it did.
@@ -73,15 +74,11 @@ type closeResult struct {
 	Forgotten bool   `json:"forgotten"`
 	Reason    string `json:"reason,omitempty"`
 	Note      string `json:"note,omitempty"`
-	// ledgerFailed reports that the ledger row could not be marked closed or
-	// removed: it still says the worker is open. The drain's closers then
-	// leave the queue row reported and try again.
-	ledgerFailed bool
 }
 
 type closeOptions struct {
 	Repo string
-	// Surface is the worker surface: herdr (the default) or hc.
+	// Surface is the worker surface: hc, the default and the only one accepted.
 	Surface      string
 	Name         string
 	KeepWorktree bool
@@ -94,7 +91,7 @@ func newSurfaceCloseCmd(deps module.Deps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "close <name>",
 		Short: "Close a worker's workspace; remove its worktree only if no work is lost",
-		Long: `close closes the named worker's herdr workspace, then removes its worktree
+		Long: `close closes the named worker's hc terminal, then removes its worktree
 when all of these hold, and keeps it otherwise, naming each check that failed:
 
   - git status --porcelain --ignored is empty (ignored files count as work)
@@ -108,19 +105,19 @@ The pull request is read with gh, and only when unpushed commits are the one
 thing keeping the worktree: a squash merge that deleted the remote branch
 leaves it that way. A gh failure keeps the worktree.
 
+A worker launched with --read-only has no worktree or branch: close closes its
+terminal, reads no worktree, and reports the worktree as "none".
+
 The branch is never deleted. The worktree path comes from git worktree list,
 never from the ledger. close works on a worker at any stage, so it cleans up
-after a launch that died partway. It refuses, touching nothing, when herdr
-cannot be read, when the workspace cannot be proven to be forgectl's, or
+after a launch that died partway. It refuses, touching nothing, when hc
+cannot be read, when the terminal cannot be proven to be forgectl's, or
 when the row is a launch at pending or worktree less than ten minutes old,
-which may still be running. A row at stage closed skips herdr.
+which may still be running. A row at stage closed skips hc. close never starts
+an hc core: when the one the worker was launched on is not running it refuses,
+saying so; start it with hc server status, then close again.
 
-After a herdr restart the worker's harness is gone with the old server.
-close then looks for forgectl's ownership marker on the new server: none
-means the workspace is already gone, and one at the recorded id (a workspace
-herdr restored) is closed.
-
-With --surface hc, close runs hc kill (while the program still runs) and then
+close runs hc kill (while the program still runs) and then
 hc rm, only on a terminal whose forgectl.surface label, creation time and hc
 core all match the ledger's reference. Anything else is refused. The terminal
 check (address, creation time, label) runs again between kill and rm, which
@@ -134,7 +131,7 @@ once the work is saved.
 
 --dry-run runs the checks that need no write (the launch-in-flight refusal, the
 ledger stage, and the read-only worktree inspection, its gh read included) and
-prints what close would do, changing nothing: herdr is not asked, so it cannot say whether herdr
+prints what close would do, changing nothing: hc is not asked, so it cannot say whether hc
 would refuse, and a workspace that would be closed reads "would-close". It
 exits 1 where close would refuse, so close --dry-run && close stops where
 close would. git status runs without optional locks, so the preview takes no
@@ -158,7 +155,7 @@ refused. Exit 2: a usage or setup error.
 	addWorkerSurfaceFlag(cmd, &opts.Surface)
 	cmd.Flags().BoolVar(&opts.KeepWorktree, "keep-worktree", false, "close the workspace and keep the worktree")
 	cmd.Flags().BoolVar(&opts.JSON, "json", false, `print {"name","branch","closed","workspace","worktree","kept_because","forgotten","reason","note"} as JSON (with --dry-run, the preview's keys)`)
-	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", false, "print what close would do and change nothing (herdr is not asked)")
+	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", false, "print what close would do and change nothing (hc is not asked)")
 	return cmd
 }
 
@@ -188,13 +185,12 @@ func runSurfaceClose(cmd *cobra.Command, deps module.Deps, opts closeOptions) er
 			return inspectForClose(ctx, deps.Runner, w.top, row)
 		}), opts.JSON)
 	}
-	res := closeWorker(ctx, row, opts.KeepWorktree, time.Now(), realCloseSteps(deps.Runner, w.surface, w.led, w.top, row))
+	res := closeWorker(ctx, row, opts.KeepWorktree, time.Now(), realCloseSteps(deps.Runner, w.hc.ForWorker(row.HcSocket, row.HcSelection), w.led, w.top, row))
 	return reportClose(cmd, res, opts.JSON)
 }
 
 // realCloseSteps wires close's steps to herdr, git and the ledger for row in
-// the repository top. `surface close` and the drain's closers both close
-// through it, so the two cannot differ.
+// the repository top.
 func realCloseSteps(run exec.Runner, herdr backend.Closer, led *worker.Ledger, top string, row worker.Row) closeSteps {
 	return closeSteps{
 		close: herdr.Close,
@@ -246,7 +242,7 @@ func inspectForClose(ctx context.Context, run exec.Runner, top string, row worke
 	ghCtx, cancel := context.WithTimeout(ctx, mergeProofTimeout)
 	defer cancel()
 	gh := merge.Reader{GH: githubauth.Runner(run, githubauth.DefaultHost)}
-	number, err := gh.MergedAtTip(ghCtx, mergeRow(row, nil), facts.Branch, facts.Tip)
+	number, err := gh.MergedAtTip(ghCtx, prRow(row), facts.Branch, facts.Tip)
 	switch {
 	case errors.Is(err, merge.ErrNoRecordedRepo):
 		slog.Debug("Skipping the merged pull request check; the ledger row records no GitHub repository.", "worker", row.Name)
@@ -314,8 +310,8 @@ func decideWorkspace(row worker.Row, now time.Time) workspaceDecision {
 	case len(row.Ref) == 0:
 		d := workspaceDecision{state: closeWorkspaceNone}
 		if row.Recovery != "" {
-			d.note = "a failed launch may have left a herdr workspace labeled " + row.Recovery +
-				"; forgectl cannot prove it is its own, so close it in herdr if it is still there"
+			d.note = "a failed launch may have left an hc terminal labeled " + row.Recovery +
+				"; forgectl cannot prove it is its own, so end it with hc if it is still there"
 		}
 		return d
 	}
@@ -329,7 +325,8 @@ func decideWorkspace(row worker.Row, now time.Time) workspaceDecision {
 // worktreeDecision is what the inspected worktree decides: keep it (and why),
 // find it gone, or remove it at path.
 type worktreeDecision struct {
-	// outcome is closeWorktreeKept, closeWorktreeGone or closeWorktreeRemoved;
+	// outcome is closeWorktreeKept, closeWorktreeGone, closeWorktreeNone (a
+	// read-only worker) or closeWorktreeRemoved;
 	// closeWorktreeRemoved here means "remove it", and closeWorker turns a
 	// failed removal into kept.
 	outcome string
@@ -338,8 +335,13 @@ type worktreeDecision struct {
 }
 
 // decideWorktree decides the worktree step. inspect is called only when the
-// worktree is not being kept anyway, so --keep-worktree never reads git.
-func decideWorktree(ctx context.Context, keep bool, inspect func(context.Context) (worker.WorktreeFacts, error)) worktreeDecision {
+// worktree is not being kept anyway, so --keep-worktree never reads git. A
+// read-only worker has no worktree, and one found under its name is somebody
+// else's, so git is not read for it at all.
+func decideWorktree(ctx context.Context, row worker.Row, keep bool, inspect func(context.Context) (worker.WorktreeFacts, error)) worktreeDecision {
+	if row.ReadOnly {
+		return worktreeDecision{outcome: closeWorktreeNone}
+	}
 	if keep {
 		return worktreeDecision{outcome: closeWorktreeKept, because: []string{"--keep-worktree"}}
 	}
@@ -384,6 +386,9 @@ func closeWorker(ctx context.Context, row worker.Row, keepWorktree bool, now tim
 		case backend.CloseIdentityMismatch:
 			return refuse("the workspace cannot be proven to be forgectl's (" + causeText(cr) + ")")
 		case backend.CloseUnreadable:
+			if down := coreDownCause(cr); down != "" {
+				return refuse(down)
+			}
 			return refuse(ws.ref.Kind().String() + " could not be read (" + causeText(cr) + ")")
 		default:
 			if hint := hcRelabeledHint(ws.ref, cr); hint != "" {
@@ -396,7 +401,7 @@ func closeWorker(ctx context.Context, row worker.Row, keepWorktree bool, now tim
 	}
 	res.Closed = true
 
-	wt := decideWorktree(ctx, keepWorktree, s.inspect)
+	wt := decideWorktree(ctx, row, keepWorktree, s.inspect)
 	res.Worktree, res.KeptBecause = wt.outcome, wt.because
 	if wt.outcome == closeWorktreeRemoved {
 		if err := s.remove(ctx, wt.path); err != nil {
@@ -408,13 +413,11 @@ func closeWorker(ctx context.Context, row worker.Row, keepWorktree bool, now tim
 	if res.Worktree == closeWorktreeKept {
 		if err := s.markClosed(now); err != nil {
 			res.Note = joinNote(res.Note, "the ledger row could not be marked closed: "+termsafe.SafeLineMax(err.Error(), maxLedgerFailureLen))
-			res.ledgerFailed = true
 		}
 		return res
 	}
 	if err := s.forget(); err != nil && !errors.Is(err, worker.ErrNoRow) {
 		res.Note = joinNote(res.Note, "the ledger row could not be removed: "+termsafe.SafeLineMax(err.Error(), maxLedgerFailureLen))
-		res.ledgerFailed = true
 		return res
 	}
 	res.Forgotten = true
@@ -438,7 +441,7 @@ func planClose(ctx context.Context, row worker.Row, keepWorktree bool, now time.
 		plan.Workspace = ws.state
 	}
 
-	wt := decideWorktree(ctx, keepWorktree, inspect)
+	wt := decideWorktree(ctx, row, keepWorktree, inspect)
 	plan.KeptBecause = wt.because
 	switch wt.outcome {
 	case closeWorktreeRemoved:
@@ -488,7 +491,10 @@ func reportClose(cmd *cobra.Command, r closeResult, asJSON bool) error {
 	if r.Forgotten {
 		b.WriteString(", ledger row removed")
 	}
-	fmt.Fprintf(&b, "; branch %s left as is\n", termsafe.SafeLineMax(r.Branch, 120))
+	if r.Branch != "" {
+		fmt.Fprintf(&b, "; branch %s left as is", termsafe.SafeLineMax(r.Branch, 120))
+	}
+	b.WriteString("\n")
 	for _, k := range r.KeptBecause {
 		fmt.Fprintf(&b, "  kept: %s\n", termsafe.SafeLineMax(k, 300))
 	}
@@ -516,4 +522,23 @@ func hcRelabeledHint(ref backend.Ref, cr backend.CloseResult) string {
 	}
 	return "the terminal was sent hc kill, but its forgectl.surface label changed, so it was not removed; " +
 		"remove it with hc rm " + id.Terminal() + ", then run surface close again"
+}
+
+// ledgerRowChanged returns why the ledger's row named led.Name is no longer
+// led (worker.SameRow), or "" when it still is.
+func ledgerRowChanged(ledger interface{ Rows() ([]worker.Row, error) }, led worker.Row) string {
+	rows, err := ledger.Rows()
+	if err != nil {
+		return "the ledger could not be read again before the close: " + err.Error()
+	}
+	same := worker.SameRow(led)
+	for _, r := range rows {
+		if r.Name == led.Name {
+			if same(r) {
+				return ""
+			}
+			return "the ledger row changed since the closer read it (closed or relaunched by hand); the close waits for the next read"
+		}
+	}
+	return "the ledger row is gone since the closer read it"
 }

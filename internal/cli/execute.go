@@ -7,8 +7,10 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/charmbracelet/fang"
 	cterm "github.com/charmbracelet/x/term"
@@ -22,7 +24,6 @@ import (
 	"github.com/cameronsjo/forgectl/internal/module"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 	"github.com/cameronsjo/forgectl/internal/theme"
-	"github.com/cameronsjo/forgectl/internal/tmux"
 	"github.com/cameronsjo/forgectl/internal/tui"
 )
 
@@ -49,7 +50,7 @@ var isInteractiveTTY = func() bool {
 func interactiveTTY(stdinTTY, stdoutTTY bool) bool { return stdinTTY && stdoutTTY }
 
 // termIsDumb reports TERM=dumb, where a full-screen view cannot be drawn, so
-// the hub, the tmux menu, the desk and the cockpit refuse with a pointer to
+// the hub, the desk and the cockpit refuse with a pointer to
 // their plain forms (#1152). A seam, so a test pins it either way whatever
 // TERM the test runs under.
 var termIsDumb = func() bool { return tui.DumbTerminal(os.Getenv("TERM")) }
@@ -82,12 +83,11 @@ func fangTrustsProbeFor(fangProbed bool, env theme.Env) bool {
 // osArgs is here for the same reason — Execute reads process argv directly,
 // which is the behavior under test, so the test has to be able to set it.
 var (
-	captureEnvSnapshot    = config.CaptureEnvSnapshot
-	prepareLegacyBoundary = config.PrepareLegacyMigrationBoundary
-	setupLogger           = config.SetupLogger
-	buildRoot             = defaultBuildRoot
-	buildRootArgs         []string
-	osArgs                = os.Args
+	captureEnvSnapshot = config.CaptureEnvSnapshot
+	setupLogger        = config.SetupLogger
+	buildRoot          = defaultBuildRoot
+	buildRootArgs      []string
+	osArgs             = os.Args
 )
 
 func defaultBuildRoot(deps module.Deps) *cobra.Command {
@@ -155,6 +155,11 @@ func execute(ctx context.Context) error {
 	// they are not reachable from a call site.
 	normalizeColorEnv()
 
+	args := normalizeArgs(processArgs())
+	if handled, err := tryCompanionFastPath(args, currentExternalCommandRuntime()); handled {
+		return err
+	}
+
 	// Both steps below return before fang exists and before the config gate,
 	// so a failure here reports itself through preFangFailure: its own line,
 	// or under --json the verb's one failure object. The tree does not exist
@@ -165,39 +170,26 @@ func execute(ctx context.Context) error {
 	// not fail the turn over it, the same exemption the config gate makes
 	// (#738). The hook then runs on built-in defaults with no legacy boundary;
 	// every other verb stops here, as before.
-	var legacyBoundary *config.LegacyMigrationBoundary
-	defaultRoot := func() *cobra.Command { return buildRoot(productionDeps(config.Config{}, nil)) }
+	var cfg config.Config
+	defaultRoot := func() *cobra.Command { return buildRoot(productionDeps(config.Config{}, io.Discard)) }
 	env, err := captureEnvSnapshot()
 	if err != nil {
-		if args := normalizeArgs(processArgs()); !invokesHookVerb(args) {
+		if !invokesHookVerb(args) {
 			return preFangFailure(defaultRoot, args, WithExitCode(err, preFangUsageExit(args)))
 		}
-	} else {
-		legacyBoundary, err = prepareLegacyBoundary(env, config.NativeMigrationFS())
-		if err != nil {
-			return preFangFailure(defaultRoot, normalizeArgs(processArgs()), err)
-		}
-		defer legacyBoundary.Close() //nolint:errcheck
-	}
-
-	var cfg config.Config
-	if legacyBoundary != nil && !errors.Is(legacyBoundary.Refusal, config.ErrLegacyPathControl) {
-		cfg = config.LoadPath(legacyBoundary.ConfigPath)
+	} else if configPath := envConfigPath(env); configPath != "" {
+		cfg = config.LoadPath(configPath)
 	}
 	closer := setupLogger(cfg)
 	defer closer.Close()
 
 	slog.Debug("Starting forgectl.", "version", meta.Version)
-	deps := productionDeps(cfg, legacyBoundary)
-	// The bare-invoke TUI/runAction path keeps its own tmux client — clients
-	// are stateless wrappers over the Runner, so a second instance is free and
-	// the TUI stays decoupled from the module registry (ADR-0005: the menu is
-	// a tmux session jumper, not a command palette).
-	tmuxClient := tmux.New(exec.OSRunner{})
-	args := normalizeArgs(processArgs())
+	var themeWarning strings.Builder
+	deps := productionDeps(cfg, &themeWarning)
 	buildRootArgs = args
 	root := buildRoot(deps)
 	buildRootArgs = nil
+	printThemeWarning(os.Stderr, themeWarning.String(), root, args)
 	// The gate's exempt-verb lookup gets the built root. Only
 	// preFangFailure's --json lookup uses the default-config tree: a module
 	// built over a config that failed to decode can stand in a stub without
@@ -228,7 +220,7 @@ func execute(ctx context.Context) error {
 		}
 	}
 
-	if handled, err := tryExtensionRungs(root, args, defaultExternalCommandRuntime()); handled {
+	if handled, err := tryExtensionRungs(root, args, currentExternalCommandRuntime()); handled {
 		return err
 	}
 
@@ -239,11 +231,13 @@ func execute(ctx context.Context) error {
 		if termIsDumb() {
 			return preFangFailure(builtRoot, args, WithExitCode(errHubDumbTerminal, classExit(classUsage)))
 		}
-		root = buildRoot(deps)
+		if len(args) != 0 {
+			root = buildRoot(deps)
+		}
 		slog.Debug("Launching TUI.", "no_icons", noIcons)
-		opts := hubRunOptions(ctx, deps, root, tmuxClient)
+		opts := hubRunOptions(ctx, deps, root)
 		opts.NoIcons = noIcons
-		return runAction(ctx, deps, root, tmuxClient, opts)
+		return runAction(ctx, deps, root, opts)
 	case routeHeadlessMenu:
 		// Route through Cobra/fang instead of the TUI: an unrecognized
 		// top-level verb hits cobra's own "unknown command" + "did you mean"
@@ -311,15 +305,56 @@ func canonicalVerb(root *cobra.Command, args []string) string {
 // productionDeps assembles the dependency set every module constructor
 // receives. It is a named function rather than an inline literal so the
 // wiring is assertable: a seam that production forgets to fill is a nil
-// interface a module would have to discover at its own call site.
-func productionDeps(cfg config.Config, boundary *config.LegacyMigrationBoundary) module.Deps {
+// interface a module would have to discover at its own call site. A bad [theme]
+// is named on themeWarn.
+func productionDeps(cfg config.Config, themeWarn io.Writer) module.Deps {
 	return module.Deps{
 		Cfg:             cfg,
 		Runner:          exec.OSRunner{},
-		LegacyBoundary:  boundary,
 		SensitiveRunner: exec.NewOSSensitiveRunner(),
-		Theme:           resolveTheme(cfg),
+		Theme:           resolveTheme(cfg, themeWarn),
 	}
+}
+
+// envConfigPath derives the config.toml path from an already-captured
+// EnvSnapshot, refusing control characters so a hostile $HOME or
+// $XDG_CONFIG_HOME is never opened.
+func envConfigPath(env config.EnvSnapshot) string {
+	for _, v := range []string{env.Home, env.XDGConfigHome, env.UserConfigHome} {
+		for _, r := range v {
+			if unicode.IsControl(r) {
+				return ""
+			}
+		}
+	}
+	base := env.UserConfigHome
+	if base == "" {
+		if env.Home == "" && env.XDGConfigHome == "" {
+			return ""
+		}
+		var err error
+		if base, err = os.UserConfigDir(); err != nil {
+			return ""
+		}
+	}
+	return filepath.Clean(filepath.Join(base, "forgectl", "config.toml"))
+}
+
+// needsCompletionCmd reports whether args can invoke, complete, list, or
+// suggest Cobra's lazy `completion` builtin. Known top-level verbs and
+// `--version` / `-v` skip constructing the five completion commands.
+func needsCompletionCmd(root *cobra.Command, args []string) bool {
+	if isRootVersionArgs(args) {
+		return false
+	}
+	first, _ := firstNonFlag(args)
+	if first == "" {
+		return true
+	}
+	if first == "completion" || strings.HasPrefix(first, "__complete") || first == "help" || first == "man" {
+		return true
+	}
+	return findChild(root, first) == nil
 }
 
 // execCommand hands args to Cobra via fang, which renders styled help,
@@ -328,11 +363,20 @@ func productionDeps(cfg config.Config, boundary *config.LegacyMigrationBoundary)
 // where fang writes output, which the caller sets via root.SetOut first.
 func execCommand(ctx context.Context, root *cobra.Command, args []string, th theme.Theme) error {
 	// `completion` is a lazy builtin, so classifyUsageErrors (newRoot) never saw it.
-	// Register it now (idempotent) and give it the same usage class (ADR-0015).
-	root.InitDefaultCompletionCmd()
-	if c, _, err := root.Find([]string{"completion"}); err == nil && c != nil && c != root {
-		classifyUsageErrors(c)
+	// Register it only when this invocation can reach completion, root help, or
+	// top-level unknown-command suggestions; otherwise keep Cobra's ExecuteC from
+	// allocating the five completion commands too.
+	prevDisableCompletion := root.CompletionOptions.DisableDefaultCmd
+	if needsCompletionCmd(root, args) {
+		root.CompletionOptions.DisableDefaultCmd = false
+		root.InitDefaultCompletionCmd()
+		if c, _, err := root.Find([]string{"completion"}); err == nil && c != nil && c != root {
+			classifyUsageErrors(c)
+		}
+	} else {
+		root.CompletionOptions.DisableDefaultCmd = true
 	}
+	defer func() { root.CompletionOptions.DisableDefaultCmd = prevDisableCompletion }()
 	// Before cobra: it prints help for an unknown command under --help, and for a
 	// group with no Run, and exits 0 either way (forgectl#1080, #1090).
 	if err := unknownSubcommand(root, args); err != nil {
@@ -357,7 +401,9 @@ func execCommand(ctx context.Context, root *cobra.Command, args []string, th the
 		var err error
 		withTrimmedOut(root, func() {
 			if showsRootPage(args) {
-				withRootHelpLayout(root, func() { err = run() })
+				withRootHelpLayout(root, func() {
+					withWrappedRows(root, func() { err = run() })
+				})
 				return
 			}
 			err = run()
@@ -441,9 +487,8 @@ func fangOptions(version, commit string, th theme.Theme) []fang.Option {
 //
 // fang.DefaultErrorHandler prints err.Error() with no filtering of its own, and
 // plenty of forgectl errors carry text forgectl never composed: an
-// *exec.CommandError concatenates raw tmux stderr, which echoes whatever
-// session name it was given, and any same-uid process can name a session with
-// an ANSI escape or a bidi override. Sanitizing here rather than at each
+// *exec.CommandError concatenates a program's raw stderr, which echoes whatever
+// name it was given, and that name can hold an ANSI escape or a bidi override. Sanitizing here rather than at each
 // fmt.Errorf means a new command cannot reintroduce the hole by forgetting.
 //
 // safeRootArgs is the one structured exception: it sanitizes each untrusted
@@ -578,26 +623,25 @@ func newSilentCodedError(code int) error {
 	return &silentCodedError{code: code}
 }
 
-// runAction opens the TUI and performs whatever jump it selected. Jumps that
-// need the tty (attach / sesh connect / a hub-selected verb) run here, after
-// Bubble Tea has released the terminal.
-func runAction(ctx context.Context, deps module.Deps, root *cobra.Command, client *tmux.Client, opts tui.RunOptions) error {
-	return runActionWith(ctx, client, opts, tui.Run, func(argv []string) error {
+var runHubTUI hubRunner = tui.Run
+
+// runAction opens the hub and runs what was chosen in it, after Bubble Tea has
+// released the terminal.
+func runAction(ctx context.Context, deps module.Deps, root *cobra.Command, opts tui.RunOptions) error {
+	return runActionWith(ctx, opts, runHubTUI, func(argv []string) error {
 		return runHubVerb(ctx, deps, root, argv, opts.Theme)
 	})
 }
 
 // hubRunner opens the hub and returns the action chosen in it; tui.Run in
-// production. It is a parameter so a caller's handling of the chosen action
-// can be tested without a terminal.
-type hubRunner func(ctx context.Context, client *tmux.Client, opts tui.RunOptions) (tui.Action, error)
+// production. It is a parameter so the handling of the chosen action can be
+// tested without a terminal.
+type hubRunner func(ctx context.Context, opts tui.RunOptions) (tui.Action, error)
 
 // runActionWith is runAction with the hub and the hand-off of a chosen verb
-// supplied by the caller. Outside fang (the bare-invoke route) runVerb runs
-// the verb at once; under fang (`forgectl tmux`) it defers it to
-// execDispatch, so the verb never nests a second fang frame in the first.
-func runActionWith(ctx context.Context, client *tmux.Client, opts tui.RunOptions, run hubRunner, runVerb func(argv []string) error) error {
-	act, err := run(ctx, client, opts)
+// supplied by the caller.
+func runActionWith(ctx context.Context, opts tui.RunOptions, run hubRunner, runVerb func(argv []string) error) error {
+	act, err := run(ctx, opts)
 	if err != nil {
 		slog.Error("Failed to run TUI.", "error", err)
 		return err
@@ -611,9 +655,8 @@ func runActionWith(ctx context.Context, client *tmux.Client, opts tui.RunOptions
 	case tui.ActionShowInvocation:
 		fmt.Fprintln(os.Stderr, hubDollarLine(opts.Theme, act.Argv))
 		return nil
-	default:
-		return dispatchAction(ctx, client, act)
 	}
+	return nil
 }
 
 // hubDollarLine renders a hub-selected invocation's echo line — the "$ "
@@ -646,7 +689,7 @@ func runHubVerb(ctx context.Context, deps module.Deps, root *cobra.Command, argv
 			return err
 		}
 	}
-	if handled, err := tryExtensionRungs(root, argv, defaultExternalCommandRuntime()); handled {
+	if handled, err := tryExtensionRungs(root, argv, currentExternalCommandRuntime()); handled {
 		return err
 	}
 	return execDispatch(ctx, deps, root, argv, th)
@@ -654,8 +697,7 @@ func runHubVerb(ctx context.Context, deps module.Deps, root *cobra.Command, argv
 
 // deferredVerb is the slot a command running under fang fills when it wants
 // another command run after it returns: `status --tui` hands back the
-// `pr <ref>` chosen in the cockpit this way, and `forgectl tmux` a verb chosen
-// in the hub. Running that command from inside
+// `pr <ref>` chosen in the cockpit this way. Running that command from inside
 // the first one's RunE would nest a second fang.Execute in the first — the
 // inner fang renders a failure and the outer renders it again, and root's
 // persistent pre-run runs twice. execDispatch runs it after fang has returned
@@ -718,26 +760,6 @@ func execDispatch(ctx context.Context, deps module.Deps, root *cobra.Command, ar
 	return runHubVerb(ctx, deps, root, slot.argv, th)
 }
 
-// dispatchAction routes a TUI action to the appropriate client call. Separated
-// from runAction so it can be unit-tested without a real terminal.
-func dispatchAction(ctx context.Context, client *tmux.Client, act tui.Action) error {
-	switch act.Kind {
-	case tui.ActionAttachSession:
-		slog.Debug("Dispatching attach action.", "session_id", act.Session.ID, "name", act.Session.Name)
-		return client.AttachSession(ctx, act.Session)
-	case tui.ActionAttachWindow:
-		slog.Debug("Dispatching window jump.", "window_id", act.Window.ID, "session_id", act.Window.SessionID)
-		return client.AttachWindow(ctx, act.Window)
-	case tui.ActionPick:
-		slog.Debug("Dispatching pick action.", "candidate", act.Pick)
-		return seshPick(ctx, client, act.Pick)
-	case tui.ActionLast:
-		slog.Debug("Dispatching last session action.")
-		return client.LastSession(ctx)
-	}
-	return nil
-}
-
 // builtinVerbs are commands Cobra/fang register lazily at Execute time, so they
 // aren't in root.Commands() when we route. They must never fall into the menu
 // or be shadowed by an external command.
@@ -749,9 +771,9 @@ var builtinVerbs = map[string]bool{
 // shouldLaunchTUI decides whether to open the hub instead of dispatching a
 // verb: a bare invocation only (forgectl#479 — the hub-menu addendum to
 // ADR-0005 narrows this to one arm). An unknown top-level verb and an unknown
-// subverb of a known group (e.g. `tmux frobnicate`) both now reach Cobra/fang
+// subverb of a known group (e.g. `projects frobnicate`) both now reach Cobra/fang
 // directly: root's Args validator (safeRootArgs) and the group parents' own
-// Args: cobra.NoArgs (tmux/projects/quarantine) turn those into cobra's own
+// Args: cobra.NoArgs (projects/quarantine) turn those into cobra's own
 // unknown-command error instead of falling through to a RunE that ignores
 // its args — which is why the ordering in this PR's Commit 1 (those Args
 // additions) has to land before this narrowing.
@@ -822,7 +844,7 @@ func firstNonFlag(args []string) (string, int) {
 
 // parentTakesArg reports whether cmd's own invocation accepts a positional
 // argument, as declared by a placeholder (`<…>` or `[…]`) after the verb in its
-// Use line — e.g. `pr <ref>` takes one, `tmux` does not. This is what lets a
+// Use line — e.g. `pr <ref>` takes one, `projects` does not. This is what lets a
 // runnable parent's positional reach Cobra instead of being menu-routed as an
 // unknown subverb.
 func parentTakesArg(cmd *cobra.Command) bool {

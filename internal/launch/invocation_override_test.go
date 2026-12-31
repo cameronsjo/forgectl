@@ -245,13 +245,13 @@ func TestBuildInvocation_WorkerFloor(t *testing.T) {
 			// A worker is a full harness (ADR-0010, 2026-10-08): no isolation
 			// flags, only the worker settings after the posture.
 			want := []string{"--permission-mode", mode,
-				"--settings", `{"useAutoModeDuringPlan":false,"editorMode":"normal"}`,
+				"--settings", `{"useAutoModeDuringPlan":false,"editorMode":"normal","autoMode":{"classifyAllShell":true}}`,
 			}
 			// Only acceptEdits carries the allow list; a plan worker that could
 			// commit and push unprompted would be looser than its mode.
 			if mode == "acceptEdits" {
-				want[len(want)-1] = `{"useAutoModeDuringPlan":false,"editorMode":"normal","permissions":{` +
-					`"allow":["Bash(go test *)","Bash(go build *)","Bash(make *)","Bash(git add *)","Bash(git commit *)","Bash(git push *)","Bash(gh pr create *)","Bash(gh pr view *)"]}}`
+				want[len(want)-1] = `{"useAutoModeDuringPlan":false,"editorMode":"normal","autoMode":{"classifyAllShell":true},"permissions":{` +
+					`"allow":["Bash(go test *)","Bash(go build *)","Bash(make *)","Bash(git add *)","Bash(git commit *)","Bash(git push *)","Bash(gh pr create *)","Bash(gh pr view *)","Bash(forgectl surface send coordinator *)"]}}`
 			}
 			if args := built.Invocation.Args; len(args) < len(want) || !slices.Equal(args[:len(want)], want) {
 				t.Errorf("worker argv %q, want it to start %q", args, want)
@@ -424,6 +424,73 @@ func TestBuildInvocation_WorkerPrompt(t *testing.T) {
 	})
 }
 
+// TestBuildInvocation_HandoffPrompt is CAM-2556: a handoff launch takes a
+// prompt as its first turn, behind the same `--`, and is otherwise the
+// interactive launch it would be without one. It gets none of the worker's
+// floor, settings, session id or name, keeps a configured danger flag the
+// worker floor would remove, and cannot also be a worker.
+func TestBuildInvocation_HandoffPrompt(t *testing.T) {
+	target := projectDir(t)
+	bin := fixedResolver(ResolvedBinary{Path: "/stub/harness", Source: BinaryPATH})
+	allow := true
+	lc := config.LaunchConfig{Defaults: config.LaunchDefaults{AllowDanger: &allow}}
+
+	plain, err := BuildInvocation(InvocationRequest{StdoutTerminal: true, Config: lc, CWD: target, Resolve: bin})
+	if err != nil {
+		t.Fatalf("BuildInvocation plain: %v", err)
+	}
+	const prompt = "--permission-mode bypassPermissions"
+	built, err := BuildInvocation(InvocationRequest{
+		StdoutTerminal: true, Config: lc, CWD: target, Resolve: bin, Handoff: true, Prompt: prompt, SessionName: "x",
+	})
+	if err != nil {
+		t.Fatalf("BuildInvocation handoff: %v", err)
+	}
+	args := built.Invocation.Args
+	if n := len(args); n < 2 || args[n-2] != "--" || args[n-1] != prompt {
+		t.Fatalf("argv %q, want it to end with -- %q", args, prompt)
+	}
+	if !slices.Equal(args[:len(args)-2], plain.Invocation.Args) {
+		t.Fatalf("handoff argv %q before the prompt, want the interactive launch's %q", args[:len(args)-2], plain.Invocation.Args)
+	}
+	if built.Worker || built.SessionID != "" || slices.Contains(args, "--name") || slices.Contains(args, "--settings") {
+		t.Fatalf("a handoff got worker parts: worker=%t session=%q argv %q", built.Worker, built.SessionID, args)
+	}
+
+	if _, err := BuildInvocation(InvocationRequest{
+		StdoutTerminal: true, CWD: target, Resolve: bin, Worker: true, Handoff: true, Prompt: "hi",
+	}); err == nil {
+		t.Fatal("a launch was accepted as both a worker and a handoff")
+	}
+
+	// The handoff ceiling: refused above auto (claude) or above
+	// workspace-write/on-request (codex); a plain launch of the same profile
+	// is not.
+	for name, c := range map[string]struct {
+		d       config.LaunchDefaults
+		refused bool
+	}{
+		"claude bypassPermissions": {config.LaunchDefaults{PermissionMode: "bypassPermissions"}, true},
+		"claude dontAsk":           {config.LaunchDefaults{PermissionMode: "dontAsk"}, true},
+		"claude auto":              {config.LaunchDefaults{PermissionMode: "auto"}, false},
+		"claude plan":              {config.LaunchDefaults{PermissionMode: "plan"}, false},
+		"codex never":              {config.LaunchDefaults{Harness: "codex", Sandbox: "workspace-write", ApprovalPolicy: "never"}, true},
+		"codex danger-full-access": {config.LaunchDefaults{Harness: "codex", Sandbox: "danger-full-access", ApprovalPolicy: "untrusted"}, true},
+		"codex read-only":          {config.LaunchDefaults{Harness: "codex", Sandbox: "read-only", ApprovalPolicy: "untrusted"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			lc := config.LaunchConfig{Defaults: c.d}
+			_, err := BuildInvocation(InvocationRequest{StdoutTerminal: true, Config: lc, CWD: target, Resolve: bin, Handoff: true, Prompt: "go"})
+			if c.refused != errors.Is(err, ErrHandoffPosture) {
+				t.Fatalf("handoff err = %v, refused want %t", err, c.refused)
+			}
+			if _, err := BuildInvocation(InvocationRequest{StdoutTerminal: true, Config: lc, CWD: target, Resolve: bin}); err != nil {
+				t.Fatalf("plain launch: %v", err)
+			}
+		})
+	}
+}
+
 // TestBuildInvocation_WorkerSessionID pins --session-id: a claude worker gets
 // it before the prompt's `--`; anything else, or a malformed id, is refused.
 func TestBuildInvocation_WorkerSessionID(t *testing.T) {
@@ -509,7 +576,8 @@ func TestBuildInvocation_WorkerSessionName(t *testing.T) {
 }
 
 // TestWorkerClaudeSettingsJSON pins the worker settings as data: both parse,
-// turn off auto mode during plan, and carry no deny rule of their own;
+// turn off auto mode during plan, send every shell command to the auto-mode
+// classifier, and carry no deny rule of their own;
 // only the acceptEdits settings pre-approve
 // commands, and exactly the agreed list.
 func TestWorkerClaudeSettingsJSON(t *testing.T) {
@@ -517,6 +585,7 @@ func TestWorkerClaudeSettingsJSON(t *testing.T) {
 		"Bash(go test *)", "Bash(go build *)", "Bash(make *)",
 		"Bash(git add *)", "Bash(git commit *)", "Bash(git push *)",
 		"Bash(gh pr create *)", "Bash(gh pr view *)",
+		"Bash(forgectl surface send coordinator *)",
 	}
 	for _, tc := range []struct {
 		name, json string
@@ -529,7 +598,10 @@ func TestWorkerClaudeSettingsJSON(t *testing.T) {
 			var s struct {
 				UseAutoModeDuringPlan *bool   `json:"useAutoModeDuringPlan"`
 				EditorMode            *string `json:"editorMode"`
-				Permissions           struct {
+				AutoMode              struct {
+					ClassifyAllShell *bool `json:"classifyAllShell"`
+				} `json:"autoMode"`
+				Permissions struct {
 					Allow []string `json:"allow"`
 					Deny  []string `json:"deny"`
 				} `json:"permissions"`
@@ -544,6 +616,12 @@ func TestWorkerClaudeSettingsJSON(t *testing.T) {
 			// that Escape would leave NORMAL mode for the paste to drive.
 			if s.EditorMode == nil || *s.EditorMode != "normal" {
 				t.Error(`editorMode is not "normal"`)
+			}
+			// Without it, the operator's allow rules (Bash(git:*),
+			// Bash(bash:*)) skip the classifier in an auto worker, which has
+			// no one watching a prompt either.
+			if s.AutoMode.ClassifyAllShell == nil || !*s.AutoMode.ClassifyAllShell {
+				t.Error("autoMode.classifyAllShell is not true")
 			}
 			// A worker is otherwise a full harness (ADR-0010, 2026-10-08): the
 			// built-in settings deny nothing.
@@ -627,7 +705,7 @@ func TestWorkerEnvCarriesTheDrainWorkerMarker(t *testing.T) {
 		return built.Invocation.Env
 	}
 	if DrainWorkerEnv != "FORGECTL_DRAIN_WORKER" {
-		t.Fatalf("DrainWorkerEnv is %q; intake and the docs name FORGECTL_DRAIN_WORKER", DrainWorkerEnv)
+		t.Fatalf("DrainWorkerEnv is %q; the surface verbs and the docs name FORGECTL_DRAIN_WORKER", DrainWorkerEnv)
 	}
 	marker := DrainWorkerEnv + "=1"
 	env := build(true, []string{"PATH=/usr/bin", DrainWorkerEnv + "=0"}, map[string]string{DrainWorkerEnv: ""})
@@ -690,6 +768,12 @@ func TestWorkerEnvTurnsOffQuestionAutoOpen(t *testing.T) {
 	if got, want := entries(build(false, "", []string{"PATH=/usr/bin"}, nil, profileOn)), []string{QuestionAutoOpenEnv + "=1"}; !slices.Equal(got, want) {
 		t.Fatalf("a person-facing launch with the profile's env carries %q, want %q", got, want)
 	}
+	// Workers merge the profile env too, so the "profile env" row below
+	// cannot pass because workers stopped reading it (forgectl#1574).
+	probe := map[string]string{QuestionAutoOpenEnv: "1", "X_PROBE": "1"}
+	if w := build(true, "", []string{"PATH=/usr/bin"}, nil, probe); !slices.Contains(w, "X_PROBE=1") {
+		t.Fatalf("a worker launch dropped the profile env's X_PROBE=1: %q", w)
+	}
 	want := []string{QuestionAutoOpenEnv + "=0"}
 	for _, tc := range []struct {
 		name     string
@@ -704,6 +788,15 @@ func TestWorkerEnvTurnsOffQuestionAutoOpen(t *testing.T) {
 			t.Fatalf("%s: claude worker env carries %q, want exactly %q: %q", tc.name, got, want, worker)
 		}
 	}
+	// The injected default on its own, with no profile env under it
+	// (forgectl#1574): it reaches a person-facing launch, and the worker
+	// override must still win.
+	if got, want := entries(build(false, "", []string{"PATH=/usr/bin"}, map[string]string{QuestionAutoOpenEnv: "1"}, nil)), []string{QuestionAutoOpenEnv + "=1"}; !slices.Equal(got, want) {
+		t.Fatalf("injected env only: a person-facing launch carries %q, want %q", got, want)
+	}
+	if got := entries(build(true, "", []string{"PATH=/usr/bin"}, map[string]string{QuestionAutoOpenEnv: "1"}, nil)); !slices.Equal(got, want) {
+		t.Fatalf("injected env only: claude worker env carries %q, want exactly %q", got, want)
+	}
 	if got := entries(build(false, "", []string{"PATH=/usr/bin"}, nil, nil)); len(got) > 0 {
 		t.Fatalf("a person-facing launch carries %q", got)
 	}
@@ -717,6 +810,87 @@ func TestWorkerEnvTurnsOffQuestionAutoOpen(t *testing.T) {
 		}
 		if got := entries(worker); len(got) > 0 {
 			t.Errorf("a %s worker carries %q, want no %s", harness, got, QuestionAutoOpenEnv)
+		}
+	}
+}
+
+// TestWorkerSettingsKeepClassifyAllShellThroughMerges: the operator's
+// settings file, the project MCP servers turned off and a role's settings
+// are laid over the built-in worker settings; none of them may drop
+// autoMode.classifyAllShell, or an auto worker's allow-listed shell commands
+// would skip the classifier again.
+func TestWorkerSettingsKeepClassifyAllShellThroughMerges(t *testing.T) {
+	file, err := parseWorkerSettings([]byte(`{"outputStyle":"default","permissions":{"deny":["WebFetch"]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	role := &ResolvedRole{DisabledPlugins: []string{"artificer-voice@workbench"}}
+	for _, mode := range []string{"plan", "default", "acceptEdits", "auto"} {
+		t.Run(mode, func(t *testing.T) {
+			args, err := withWorkerSettings([]string{"--permission-mode", mode}, file, []string{"local-db"}, "'/opt/forgectl' surface event --harness claude", role)
+			if err != nil {
+				t.Fatal(err)
+			}
+			i := slices.Index(args, "--settings")
+			if i < 0 || i+1 >= len(args) {
+				t.Fatalf("argv %q has no --settings value", args)
+			}
+			var s struct {
+				AutoMode struct {
+					ClassifyAllShell *bool `json:"classifyAllShell"`
+				} `json:"autoMode"`
+				DisabledMcpjsonServers []string `json:"disabledMcpjsonServers"`
+			}
+			if err := json.Unmarshal([]byte(args[i+1]), &s); err != nil {
+				t.Fatalf("merged settings do not parse: %v", err)
+			}
+			// Control: the merges ran, so the assertion below reads a
+			// merged document, not the bare constant.
+			if !slices.Equal(s.DisabledMcpjsonServers, []string{"local-db"}) {
+				t.Fatalf("merged settings %s lack the MCP merge", args[i+1])
+			}
+			if s.AutoMode.ClassifyAllShell == nil || !*s.AutoMode.ClassifyAllShell {
+				t.Errorf("merged settings %s dropped autoMode.classifyAllShell", args[i+1])
+			}
+		})
+	}
+}
+
+// TestWorkerEnvTurnsOffPromptSuggestions pins forgectl#1471: a claude worker
+// starts with Claude Code's prompt suggestions off, over the profile's env, so
+// a suggestion never sits in its input box looking like a typed draft. A
+// person-facing launch and a non-claude worker are left alone.
+func TestWorkerEnvTurnsOffPromptSuggestions(t *testing.T) {
+	const key = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION" // the name Claude Code reads
+	target := projectDir(t)
+	entries := func(worker bool, harness string, profileEnv map[string]string) []string {
+		built, err := BuildInvocation(InvocationRequest{
+			StdoutTerminal: true,
+			Config:         config.LaunchConfig{Defaults: config.LaunchDefaults{PermissionMode: "plan", Env: profileEnv}},
+			CWD:            target, Worker: worker, Harness: harness, BaseEnv: []string{"PATH=/usr/bin"},
+			Resolve: fixedResolver(ResolvedBinary{Path: "/stub/harness", Source: BinaryPATH}),
+		})
+		if err != nil {
+			t.Fatalf("BuildInvocation: %v", err)
+		}
+		return slices.DeleteFunc(slices.Clone(built.Invocation.Env), func(e string) bool { return !strings.HasPrefix(e, key+"=") })
+	}
+	on := map[string]string{key: "true"}
+	for _, tc := range []struct {
+		name, harness string
+		worker        bool
+		profile       map[string]string
+		want          []string
+	}{
+		{name: "claude worker", worker: true, want: []string{key + "=false"}},
+		{name: "claude worker over the profile", worker: true, profile: on, want: []string{key + "=false"}},
+		{name: "person-facing launch", want: []string{}},
+		{name: "person-facing launch keeps the profile", profile: on, want: []string{key + "=true"}},
+		{name: "codex worker", worker: true, harness: "codex", want: []string{}},
+		{name: "pi worker", worker: true, harness: "pi", want: []string{}},
+	} {
+		if got := entries(tc.worker, tc.harness, tc.profile); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: env carries %q, want %q", tc.name, got, tc.want)
 		}
 	}
 }

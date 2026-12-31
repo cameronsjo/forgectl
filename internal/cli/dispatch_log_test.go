@@ -9,7 +9,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/module"
 )
 
-// The dispatch debug used to record raw argv. That is fine for `forgectl tmux
+// The dispatch debug used to record raw argv. That is fine for `forgectl projects
 // list` and not fine for anything carrying a value forgectl did not compose —
 // which is why forgectl#181's surface work replaced it with a canonical verb
 // plus a count, and why these tests hold the replacement in place. A regression
@@ -44,7 +44,7 @@ func TestLogDispatch_NeverRecordsRawArgv(t *testing.T) {
 		{"surface", "--socket", secrets[1], "--nonce", secrets[0]},
 		{"launch", "-p", secrets[2]},
 		{secrets[0]},
-		{"tmux", "list", secrets[1]},
+		{"projects", "list", secrets[1]},
 	}
 
 	for _, argv := range argvs {

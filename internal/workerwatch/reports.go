@@ -8,10 +8,11 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 )
 
 // CompleteMarker is the last line a finished chief-of-staff report carries.
@@ -30,7 +31,7 @@ const (
 
 // reportNameRe matches the report files a brief owes: report.md, or
 // report-<topic>.md for a fix round (the chief-of-staff convention).
-var reportNameRe = regexp.MustCompile(`^report(?:-[A-Za-z0-9._-]{1,64})?\.md$`)
+var reportNameRe = lazyregexp.New(`^report(?:-[A-Za-z0-9._-]{1,64})?\.md$`)
 
 // ReportFile is one report file in a brief dir.
 type ReportFile struct {
@@ -81,14 +82,15 @@ func ScanReports(fsys fs.FS) Reports {
 	}
 	var cands []candidate
 	for _, e := range entries {
-		if !reportNameRe.MatchString(e.Name()) || !e.Type().IsRegular() {
+		name := e.Name()
+		if !e.Type().IsRegular() || !strings.HasPrefix(name, "report") || !strings.HasSuffix(name, ".md") || !reportNameRe.MatchString(name) {
 			continue
 		}
 		info, err := e.Info()
 		if err != nil {
 			continue
 		}
-		cands = append(cands, candidate{e.Name(), info.Size(), info.ModTime().UTC()})
+		cands = append(cands, candidate{name, info.Size(), info.ModTime().UTC()})
 	}
 	// Sort and cut before opening anything, so the cap bounds the reads too.
 	slices.SortStableFunc(cands, func(a, b candidate) int {
@@ -198,7 +200,7 @@ func readDirReason(err error) string {
 
 // endsComplete reports whether the file's last non-blank line is exactly
 // CompleteMarker. It reads only the last reportTailBytes.
-func endsComplete(fsys fs.FS, name string, size int64) (complete bool) {
+func endsComplete(fsys fs.FS, name string, _ int64) (complete bool) {
 	f, err := fsys.Open(name)
 	if err != nil {
 		return false
@@ -208,12 +210,26 @@ func endsComplete(fsys fs.FS, name string, size int64) (complete bool) {
 			complete = false
 		}
 	}()
-	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
 		return false // swapped for something else since the directory read
 	}
-	if size > reportTailBytes {
+	curSize := info.Size()
+	if curSize <= 0 {
+		return false
+	}
+	if ra, ok := f.(io.ReaderAt); ok {
+		offset := max(int64(0), curSize-reportTailBytes)
+		buf := make([]byte, curSize-offset)
+		n, rerr := ra.ReadAt(buf, offset)
+		if rerr != nil && !errors.Is(rerr, io.EOF) {
+			return false
+		}
+		return LastLineComplete(buf[:n])
+	}
+	if curSize > reportTailBytes {
 		if s, ok := f.(io.Seeker); ok {
-			if _, err := s.Seek(size-reportTailBytes, io.SeekStart); err != nil {
+			if _, err := s.Seek(curSize-reportTailBytes, io.SeekStart); err != nil {
 				return false
 			}
 		}

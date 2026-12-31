@@ -249,15 +249,14 @@ func TestScrubValuesOverlapsAndShortValues(t *testing.T) {
 	}
 }
 
-// TestNotificationResultErr: every caller reads herdr's answer alike, and
-// rate_limited is a note, not a failure.
+// TestNotificationResultErr: rate_limited is not a failure; any other reason
+// is.
 func TestNotificationResultErr(t *testing.T) {
-	if (NotificationResult{Shown: true}).Err() != nil || (NotificationResult{Shown: true}).Note() != "" {
-		t.Error("a shown notification failed or carries a note")
+	if (NotificationResult{Shown: true}).Err() != nil {
+		t.Error("a shown notification failed")
 	}
-	rl := NotificationResult{Reason: ReasonRateLimited}
-	if rl.Err() != nil || !strings.Contains(rl.Note(), "rate_limited") {
-		t.Errorf("rate_limited: err %v, note %q; want no error and a note", rl.Err(), rl.Note())
+	if err := (NotificationResult{Reason: ReasonRateLimited}).Err(); err != nil {
+		t.Errorf("rate_limited: err %v; want no error", err)
 	}
 	if err := (NotificationResult{Reason: "busy"}).Err(); err == nil || !strings.Contains(err.Error(), "busy") {
 		t.Errorf("busy: err %v, want a failure naming it", err)

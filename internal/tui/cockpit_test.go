@@ -16,10 +16,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/termsafe/termsafetest"
 	"github.com/cameronsjo/forgectl/internal/theme"
-	"github.com/cameronsjo/forgectl/internal/tmux"
 )
 
 // cockpitEpoch is the fixed clock every cockpit test starts from.
@@ -654,7 +652,7 @@ func TestCockpit_LongValuesAreCapped(t *testing.T) {
 // --- hub row ---
 
 func TestHub_StatusRowOpensTheCockpit(t *testing.T) {
-	m := sized(newModel(context.Background(), tmux.New(&exec.FakeRunner{}), RunOptions{
+	m := sized(newModel(context.Background(), RunOptions{
 		Hub:   []HubEntry{{Name: "status", Use: "status", Short: "overview"}},
 		Theme: theme.Default(),
 	}), 100, 20)

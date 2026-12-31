@@ -1,6 +1,7 @@
 package resume
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -75,7 +76,7 @@ func ReadEntry(p Paths, pid int) (RegistryEntry, bool) {
 // body naming another pid than its <pid>.json file name is not believed: the
 // restart path decides "already running" and "resumed" from this answer.
 func LiveSession(p Paths, sessionID string) (RegistryEntry, bool) {
-	e, ok := readRegistry(p.registryDir())[sessionID]
+	e, ok := readRegistryID(p.registryDir(), sessionID)
 	if !ok || !e.Live {
 		return RegistryEntry{}, false
 	}
@@ -84,6 +85,40 @@ func LiveSession(p Paths, sessionID string) (RegistryEntry, bool) {
 		return RegistryEntry{}, false
 	}
 	return fresh, true
+}
+
+// readRegistryID finds the winning registry entry for a single session id,
+// skipping JSON decoding and liveness probes for every other session's file.
+func readRegistryID(dir, sessionID string) (RegistryEntry, bool) {
+	if !validSessionID(sessionID) {
+		return RegistryEntry{}, false
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return RegistryEntry{}, false
+	}
+	needle := []byte(sessionID)
+	var best RegistryEntry
+	found := false
+	for _, de := range entries {
+		if de.IsDir() || !strings.HasSuffix(de.Name(), ".json") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, de.Name())) // #nosec G304 -- a .json under the caller's own ~/.claude/sessions
+		if err != nil || !bytes.Contains(data, needle) {
+			continue
+		}
+		var e RegistryEntry
+		if json.Unmarshal(data, &e) != nil || e.SessionID != sessionID {
+			continue
+		}
+		e.Live = pidAlive(e.Pid)
+		if found && !supersedes(e, best) {
+			continue
+		}
+		best, found = e, true
+	}
+	return best, found
 }
 
 // readRegistry reads every live-session file, keyed by session id. A file that
@@ -132,18 +167,8 @@ func supersedes(e, prev RegistryEntry) bool {
 	return e.Updated().After(prev.Updated())
 }
 
-// LiveEntries returns the registry entries whose process is still running —
-// the input to Snapshot, since only a live session has a /rename name and
-// undeleted tasks to capture.
-//
-// Sorted by session id, and that is load-bearing rather than tidiness. Two live
-// sessions in one checkout can both resolve to the same team task directory
-// when neither has claimed it yet, and Snapshot awards it to whichever it
-// processes FIRST — a claim that is then sticky forever. Ranging over
-// readRegistry's map directly made that a coin flip per run, so identical
-// on-disk state could pair a session with another session's tasks depending on
-// Go's map iteration order. A stable order makes the outcome a function of the
-// state rather than of the run.
+// LiveEntries returns the registry entries whose process is still running,
+// sorted deterministically by session id.
 func LiveEntries(p Paths) []RegistryEntry {
 	var out []RegistryEntry
 	for _, e := range readRegistry(p.registryDir()) {
@@ -152,5 +177,28 @@ func LiveEntries(p Paths) []RegistryEntry {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].SessionID < out[j].SessionID })
+	return out
+}
+
+// liveHolders counts the running processes registered for each session id.
+func liveHolders(p Paths) map[string]int {
+	out := map[string]int{}
+	entries, err := os.ReadDir(p.registryDir())
+	if err != nil {
+		return out
+	}
+	for _, de := range entries {
+		name, ok := strings.CutSuffix(de.Name(), ".json")
+		if !ok {
+			continue
+		}
+		pid, err := strconv.Atoi(name)
+		if err != nil {
+			continue
+		}
+		if e, ok := ReadEntry(p, pid); ok && e.Live {
+			out[e.SessionID]++
+		}
+	}
 	return out
 }

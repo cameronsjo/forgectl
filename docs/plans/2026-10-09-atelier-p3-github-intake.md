@@ -1,6 +1,6 @@
 ---
-status: in-flight
-next: "T9.1 done; cameronsjo/forgectl#1203 in review (terminal-confirmation gate added on the operator's ruling). Then P4."
+status: done
+next: "Shipped, then removed on 2026-12-22 with the rest of the work queue."
 branch: plan/atelier-p3-intake
 pr: "cameronsjo/forgectl#1203"
 updated: 2026-10-09

@@ -2,13 +2,13 @@
 // It resolves a PR reference, sandboxes the head into a throwaway workspace,
 // quarantines any AI-instruction files as a reversible clean-room control,
 // writes a deny-by-default agent allowlist, and dispatches a review agent into
-// a tmux window — never posting anything without a human approval gate.
+// a herdr-core terminal — never posting anything without a human approval gate.
 //
 // Fetched PR content (the ref string, gh JSON, the checked-out file tree) is
 // HOSTILE INPUT. Every seam that feeds a shell-out (ref parsing, breadcrumb
 // location+content, teardown membership) validates before acting: anchored
 // regexes, deny-by-default, exact-match set membership. It knows nothing of
-// Cobra — that decoupling is the house pattern (see internal/tmux, net).
+// Cobra — that decoupling is the house pattern (see internal/net).
 package pr
 
 import (
@@ -16,11 +16,11 @@ import (
 	"errors"
 	"fmt"
 	neturl "net/url"
-	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/cameronsjo/forgectl/internal/gitenv"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -74,7 +74,7 @@ type Ref struct {
 // synthetic, offline-review Ref.
 //
 // It is a DISPLAY value, not a security boundary: it names the local session
-// in Ref.String(), the tmux window name, the breadcrumb filename, and the
+// in Ref.String(), the review name, the breadcrumb filename, and the
 // reviewed-store key. Locality itself lives in Ref.local. Nothing rejects a
 // real forge owner spelled "local" — git.sjo.lol/local/tools#5 is an ordinary
 // remote ref and parses as one.
@@ -103,7 +103,7 @@ const defaultGitHubHost = "github.com"
 // must apply the one pattern; githubauth compiles it for ResolveHost.
 const HostnamePattern = `^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`
 
-var reHostname = regexp.MustCompile(HostnamePattern)
+var reHostname = lazyregexp.New(HostnamePattern)
 
 // MaxHostSegmentBytes bounds a hostname used as a path segment, store key, or
 // argv component: 253 is the DNS name limit. githubauth.MaxHostSegmentBytes
@@ -148,13 +148,13 @@ const ownerRepoClass = `[A-Za-z0-9._-]+`
 // smuggling is possible. A partial match is a rejected match.
 var (
 	// owner/repo#N
-	reSlug = regexp.MustCompile(`^(` + ownerRepoClass + `)/(` + ownerRepoClass + `)#([0-9]+)$`)
+	reSlug = lazyregexp.New(`^(` + ownerRepoClass + `)/(` + ownerRepoClass + `)#([0-9]+)$`)
 	// https://<host>/<owner>/<repo>/pull/<N>  (optional trailing slash). The
 	// host capture is loose here and must then pass ValidHostSegment after
 	// lowercasing: no port, userinfo, or path can reach it.
-	reURL = regexp.MustCompile(`^https://([A-Za-z0-9.-]+)/(` + ownerRepoClass + `)/(` + ownerRepoClass + `)/pull/([0-9]+)/?$`)
+	reURL = lazyregexp.New(`^https://([A-Za-z0-9.-]+)/(` + ownerRepoClass + `)/(` + ownerRepoClass + `)/pull/([0-9]+)/?$`)
 	// bare N
-	reBare = regexp.MustCompile(`^([0-9]+)$`)
+	reBare = lazyregexp.New(`^([0-9]+)$`)
 )
 
 // ParseRef parses a PR reference string into a Ref, accepting exactly three
@@ -275,7 +275,7 @@ func (c *Client) ResolveRef(ctx context.Context, s string) (Ref, error) {
 }
 
 // reOwner matches a single owner or repo component in isolation (anchored).
-var reOwner = regexp.MustCompile(`^` + ownerRepoClass + `$`)
+var reOwner = lazyregexp.New(`^` + ownerRepoClass + `$`)
 
 // ValidOwnerRepoPart reports whether s is usable as a single owner or repo
 // argv component: the anchored charset plus the leading-'-' and ".." guards
@@ -313,7 +313,7 @@ func (c *Client) resolveOrigin(ctx context.Context) (host, owner, repo string, e
 }
 
 // reSCPRemote matches git's scp-like remote form, user@host:owner/repo.
-var reSCPRemote = regexp.MustCompile(`^[A-Za-z0-9._-]+@([A-Za-z0-9.-]+):([^/]+)/([^/]+)$`)
+var reSCPRemote = lazyregexp.New(`^[A-Za-z0-9._-]+@([A-Za-z0-9.-]+):([^/]+)/([^/]+)$`)
 
 // ParseRemoteURL extracts host, owner, and repo from a git remote URL in any
 // of the three forms GitHub hands out — https://host/owner/repo,

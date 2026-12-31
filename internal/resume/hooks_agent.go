@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/cameronsjo/forgectl/internal/exec"
+	"github.com/cameronsjo/forgectl/internal/lazyregexp"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -34,7 +34,8 @@ type AgentSpec struct {
 	Program string
 	// Args follow Program: "resume", "hooks", "run".
 	Args []string
-	// WatchPaths start a run when any of them changes.
+	// WatchPaths start a run when any of them changes. An agent needs these,
+	// an Interval, or both.
 	WatchPaths []string
 	// Env is the job's whole environment beyond what launchd itself sets
 	// (HOME, USER, and a minimal PATH, which Env's PATH replaces).
@@ -50,8 +51,8 @@ type AgentSpec struct {
 }
 
 var (
-	agentLabelRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]*$`)
-	agentEnvKeyRe = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
+	agentLabelRe  = lazyregexp.New(`^[A-Za-z0-9][A-Za-z0-9.-]*$`)
+	agentEnvKeyRe = lazyregexp.New(`^[A-Z_][A-Z0-9_]*$`)
 )
 
 // Validate refuses a spec launchd would misread or refuse: a relative path
@@ -71,8 +72,8 @@ func (s AgentSpec) Validate() error {
 			return fmt.Errorf("agent %s %s is not an absolute path", name, termsafe.QuotePath(p))
 		}
 	}
-	if len(s.WatchPaths) == 0 {
-		return errors.New("agent has no path to watch")
+	if len(s.WatchPaths) == 0 && s.Interval <= 0 {
+		return errors.New("agent has no path to watch and no interval")
 	}
 	for _, p := range s.WatchPaths {
 		if !filepath.IsAbs(p) {
@@ -125,12 +126,14 @@ func RenderAgentPlist(s AgentSpec) ([]byte, error) {
 		str("    ", a)
 	}
 	b.WriteString("  </array>\n")
-	key("WatchPaths")
-	b.WriteString("  <array>\n")
-	for _, p := range s.WatchPaths {
-		str("    ", p)
+	if len(s.WatchPaths) > 0 {
+		key("WatchPaths")
+		b.WriteString("  <array>\n")
+		for _, p := range s.WatchPaths {
+			str("    ", p)
+		}
+		b.WriteString("  </array>\n")
 	}
-	b.WriteString("  </array>\n")
 	if len(s.Env) > 0 {
 		key("EnvironmentVariables")
 		b.WriteString("  <dict>\n")

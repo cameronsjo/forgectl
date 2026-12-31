@@ -256,7 +256,7 @@ func readDocument(target envpkg.Target) (*envpkg.Document, error) {
 	defer f.Close()
 	doc, err := envpkg.Parse(f)
 	if err != nil {
-		return nil, fmt.Errorf("parse %s: %w", termsafe.QuotePath(target.Rel()), termsafe.Error(err))
+		return nil, fmt.Errorf("parse %s: %w", target.Quoted(), termsafe.Error(err))
 	}
 	return doc, nil
 }
@@ -300,7 +300,7 @@ func newEnvKeysCmd(file *string, anyFile *bool, th theme.Theme) *cobra.Command {
 			}
 			defer target.Close()
 			if !target.Exists {
-				return fmt.Errorf("env file %s not found", termsafe.QuotePath(target.Rel()))
+				return fmt.Errorf("env file %s not found", target.Quoted())
 			}
 			doc, err := readDocument(target)
 			if err != nil {
@@ -396,24 +396,27 @@ Like every env verb, set runs inside a git repository.`,
 			}
 			defer target.Close()
 
-			var tightened bool
+			var res envpkg.SetResult
 			if clipboard {
-				tightened, err = client.SetFromClipboard(cmd.Context(), target, key)
+				res, err = client.SetFromClipboard(cmd.Context(), target, key)
 			} else {
 				var value string
 				value, err = resolveSetValue(cmd)
 				if err != nil {
 					return err
 				}
-				tightened, err = client.SetValue(target, key, value)
+				res, err = client.SetValue(target, key, value)
 			}
 			if err != nil {
 				return err
 			}
 
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "set %s in %s\n", key, termsafe.QuotePath(target.Rel()))
-			if tightened {
+			if res.Tightened {
 				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "tightened %s to 0600\n", termsafe.QuotePath(target.Rel()))
+			}
+			if res.SplitsIntoKey {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s spans several lines and one of them looks like KEY=; a reader that takes one line at a time, such as docker --env-file, would set another variable from it\n", key)
 			}
 			return nil
 		},
@@ -489,6 +492,7 @@ func runEnvSetSops(cmd *cobra.Command, sopsClient sopsSetter, clip *clippkg.Clie
 		// append a plaintext KEY=value line to an encrypted file, so the
 		// clipboard is read directly here and handed to the sops driver.
 		value, err = clip.Paste(cmd.Context())
+		value = envpkg.StripPastedCR(value)
 	} else {
 		value, err = resolveSetValue(cmd)
 	}
@@ -811,7 +815,7 @@ func newEnvRedactCmd(file *string, anyFile *bool, th theme.Theme) *cobra.Command
 			}
 			defer target.Close()
 			if !target.Exists {
-				return fmt.Errorf("env file %s not found", termsafe.QuotePath(target.Rel()))
+				return fmt.Errorf("env file %s not found", target.Quoted())
 			}
 			doc, err := readDocument(target)
 			if err != nil {

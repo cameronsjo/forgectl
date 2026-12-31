@@ -18,17 +18,14 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/sys/unix"
 
 	"github.com/cameronsjo/forgectl/internal/attention"
 	"github.com/cameronsjo/forgectl/internal/desk"
 	"github.com/cameronsjo/forgectl/internal/desk/ask"
 	"github.com/cameronsjo/forgectl/internal/herdr"
 	"github.com/cameronsjo/forgectl/internal/module"
-	"github.com/cameronsjo/forgectl/internal/procstart"
-	"github.com/cameronsjo/forgectl/internal/surface/drain"
+	"github.com/cameronsjo/forgectl/internal/privdir"
 	"github.com/cameronsjo/forgectl/internal/surface/hcadapter"
-	"github.com/cameronsjo/forgectl/internal/surface/worker"
 )
 
 const (
@@ -60,14 +57,30 @@ const (
 // does; desk ask, asks, respond and watch --responses then run there.
 const attentionAsksHostEnv = "FORGECTL_DESK_ASKS_HOST"
 
+func attentionLookupEnv(key string) (string, bool) {
+	v := attentionGetenv(key)
+	return v, v != ""
+}
+
 // Unix-only seams.
 var (
+	// attentionHerdrSession checks whether a herdr 0.9 session socket is
+	// present before looking up or spawning herdr. A seam so FakeRunner tests
+	// need not create a Unix socket for every case.
+	attentionHerdrSession = func() error {
+		return herdr.CheckSession(attentionLookupEnv)
+	}
+
 	// attentionHerdr asks the caller's herdr server for its agents. Known is
 	// false when herdr could not be asked.
 	attentionHerdr = func(ctx context.Context, deps module.Deps) attention.Herdr {
 		h := attention.Herdr{Socket: attentionGetenv("HERDR_SOCKET_PATH")}
 		if deps.Runner == nil {
 			h.Detail = "no command runner"
+			return h
+		}
+		if err := attentionHerdrSession(); err != nil {
+			h.Detail = attention.Clean(err.Error(), attentionDetailMax)
 			return h
 		}
 		ctx, cancel := context.WithTimeout(ctx, attentionHerdrTimeout)
@@ -181,9 +194,6 @@ type attentionSources struct {
 	// or absent when no desk item names a terminal, so hc was not asked.
 	Core       string `json:"core"`
 	CoreDetail string `json:"coreDetail,omitempty"`
-	// Drain is drain.json: ok, absent (no drain has run), error or
-	// malformed.
-	Drain string `json:"drain"`
 	// SweepGeneratedAt is when the sweep that sweep.json holds ran, so a
 	// reader can tell a stale sweep from an empty one. Absent unless sweep is
 	// ok.
@@ -213,11 +223,9 @@ func runAttentionList(cmd *cobra.Command, deps module.Deps, o attentionOpts) err
 		sw           *attention.Sweep
 		sweepSkipped int
 		sweepState   string
-		hold         *attention.DrainHold
-		drainState   string
 	)
 	var wg sync.WaitGroup
-	wg.Add(5)
+	wg.Add(4)
 	go func() {
 		defer wg.Done()
 		h = attentionHerdr(ctx, deps)
@@ -225,9 +233,11 @@ func runAttentionList(cmd *cobra.Command, deps module.Deps, o attentionOpts) err
 	go func() {
 		defer wg.Done()
 		items, deskState = attentionDesk()
-		// hc is asked only when a desk item names a terminal: nothing else in
-		// the queue uses it, and the call can cost up to attentionHcTimeout.
-		if deskNamesATerminal(items) {
+		// hc is asked only when a desk item names a terminal and an hc core
+		// answers on its socket: nothing else here uses it, the call can cost
+		// up to attentionHcTimeout, and running hc ls when hc is stopped would
+		// auto-start a stray server.
+		if deskNamesATerminal(items) && attentionHcRunning(ctx) {
 			core = attentionCore(ctx)
 			coreState = sourceOK
 			if !core.Known {
@@ -243,10 +253,6 @@ func runAttentionList(cmd *cobra.Command, deps module.Deps, o attentionOpts) err
 		defer wg.Done()
 		sw, sweepSkipped, sweepState = attentionSweep(attention.SweepPath(base))
 	}()
-	go func() {
-		defer wg.Done()
-		hold, drainState = attentionDrain(now)
-	}()
 	wg.Wait()
 
 	out := attentionList{Sources: attentionSources{
@@ -255,7 +261,6 @@ func runAttentionList(cmd *cobra.Command, deps module.Deps, o attentionOpts) err
 		Herdr: sourceOK,
 		Sweep: sweepState,
 		Core:  coreState,
-		Drain: drainState,
 	}}
 	if !h.Known {
 		out.Sources.Herdr = sourceUnavailable
@@ -272,8 +277,8 @@ func runAttentionList(cmd *cobra.Command, deps module.Deps, o attentionOpts) err
 
 	// If desk did not already query hc, also query when sweep workers or asks
 	// with a sender can be corroborated against a live hc core without
-	// auto-starting one (attentionHcRunning checks for an existing core socket).
-	if coreState == sourceAbsent && (hasSweepWorkers(sw) || hasAskFrom(asks)) && attentionHcRunning() {
+	// auto-starting one (attentionHcRunning connects to the core first).
+	if coreState == sourceAbsent && (hasSweepWorkers(sw) || hasAskFrom(asks)) && attentionHcRunning(ctx) {
 		core = attentionCore(ctx)
 		out.Sources.Core = sourceOK
 		if !core.Known {
@@ -282,7 +287,7 @@ func runAttentionList(cmd *cobra.Command, deps module.Deps, o attentionOpts) err
 	}
 
 	out.Rows = attention.Build(attention.Input{
-		Now: now, Herdr: h, Core: core, Desk: items, Asks: asks, Sweep: sw, Drain: hold,
+		Now: now, Herdr: h, Core: core, Desk: items, Asks: asks, Sweep: sw,
 		WorkerPrefix: deps.Cfg.Attention.Prefix(), Session: o.session,
 	})
 	if out.Rows == nil {
@@ -318,12 +323,12 @@ func attentionDesk() ([]attention.DeskItem, string) {
 		return nil, sourceError
 	}
 	defer d.Close() //nolint:errcheck // read-only
-	snap, err := d.Scan()
+	pending, err := d.ScanPending()
 	if err != nil {
 		return nil, sourceError
 	}
 	var items []attention.DeskItem
-	for _, it := range snap.Pending {
+	for _, it := range pending {
 		if it.State != desk.StateWaiting {
 			continue
 		}
@@ -371,50 +376,13 @@ func attentionAsks(now time.Time) (items []attention.AskItem, skipped int, state
 			continue
 		}
 		a := it.Ask
-		items = append(items, attention.AskItem{ID: a.ID, Title: a.Title, Bucket: string(a.Bucket), From: a.From, At: a.At})
+		item := attention.AskItem{ID: a.ID, Title: a.Title, Bucket: string(a.Bucket), From: a.From, At: a.At}
+		if it.ResurfacedAt != nil {
+			item.ResurfacedAt = *it.ResurfacedAt
+		}
+		items = append(items, item)
 	}
 	return items, bad, sourceOK, nil
-}
-
-// attentionDrain reads drain.json read-only and returns the hold the queue
-// shows, if any (drainNeedsYou). It takes no lock and writes nothing.
-func attentionDrain(now time.Time) (*attention.DrainHold, string) {
-	files, err := worker.OpenDrainFiles()
-	if err != nil {
-		return nil, sourceError
-	}
-	data, err := files.ReadStatus()
-	if err != nil {
-		return nil, sourceError
-	}
-	if data == nil {
-		return nil, sourceAbsent
-	}
-	st, err := drain.DecodeStatus(data)
-	if err != nil {
-		return nil, sourceMalformed
-	}
-	return drainNeedsYou(st, now, attentionDrainAlive), sourceOK
-}
-
-// attentionDrainAlive reports whether drain.json's process is still the
-// drain that wrote it: the same check `surface drain stop` makes before a
-// signal (pid and process start time). It takes no lock, so a poll never
-// makes a starting drain's LOCK_EX|LOCK_NB fail.
-var attentionDrainAlive = func(st drain.Status) bool {
-	return checkDrainSignalable(st, procstart.Of) == nil
-}
-
-// drainNeedsYou is the drain row's rule: drain.json reads running and its
-// last tick is fresh (drain.Effective), a claude-slots fault hold has lasted
-// drain.SlotsStuckAfter (drain.SlotsStuck), and the process is still that
-// drain. A crashed drain, a stale tick or a full cap (the normal hold) gives
-// no row.
-func drainNeedsYou(st drain.Status, now time.Time, alive func(drain.Status) bool) *attention.DrainHold {
-	if drain.Effective(st, now) != drain.StatusRunning || !drain.SlotsStuck(st.SlotsHold, now) || !alive(st) {
-		return nil
-	}
-	return &attention.DrainHold{Since: st.SlotsHold.Since}
 }
 
 // attentionCoreResult is the part of `hc ls --json` the queue reads.
@@ -427,11 +395,12 @@ type attentionCoreResult struct {
 	} `json:"terminals"`
 }
 
-// attentionHcRunning reports whether an hc core socket already exists for the
-// current environment, so `attention list` never auto-starts a stray hc server
-// when no core is running. A seam so tests never inspect the host's sockets.
-var attentionHcRunning = func() bool {
-	return hcadapter.CoreSocketExists(attentionGetenv)
+// attentionHcRunning reports whether an hc core answers for the current
+// environment, so corroborating a worker or an ask never starts one. The socket
+// file alone proves nothing: a crash or a reboot leaves it behind. A seam so
+// tests never inspect the host's sockets.
+var attentionHcRunning = func(ctx context.Context) bool {
+	return hcadapter.CoreAnswers(ctx, attentionGetenv)
 }
 
 // attentionHcList runs `hc ls --json` through the shared hc adapter
@@ -514,19 +483,14 @@ func hasAskFrom(asks []attention.AskItem) bool {
 // file that is not a regular file, is too large, or does not validate is
 // one skipped entry.
 func attentionSweep(path string) (*attention.Sweep, int, string) {
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-	if errors.Is(err, unix.ENOENT) {
+	f, err := privdir.OpenRegular(path, privdir.RegularOpts{})
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil, 0, sourceAbsent
 	}
 	if err != nil {
 		return nil, 1, sourceMalformed
 	}
-	f := os.NewFile(uintptr(fd), path)
 	defer f.Close() //nolint:errcheck // read-only
-	fi, err := f.Stat()
-	if err != nil || !fi.Mode().IsRegular() {
-		return nil, 1, sourceMalformed
-	}
 	data, err := io.ReadAll(io.LimitReader(f, attentionSweepMax+1))
 	if err != nil || len(data) > attentionSweepMax {
 		return nil, 1, sourceMalformed

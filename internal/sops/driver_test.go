@@ -156,7 +156,9 @@ func buildForgectl(t *testing.T) {
 
 	bin := filepath.Join(dir, "forgectl")
 	// The module root is two levels up from internal/sops.
-	out, err := exec.CommandContext(t.Context(), "go", "build", "-o", bin, "../..").CombinedOutput() //nolint:gosec // G204: a fixed tool name with arguments this test constructed
+	// No VCS stamp: TestMain cuts off the global git config, and with it any
+	// safe.directory that git needs to read a checkout another user owns.
+	out, err := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-o", bin, "../..").CombinedOutput() //nolint:gosec // G204: a fixed tool name with arguments this test constructed
 	if err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}

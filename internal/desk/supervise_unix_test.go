@@ -29,6 +29,10 @@ const parentHelper = "desk-test-parent"
 // zombie-only process group (endGroupMain; Linux).
 const endGroupHelper = "desk-test-endgroup"
 
+// batchReapHelper is the argv[1] that makes the test binary run a batch whose
+// timed-out step leaves a zombie in its group (batchReapMain; Linux).
+const batchReapHelper = "desk-test-batchreap"
+
 // TestMain lets the test binary stand in for forgectl: `desk _supervise`
 // runs the real supervisor, and parentHelper plays the desk.
 //
@@ -44,6 +48,9 @@ func TestMain(m *testing.M) {
 	}
 	if len(os.Args) == 3 && os.Args[1] == endGroupHelper {
 		os.Exit(endGroupMain(os.Args[2] == "reap"))
+	}
+	if len(os.Args) == 3 && os.Args[1] == batchReapHelper {
+		os.Exit(batchReapMain(os.Args[2]))
 	}
 	if len(os.Args) == 5 && os.Args[1] == parentHelper {
 		os.Exit(parentMain(os.Args[2], os.Args[3], os.Args[4]))

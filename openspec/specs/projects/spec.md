@@ -38,6 +38,13 @@ A degraded host SHALL still exit 0 by default. `--strict` MUST exit 1 whenever a
 - **WHEN** the projects root is missing, GitHub fails, and Gitea is absent
 - **THEN** the command exits 1 with `no project source could be read`
 
+### Requirement: Failed JSON listing is one object
+When `projects list --json` fails after querying and before writing rows, the degradation notes MUST go inside the one failure object's `error`, not on lines before it.
+
+#### Scenario: Every source fails under --json
+- **WHEN** no source can be read and the operator runs `projects list --json`
+- **THEN** stdout is empty and stderr is one JSON object whose `error` holds the message and each note
+
 ### Requirement: Categorical error notes
 GitHub degradation notes SHALL name a cause and fix where gh's exit status or output shows one (for example `gh is not signed in to github.com; run gh auth login`) and otherwise say `run forgectl doctor for the cause`. gh's own output text MUST NOT be printed.
 
@@ -46,21 +53,26 @@ GitHub degradation notes SHALL name a cause and fix where gh's exit status or ou
 - **THEN** the note names the cause and `gh auth login` as the fix, with no gh stderr text
 
 ### Requirement: Bounded list output
-`--limit N` SHALL keep the first N rows; `--limit 0` keeps every row. The human table MUST default to 100 rows and print a `showing N of M` hint on stderr when cut. With `--json`, no `--limit` keeps the bare array; any `--limit` SHALL emit `{truncated,total,shown,limit,hint,notes,items}` in that key order. `--fields` (with `--json`) SHALL keep only named row keys in order; an unknown name MUST exit 1 listing valid names.
+`--limit N` SHALL keep the first N rows; `--limit 0` keeps every row. The human table MUST default to 100 rows and print a `showing N of M` hint on stderr when cut. With `--json`, no `--limit` keeps the bare array; any `--limit` SHALL emit `{truncated,total,shown,limit,hint,notes,github,items}` in that key order. `--fields` (with `--json`) SHALL keep only named row keys in order; an unknown name MUST exit 2 listing valid names. `--fields` without `--json` and a negative `--limit` MUST exit 2.
 
 #### Scenario: Bounded JSON
 - **WHEN** the inventory has 120 rows and the operator runs `projects list --json --limit 50`
 - **THEN** stdout is one object with `truncated: true`, `total: 120`, `shown: 50`, a `hint`, and 50 `items`
+- **AND** `github` says how old the GitHub rows are
 
 #### Scenario: Unknown field
 - **WHEN** the operator passes `--fields host,bogus`
-- **THEN** the command exits 1 and lists the valid field names
+- **THEN** the command exits 2 and lists the valid field names
 
 ### Requirement: Headless selector contract
-When stdin and stdout are both terminals, `projects`, `projects pick`, `clone` and `worktree` SHALL show an interactive picker. With either descriptor not a TTY, an ambiguous selection MUST print one sanitized display identity per candidate on stdout and exit 1 rather than guessing.
+`clone` and `worktree` SHALL show an interactive picker when stdin and stdout are both terminals. `projects` and `projects pick` SHALL show one, drawn on stderr, when stdin and stderr are both terminals. Without those terminals an ambiguous selection MUST print one sanitized display identity per candidate and exit 1 rather than guessing: `clone` and `worktree` on stdout, `projects` and `projects pick` on stderr.
 
 #### Scenario: Ambiguous pick in a pipe
-- **WHEN** `forgectl projects pick app` matches several projects and stdout is not a terminal
+- **WHEN** `forgectl projects pick app` matches several projects and there is no terminal
+- **THEN** each candidate is printed on stderr, stdout stays empty, and the command exits 1
+
+#### Scenario: Ambiguous clone in a pipe
+- **WHEN** `forgectl projects clone app` matches several projects and stdout is not a terminal
 - **THEN** each candidate is printed on stdout and the command exits 1
 
 ### Requirement: Clone placement layout
@@ -82,11 +94,15 @@ When stdin and stdout are both terminals, `projects`, `projects pick`, `clone` a
 - **THEN** clone prints that path and clones nothing
 
 ### Requirement: Wing discovery is structural
-Any directory directly under the projects root that holds at least one git repo SHALL be walked as a wing for discovery, configured or not. A wing name MUST be validated as a hostname path segment, and a wing colliding with the configured GitHub host MUST fail config load.
+Any directory directly under the projects root that holds at least one git repo SHALL be walked as a wing for discovery, configured or not. A child that the directory's `.gitmodules` declares as a submodule path MUST NOT count as a wing member, so neither discovery nor a bare-name lookup lists it as its own project. A wing name MUST be validated as a hostname path segment, and a wing colliding with the configured GitHub host MUST fail config load.
 
 #### Scenario: Unconfigured wing
 - **WHEN** `<projects>/tools/cli` is a git repo and `tools` is not in the wings table
 - **THEN** `projects list` includes it
+
+#### Scenario: Submodule of a flat repo
+- **WHEN** `<projects>/super` is a git repo whose `.gitmodules` declares the submodule `libfoo`
+- **THEN** `projects list` includes `super` and not `libfoo`, and `projects pull-all` does not pull `libfoo`
 
 ### Requirement: Owner scope and GitHub host pin
 GitHub inventory SHALL be scoped to `[projects] owners`, or the authenticated login when unset or empty. Owner values MUST be validated and deduplicated before becoming gh arguments; one malformed entry means zero queries. Every gh call MUST be pinned to `[github] host` (default `github.com`), overriding an ambient `GH_HOST`, and on a non-default host MUST scrub `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`.
@@ -112,3 +128,14 @@ Gitea rows SHALL take their hostname from each repo's clone URL as reported by `
 #### Scenario: A dirty checkout
 - **WHEN** one project has uncommitted changes
 - **THEN** it is skipped rather than pulled
+
+### Requirement: Pick prints a path
+`projects pick [query]`, and a bare `projects`, SHALL print the chosen project's folder and a newline on stdout, and nothing else, cloning the project first when it is not checked out. A query that names one project MUST print it without a picker. Clone progress and notes MUST go to stderr.
+
+#### Scenario: Captured by a shell
+- **WHEN** the operator runs `cd "$(forgectl projects pick)"` in a terminal and chooses a project
+- **THEN** the picker is drawn on the terminal and the shell changes to that project's folder
+
+#### Scenario: Unique name that is not cloned
+- **WHEN** `forgectl projects pick app` matches one project that is not checked out
+- **THEN** it is cloned, the clone note is on stderr, and stdout is its folder alone

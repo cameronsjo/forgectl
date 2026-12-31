@@ -31,10 +31,11 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/net/idna"
+
+	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
 // Bucket is an ask's priority.
@@ -265,34 +266,15 @@ func invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
 }
 
-// oneLine reports whether s is valid UTF-8 with no control or format
+// oneLine reports whether s is valid UTF-8 with no control or invisible format
 // characters (no newlines, no bidi overrides).
 func oneLine(s string) bool {
-	if !utf8.ValidString(s) {
-		return false
-	}
-	for _, r := range s {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
-			return false
-		}
-	}
-	return true
+	return termsafe.ValidSingleLine(s)
 }
 
 // multiLine is oneLine that allows newlines and tabs.
 func multiLine(s string) bool {
-	if !utf8.ValidString(s) {
-		return false
-	}
-	for _, r := range s {
-		if r == '\n' || r == '\t' {
-			continue
-		}
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
-			return false
-		}
-	}
-	return true
+	return termsafe.ValidMultiLine(s)
 }
 
 // SafeURL reports whether raw is an absolute http or https URL with a host,
@@ -499,6 +481,9 @@ type Item struct {
 	Withdrawal *Response `json:"withdrawal,omitempty"`
 	// SnoozedUntil is the end of the current snooze, when snoozed.
 	SnoozedUntil *time.Time `json:"snoozed_until,omitempty"`
+	// ResurfacedAt is when the last snooze ended, on an open ask that was
+	// snoozed. `attention list` reports it; `desk asks --json` does not.
+	ResurfacedAt *time.Time `json:"-"`
 	// Notified lists every notify attempt, in order.
 	Notified []Notified `json:"notified,omitempty"`
 }
@@ -563,6 +548,7 @@ func Fold(records []Record, now time.Time) []Item {
 			if items[i].SnoozedUntil.After(now) {
 				items[i].State = StateSnoozed
 			} else {
+				items[i].ResurfacedAt = items[i].SnoozedUntil
 				items[i].SnoozedUntil = nil
 			}
 		}
@@ -734,7 +720,7 @@ func answeredBy(r Response) string {
 	if r.Via == "web" {
 		return "answered in the desk web page, an operator front end"
 	}
-	return "answered in desk ui, an operator front end"
+	return "answered on the desk dashboard, an operator front end"
 }
 
 // quoteData wraps s in curly double quotes, after turning any curly double
@@ -756,7 +742,7 @@ const shellMeta = "`$();&|<>\\'\"{}[]*?!#~^="
 // character in s with a space, and collapses the result to one line.
 func shellInert(s string) string {
 	s = strings.Map(func(r rune) rune {
-		if strings.ContainsRune(shellMeta, r) || r == '%' || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+		if strings.ContainsRune(shellMeta, r) || r == '%' || termsafe.IsControlOrFormat(r) {
 			return ' '
 		}
 		return r

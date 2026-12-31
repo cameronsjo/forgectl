@@ -7,3 +7,5 @@ package desk
 func adoptOrphans() bool { return false }
 
 func reapOrphans() {}
+
+func reapGroupOrphans(map[int]bool, func(int) bool) {}

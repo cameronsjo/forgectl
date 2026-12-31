@@ -67,7 +67,7 @@ func TestBuildHub_PinOrder(t *testing.T) {
 	entries := buildHub(root, true, nil)
 	names := hubNames(entries)
 
-	want := []string{"pr", "projects", "sessions"}
+	want := []string{"pr", "projects"}
 	if len(names) < len(want)+1 {
 		t.Fatalf("got %d entries, want at least %d: %v", len(names), len(want)+1, names)
 	}
@@ -181,11 +181,11 @@ func TestBuildHub_RecentSectionSitsBetweenPinsAndAll(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	last, _, err := root.Find([]string{"sessions", "last"})
+	envGet, _, err := root.Find([]string{"env", "get"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	entries := buildHub(root, true, []*cobra.Command{prs, last})
+	entries := buildHub(root, true, []*cobra.Command{prs, envGet})
 	names := hubNames(entries)
 
 	base := len(hubPinned)
@@ -198,8 +198,8 @@ func TestBuildHub_RecentSectionSitsBetweenPinsAndAll(t *testing.T) {
 	if got := strings.Join(entries[base+1].Argv, " "); got != "pr prs" || entries[base+1].NeedsArgs {
 		t.Errorf("recent row 1 = %+v, want argv [pr prs] with no argument", entries[base+1])
 	}
-	if got := strings.Join(entries[base+2].Argv, " "); got != "sessions last" || !entries[base+2].NeedsArgs || entries[base+2].Use != last.Use {
-		t.Errorf("recent row 2 = %+v, want argv [sessions last], NeedsArgs, Use %q", entries[base+2], last.Use)
+	if got := strings.Join(entries[base+2].Argv, " "); got != "env get" || !entries[base+2].NeedsArgs || entries[base+2].Use != envGet.Use {
+		t.Errorf("recent row 2 = %+v, want argv [env get], NeedsArgs, Use %q", entries[base+2], envGet.Use)
 	}
 	if !entries[base+3].Heading || !strings.HasPrefix(entries[base+3].Name, "areas · ") {
 		t.Errorf("entries[%d] = %+v, want the areas divider", base+3, entries[base+3])

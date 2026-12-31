@@ -49,7 +49,7 @@ var worktreeDirs = []string{".claude", "worktrees"}
 // parent is the main checkout, and that is the top. A bare-repo layout has no
 // main checkout, so it keeps the worktree's own top.
 func RepoTop(ctx context.Context, run GitRunner, dir string) (string, error) {
-	out, err := gitenv.Run(ctx, run, gitenv.Local, "-C", dir, "rev-parse", "--show-toplevel")
+	out, err := gitenv.Run(ctx, run, gitenv.Local, "-C", dir, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
 	if errors.Is(err, osexec.ErrNotFound) {
 		return "", fmt.Errorf("worker: git is not installed: %w", err)
 	}
@@ -57,16 +57,15 @@ func RepoTop(ctx context.Context, run GitRunner, dir string) (string, error) {
 		// git's own message carries the whole git command line, which names
 		// no fix; the raw error goes to the log and the caller gets the
 		// next step (forgectl#1095).
-		slog.Debug("git rev-parse --show-toplevel failed.", "dir", dir, "error", err)
+		slog.Debug("git rev-parse --show-toplevel --git-common-dir failed.", "dir", dir, "error", err)
 		return "", fmt.Errorf("worker: %s is not inside a git checkout; run from inside the repository, or pass --repo with its path or project name", dir)
 	}
-	top := strings.TrimSpace(out)
-	common, err := gitenv.Run(ctx, run, gitenv.Local, "-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if err != nil {
-		return "", fmt.Errorf("worker: read the common git dir of %s: %w", dir, err)
-	}
-	if common = strings.TrimSpace(common); filepath.Base(common) == ".git" {
-		top = filepath.Dir(common)
+	topLine, commonLine, hasCommon := strings.Cut(strings.TrimSpace(out), "\n")
+	top := strings.TrimSpace(topLine)
+	if hasCommon {
+		if common := strings.TrimSpace(commonLine); filepath.Base(common) == ".git" {
+			top = filepath.Dir(common)
+		}
 	}
 	if !filepath.IsAbs(top) {
 		return "", fmt.Errorf("worker: git reported a non-absolute top level for %s", dir)
@@ -172,36 +171,6 @@ func AddWorktree(ctx context.Context, run GitRunner, top, name, branch string, b
 		return Worktree{Path: resolved, Branch: branch, BranchFrom: from}, fmt.Errorf("worker: read worktree HEAD: %w", err)
 	}
 	return Worktree{Path: resolved, Branch: branch, Base: strings.TrimSpace(head), BranchFrom: from}, nil
-}
-
-// ErrBranchExists reports a drain launch whose branch already exists, in
-// the checkout or on origin. A drain worker's branch must be new: the merge
-// policy binds a PR's head to a branch the drain created, so a branch that
-// was already there (a stale one, or one a worker pushed ahead of time) is
-// refused before anything is created.
-var ErrBranchExists = errors.New("worker: the branch already exists")
-
-// CheckBranchNew refuses a branch that exists in the checkout as a local
-// branch or as origin/<branch>. It reads refs only and writes nothing. A
-// branch on GitHub that the checkout has not fetched is the caller's to ask
-// GitHub about.
-func CheckBranchNew(ctx context.Context, run GitRunner, top, branch string) error {
-	switch branchSource(ctx, run, top, branch) {
-	case BranchLocal:
-		return fmt.Errorf("%w: %q is a local branch in %s; a drain worker starts on a new branch: %s", ErrBranchExists, branch, top, BranchExistsRemedy(top, branch))
-	case BranchOrigin:
-		return fmt.Errorf("%w: origin/%s exists in %s; a drain worker starts on a new branch: %s", ErrBranchExists, branch, top, BranchExistsRemedy(top, branch))
-	}
-	return nil
-}
-
-// BranchExistsRemedy is the way out of ErrBranchExists for a queued row: the
-// old branch goes, locally and on origin, and the row is queued again, or
-// the work is queued under another name (and so another branch). A branch
-// left by `surface close` is the usual case: close keeps the branch.
-func BranchExistsRemedy(top, branch string) string {
-	return fmt.Sprintf("delete the old branch locally and on origin (git -C %s branch -D %s, then git -C %s push origin --delete %s) and run surface dequeue and surface enqueue again, or enqueue under a new name",
-		top, branch, top, branch)
 }
 
 // Where a worker's branch comes from.
