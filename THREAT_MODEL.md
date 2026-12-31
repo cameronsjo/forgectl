@@ -152,8 +152,11 @@ local code (`internal/pr/provenance.go:CheckAgentForReview`).
   `gh pr view/diff/checks` rules, denies posting, `curl`, `wget`, `git push`
   and writes, and disables hooks (`internal/pr/allowlist.go`, the `reviewSettings`
   document and `remoteProfile`).
-- An OS sandbox blocks writes to the workspace and git dir and limits network
-  to the PR's own GitHub host (`internal/pr/reviewsandbox.go:reviewSandbox`).
+- An OS sandbox blocks writes to the workspace, the git dir and the shared
+  Claude temp dirs, and limits network to the PR's own GitHub host
+  (`internal/pr/reviewsandbox.go:reviewSandbox`, `reviewDenyWrite`). The
+  reviewer's own private temp dir stays writable, so allowed commands can
+  still write there.
   Common credential stores are denied to its tools and commands
   (`internal/pr/credentials.go`). Everything else the operator can read, the
   reviewer can read, and what it reads goes to the model provider.
@@ -181,8 +184,9 @@ the operator's allow rules do. forgectl does not. What forgectl does set:
   has the same mode caps (`checkHandoffPosture`).
 - A `--read-only` worker gets only Claude Code's `Read`, `Grep` and `Glob`
   tools and no MCP server (`internal/launch/readonly.go`).
-- The operator's worker settings file can only narrow a worker
-  (`internal/launch/workersettings.go:parseWorkerSettings`).
+- The operator's worker settings file can only take things away from a worker
+  (`internal/launch/workersettings.go:parseWorkerSettings`). Taking away can
+  still remove protections: turning off a guard plugin turns off its guards.
 - The worker environment is an allowlist of variables
   (`internal/launch/invocation.go:workerEnvKeys`).
 - `surface launch`, `brief`, `keys`, `close` and `forget` refuse to run inside a
@@ -263,7 +267,11 @@ control and bidi characters before reaching the terminal
 - `clean` is a dry run unless `--apply`, which asks first. It skips `.git`,
   symlinks, tracked files and (without `--force`) dirty trees, and re-checks
   each path is inside the workspace before removing it
-  (`internal/clean/clean.go:ApplyReport`).
+  (`internal/clean/clean.go:ApplyReport`). Those checks cover the workspace
+  scan only. The `--caches` pass runs each tool's own cleanup (`brew cleanup`
+  also removes old Cellar versions) and the `--docker` pass runs docker's
+  prune commands; each asks first, but neither uses the workspace checks
+  (`internal/clean/cache.go:PruneCaches`, `internal/clean/docker.go:PruneDocker`).
 - `surface close` removes a worktree only when it is clean and its commits are
   saved, never with `--force`, and never deletes the branch
   (`internal/surface/worker/removal.go:RemovalBlockers`, `RemoveWorktree`).
