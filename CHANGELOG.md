@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.77.0](https://github.com/cameronsjo/forgectl/compare/v0.76.0...v0.77.0) (2026-12-31)
+
+
+### Features
+
+* **creds:** list a repository's SOPS credentials by name, and replace one from start to finish ([5713695](https://github.com/cameronsjo/forgectl/commit/571369572cc7ac560a49d18a514414bf80377072))
+* **docs:** move `forgectl docs serve` and `forgectl desk serve` to the Artificer 2.0 look: thin lines instead of boxes, sentence-case labels, new fonts, readable secondary text on the desk page, and Artificer's champagne light colors in the pages and the terminal ([19555ae](https://github.com/cameronsjo/forgectl/commit/19555aecb42338458d0c2a6b5ac7b1243cd6cd5e))
+* **launch:** add `forgectl launch default set` to write launch defaults — a global `[launch.defaults]` field or a per-harness `[launch.defaults.<harness>]` field (model/effort/permission), validated and comment-preserving ([2a4d9e1](https://github.com/cameronsjo/forgectl/commit/2a4d9e18bbca1c02534337fd977dc43cfbbf9aa5))
+
 ## [0.76.0](https://github.com/cameronsjo/forgectl/compare/v0.75.0...v0.76.0) (2026-12-30)
 
 
