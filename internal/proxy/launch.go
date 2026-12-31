@@ -1,8 +1,38 @@
 package proxy
 
 import (
+	"errors"
+	"strings"
+
 	"github.com/cameronsjo/forgectl/internal/config"
 )
+
+// ErrUnrepresentable reports a value containing NUL. Environment entries
+// handed to exec are NUL-terminated C strings, and the error deliberately
+// names neither the field nor the value.
+var ErrUnrepresentable = errors.New("proxy: profile contains a value the shell cannot represent")
+
+type variable struct {
+	lower string
+	upper string
+	value string
+}
+
+func profileVariables(profile config.ProxyProfile) []variable {
+	return []variable{
+		{lower: "http_proxy", upper: "HTTP_PROXY", value: profile.HTTPProxy},
+		{lower: "https_proxy", upper: "HTTPS_PROXY", value: profile.HTTPSProxy},
+		{lower: "all_proxy", upper: "ALL_PROXY", value: profile.AllProxy},
+		{lower: "no_proxy", upper: "NO_PROXY", value: profile.NoProxy},
+	}
+}
+
+func rejectNUL(value string) error {
+	if strings.IndexByte(value, 0) >= 0 {
+		return ErrUnrepresentable
+	}
+	return nil
+}
 
 // LaunchEnv returns the environment a launched harness needs to reach the
 // network through pc.LaunchProfile: the variables to set, and the variables to

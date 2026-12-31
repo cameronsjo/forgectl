@@ -4,7 +4,6 @@
 
 ```sh
 forgectl events watch --session "$ID" "owner/repo#12"      # this session hears about #12
-forgectl events unwatch --session "$ID"                  # stop watching everything
 forgectl events poll --interval 90s                      # read watched PRs until interrupted
 forgectl events feed --session "$ID" --since 40 --json   # {"events": [...], "last": N, "skipped": N}
 forgectl events state "owner/repo#12" --json               # the last snapshot; exit 3 when there is none

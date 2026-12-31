@@ -23,10 +23,7 @@ const redactImportPath = modulePath + "/internal/redact"
 // "<file relative to the module root> <func>" as commandErrorValueAllowed
 // is. An entry clears every read in that one function, and must name a
 // function that exists (unmatchedAllowlistKeys).
-var commandErrorOutputAllowed = map[string]string{
-	"internal/branch/branch.go isGhNotFound": "compares the status code token of gh api -i's first line with 404 and never renders it",
-	"internal/herdr/probe.go CheckFork":      "matches herdr's --help text against tabMoveUsage and never renders it",
-}
+var commandErrorOutputAllowed = map[string]string{}
 
 // TestEveryCommandErrorOutputReadIsRedacted pins #952's typed-guard row: a
 // failed command's stdout (CommandError.Output) is the child's text, and

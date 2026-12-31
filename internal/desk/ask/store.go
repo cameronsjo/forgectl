@@ -19,7 +19,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/privdir"
 )
 
 // Store layout under the desk directory.
@@ -262,7 +262,7 @@ func (s *Store) withLock(fn func() error) error {
 	if s.readOnly {
 		return errors.New("ask: the store was opened read-only")
 	}
-	return config.WithFileLock(s.LogPath(), fn)
+	return privdir.WithFileLock(s.LogPath(), fn)
 }
 
 // appendRecord writes one record as one line, refusing it with ErrLogFull

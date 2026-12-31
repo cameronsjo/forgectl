@@ -24,6 +24,7 @@ import (
 var jsonContractExempt = map[string]string{
 	"events":                 "a bare `events` prints its help and reports no state; `events state --json` and `events feed --json` report it",
 	"attention":              "a bare `attention` prints its help and reports no state; it runs only so that an unknown verb is refused (`attention list --json` reports the queue)",
+	"creds":                  "a bare `creds` opens the interactive list on a terminal and prints the table elsewhere; `creds list --json` reports the credentials",
 	"desk":                   "a bare `desk` runs the interactive dashboard (`--frame` prints one frame for the eye); `desk status --json` reports the queue",
 	"desk layout":            "splits herdr panes and starts the desk in one; the exit code is the outcome and the printed pane ids are informational",
 	"desk serve":             "a long-running local web server; it prints the URL to open and serves until interrupted, and `desk asks --json` reports the asks",
@@ -35,7 +36,6 @@ var jsonContractExempt = map[string]string{
 	"launch":                 "a bare launch starts a session in the terminal; nothing to report (`launch which --json` and `launch stats --json` report state)",
 	"launch edit":            "opens config.toml in $EDITOR; nothing to report",
 	"launch init":            "scaffolds the [launch] section into config.toml; the exit code is the outcome",
-	"launch migrate":         "imports a claunch.conf into config.toml; the exit code is the outcome",
 	"pr":                     "a bare `pr <ref>` starts a clean-room review; nothing to report (`pr list --json` enumerates sessions)",
 	"pr attach":              "shows a review in this terminal; nothing to report (`pr list --json` enumerates sessions)",
 	"pr cleanup":             "discards a day's review sessions; the exit code is the outcome (`pr history --json` reads back the audit log)",
@@ -58,7 +58,6 @@ var jsonContractExempt = map[string]string{
 	"resume park":            "stops idle sessions, one line per session; the exit code is the outcome (`resume ls --parked --json` lists what is parked)",
 	"resume unpark":          "opens parked sessions in tabs, one line per session; the exit code is the outcome (`resume ls --parked --json` lists what is still parked)",
 	"resume restart":         "stops and resumes sessions in their panes, one progress line per state change; the exit code is the outcome (`resume outdated --json` reports the sessions it acts on)",
-	"resume snapshot":        "writes a snapshot of what a live session's exit would destroy; the exit code is the outcome (`resume ls --json` lists sessions)",
 	"review mark":            "records a reviewed mark; the exit code is the outcome",
 	"review sync":            "prunes reviewed marks for closed work items; the exit code is the outcome",
 	"review unmark":          "clears a reviewed mark; the exit code is the outcome",

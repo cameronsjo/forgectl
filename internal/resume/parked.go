@@ -17,15 +17,13 @@ import (
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
-// ParkedMark records that `resume park` stopped a session. It is a file of its
-// own rather than a field of Record: every Stop hook rewrites the records of
-// live sessions, and one that began before the stop would drop the field.
+// ParkedMark records that `resume park` stopped a session.
 type ParkedMark struct {
 	ID       string    `json:"id"`
 	Cwd      string    `json:"cwd"`
 	ParkedAt time.Time `json:"parked_at"`
-	// Pid and ProcStart name the process that was stopped, so any other one
-	// running the session is a resume.
+	// Pid and ProcStart name the process that was stopped, so any other live
+	// process running the session is a resume.
 	Pid       int    `json:"pid"`
 	ProcStart string `json:"proc_start"`
 }
@@ -47,6 +45,51 @@ func MarkParked(storeDir string, m ParkedMark) error {
 	}
 	return writeRecord(parkedDir(storeDir), m.ID, m)
 }
+
+// writeRecord atomically writes v as <dir>/<id>.json. The caller has
+// validated id.
+func writeRecord(dir, id string, v any) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create resume store %s: %w", termsafe.QuotePath(dir), termsafe.Error(err))
+	}
+	// termsafe:allow-raw-json persisted resume record, never command output
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	final := filepath.Join(dir, id+".json")
+	tmp, err := os.CreateTemp(dir, id+".*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp record in %s: %w", termsafe.QuotePath(dir), termsafe.Error(err))
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+	if _, err := saveWrite(tmp, data); err != nil {
+		_ = tmp.Close()
+		return termsafe.Error(err)
+	}
+	if err := saveSync(tmp); err != nil {
+		_ = tmp.Close()
+		return termsafe.Error(err)
+	}
+	if err := saveClose(tmp); err != nil {
+		return termsafe.Error(err)
+	}
+	if err := saveChmod(tmpName, 0o600); err != nil {
+		return termsafe.Error(err)
+	}
+	return termsafe.Error(os.Rename(tmpName, final))
+}
+
+// saveWrite, saveSync, saveClose, and saveChmod are writeRecord's temp-file
+// operations, seamed so tests can inject *PathError failures and verify
+// source-level termsafe escaping.
+var (
+	saveWrite = (*os.File).Write
+	saveSync  = (*os.File).Sync
+	saveClose = (*os.File).Close
+	saveChmod = os.Chmod
+)
 
 // LoadParked reads the parked list, keyed by session id. A file that does not
 // parse, or names another session than its file name, is skipped.
@@ -94,15 +137,18 @@ func Unmark(storeDir, id string) error {
 	return nil
 }
 
-// unmarkResumedFrom drops the mark of a session that a process other than the
-// parked one now runs, using a parked map Snapshot already loaded for the pass.
-// A snapshot that still sees the parked process, because it began before the
-// stop, changes nothing.
+// unmarkResumedFrom drops the mark of a session that a live process other than
+// the parked one now runs, removing it from both disk and the in-memory parked
+// map. A stale dead registry entry left by the stopped process changes nothing.
 func unmarkResumedFrom(storeDir string, parked map[string]ParkedMark, e RegistryEntry) error {
+	if !e.Live {
+		return nil
+	}
 	m, ok := parked[e.SessionID]
 	if !ok || (e.Pid == m.Pid && e.ProcStart == m.ProcStart) {
 		return nil
 	}
+	delete(parked, e.SessionID)
 	return Unmark(storeDir, e.SessionID)
 }
 

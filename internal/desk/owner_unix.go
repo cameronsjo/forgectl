@@ -3,6 +3,7 @@
 package desk
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/cameronsjo/forgectl/internal/privdir"
 )
 
 // The owner lock: running/<name>.lock, flock'ed exclusively by the process
@@ -34,18 +37,23 @@ type ownerLock struct {
 	f    *os.File
 }
 
-// openLock opens (creating) the lock file, which must be a regular file.
+// openLock opens (creating) the lock file, which must be a regular file and
+// not a symlink, retrying APFS's concurrent openat(O_CREAT) ENOENT race.
 func (d *Desk) openLock(name string) (*os.File, error) {
 	if d.readOnly {
 		return nil, ErrReadOnly
 	}
-	f, err := d.root.OpenFile(lockName(name), os.O_RDWR|os.O_CREATE|unix.O_NONBLOCK, fileMode)
+	dir, err := d.root.Open(DirRunning)
 	if err != nil {
 		return nil, fmt.Errorf("desk: open the owner lock for %s: %w", describe(name), err)
 	}
-	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
-		_ = f.Close()
-		return nil, fmt.Errorf("%w: the owner lock for %s is not a regular file", ErrRefused, describe(name))
+	defer func() { _ = dir.Close() }()
+	f, err := privdir.OpenLockAt(int(dir.Fd()), name+extLock, fileMode) //nolint:gosec // G115: valid descriptor
+	if err != nil {
+		if errors.Is(err, privdir.ErrNotRegular) || errors.Is(err, privdir.ErrSymlink) {
+			return nil, fmt.Errorf("%w: the owner lock for %s is not a regular file", ErrRefused, describe(name))
+		}
+		return nil, fmt.Errorf("desk: open the owner lock for %s: %w", describe(name), err)
 	}
 	return f, nil
 }
@@ -76,16 +84,24 @@ func (d *Desk) tryLockOwner(name string) (l *ownerLock, held bool, err error) {
 // other process can find. So after the flock the open file must be the file
 // at the path (os.SameFile); if not, it is closed and taken again.
 func (d *Desk) takeLock(name string, how int) (*ownerLock, error) {
+	nonblock := how&unix.LOCK_NB != 0
 	for range lockStale {
 		f, err := d.openLock(name)
 		if err != nil {
 			return nil, err
 		}
-		if err := unix.Flock(int(f.Fd()), how); err != nil {
-			_ = f.Close()
-			if errors.Is(err, unix.EWOULDBLOCK) {
-				return nil, err
+		if nonblock {
+			ok, ferr := privdir.TryFlockFile(f, true)
+			if ferr != nil {
+				_ = f.Close()
+				return nil, fmt.Errorf("desk: take the owner lock for %s: %w", describe(name), ferr)
 			}
+			if !ok {
+				_ = f.Close()
+				return nil, unix.EWOULDBLOCK
+			}
+		} else if err := privdir.FlockFile(context.Background(), f, true, 0, 0); err != nil {
+			_ = f.Close()
 			return nil, fmt.Errorf("desk: take the owner lock for %s: %w", describe(name), err)
 		}
 		locked, ferr := f.Stat()
@@ -146,12 +162,13 @@ func (d *Desk) ownerAlive(name string) bool {
 	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
 		return false
 	}
-	err = unix.Flock(int(f.Fd()), unix.LOCK_SH|unix.LOCK_NB)
-	if errors.Is(err, unix.EWOULDBLOCK) {
+	ok, err := privdir.TryFlockFile(f, false)
+	if err != nil {
+		return false
+	}
+	if !ok {
 		return true
 	}
-	if err == nil {
-		_ = unix.Flock(int(f.Fd()), unix.LOCK_UN)
-	}
+	_ = privdir.UnlockFile(f)
 	return false
 }

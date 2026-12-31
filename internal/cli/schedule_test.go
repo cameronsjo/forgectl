@@ -238,16 +238,10 @@ func TestConfigWritersKeepUntrustedJobsRefused(t *testing.T) {
 			return cmd.Execute()
 		},
 		"launch init": func(*testing.T) error {
-			cmd := newLaunchInitCmd(nil)
+			cmd := newLaunchInitCmd()
 			cmd.SetArgs(nil)
 			cmd.SetOut(&bytes.Buffer{})
 			return cmd.Execute()
-		},
-		"launch migrate": func(t *testing.T) error {
-			return migrateLegacyExplicit(scheduleLegacyBoundary(t), nativeMigrationTxnOps()).Err
-		},
-		"automatic merge": func(t *testing.T) error {
-			return migrateLegacyAutomatically(scheduleLegacyBoundary(t), config.Config{}, nativeMigrationTxnOps()).Err
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -274,29 +268,6 @@ func TestConfigWritersKeepUntrustedJobsRefused(t *testing.T) {
 			}
 		})
 	}
-}
-
-// scheduleLegacyBoundary adds a claunch.conf beside the fixture's config.toml.
-func scheduleLegacyBoundary(t *testing.T) *config.LegacyMigrationBoundary {
-	t.Helper()
-	path, err := config.ConfigPath()
-	if err != nil {
-		t.Fatal(err)
-	}
-	base := filepath.Dir(filepath.Dir(path))
-	legacy := filepath.Join(base, "claunch", "claunch.conf")
-	if err := os.MkdirAll(filepath.Dir(legacy), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(legacy, []byte("[defaults]\nmodel = \"sonnet\"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	boundary, err := config.PrepareLegacyMigrationBoundary(config.EnvSnapshot{Home: os.Getenv("HOME"), XDGConfigHome: base, UserConfigHome: base}, config.NativeMigrationFS())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = boundary.Close() })
-	return boundary
 }
 
 // importOne previews one entry, as text and as JSON.
@@ -541,5 +512,45 @@ func TestScheduleHelp_WithholdingIsBestEffort(t *testing.T) {
 		if out, err := f.run(verb, "--help"); err != nil || !strings.Contains(out, "best effort") {
 			t.Errorf("%s --help: %v\n%s", verb, err, out)
 		}
+	}
+}
+
+func TestScheduleJobEnvExecutionAndRedaction(t *testing.T) {
+	f := newScheduleFixture(t)
+	f.writeConfig(t, `[[schedule.job]]
+name = "with-env"
+command = ["/bin/sh", "-c", "printf '%s' \"$CUSTOM_JOB_VAR\""]
+every = "1h"
+env = { CUSTOM_JOB_VAR = "injected-ok" }
+`)
+	out, err := f.run("run", "with-env")
+	if err != nil || !strings.Contains(out, "injected-ok") {
+		t.Fatalf("run with-env: %q, %v", out, err)
+	}
+
+	// forgectl config and schedule list never display job env values.
+	cfgCmd := newConfigCmd(module.Deps{Cfg: config.LoadPath(f.configPath), Runner: f.runner})
+	var cfgOut bytes.Buffer
+	cfgCmd.SetOut(&cfgOut)
+	if err := cfgCmd.Execute(); err != nil {
+		t.Fatalf("config: %v", err)
+	}
+	listOut, err := f.run("list")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if strings.Contains(cfgOut.String(), "injected-ok") || strings.Contains(listOut, "injected-ok") {
+		t.Errorf("display output leaked job env value:\nconfig:\n%s\nlist:\n%s", cfgOut.String(), listOut)
+	}
+
+	// [redacted-arg] in env is refused with exit 2.
+	f.writeConfig(t, `[[schedule.job]]
+name = "bad-env"
+command = ["/bin/true"]
+every = "1h"
+env = { API_KEY = "[redacted-arg]" }
+`)
+	if _, err := f.run("run", "bad-env"); ExitCode(err) != 2 || !strings.Contains(err.Error(), "[redacted-arg]") {
+		t.Errorf("run bad-env: %v, want exit 2 naming [redacted-arg]", err)
 	}
 }

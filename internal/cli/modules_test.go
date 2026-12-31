@@ -132,9 +132,10 @@ func TestModules_CompletenessPins(t *testing.T) {
 
 	wantNames := map[string]bool{
 		"projects": true, "config": true, "launch": true,
-		"workflow": true, "pr": true, "branch": true,
+		"workflow": true, "pr": true,
 		"clean": true, "review": true,
 		"env":       true,
+		"creds":     true,
 		"init":      true,
 		"doctor":    true,
 		"upgrade":   true,
@@ -244,9 +245,7 @@ func TestModules_ConfigClaimsBijection(t *testing.T) {
 	//   - [github] spans projects and review (forgectl#412).
 	//   - [github_cache] spans pr, projects and status (forgectl#1299).
 	//   - [docs] is owned by the standalone forgectl-docs plugin binary.
-	//   - [herdr] is owned by the standalone forgectl-herdr plugin binary (#1518).
 	//   - [sessions] is owned by the standalone forgectl-sessions plugin binary.
-	//   - [net] is retained as a harmless ignored legacy section for old config.toml files.
 	//   - [proxy] backs launch/resume/surface/pr launch_profile injection.
 	//   - [bench] backs launch telemetry, status, and doctor checks.
 	//   - [theme] backs TUI and fang colour resolution.
@@ -254,9 +253,7 @@ func TestModules_ConfigClaimsBijection(t *testing.T) {
 		"github":       true,
 		"github_cache": true,
 		"docs":         true,
-		"herdr":        true,
 		"sessions":     true,
-		"net":          true,
 		"proxy":        true,
 		"bench":        true,
 		"theme":        true,

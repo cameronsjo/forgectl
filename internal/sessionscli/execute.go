@@ -4,66 +4,65 @@ package sessionscli
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"os"
-	"strings"
 
-	"github.com/charmbracelet/fang"
 	"github.com/spf13/cobra"
 
-	"github.com/cameronsjo/forgectl/internal/config"
+	"github.com/cameronsjo/forgectl/internal/clihost"
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/fangsafe"
 	"github.com/cameronsjo/forgectl/internal/meta"
 	"github.com/cameronsjo/forgectl/internal/module"
-	"github.com/cameronsjo/forgectl/internal/termsafe"
 	"github.com/cameronsjo/forgectl/internal/theme"
+)
+
+const (
+	exitOK          = clihost.ExitOK
+	exitFailed      = clihost.ExitFailed
+	exitUsage       = clihost.ExitUsage
+	titleMaxRunes   = clihost.TitleMaxRunes
+	snippetMaxRunes = clihost.SnippetMaxRunes
+)
+
+var (
+	WithExitCode = clihost.WithExitCode
+	ExitCode     = clihost.ExitCode
+	safeLabel    = clihost.SafeLabel
+	safeTitle    = clihost.SafeTitle
+	safeSnippet  = clihost.SafeSnippet
+	safeText     = clihost.SafeText
+	safePath     = clihost.SafePath
 )
 
 // Execute is the entrypoint for the standalone forgectl-sessions plugin binary.
 func Execute(ctx context.Context) error {
-	env, err := config.CaptureEnvSnapshot()
+	cfg, closer, err := clihost.LoadStartupConfig()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, safeText(err.Error()))
-		return WithExitCode(err, exitUsage)
+		return err
 	}
-	legacyBoundary, err := config.PrepareLegacyMigrationBoundary(env, config.NativeMigrationFS())
-	if err != nil {
-		fmt.Fprintln(os.Stderr, safeText(err.Error()))
-		return WithExitCode(err, exitFailed)
-	}
-	defer legacyBoundary.Close() //nolint:errcheck
-
-	var cfg config.Config
-	if !errors.Is(legacyBoundary.Refusal, config.ErrLegacyPathControl) {
-		cfg = config.LoadPath(legacyBoundary.ConfigPath)
-	}
-	closer := config.SetupLogger(cfg)
 	defer closer.Close() //nolint:errcheck
 
 	deps := module.Deps{
-		Cfg:            cfg,
-		Runner:         exec.OSRunner{},
-		LegacyBoundary: legacyBoundary,
+		Cfg:    cfg,
+		Runner: exec.OSRunner{},
 	}
 
 	root := newPreparedSessionsRoot(deps)
 	args := os.Args[1:]
 
-	if decErr := cfg.DecodeError(); decErr != nil && !asksForHelpOrVersion(args) {
-		if sub, _, findErr := root.Find(args); findErr == nil && sub != nil && argvWantsJSONIn(sub, args) {
-			return jsonFailure(sub, WithExitCode(decErr, exitUsage), true, jsonCodeFailed)
+	if decErr := cfg.DecodeError(); decErr != nil && !clihost.AsksForHelpOrVersion(args) {
+		if sub, _, findErr := root.Find(args); findErr == nil && sub != nil && clihost.ArgvWantsJSONIn(sub, args) {
+			return clihost.JSONFailure(sub, WithExitCode(decErr, exitUsage), true, jsonCodeFailed)
 		}
 		fmt.Fprintln(os.Stderr, safeText(decErr.Error()))
 		return WithExitCode(decErr, exitUsage)
 	}
 
-	th := fangsafe.ThemeFromConfig(cfg.Theme, themeWarnWriter(root, args), "forgectl-sessions")
-	if err := checkUnknownSubcommand(root, args); err != nil {
+	th := fangsafe.ThemeFromConfig(cfg.Theme, clihost.ThemeWarnWriter(root, args), "forgectl-sessions")
+	if err := clihost.CheckUnknownSubcommand(root, args); err != nil {
 		if fangsafe.ArgvAsksJSON(args) {
-			return jsonFailure(root, err, true, jsonCodeUnknownCommand)
+			return clihost.JSONFailure(root, err, true, jsonCodeUnknownCommand)
 		}
 		shim := &cobra.Command{
 			Use:           root.Use,
@@ -84,77 +83,13 @@ func newPreparedSessionsRoot(deps module.Deps) *cobra.Command {
 	root.Version = meta.Version
 	root.SilenceUsage = true
 	root.SilenceErrors = true
-	classifyUsageErrors(root)
-	installJSONErrorContract(root)
+	clihost.ClassifyUsageErrors(root)
+	clihost.InstallJSONErrorContract(root, func() []string { return jsonOSArgs() }, jsonCodeUsage, runFailureCode)
 	return root
-}
-
-func checkUnknownSubcommand(root *cobra.Command, args []string) error {
-	for _, a := range args {
-		if a == "--" {
-			return nil
-		}
-		if strings.HasPrefix(a, "-") {
-			continue
-		}
-		switch a {
-		case "help", "completion":
-			return nil
-		}
-		for _, sub := range root.Commands() {
-			if sub.Name() == a {
-				return nil
-			}
-			for _, al := range sub.Aliases {
-				if al == a {
-					return nil
-				}
-			}
-		}
-		return WithExitCode(fmt.Errorf("unknown command %q for %q", termsafe.QuoteArgMax(a, termsafe.ArgEchoMaxRunes), root.Name()), exitUsage)
-	}
-	return nil
-}
-
-func themeWarnWriter(root *cobra.Command, args []string) io.Writer {
-	asks := fangsafe.ArgvAsksJSON(args)
-	if sub, _, err := root.Find(args); err == nil && sub != nil && sub.Flags().Lookup("json") != nil {
-		asks = argvWantsJSONIn(sub, args)
-	}
-	if asks {
-		return io.Discard
-	}
-	return os.Stderr
 }
 
 var sessionsProbeUnsafe = fangsafe.Unsafe
 
 func runRoot(ctx context.Context, root *cobra.Command, th theme.Theme) error {
-	err := fangsafe.Execute(ctx, root, sessionsProbeUnsafe(th.Mode()), sessionsErrorHandler,
-		fangsafe.PluginOptions(meta.Version, th)...)
-	if err != nil && ExitCode(err) == exitFailed && strings.HasPrefix(err.Error(), "unknown flag:") {
-		return WithExitCode(err, exitUsage)
-	}
-	return err
-}
-
-func asksForHelpOrVersion(args []string) bool {
-	for _, a := range args {
-		if a == "--" {
-			return false
-		}
-		switch a {
-		case "-h", "--help", "--version", "help":
-			return true
-		}
-	}
-	return false
-}
-
-func sessionsErrorHandler(w io.Writer, styles fang.Styles, err error) {
-	var silent *silentCodedError
-	if chainAs(err, &silent) {
-		return
-	}
-	fang.DefaultErrorHandler(w, styles, termsafe.Error(err))
+	return clihost.RunRoot(ctx, root, th, sessionsProbeUnsafe)
 }

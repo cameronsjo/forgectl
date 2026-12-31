@@ -11,6 +11,7 @@ import (
 
 	"github.com/cameronsjo/forgectl/internal/exec"
 	"github.com/cameronsjo/forgectl/internal/gitenv"
+	"github.com/cameronsjo/forgectl/internal/githubauth"
 	"github.com/cameronsjo/forgectl/internal/pr"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
@@ -58,7 +59,8 @@ func workerBase(ctx context.Context, run exec.Runner, top string, note io.Writer
 		return fallback("origin's owner or repository name is not one forgectl will use")
 	}
 	slug := owner + "/" + repo
-	branch, err := run.Run(ctx, "gh", "api", "--hostname", "github.com", "repos/"+slug, "--jq", ".default_branch")
+	gh := githubauth.Runner(run, githubauth.DefaultHost)
+	branch, err := gh.Run(ctx, "gh", "api", "--hostname", githubauth.DefaultHost, "repos/"+slug, "--jq", ".default_branch")
 	if err != nil {
 		return "", fmt.Errorf("forgectl: read %s's default branch from GitHub: %w", slug, err)
 	}
@@ -66,7 +68,7 @@ func workerBase(ctx context.Context, run exec.Runner, top string, note io.Writer
 	if err := checkDefaultBranch(ctx, run, branch); err != nil {
 		return "", err
 	}
-	sha, err := run.Run(ctx, "gh", "api", "--hostname", "github.com", "repos/"+slug+"/commits/"+escapeRefPath(branch), "--jq", ".sha")
+	sha, err := gh.Run(ctx, "gh", "api", "--hostname", githubauth.DefaultHost, "repos/"+slug+"/commits/"+escapeRefPath(branch), "--jq", ".sha")
 	if err != nil {
 		return "", fmt.Errorf("forgectl: read the head of %s %s from GitHub: %w", slug, branch, err)
 	}

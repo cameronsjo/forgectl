@@ -31,10 +31,11 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/net/idna"
+
+	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
 // Bucket is an ask's priority.
@@ -265,34 +266,15 @@ func invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
 }
 
-// oneLine reports whether s is valid UTF-8 with no control or format
+// oneLine reports whether s is valid UTF-8 with no control or invisible format
 // characters (no newlines, no bidi overrides).
 func oneLine(s string) bool {
-	if !utf8.ValidString(s) {
-		return false
-	}
-	for _, r := range s {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
-			return false
-		}
-	}
-	return true
+	return termsafe.ValidSingleLine(s)
 }
 
 // multiLine is oneLine that allows newlines and tabs.
 func multiLine(s string) bool {
-	if !utf8.ValidString(s) {
-		return false
-	}
-	for _, r := range s {
-		if r == '\n' || r == '\t' {
-			continue
-		}
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
-			return false
-		}
-	}
-	return true
+	return termsafe.ValidMultiLine(s)
 }
 
 // SafeURL reports whether raw is an absolute http or https URL with a host,
@@ -760,7 +742,7 @@ const shellMeta = "`$();&|<>\\'\"{}[]*?!#~^="
 // character in s with a space, and collapses the result to one line.
 func shellInert(s string) string {
 	s = strings.Map(func(r rune) rune {
-		if strings.ContainsRune(shellMeta, r) || r == '%' || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+		if strings.ContainsRune(shellMeta, r) || r == '%' || termsafe.IsControlOrFormat(r) {
 			return ' '
 		}
 		return r

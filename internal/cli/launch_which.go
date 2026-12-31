@@ -14,7 +14,7 @@ import (
 	"github.com/cameronsjo/forgectl/internal/theme"
 )
 
-func newLaunchWhichCmd(boundary *config.LegacyMigrationBoundary, cfg config.Config, th theme.Theme) *cobra.Command {
+func newLaunchWhichCmd(cfg config.Config, th theme.Theme) *cobra.Command {
 	var (
 		asJSON       bool
 		harnessName  string
@@ -30,17 +30,12 @@ func newLaunchWhichCmd(boundary *config.LegacyMigrationBoundary, cfg config.Conf
 			if err != nil {
 				return err
 			}
-			effLaunch, notice, effFrom, unknownWarn := autoMigrateOrWarnLegacyLaunch(boundary, cfg)
-			if notice != "" && !asJSON {
-				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "forgectl: "+safeText(notice))
-			}
 			// Printed under --json too: stderr leaves the payload alone, and an
 			// ignored key changes the posture the payload reports (#1699).
-			if unknownWarn != "" {
+			if unknownWarn := cfg.LaunchUnknownKeysWarning(); unknownWarn != "" {
 				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "forgectl: "+unknownWarn)
 			}
-			cfg.Launch = effLaunch
-			lc, source := resolveLaunchConfigSource(boundary, cfg, effFrom)
+			lc, source := resolveLaunchConfigSource(cfg)
 			src := source.label()
 			profile, err := launch.Resolve(lc, cwd)
 			if err != nil {

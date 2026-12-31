@@ -10,6 +10,8 @@ import (
 	"os"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/cameronsjo/forgectl/internal/privdir"
 )
 
 // errIsSymlink is returned when a name that was resolved to a non-symlink is a
@@ -58,12 +60,11 @@ const dirFlags = unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC | unix.O_RD
 // remains is the ordinary same-uid local race that predates this code.
 type dirPin struct{ fd int }
 
-// pinDir opens path as an anchor directory.
+// pinDir opens path as an anchor directory via privdir.PinDirPath.
 func pinDir(path string) (*dirPin, error) {
-	fd, err := unix.Open(path, dirFlags, 0)
+	fd, err := privdir.PinDirPath(path, false, 0, 0)
 	switch {
-	case errors.Is(err, unix.ELOOP), errors.Is(err, unix.ENOTDIR):
-		// Both mean "the thing at that name is not the directory we resolved".
+	case errors.Is(err, privdir.ErrSymlink), errors.Is(err, privdir.ErrNotADirectory):
 		return nil, errIsSymlink
 	case err != nil:
 		return nil, err
@@ -82,119 +83,32 @@ func (d *dirPin) close() {
 }
 
 // openRegular opens name inside the pinned directory for reading, refusing a
-// symlink and anything that is not a regular file.
-//
-// O_NONBLOCK and the post-open regular-file check are both required, and each
-// covers what the other misses. Without O_NONBLOCK, opening a FIFO BLOCKS
-// FOREVER waiting for a writer — measured on darwin 25.5, and it is exactly
-// the swap this guard exists to refuse, so the guard would hang instead of
-// refusing. With O_NONBLOCK alone the open SUCCEEDS against the FIFO and reads
-// zero bytes, which would then be written back as an empty document. Same
-// pairing as internal/cli's openRegularNoFollow.
+// symlink and anything that is not a regular file via privdir.OpenRegularAt.
 func (d *dirPin) openRegular(name string) (*os.File, error) {
-	fd, err := unix.Openat(d.fd, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-	if errors.Is(err, unix.ELOOP) {
+	f, err := privdir.OpenRegularAt(d.fd, name, privdir.RegularOpts{})
+	switch {
+	case errors.Is(err, privdir.ErrSymlink):
 		return nil, errIsSymlink
-	}
-	if err != nil {
-		return nil, err
-	}
-	f := os.NewFile(uintptr(fd), name)
-	info, err := f.Stat()
-	if err != nil {
-		_ = f.Close()
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		_ = f.Close()
+	case errors.Is(err, privdir.ErrNotRegular):
 		return nil, errNotRegular
+	case err != nil:
+		return nil, err
 	}
 	return f, nil
 }
 
-// createRetries bounds openatCreate's retry loop. A spurious ENOENT clears on
-// the first or second attempt in practice; the bound is what keeps a genuine
-// one (the directory really was removed) from spinning.
-const createRetries = 8
-
-// openatCreate is openat with O_CREAT, retrying a spurious ENOENT.
-//
-// # Why this retry exists
-//
-// It is not defensive padding. Measured on darwin 25.5 with four goroutines
-// racing to create the SAME name in one pinned directory, 200 rounds:
-// unix.Openat with O_CREAT succeeded 218 times out of 800 and returned ENOENT
-// 582 times, while os.OpenFile with the identical flags on the identical
-// directory succeeded 800 out of 800. Roughly one winner per round, everyone
-// else told "no such file or directory" by a call whose purpose is to create
-// the file. Sequentially it never happens, including a second O_CREAT open of
-// a name that already exists.
-//
-// So this is a property of the fd-relative call on this platform, not a
-// filesystem race and not a bug in the caller — and since the whole point of
-// the pin is that operations go through a descriptor, the retry is the cost of
-// that. What causes it is not established here; naming a mechanism would be
-// guessing, and the retry is correct under any of them.
-//
-// ENOENT is retried ONLY because O_CREAT makes it self-contradictory. The
-// read-only opens above must never retry it: there, ENOENT is the real answer
-// that tells loadOrEmpty it is creating a new file rather than editing one.
-func openatCreate(dirfd int, name string, flags int, perm uint32) (int, error) {
-	var err error
-	for attempt := 0; attempt < createRetries; attempt++ {
-		var fd int
-		fd, err = unix.Openat(dirfd, name, flags|unix.O_CREAT, perm)
-		if err == nil {
-			return fd, nil
-		}
-		if !errors.Is(err, unix.ENOENT) && !errors.Is(err, unix.EINTR) {
-			return -1, err
-		}
-	}
-	return -1, err
-}
-
-// openLock creates or opens name inside the pinned directory as a lock file,
-// refusing a symlink and anything that is not a regular file.
-//
-// O_NONBLOCK and the post-open check are both here, and the flag is not
-// redundant with the one above it. O_RDWR on a FIFO returned immediately when
-// measured on darwin 25.5, but POSIX leaves O_RDWR on a FIFO UNDEFINED, and it
-// permits a blocking open for a character device that supports non-blocking
-// mode — so a measurement on one platform is not a guarantee, and a blocking
-// open would stall before the check below ever runs. O_NONBLOCK has no effect
-// on regular-file I/O, which is the only case that reaches the return, so it
-// costs nothing to hold.
-//
-// The post-open check has to live HERE, not in the caller. withFileLock does Lstat the
-// name first, and O_NOFOLLOW closes the gap between that Lstat and this open
-// for a SYMLINK only: a swap to a FIFO in the same window is not a symlink, so
-// O_NOFOLLOW has nothing to say about it and the Lstat's answer is already
-// stale. The descriptor is the only thing that can be asked about the inode
-// actually opened, so the question gets asked of the descriptor — the same
-// pairing openRegular above uses, for the same reason.
-//
-// What it costs to omit: flock locks an open file description, so two writers
-// each holding a lock on a different FIFO inode both believe they hold the
-// lock, and the parse→write section that exists to prevent a lost update stops
-// preventing one.
+// openLock creates or opens name inside the pinned directory as a lock file via
+// privdir.OpenLockAt (APFS O_CREAT ENOENT retry, O_NOFOLLOW, O_NONBLOCK, and
+// post-open regular-file check).
 func (d *dirPin) openLock(name string) (*os.File, error) {
-	fd, err := openatCreate(d.fd, name, unix.O_RDWR|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0o600)
-	if errors.Is(err, unix.ELOOP) {
+	f, err := privdir.OpenLockAt(d.fd, name, 0o600)
+	switch {
+	case errors.Is(err, privdir.ErrSymlink):
 		return nil, errIsSymlink
-	}
-	if err != nil {
-		return nil, err
-	}
-	f := os.NewFile(uintptr(fd), name)
-	info, err := f.Stat()
-	if err != nil {
-		_ = f.Close()
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		_ = f.Close()
+	case errors.Is(err, privdir.ErrNotRegular):
 		return nil, errNotRegular
+	case err != nil:
+		return nil, err
 	}
 	return f, nil
 }
@@ -248,22 +162,7 @@ const tempNameBytes = 10
 // here and created with O_EXCL relative to the descriptor, which is also a
 // stronger uniqueness guarantee than a probe-then-create.
 func (d *dirPin) createTemp(prefix string) (*os.File, string, error) {
-	buf := make([]byte, tempNameBytes)
-	for attempt := 0; attempt < 10; attempt++ {
-		if _, err := rand.Read(buf); err != nil {
-			return nil, "", fmt.Errorf("generate temp file name: %w", err)
-		}
-		name := prefix + base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(buf) + ".tmp"
-		fd, err := openatCreate(d.fd, name, unix.O_EXCL|unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
-		if errors.Is(err, unix.EEXIST) {
-			continue
-		}
-		if err != nil {
-			return nil, "", err
-		}
-		return os.NewFile(uintptr(fd), name), name, nil
-	}
-	return nil, "", errors.New("could not create a uniquely named temp file")
+	return privdir.CreateTempAt(d.fd, prefix+"*.tmp", 0o600, nil)
 }
 
 // names lists the pinned directory's entries.
@@ -361,11 +260,11 @@ func (d *dirPin) mkScratchDir(prefix string) (*dirPin, string, error) {
 	// O_EXCL: an EEXIST here is a file this process did not create, and it is
 	// never unlinked.
 	scratchIgnoreCreating(name)
-	ignoreFd, err := openatCreate(fd, ScratchIgnoreName, unix.O_EXCL|unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	ignoreFile, err := privdir.OpenFile(fd, ScratchIgnoreName, unix.O_EXCL|unix.O_WRONLY|unix.O_CREAT, 0o600)
 	if err != nil {
 		return abandon(err)
 	}
-	if err := writeAndClose(os.NewFile(uintptr(ignoreFd), ScratchIgnoreName), []byte(ScratchIgnore)); err != nil {
+	if err := writeAndClose(ignoreFile, []byte(ScratchIgnore)); err != nil {
 		_ = d.removeScratchDir(sub, name)
 		return nil, "", err
 	}
@@ -402,11 +301,7 @@ func (d *dirPin) removeScratchDir(sub *dirPin, name string, own ...string) error
 	}
 	scratchIgnoreGoneAt(sub)
 	return afterScratchRmdir(rmdirScratchAt(d, name), func() (*os.File, error) {
-		ifd, oerr := openatCreate(sub.fd, ScratchIgnoreName, unix.O_EXCL|unix.O_WRONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
-		if oerr != nil {
-			return nil, oerr
-		}
-		return os.NewFile(uintptr(ifd), ScratchIgnoreName), nil
+		return privdir.OpenFile(sub.fd, ScratchIgnoreName, unix.O_EXCL|unix.O_WRONLY|unix.O_CREAT, 0o600)
 	})
 }
 

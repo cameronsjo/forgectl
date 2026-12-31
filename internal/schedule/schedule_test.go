@@ -259,7 +259,10 @@ func TestReadPlist(t *testing.T) {
 		{"monthly", `"StartCalendarInterval":{"Hour":3,"Minute":5,"Day":1}`, "", "", "StartCalendarInterval"},
 		{"two times", `"StartCalendarInterval":[{"Hour":3,"Minute":5},{"Hour":4,"Minute":5}]`, "", "", "StartCalendarInterval"},
 		{"too often", `"StartInterval":30`, "", "", "5m to 366d"},
+		{"path only env", `"StartInterval":3600,"EnvironmentVariables":{"PATH":"/opt/homebrew/bin:/usr/bin"}`, "1h", "", ""},
+		{"path and home env", `"StartInterval":3600,"EnvironmentVariables":{"PATH":"/usr/bin","HOME":"/Users/test"}`, "1h", "", ""},
 		{"environment", `"StartInterval":3600,"EnvironmentVariables":{"TOKEN":"s3cret"}`, "", "", "EnvironmentVariables"},
+		{"path plus custom env", `"StartInterval":3600,"EnvironmentVariables":{"PATH":"/usr/bin","TOKEN":"s3cret"}`, "", "", "EnvironmentVariables"},
 		{"no schedule", `"RunAtLoad":true`, "", "", "no schedule"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -274,6 +277,9 @@ func TestReadPlist(t *testing.T) {
 			want := config.ScheduleJob{Name: "prune-notes", Command: []string{"/usr/local/bin/prune", "--days", "14"}, Every: tc.every, At: tc.at, Dir: "/", TimeoutSeconds: 86400}
 			if c.Refusal != "" || !reflect.DeepEqual(c.Job, want) {
 				t.Errorf("got %+v (%s)", c.Job, c.Refusal)
+			}
+			if strings.Contains(tc.extra, "EnvironmentVariables") && !strings.Contains(strings.Join(c.Notes, "\n"), "EnvironmentVariables (PATH/HOME) is not kept") {
+				t.Errorf("expected PATH/HOME note, got notes: %v", c.Notes)
 			}
 		})
 	}
@@ -319,12 +325,36 @@ func TestParseCrontab(t *testing.T) {
 }
 
 func TestTOML_ReadsBack(t *testing.T) {
-	job := config.ScheduleJob{Name: "a", Command: []string{"/bin/sh", "-c", `echo "a\b" 'c' é #[x]`}, At: "sun 03:00", Dir: `/a "b"`}
+	job := config.ScheduleJob{
+		Name:    "a",
+		Command: []string{"/bin/sh", "-c", `echo "a\b" 'c' é #[x]`},
+		At:      "sun 03:00",
+		Dir:     `/a "b"`,
+		Env:     map[string]string{"ALPHA": "1", "QUOTED": `x "y" \z`},
+	}
 	cfg, err := config.DecodeStrict([]byte(TOML(job)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if jobs, err := cfg.ScheduleJobs(); err != nil || len(jobs) != 1 || !reflect.DeepEqual(jobs[0], job) {
 		t.Errorf("read back %+v, %v", jobs, err)
+	}
+}
+
+func TestScheduleJobEnvValidation(t *testing.T) {
+	for name, env := range map[string]map[string]string{
+		"bad key dash":   {"BAD-KEY": "1"},
+		"bad key digit":  {"1KEY": "1"},
+		"control value":  {"FOO": "bar\n"},
+		"redacted value": {"TOKEN": "prefix-[redacted-arg]"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sc := config.ScheduleConfig{Jobs: []config.ScheduleJob{{
+				Name: "a", Command: []string{"/bin/true"}, Every: "1h", Env: env,
+			}}}
+			if err := sc.Validate(nil); err == nil {
+				t.Fatalf("expected validation error for %v", env)
+			}
+		})
 	}
 }

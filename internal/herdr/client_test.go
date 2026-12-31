@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -37,35 +36,6 @@ func runnerFor(out string, err error) *exec.FakeRunner {
 	return &exec.FakeRunner{RunFunc: func(string, []string) (string, error) { return out, err }}
 }
 
-func TestWorkspacesDecodesFixture(t *testing.T) {
-	c := New(runnerFor(fixture(t, "workspace_list.json"), nil))
-	got, err := c.Workspaces(context.Background())
-	if err != nil {
-		t.Fatalf("Workspaces: %v", err)
-	}
-	if len(got) != 4 {
-		t.Fatalf("len = %d, want 4", len(got))
-	}
-	if got[0].WorkspaceID != "w1" || got[0].TabCount != 4 || !got[0].Focused {
-		t.Errorf("first workspace = %+v", got[0])
-	}
-}
-
-func TestTabsPassesWorkspaceAndDecodes(t *testing.T) {
-	r := runnerFor(fixture(t, "tab_list.json"), nil)
-	got, err := New(r).Tabs(context.Background(), "w1")
-	if err != nil {
-		t.Fatalf("Tabs: %v", err)
-	}
-	if len(got) == 0 || got[0].TabID == "" {
-		t.Fatalf("tabs = %+v", got)
-	}
-	want := []string{"tab", "list", "--workspace", "w1"}
-	if c := r.Last(); c.Name != Binary || !reflect.DeepEqual(c.Args, want) {
-		t.Errorf("argv = %s %v, want %s %v", c.Name, c.Args, Binary, want)
-	}
-}
-
 func TestPanesAndAgentsDecodeFixtures(t *testing.T) {
 	panes, err := New(runnerFor(fixture(t, "pane_list.json"), nil)).Panes(context.Background())
 	if err != nil {
@@ -87,10 +57,6 @@ func TestGetsDecodeFixtures(t *testing.T) {
 	pane, err := New(runnerFor(fixture(t, "pane_get.json"), nil)).PaneGet(context.Background(), "w1:p1")
 	if err != nil || pane.PaneID == "" || pane.TerminalID == "" {
 		t.Fatalf("PaneGet = %+v, %v", pane, err)
-	}
-	tab, err := New(runnerFor(fixture(t, "tab_get.json"), nil)).TabGet(context.Background(), "w1:t2")
-	if err != nil || tab.TabID == "" {
-		t.Fatalf("TabGet = %+v, %v", tab, err)
 	}
 }
 
@@ -135,52 +101,13 @@ func TestNullFieldsDecodeToZeroValues(t *testing.T) {
 	}
 }
 
-func TestReadPaneReturnsTextAndPinsArgv(t *testing.T) {
-	r := runnerFor(fixture(t, "pane_read.txt"), nil)
-	got, err := New(r).ReadPane(context.Background(), "w1:p1", ReadRecent, 2)
-	if err != nil {
-		t.Fatalf("ReadPane: %v", err)
-	}
-	if !strings.HasPrefix(got, "synthetic pane output line one") {
-		t.Errorf("text = %q", got)
-	}
-	want := []string{"pane", "read", "w1:p1", "--source", "recent", "--format", "text", "--lines", "2"}
-	if !reflect.DeepEqual(r.Last().Args, want) {
-		t.Errorf("argv = %v, want %v", r.Last().Args, want)
-	}
-	if _, err := New(r).ReadPane(context.Background(), "w1:p1", ReadRecent, 0); err != nil || strings.Contains(strings.Join(r.Last().Args, " "), "--lines") {
-		t.Errorf("lines <= 0 must omit --lines; argv = %v, err = %v", r.Last().Args, err)
-	}
-}
-
-func TestReadPaneRefusesBadInput(t *testing.T) {
+func TestPaneGetRefusesBadInput(t *testing.T) {
 	c := New(runnerFor("", nil))
 	ctx := context.Background()
-	if _, err := c.ReadPane(ctx, "w1:p1", ReadSource("bogus"), 1); err == nil {
-		t.Error("unknown source accepted")
-	}
 	for _, id := range []string{"", "-h", "--source"} {
-		if _, err := c.ReadPane(ctx, id, ReadRecent, 1); err == nil {
-			t.Errorf("id %q accepted", id)
-		}
 		if _, err := c.PaneGet(ctx, id); err == nil {
 			t.Errorf("PaneGet id %q accepted", id)
 		}
-		if _, err := c.TabGet(ctx, id); err == nil {
-			t.Errorf("TabGet id %q accepted", id)
-		}
-		if _, err := c.Tabs(ctx, id); err == nil {
-			t.Errorf("Tabs id %q accepted", id)
-		}
-	}
-}
-
-func TestReadPaneFailurePathCarriesEnvelope(t *testing.T) {
-	ce := &exec.CommandError{Name: Binary, ExitCode: 1, Stderr: `{"error":{"code":"pane_not_found","message":"pane w1:p9 not found"},"id":"cli:pane:read"}`}
-	_, err := New(runnerFor("", ce)).ReadPane(context.Background(), "w1:p9", ReadRecent, 1)
-	var he *Error
-	if !errors.As(err, &he) || he.Code != "pane_not_found" {
-		t.Fatalf("err = %v, want *Error pane_not_found", err)
 	}
 }
 
@@ -215,38 +142,18 @@ func TestCheckIDRefusesUnsafeOperands(t *testing.T) {
 
 func TestFixturesJoin(t *testing.T) {
 	ctx := context.Background()
-	ws, err := New(runnerFor(fixture(t, "workspace_list.json"), nil)).Workspaces(ctx)
-	mustHaveRows(t, "workspaces", len(ws), err)
 	panes, err := New(runnerFor(fixture(t, "pane_list.json"), nil)).Panes(ctx)
 	mustHaveRows(t, "panes", len(panes), err)
 	agents, err := New(runnerFor(fixture(t, "agent_list.json"), nil)).Agents(ctx)
 	mustHaveRows(t, "agents", len(agents), err)
-	tabs, err := New(runnerFor(fixture(t, "tab_list.json"), nil)).Tabs(ctx, "w1")
-	mustHaveRows(t, "tabs", len(tabs), err)
 	pane, err := New(runnerFor(fixture(t, "pane_get.json"), nil)).PaneGet(ctx, "w1:p1")
 	mustHaveRows(t, "pane_get", len(pane.PaneID), err)
-	tab, err := New(runnerFor(fixture(t, "tab_get.json"), nil)).TabGet(ctx, "w1:t2")
-	mustHaveRows(t, "tab_get", len(tab.TabID), err)
 
-	wsIDs, tabIDs, paneByID := map[string]bool{}, map[string]bool{}, map[string]Pane{}
-	for _, w := range ws {
-		wsIDs[w.WorkspaceID] = true
-	}
+	paneByID := map[string]Pane{}
 	for _, p := range panes {
-		tabIDs[p.TabID] = true
 		paneByID[p.PaneID] = p
-		if !wsIDs[p.WorkspaceID] || !strings.HasPrefix(p.TabID, p.WorkspaceID+":") || !strings.HasPrefix(p.PaneID, p.WorkspaceID+":") {
+		if !strings.HasPrefix(p.TabID, p.WorkspaceID+":") || !strings.HasPrefix(p.PaneID, p.WorkspaceID+":") {
 			t.Errorf("pane %+v does not join its workspace", p)
-		}
-	}
-	for _, w := range ws {
-		if !tabIDs[w.ActiveTabID] {
-			t.Errorf("workspace %s active tab %s is in no pane", w.WorkspaceID, w.ActiveTabID)
-		}
-	}
-	for _, tb := range tabs {
-		if !tabIDs[tb.TabID] {
-			t.Errorf("tab %s is in no pane", tb.TabID)
 		}
 	}
 	for _, a := range agents {
@@ -257,15 +164,9 @@ func TestFixturesJoin(t *testing.T) {
 	if p, ok := paneByID[pane.PaneID]; !ok || p.TerminalID != pane.TerminalID {
 		t.Errorf("pane_get %+v does not join pane_list", pane)
 	}
-	if !tabIDs[tab.TabID] {
-		t.Errorf("tab_get %+v does not join pane_list", tab)
-	}
 }
 
 func TestFixturesContainNoLiveValues(t *testing.T) {
-	// No personal literal is committed here. Home paths must be the placeholder
-	// user; the machine's own hostname is read at test time; ids are checked by
-	// shape (liveShapes).
 	var forbidden []string
 	if h, err := os.Hostname(); err == nil {
 		if short, _, _ := strings.Cut(h, "."); len(short) >= 4 {
@@ -301,20 +202,13 @@ func TestFixturesContainNoLiveValues(t *testing.T) {
 	}
 }
 
-// TestChangedEnvelopeFixturesFailClosed runs the client against the shared
-// changed-envelope fixtures; the adapter's tests run the same files (#722).
-//
-// Mutation: make wire.DecodeError accept a code-less envelope and the refusal
-// row goes red. The listing row is held by two layers (wire.ErrNoResult, then
-// need's missing-member check); it goes red only when both are removed, and
-// TestDecodeResult and TestDecodeEdgeCases pin each layer alone.
 func TestChangedEnvelopeFixturesFailClosed(t *testing.T) {
 	ctx := context.Background()
-	if ws, err := New(runnerFor(fixture(t, "changed_result_envelope.json"), nil)).Workspaces(ctx); err == nil {
-		t.Errorf("a renamed result envelope read as %d workspaces", len(ws))
+	if panes, err := New(runnerFor(fixture(t, "changed_result_envelope.json"), nil)).Panes(ctx); err == nil {
+		t.Errorf("a renamed result envelope read as %d panes", len(panes))
 	}
 	ce := &exec.CommandError{Name: Binary, ExitCode: 1, Stderr: fixture(t, "changed_error_envelope.json")}
-	_, err := New(runnerFor("", ce)).Workspaces(ctx)
+	_, err := New(runnerFor("", ce)).Panes(ctx)
 	var he *Error
 	if errors.As(err, &he) {
 		t.Errorf("a code-less error envelope became *Error %+v", he)
@@ -324,22 +218,14 @@ func TestChangedEnvelopeFixturesFailClosed(t *testing.T) {
 	}
 }
 
-// TestReadTurnsAnExitZeroErrorEnvelopeIntoAnError: a decoded call whose reply
-// is herdr's error envelope reports herdr's code rather than "no result".
 func TestReadTurnsAnExitZeroErrorEnvelopeIntoAnError(t *testing.T) {
-	_, err := New(runnerFor(fixture(t, "err_workspace_not_found.json"), nil)).Tabs(context.Background(), "w1")
+	_, err := New(runnerFor(`{"error":{"code":"workspace_not_found","message":"nope"}}`, nil)).Panes(context.Background())
 	var he *Error
 	if !errors.As(err, &he) || he.Code != "workspace_not_found" {
 		t.Errorf("err = %v, want *Error workspace_not_found", err)
 	}
 }
 
-// TestReplyWithResultAndErrorReadsAsTheError pins read's order: the error
-// envelope is checked before the result, so a reply carrying both fails closed
-// as herdr's refusal rather than decoding the result.
-//
-// Mutation: move the refusal check in read after wire.DecodeResult (returning
-// the result when it decodes) and this goes red.
 func TestReplyWithResultAndErrorReadsAsTheError(t *testing.T) {
 	out := `{"id":"x","result":{"panes":[{"pane_id":"w1:p1"}]},"error":{"code":"pane_not_found","message":"m"}}`
 	panes, err := New(runnerFor(out, nil)).Panes(context.Background())

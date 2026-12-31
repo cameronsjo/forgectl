@@ -1,7 +1,6 @@
 package pr
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -17,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/cameronsjo/forgectl/internal/jsonl"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
 )
 
@@ -588,30 +588,17 @@ func (c *Client) scanRepairLogTail(limit, trackCap int) (tail repairTail, err er
 		omitted++
 	}
 
-	// The buffer holds exactly one maximum row: marshalRepairRow guarantees a
-	// written row, newline included, is at most maxRepairLogLineBytes.
-	r := bufio.NewReaderSize(f, maxRepairLogLineBytes)
-	for {
-		line, rerr := r.ReadSlice('\n')
-		if errors.Is(rerr, bufio.ErrBufferFull) {
-			// Over-long: drain the remainder of the line without keeping it.
-			for errors.Is(rerr, bufio.ErrBufferFull) {
-				_, rerr = r.ReadSlice('\n')
-			}
+	// marshalRepairRow guarantees a written row, newline included, is at most
+	// maxRepairLogLineBytes.
+	sc := jsonl.NewRawScanner(f, maxRepairLogLineBytes-1)
+	for sc.Scan() {
+		if sc.TooLong() {
 			skipped++
-			if rerr == nil {
-				continue
-			}
-			line = nil
-		}
-		if rerr == nil {
-			keep(line)
 			continue
 		}
-		if errors.Is(rerr, io.EOF) {
-			keep(line) // a final line with no trailing newline
-			break
-		}
+		keep(sc.Bytes())
+	}
+	if rerr := sc.Err(); rerr != nil {
 		return repairTail{}, fmt.Errorf("read repair audit log: %w", rerr)
 	}
 	if head > 0 {

@@ -8,19 +8,14 @@ import (
 	"path/filepath"
 	"strings"
 
-	"charm.land/huh/v2"
-
 	"github.com/cameronsjo/forgectl/internal/config"
-	"github.com/cameronsjo/forgectl/internal/keymap"
 	"github.com/cameronsjo/forgectl/internal/launch"
 	"github.com/cameronsjo/forgectl/internal/sandbox"
 	"github.com/cameronsjo/forgectl/internal/termsafe"
-	"github.com/cameronsjo/forgectl/internal/theme"
 )
 
 // reviewPrompt seeds the inline (agent A) review. It is intentionally
-// read-only in intent: the agent inspects and drafts, it never posts. Posting
-// is gated exclusively by PostReview's human approval gate.
+// read-only in intent: the agent inspects and drafts, it never posts.
 const reviewPrompt = "Review this pull request as a clean-room reviewer. " +
 	"Inspect the diff and the checked-out tree, then report findings by severity " +
 	"(Critical / Important / Nit) with file:line and a concrete fix. " +
@@ -769,113 +764,4 @@ func (c *Client) launchInline(ctx context.Context, sess Session, cfg config.Conf
 	slog.Info("Successfully dispatched clean-room review.",
 		"ref", sess.Ref.String(), "window_id", review.Label, "window", name)
 	return dispatchOf(sess.Ref, review), nil
-}
-
-// PostReview posts review to the PR — but ONLY after the human approval gate
-// passes. SECURITY INVARIANT: the `gh pr review` argv that follows is
-// textually the sole reachable post path, and it is unreachable unless approve
-// returns true. In headless / non-interactive mode the gate is not shown at
-// all: the review is staged (returned as not-posted), never auto-posted.
-// A review that carries a GitHub token shape is refused before either path,
-// staging or the gate (scanReviewForTokens, forgectl#681).
-//
-// A local (offline) review session is refused outright: there is no PR to
-// post to, and sess.Ref.Slug() for a local session resolves to the synthetic
-// "local/<oid>" identity — posting against it would fire an unintended
-// `gh pr review` network call, breaking the offline guarantee `pr local`
-// exists to provide. Ref.IsLocal() catches a reload-reconstituted Session
-// (e.g. from a future verb built on the loadSession pattern) because
-// loadSession restores locality from the breadcrumb's local flag — but only
-// for breadcrumbs written by this version FORWARD. A pre-#185 local
-// breadcrumb has no local key and reloads NON-local; see the tripwire on the
-// refusal below.
-//
-// It returns whether a post actually fired.
-func (c *Client) PostReview(ctx context.Context, sess Session, review string, headless bool) (posted bool, err error) {
-	// TRIPWIRE for a future caller. This refusal is reload-safe only for
-	// breadcrumbs carrying the local flag (this version forward). A synthetic
-	// session recorded before #185 reloads NON-local and would fall straight
-	// through to the post path below — so IsLocal alone is not sufficient to
-	// exclude synthetic sessions from a loadSession result.
-	//
-	// There is NO other persisted field that closes the gap. FindingsDir is
-	// unpersisted for remote sessions too (see Prepare), so on any reload it is
-	// empty for every session — Launch's guard above only works because it is
-	// CONJUNCTIVE with IsLocal(), which is the exact bit a pre-#185 breadcrumb
-	// lacks. Nor is the ref's shape a discriminator: owner "local" with a
-	// short-oid repo is precisely what a real forge repo can spell, which is
-	// the bug this change fixed.
-	//
-	// So a future verb that calls PostReview on a loadSession result cannot
-	// distinguish a legacy synthetic session at all. The operational answer is
-	// migration, not detection: tear down pre-#185 local sessions on upgrade.
-	// PostReview has no such caller today, which is the only reason the window
-	// is harmless.
-	if sess.Ref.IsLocal() {
-		return false, fmt.Errorf("cannot post a review for a local session %q: there is no PR to post to", sess.Ref.String())
-	}
-	// Before the gate, so a human is never asked to approve a post that
-	// carries a token shape (forgectl#681), and before the headless return,
-	// so a staged review carrying one is refused the same way rather than
-	// staged silently for a later post. The refusal never echoes the match.
-	if err := scanReviewForTokens(review); err != nil {
-		slog.Warn("Refusing a drafted review that carries a GitHub token shape.", "ref", sess.Ref.String())
-		return false, err
-	}
-	if headless || !c.isTTY() {
-		slog.Info("Non-interactive/headless: staging review, not posting.", "ref", sess.Ref.String())
-		return false, nil
-	}
-
-	approved, err := c.approve(review)
-	if err != nil {
-		return false, fmt.Errorf("approval gate: %w", err)
-	}
-	if !approved {
-		slog.Info("Review post declined at approval gate.", "ref", sess.Ref.String())
-		return false, nil
-	}
-
-	// --- Past this point, and ONLY past this point, a post argv reaches the
-	// Runner. No other code path in this package invokes `gh pr review`. ---
-	// Host explicit, as in viewPR: the post goes to the host the session was
-	// prepared against, never to gh's default host (#413).
-	host, run, err := c.prHost(sess.Ref)
-	if err != nil {
-		return false, err
-	}
-	if _, err := run.Run(ctx, "gh", "pr", "review", fmt.Sprintf("%d", sess.Ref.Number),
-		"--repo", host+"/"+sess.Ref.Slug(), "--comment", "--body", review); err != nil {
-		// Categorical (#658): gh's stderr is host-chosen text.
-		slog.Error("Failed to post review.", "ref", sess.Ref.String(), "error", err)
-		return false, termsafe.Categorical("post review: gh pr review failed", err)
-	}
-	slog.Info("Posted approved review.", "ref", sess.Ref.String())
-	return true, nil
-}
-
-// confirmReview is the default human approval gate: it surfaces the drafted
-// review and asks for an explicit yes/no. It requires a TTY (huh renders an
-// interactive form); PostReview only calls it when isTTY reports true.
-func confirmReview(review string, th theme.Theme) (bool, error) {
-	ok := false
-	err := confirmReviewForm(review, th, &ok).Run()
-	return ok, err
-}
-
-// confirmReviewForm builds the form, split out so a test can feed it keys. It takes
-// keymap.Cancel so Esc cancels it as Ctrl+C does.
-func confirmReviewForm(review string, th theme.Theme, ok *bool) *huh.Form {
-	return keymap.Suspendable(huh.NewForm(
-		huh.NewGroup(
-			huh.NewNote().
-				Title("Drafted review — approve before posting?").
-				Description(review),
-			huh.NewConfirm().
-				Title("Post this review to the PR?").
-				Affirmative("Post").
-				Negative("Cancel").
-				Value(ok),
-		),
-	)).WithKeyMap(keymap.Cancel()).WithTheme(th.Huh())
 }

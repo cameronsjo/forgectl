@@ -84,20 +84,20 @@ func TestLaunchExec_AgySkipPermissionsTerminalAndNoDanger(t *testing.T) {
 		AgyBinaryPath:  stubAgy,
 	}}}
 	got := pinLaunchStdoutTerminal(t, true)
-	if err := launchExec(nil, cfg, []string{"--harness=agy", "--agy-skip-permissions"}); err != nil {
+	if err := launchExec(cfg, []string{"--harness=agy", "--agy-skip-permissions"}); err != nil {
 		t.Fatalf("TTY agy skip-permissions: %v", err)
 	}
 	if !slices.Equal(*got, []string{"--dangerously-skip-permissions", "--mode", "auto"}) {
 		t.Fatalf("TTY agy skip-permissions argv = %q, want [--dangerously-skip-permissions --mode auto]", *got)
 	}
-	if err := launchExec(nil, cfg, []string{"--harness=agy", "--agy-skip-permissions", "--no-danger"}); err != nil {
+	if err := launchExec(cfg, []string{"--harness=agy", "--agy-skip-permissions", "--no-danger"}); err != nil {
 		t.Fatalf("TTY agy skip-permissions + no-danger: %v", err)
 	}
 	if !slices.Equal(*got, []string{"--sandbox", "--mode", "auto"}) {
 		t.Fatalf("TTY agy skip-permissions + no-danger argv = %q, want [--sandbox --mode auto]", *got)
 	}
 	gotNonTTY := pinLaunchStdoutTerminal(t, false)
-	if err := launchExec(nil, cfg, []string{"--harness=agy", "--agy-skip-permissions"}); err != nil {
+	if err := launchExec(cfg, []string{"--harness=agy", "--agy-skip-permissions"}); err != nil {
 		t.Fatalf("non-TTY agy skip-permissions: %v", err)
 	}
 	if !slices.Equal(*gotNonTTY, []string{"--sandbox", "--mode", "auto"}) {
@@ -120,14 +120,14 @@ func TestLaunchExec_AgyYoloRequiresTerminal(t *testing.T) {
 		AgyBinaryPath:  stubAgy,
 	}}}
 	got := pinLaunchStdoutTerminal(t, true)
-	if err := launchExec(nil, cfg, []string{"--harness=agy", "--yolo"}); err != nil {
+	if err := launchExec(cfg, []string{"--harness=agy", "--yolo"}); err != nil {
 		t.Fatalf("TTY agy yolo: %v", err)
 	}
 	if !slices.Equal(*got, []string{"--dangerously-skip-permissions"}) {
 		t.Fatalf("TTY agy yolo argv = %q, want [--dangerously-skip-permissions]", *got)
 	}
 	pinLaunchStdoutTerminal(t, false)
-	if err := launchExec(nil, cfg, []string{"--harness=agy", "--yolo"}); !errors.Is(err, launch.ErrNoDanger) {
+	if err := launchExec(cfg, []string{"--harness=agy", "--yolo"}); !errors.Is(err, launch.ErrNoDanger) {
 		t.Fatalf("non-TTY agy yolo err = %v, want %v", err, launch.ErrNoDanger)
 	}
 }
