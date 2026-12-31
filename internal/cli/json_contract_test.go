@@ -24,6 +24,7 @@ import (
 var jsonContractExempt = map[string]string{
 	"events":                 "a bare `events` prints its help and reports no state; `events state --json` and `events feed --json` report it",
 	"attention":              "a bare `attention` prints its help and reports no state; it runs only so that an unknown verb is refused (`attention list --json` reports the queue)",
+	"creds":                  "a bare `creds` opens the interactive list on a terminal and prints the table elsewhere; `creds list --json` reports the credentials",
 	"desk":                   "a bare `desk` runs the interactive dashboard (`--frame` prints one frame for the eye); `desk status --json` reports the queue",
 	"desk layout":            "splits herdr panes and starts the desk in one; the exit code is the outcome and the printed pane ids are informational",
 	"desk serve":             "a long-running local web server; it prints the URL to open and serves until interrupted, and `desk asks --json` reports the asks",

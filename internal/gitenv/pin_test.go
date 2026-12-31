@@ -58,6 +58,7 @@ var transportAllowlist = map[string]struct {
 	"internal/projects/pull.go:Client.PullAll":      {1, "`git pull --rebase` in the operator's own checkouts"},
 	"internal/projects/github.go:cloneRepo":         {1, "gitenv.Unset(Transport): the variables gh's environment loses, since gh runs git clone itself (ghGitAllowlist)"},
 	"internal/projects/github.go:cloneBareRepo":     {1, "as cloneRepo"},
+	"internal/cli/creds.go:credsGit":                {1, "`creds replace` fetches main, pushes its own branch, and adds a worktree from the operator's own repository, which may be a partial clone"},
 	"internal/cli/surface_base.go:workerBase":       {1, "fetches the GitHub default branch into refs/forgectl/base/ for a new worker branch's base from GitHub's default head (forgectl#1061)"},
 }
 
