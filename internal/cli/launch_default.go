@@ -196,9 +196,7 @@ func writeLaunchDefault(cmd *cobra.Command, header, key, value string, validate 
 	// file) so the default can reach the other machines.
 	expanded := expandDefaultsSource(source)
 	if serr := mirrorLaunchDefault(expanded, header, key, value, validate); serr != nil {
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "forgectl: wrote this machine, but could not mirror to the synced source %s: %v\n", termsafe.QuotePath(expanded), serr)
-		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Note: this changed only this machine; the synced source was not updated.")
-		return nil
+		return WithExitCode(fmt.Errorf("set on this machine only: could not write defaults_source %s: %w", termsafe.QuotePath(expanded), serr), exitFailed)
 	}
 
 	// With defaults_sync off, forgectl writes the file but leaves the commit to
@@ -209,7 +207,8 @@ func writeLaunchDefault(cmd *cobra.Command, header, key, value string, validate 
 	}
 
 	// defaults_sync on: commit just this file and push it, so the change is
-	// hands-off. A failure leaves the commit local and says what to do.
+	// hands-off. Anything short of that is a partial result, so it exits 1
+	// (ADR-0008 rule 3) and says what is left to do.
 	ctx := cmd.Context()
 	if ctx == nil {
 		ctx = context.Background()
@@ -220,11 +219,10 @@ func writeLaunchDefault(cmd *cobra.Command, header, key, value string, validate 
 	case oc.pushed:
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Committed and pushed %s; the other machines pick it up on their next apply.\n", termsafe.QuotePath(expanded))
 	case oc.committed:
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "forgectl: committed %s but the push failed: %v\n", termsafe.QuotePath(expanded), oc.err)
-		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Push it yourself to sync the other machines.")
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "forgectl: committed %s but did not push it. To push it by hand, run:\n  %s\n", termsafe.QuotePath(expanded), oc.pushCmd)
+		return WithExitCode(fmt.Errorf("the other machines do not have this default yet: %w", oc.err), exitFailed)
 	default:
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "forgectl: wrote %s but could not commit it: %v\n", termsafe.QuotePath(expanded), oc.err)
-		_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Commit and push it to sync the other machines.")
+		return WithExitCode(fmt.Errorf("wrote %s but could not commit it; commit and push it to sync the other machines: %w", termsafe.QuotePath(expanded), oc.err), exitFailed)
 	}
 	return nil
 }
@@ -252,13 +250,16 @@ func expandDefaultsSource(p string) string {
 // never commits or pushes — the operator commits the file to propagate the
 // default to other machines.
 func mirrorLaunchDefault(path, header, key, value string, validate func([]byte) error) error {
-	_, err := updateConfigLocked(path, nativeConfigWriterOps(), func(raw []byte) ([]byte, error) {
+	action, err := updateConfigLocked(path, nativeConfigWriterOps(), func(raw []byte) ([]byte, error) {
 		next := setKeyInSection(raw, header, key, value)
 		if verr := validate(next); verr != nil {
 			return nil, verr
 		}
 		return next, nil
 	})
+	if visibleWithoutDirectoryDurability(action, err) {
+		return nil
+	}
 	return err
 }
 

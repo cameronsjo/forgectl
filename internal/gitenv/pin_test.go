@@ -59,7 +59,7 @@ var transportAllowlist = map[string]struct {
 	"internal/projects/github.go:cloneRepo":                 {1, "gitenv.Unset(Transport): the variables gh's environment loses, since gh runs git clone itself (ghGitAllowlist)"},
 	"internal/projects/github.go:cloneBareRepo":             {1, "as cloneRepo"},
 	"internal/cli/surface_base.go:workerBase":               {1, "fetches the GitHub default branch into refs/forgectl/base/ for a new worker branch's base from GitHub's default head (forgectl#1061)"},
-	"internal/cli/launch_default_git.go:pushDefaultsSource": {1, "pushes the one synced launch-defaults file so `launch default set` reaches the operator's other machines; ext:: and fd:: stay refused at the call"},
+	"internal/cli/launch_default_git.go:pushDefaultsSource": {1, "pushes the one synced launch-defaults file to the branch's own upstream, so `launch default set` reaches the operator's other machines; ext:: and fd:: stay refused at the call"},
 }
 
 // ghGitAllowlist is every function that may start gh with a subcommand that

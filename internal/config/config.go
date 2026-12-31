@@ -225,8 +225,10 @@ type LaunchConfig struct {
 	// DefaultsSync is [launch] defaults_sync: when true (and defaults_source is
 	// set), `launch default set` also commits just that one file and pushes it,
 	// so the change reaches the other machines with no further step. It never
-	// force-pushes and never stages anything but the defaults file; a rejected
-	// or protected push stops with a message, leaving the commit local (#1841).
+	// force-pushes and never stages anything but the defaults file. It does not
+	// push while the branch has unpushed commits that change any other file; a
+	// push that is held back, rejected or protected stops with a message,
+	// leaving the commit local (#1841).
 	DefaultsSync bool            `toml:"defaults_sync,omitempty"`
 	Projects     []LaunchProject `toml:"project"`
 	// Worker is [launch.worker]: the posture a coordinator's worker starts

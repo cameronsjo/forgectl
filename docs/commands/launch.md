@@ -325,7 +325,11 @@ defaults_source = "~/.local/share/chezmoi/private_dot_config/forgectl/launch-def
 defaults_sync   = true
 ```
 
-With `defaults_sync = true`, `set` then commits just that one file and pushes it, so the change reaches the other machines with no further step. It stages and commits **only** the defaults file — never `git add -A`, never another path's staged change — and never force-pushes. A rejected or restricted push (the branch moved, or direct pushes to it are blocked) stops with a message and leaves the commit local for you to push. With `defaults_source` unset, nothing is mirrored and a set stays on this machine, as above.
+With `defaults_sync = true`, `set` then commits just that one file and pushes it, so the change reaches the other machines with no further step. It stages and commits **only** the defaults file — never `git add -A`, never another path's staged change — and never force-pushes. The push goes to the branch's own upstream and carries no other branch and no tags.
+
+A push sends every unpushed commit on the branch, so forgectl does not push while one of them changes any other file. It commits the default, names the other files, and prints the command to push by hand. Unpushed commits that change only the defaults file go out with the next set, so running `set` again retries a push that failed.
+
+When the default does not reach the remote (held back, rejected, no upstream branch, or the synced file could not be written or committed), the command exits 1 and stderr says why. Your own `config.toml` keeps the new value, and any commit stays local. With `defaults_source` unset, nothing is mirrored and a set stays on this machine, as above.
 
 ### Worker posture: `[launch.worker]`
 

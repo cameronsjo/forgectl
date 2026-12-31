@@ -10,6 +10,9 @@
 - [x] 2.2 When set, commit only the defaults file (pathspec commit, never `git add -A`) and push without force; report a rejected or failed push and leave the commit local.
 - [x] 2.3 Report plainly in each case whether the change reached the other machines (pushed, nothing to push, or a step still remains).
 
+- [x] 2.4 Push only the branch's own upstream, without tags, and hold the push back when an unpushed commit changes any other file; retry earlier defaults-only commits.
+- [x] 2.5 Exit 1 whenever the default did not reach the remote, with the reason and the command to push by hand on stderr.
+
 ## 3. Tests and docs
 
 - [x] 3.1 Unit-test `expandDefaultsSource`, the mirror (incl. a fresh file), and the per-harness mirror.
