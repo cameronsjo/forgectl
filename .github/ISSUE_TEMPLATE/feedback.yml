@@ -1,5 +1,5 @@
 name: Feedback (session friction)
-description: A cadence hook, skill, or methodology created friction. Mirrors /cadence:feedback output.
+description: A cadence hook, skill, or methodology created friction. Mirrors /cadence:file-issue feedback output.
 title: "feedback(forgectl): "
 labels: ["feedback"]
 body:

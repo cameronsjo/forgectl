@@ -352,13 +352,13 @@ settings = "~/.config/forgectl/worker-settings.json"
 
 ```json
 {
-  "enabledPlugins": { "artificer-voice@workbench": false, "cadence-palette@workbench": false },
+  "enabledPlugins": { "artificer-voice@workbench": false, "pictures@workbench": false },
   "outputStyle": "default",
-  "permissions": { "deny": ["Agent(cadence:doc-writer)", "Agent(cadence-voice:editorial-reviewer)"] }
+  "permissions": { "deny": ["Agent(cadence:researcher)", "Agent(cadence:draft-reviewer)"] }
 }
 ```
 
-The file can only take things away, so it cannot add a permission or a hook. It can still remove protections: turning off a guard plugin such as `cadence-guardrails` turns off its guards for the worker. It accepts four keys: `enabledPlugins` with `false` values (turns a plugin off for the worker, with its skills, agents, hooks, output style and MCP servers), `skillOverrides` with `off` only (Claude Code 2.1.305 applies it to user and synced skills, not plugin skills), `outputStyle`, and `permissions.deny` (an `Agent(plugin:agent)` rule also drops the agent from the worker's listing). Anything else refuses the launch: `permissions.allow`, `defaultMode`, `hooks`, `env`, a plugin set to `true`, a deny rule outside the `Tool`, `Tool(specifier)` or `mcp__…` shape, or a missing or unreadable file. A key forgectl sets keeps forgectl's value, and deny rules add to forgectl's. Codex and pi workers never read the file. `forgectl launch which` shows the file on a `settings:` line under the worker row (`worker.settings` under `--json`) and reports a file the launch would refuse.
+The file can only take things away, so it cannot add a permission or a hook. It can still remove protections: turning off a guard plugin such as `cadence` turns off its guards for the worker. It accepts four keys: `enabledPlugins` with `false` values (turns a plugin off for the worker, with its skills, agents, hooks, output style and MCP servers), `skillOverrides` with `off` only (Claude Code 2.1.305 applies it to user and synced skills, not plugin skills), `outputStyle`, and `permissions.deny` (an `Agent(plugin:agent)` rule also drops the agent from the worker's listing). Anything else refuses the launch: `permissions.allow`, `defaultMode`, `hooks`, `env`, a plugin set to `true`, a deny rule outside the `Tool`, `Tool(specifier)` or `mcp__…` shape, or a missing or unreadable file. A key forgectl sets keeps forgectl's value, and deny rules add to forgectl's. Codex and pi workers never read the file. `forgectl launch which` shows the file on a `settings:` line under the worker row (`worker.settings` under `--json`) and reports a file the launch would refuse.
 
 **Trimming a claude worker: `tools`.** `[launch.worker] tools` gives claude workers only the built-in tools you list, passed as `--tools`. The tool listing is the largest block in a session's fixed context: on Claude Code 2.1.305, ten core tools in place of the cloud set of 38 saved about 18k first-request tokens.
 
@@ -448,7 +448,7 @@ Role profiles replace ad-hoc launch wrapper scripts (such as `chief-of-staff.sh`
 ```toml
 [launch.roles.chief-of-staff]
 charter_file = "~/Projects/cadence-ecosystem/scripts/chief-of-staff/charter.md"
-disable_plugins = ["cadence-voice", "cadence-palette", "artificer-voice"]
+disable_plugins = ["pictures", "studio", "artificer-voice"]
 posture = "autonomous"         # "autonomous" | "interactive"
 exclude_claude_md = true       # excludes global CLAUDE.md, rules/**, and run-dir CLAUDE.md/AGENTS.md
 session_name = "chief-of-staff"
