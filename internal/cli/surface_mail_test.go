@@ -453,7 +453,7 @@ func TestSurfaceSendTextAndFile(t *testing.T) {
 		if _, errOut, code := runSurface(t, "from stdin\n", append([]string{"send", "pi-1"}, tc.args...)...); code != 0 {
 			t.Fatalf("%v: exit %d, %s", tc.args, code, errOut)
 		}
-		if got := ad.texts[len(ad.texts)-1]; !strings.HasSuffix(got, "\n\n"+tc.want+"\n</forgectl>") {
+		if got := ad.texts[len(ad.texts)-1]; !strings.HasSuffix(got, ">\n"+tc.want+"\n</forgectl>") {
 			t.Errorf("%v delivered %q", tc.args, got)
 		}
 	}
