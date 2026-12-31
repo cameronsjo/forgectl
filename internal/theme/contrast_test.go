@@ -36,16 +36,16 @@ func TestContrast_MalformedHexDoesNotPanic(t *testing.T) {
 // TestContrast_MeasuresAgainstTheRightSurface pins that an on-fill role is
 // measured against its FILL, not the page background.
 //
-// The numbers are the palette's own: $notes.v0.19.0 records ink at 5.65:1 on
-// accentFill, which is why light onAccent moved from ivory to ink. Against bg
-// the same colour reads about 1.1 — a "failure" that would be reported for a
-// pairing nothing ever renders, teaching a reader to ignore the column.
+// The palette's ink reads about 8.5:1 on accentFill since 2.0.0 lightened that
+// fill (it was 5.65:1 before). Against bg the same colour reads about 1.1 — a
+// "failure" that would be reported for a pairing nothing ever renders, teaching
+// a reader to ignore the column.
 func TestContrast_MeasuresAgainstTheRightSurface(t *testing.T) {
 	th := New(Options{}, true)
 
 	onAccent := th.Contrast(RoleOnAccent)
-	if onAccent < 5.0 || onAccent > 6.0 {
-		t.Errorf("OnAccent contrast = %.2f, want ~5.65 (ink on accentFill, per the palette's $notes); "+
+	if onAccent < 8.0 || onAccent > 9.0 {
+		t.Errorf("OnAccent contrast = %.2f, want ~8.5 (ink on accentFill); "+
 			"a value near 1.1 means it is being measured against Bg", onAccent)
 	}
 

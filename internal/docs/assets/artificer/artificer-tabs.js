@@ -81,6 +81,22 @@
     });
     if (selected < 0) selected = 0;
 
+    // The gliding underline (.tabs[data-tabs-line] in artificer.css). Horizontal
+    // only. A hidden strip has no width, so it keeps the plain underline until
+    // the ResizeObserver sees it shown.
+    function placeLine() {
+      if (orientation !== 'horizontal') return;
+      var tab = tabs[selected];
+      if (!tab.offsetWidth) {
+        tablist.removeAttribute('data-tabs-line');
+        return;
+      }
+      tablist.style.setProperty('--tab-x', tab.offsetLeft + 'px');
+      tablist.style.setProperty('--tab-w', tab.offsetWidth);
+      tablist.setAttribute('data-tabs-line', '');
+    }
+    var ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(placeLine);
+
     function render(i, focus) {
       tabs.forEach(function (tab, j) {
         var on = j === i;
@@ -96,6 +112,7 @@
         }
       });
       selected = i;
+      placeLine();
       if (focus) tabs[i].focus();
       if (typeof opts.onSelect === 'function') opts.onSelect(tabs[i], i);
     }
@@ -117,6 +134,7 @@
 
     tablist.addEventListener('keydown', onKeydown);
     tablist.addEventListener('click', onClick);
+    if (ro) tabs.forEach(function (tab) { ro.observe(tab); });
     render(selected, false); // sync ARIA/tabindex/panels without stealing focus
 
     var handle = {
@@ -126,6 +144,8 @@
       destroy: function () {
         tablist.removeEventListener('keydown', onKeydown);
         tablist.removeEventListener('click', onClick);
+        if (ro) ro.disconnect();
+        tablist.removeAttribute('data-tabs-line');
         delete tablist.__artificerTabs;
       },
     };
