@@ -2,7 +2,7 @@
 
 ### Requirement: Syncing launch defaults
 
-When `[launch] defaults_source` is set, forgectl SHALL also write the `[launch.defaults]` / `[launch.defaults.<harness>]` field that `launch default set` edits to that file. When `[launch] defaults_sync` is also true, it SHALL commit only that file and push it, never staging another path and never force-pushing. The push SHALL go only to the checked-out branch's upstream and SHALL carry no tags. forgectl SHALL NOT push while the branch has an unpushed commit that changes any file other than the defaults file; it SHALL then commit, name the other files, and print the command that pushes by hand. Unpushed commits that change only the defaults file SHALL NOT hold a push back. When the default does not reach the remote, the command SHALL exit 1 with the reason on stderr and keep the local commit. With `defaults_source` unset it SHALL behave exactly as before.
+When `[launch] defaults_source` is set, forgectl SHALL also write the field that `launch default set` edits to that file. When `[launch] defaults_sync` is also true, it SHALL commit only that file and push it to the branch's upstream, never force-pushing and never while the branch has an unpushed commit that touches any other file. A failed push SHALL exit 1 and keep the local commit. With `defaults_source` unset it SHALL behave exactly as before.
 
 #### Scenario: Mirror the shared default to the source
 
