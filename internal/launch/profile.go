@@ -104,7 +104,11 @@ type Profile struct {
 	// let Claude Code's own default (settings.json effortLevel) apply. It is
 	// derived from Model when neither layer of config sets it — see
 	// EffortForModel.
-	Effort                string
+	Effort string
+	// EffortSource says where Effort came from: EffortConfigured,
+	// EffortDerived, or "" when Effort is empty. SetEffort keeps the two in
+	// step.
+	EffortSource          string
 	PermissionMode        string
 	AllowDanger           bool
 	AgySkipPermissions    bool
@@ -134,6 +138,27 @@ type Profile struct {
 	// Custom is the [launch.harnesses] table behind Harness, or nil for a
 	// built-in or undeclared one.
 	Custom *config.LaunchHarness
+}
+
+// The values of Profile.EffortSource, and of effort_source in `launch which
+// --json`.
+const (
+	// EffortConfigured is a level some layer of config set.
+	EffortConfigured = "configured"
+	// EffortDerived is the level EffortForModel gives the resolved model.
+	EffortDerived = "derived"
+)
+
+// SetEffort sets the effort to explicit or, when that is empty, to the level
+// derived from p.Model, and records which one it was. Set the model first.
+func (p *Profile) SetEffort(explicit string) {
+	p.Effort, p.EffortSource = explicit, EffortConfigured
+	if explicit == "" {
+		p.Effort, p.EffortSource = EffortForModel(p.Model), EffortDerived
+	}
+	if p.Effort == "" {
+		p.EffortSource = ""
+	}
 }
 
 // Built-in fallbacks applied when a value is set neither by a project nor by
@@ -575,7 +600,74 @@ func DefaultsProfile(lc config.LaunchConfig) (Profile, error) {
 
 func defaultsProfileWithHome(lc config.LaunchConfig, userHome func() (string, error)) (Profile, error) {
 	home, err := homeIfNeeded(userHome, usesHome(lc.Defaults.AddDir))
-	return withDeclaredHarness(defaultsProfile(lc.Defaults, home), lc, lc.Defaults.Effort), err
+	p := defaultsProfile(lc.Defaults, home)
+	explicitEffort := lc.Defaults.Effort
+	// [launch.defaults.<harness>] overrides the top-level scalars for the
+	// default harness. nil (no block) leaves p exactly as defaultsProfile
+	// built it. Effort is re-derived against the possibly-overridden model.
+	if hd := lc.Defaults.HarnessDefaults(p.Harness); hd != nil {
+		p = overlayHarnessDefaults(p, hd)
+		if hd.Effort != "" {
+			explicitEffort = hd.Effort
+		}
+		p.SetEffort(explicitEffort)
+	}
+	return withDeclaredHarness(p, lc, explicitEffort), err
+}
+
+// overlayHarnessDefaults overrides p's posture scalars with the non-empty
+// fields of a [launch.defaults.<harness>] block, so a per-harness default wins
+// over the top-level [launch.defaults] scalar. Effort is not set here: the
+// caller feeds it into the single final effort derivation (against the model
+// this may have just changed), so a per-harness model re-derives its level.
+func overlayHarnessDefaults(p Profile, hd *config.LaunchHarnessDefaults) Profile {
+	if hd == nil {
+		return p
+	}
+	if hd.Model != "" {
+		p.Model = hd.Model
+	}
+	if hd.Provider != "" {
+		p.Provider = hd.Provider
+	}
+	if hd.PermissionMode != "" {
+		p.PermissionMode = hd.PermissionMode
+	}
+	if hd.AllowDanger != nil {
+		p.AllowDanger = *hd.AllowDanger
+	}
+	if hd.ApprovalPolicy != "" {
+		p.ApprovalPolicy = hd.ApprovalPolicy
+	}
+	if hd.Sandbox != "" {
+		p.Sandbox = hd.Sandbox
+	}
+	return p
+}
+
+// overlayProjectPosture overrides p's posture scalars with the ones the matched
+// project block sets itself. A nil win changes nothing. The model is not here:
+// a `--harness` switch keeps the rest of a project's posture but not its model.
+func overlayProjectPosture(p Profile, win *config.LaunchProject) Profile {
+	if win == nil {
+		return p
+	}
+	if win.Provider != "" {
+		p.Provider = win.Provider
+	}
+	if win.PermissionMode != "" {
+		p.PermissionMode = win.PermissionMode
+	}
+	if win.AllowDanger != nil {
+		p.AllowDanger = *win.AllowDanger
+	}
+	if win.ApprovalPolicy != "" {
+		p.ApprovalPolicy = win.ApprovalPolicy
+	}
+	if win.Sandbox != "" {
+		p.Sandbox = win.Sandbox
+	}
+	return p
 }
 
 // CheckHome reports ErrHomeUnresolved when any home-relative path in lc (a
@@ -632,34 +724,31 @@ func resolve(lc config.LaunchConfig, cwd, home string) Profile {
 func resolveWithWin(lc config.LaunchConfig, home string, win *config.LaunchProject) Profile {
 	p := defaultsProfile(lc.Defaults, home)
 
-	if win != nil {
-		if win.Harness != "" {
-			if win.Harness != p.Harness && win.Model == "" {
-				p.Model = builtinModelForHarness(win.Harness)
-			}
-			p.Harness = win.Harness
+	// Finalize the harness first — a project block may switch it — so the
+	// per-harness defaults overlaid next belong to the harness that actually
+	// launches, not the top-level default harness.
+	if win != nil && win.Harness != "" {
+		if win.Harness != p.Harness && win.Model == "" {
+			p.Model = builtinModelForHarness(win.Harness)
 		}
+		p.Harness = win.Harness
+	}
+
+	// [launch.defaults.<harness>] sits between the top-level scalars and the
+	// project block: it overrides the former, the project block below overrides
+	// it. nil (no block) is a no-op, so configs without per-harness defaults
+	// resolve exactly as before.
+	hd := lc.Defaults.HarnessDefaults(p.Harness)
+	p = overlayHarnessDefaults(p, hd)
+
+	if win != nil {
 		if win.Model != "" {
 			p.Model = win.Model
 		}
-		if win.Provider != "" {
-			p.Provider = win.Provider
-		}
-		if win.PermissionMode != "" {
-			p.PermissionMode = win.PermissionMode
-		}
-		if win.AllowDanger != nil {
-			p.AllowDanger = *win.AllowDanger
-		}
+		p = overlayProjectPosture(p, win)
 		if win.AgySkipPermissions != nil {
 			p.AgySkipPermissions = *win.AgySkipPermissions
 			p.AgySkipPermissionsSet = true
-		}
-		if win.ApprovalPolicy != "" {
-			p.ApprovalPolicy = win.ApprovalPolicy
-		}
-		if win.Sandbox != "" {
-			p.Sandbox = win.Sandbox
 		}
 		p.Env = mergeEnv(p.Env, win.Env)
 		p.AddDir = dedupe(append(p.AddDir, expandAll(win.AddDir, home)...))
@@ -667,16 +756,19 @@ func resolveWithWin(lc config.LaunchConfig, home string, win *config.LaunchProje
 	}
 
 	// Effort derivation is the LAST statement, and it runs against the FINAL
-	// model — so a project block overriding only `model` re-derives its level
-	// instead of inheriting one chosen for the defaults' model. The explicit
-	// value is recomputed from the raw config rather than read back off
-	// p.Effort, because defaultsProfile has already derived into that field and
-	// a derived "medium" is indistinguishable from a configured one.
+	// model — so a project block (or a per-harness block) overriding only
+	// `model` re-derives its level instead of inheriting one chosen for the
+	// defaults' model. The explicit value is recomputed from the raw config
+	// rather than read back off p, so the precedence is spelled in one place:
+	// top-level < per-harness < project block.
 	explicitEffort := lc.Defaults.Effort
+	if hd != nil && hd.Effort != "" {
+		explicitEffort = hd.Effort
+	}
 	if win != nil && win.Effort != "" {
 		explicitEffort = win.Effort
 	}
-	p.Effort = firstNonEmpty(explicitEffort, EffortForModel(p.Model))
+	p.SetEffort(explicitEffort)
 	return withDeclaredHarness(p, lc, explicitEffort)
 }
 
@@ -685,7 +777,10 @@ func resolveWithWin(lc config.LaunchConfig, home string, win *config.LaunchProje
 // levels were measured on Claude Code's models.
 func withDeclaredHarness(p Profile, lc config.LaunchConfig, explicitEffort string) Profile {
 	if p.Custom = declaredHarness(lc, p.Harness); p.Custom != nil {
-		p.Effort = explicitEffort
+		p.Effort, p.EffortSource = explicitEffort, ""
+		if explicitEffort != "" {
+			p.EffortSource = EffortConfigured
+		}
 	}
 
 	return p
@@ -716,13 +811,10 @@ func defaultsProfile(d config.LaunchDefaults, home string) Profile {
 	//
 	// resolve DISCARDS this line's result unconditionally, recomputing the same
 	// formula against the final model — it merely lands on the same value when
-	// no project block matched. That is deliberate,
-	// not redundancy to collapse: Effort is a plain string, so a value read back
-	// off the struct cannot say whether it was configured or derived — and once
-	// a project overrides Model, only the raw config can answer that. The
-	// alternative is a provenance flag on Profile, which buys two saved string
-	// comparisons per launch for a permanently wider data model.
-	p.Effort = firstNonEmpty(d.Effort, EffortForModel(p.Model))
+	// no project block matched. That is deliberate, not redundancy to collapse:
+	// once a layer above overrides Model or Effort, only the raw config says
+	// what the level should be.
+	p.SetEffort(d.Effort)
 	return p
 }
 

@@ -326,10 +326,53 @@ type LaunchDefaults struct {
 	AgyBinaryPath      string            `toml:"agy_binary_path"`   // env FORGECTL_AGY_BIN wins
 	AgySkipPermissions *bool             `toml:"agy_skip_permissions"`
 
+	// Per-harness default posture, `[launch.defaults.<harness>]`. Each block
+	// overrides the scalars above when its harness is the one being launched,
+	// so claude and agy can carry different models/effort/permission from one
+	// config. A nil block changes nothing. Only the four built-ins have a slot;
+	// a declared harness keeps using the top-level scalars for now.
+	Claude *LaunchHarnessDefaults `toml:"claude"`
+	Codex  *LaunchHarnessDefaults `toml:"codex"`
+	Pi     *LaunchHarnessDefaults `toml:"pi"`
+	Agy    *LaunchHarnessDefaults `toml:"agy"`
+
 	// binaryTrust is why the file each binary path came from cannot be trusted
 	// to choose an executable (BinaryFileError). Unexported, so the decoder
 	// leaves it alone; a copy of LaunchDefaults carries it.
 	binaryTrust binaryTrust
+}
+
+// LaunchHarnessDefaults is one `[launch.defaults.<harness>]` block: the posture
+// scalars a single harness overrides. Only the fields a harness actually reads
+// live here — binary paths, env and add_dir stay on the top-level
+// [launch.defaults] because they are not posture and not harness-specific.
+type LaunchHarnessDefaults struct {
+	Model          string `toml:"model"`
+	Provider       string `toml:"provider"`
+	Effort         string `toml:"effort"`
+	PermissionMode string `toml:"permission_mode"`
+	AllowDanger    *bool  `toml:"allow_danger"`
+	ApprovalPolicy string `toml:"approval_policy"`
+	Sandbox        string `toml:"sandbox"`
+}
+
+// HarnessDefaults returns the `[launch.defaults.<harness>]` block for one of the
+// four built-in harnesses, or nil when none is declared (or the name is not a
+// built-in). The caller overlays its non-empty fields over the top-level
+// [launch.defaults] scalars.
+func (d LaunchDefaults) HarnessDefaults(harness string) *LaunchHarnessDefaults {
+	switch harness {
+	case "claude":
+		return d.Claude
+	case "codex":
+		return d.Codex
+	case "pi":
+		return d.Pi
+	case "agy":
+		return d.Agy
+	default:
+		return nil
+	}
 }
 
 // binaryTrust holds one verdict per harness binary key.
