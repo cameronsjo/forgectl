@@ -36,7 +36,7 @@ forgectl SHALL provide `forgectl launch default set <field> <value>`, writing on
 
 ### Requirement: Per-harness launch defaults
 
-A `[launch.defaults.<harness>]` block SHALL override the top-level `[launch.defaults]` scalars for its built-in harness (claude, codex, pi, agy) when that harness launches, and SHALL lose to a matched `[[launch.project]]` block. A `--harness` override SHALL keep the permission mode, `allow_danger`, approval policy, sandbox and provider the matched project block sets itself, but not its model or effort, and SHALL NOT carry over the block of the harness it switches away from. `forgectl launch which --harness` SHALL report the same posture the launch takes. `forgectl launch default set <harness> <field> <value>` SHALL write one such field, validated in that harness's context. A config with no per-harness block resolves unchanged.
+A `[launch.defaults.<harness>]` block SHALL override the top-level `[launch.defaults]` scalars for its built-in harness (claude, codex, pi, agy) when that harness launches, SHALL lose to a matched `[[launch.project]]` block, and SHALL NOT leak to any other harness. `forgectl launch default set <harness> <field> <value>` SHALL write one such field, validated in that harness's context. A config with no per-harness block SHALL resolve unchanged.
 
 #### Scenario: Claude and agy carry independent models
 
@@ -62,6 +62,11 @@ A `[launch.defaults.<harness>]` block SHALL override the top-level `[launch.defa
 
 - **WHEN** `[launch.defaults.agy]` sets `permission_mode = "bypassPermissions"` and `allow_danger = true`, the matched `[[launch.project]]` block sets `permission_mode = "plan"` and `allow_danger = false`, and the operator runs `forgectl launch --harness agy`
 - **THEN** agy launches under `plan` with `allow_danger = false`, and `forgectl launch which --harness agy` reports the same
+
+#### Scenario: A harness override keeps project posture but drops its model and effort
+
+- **WHEN** a matched `[[launch.project]]` block sets `model = "opus"` and `effort = "high"`, `[launch.defaults.claude]` sets `model = "sonnet"`, and the operator runs `forgectl launch --harness agy`
+- **THEN** agy keeps the project block's permission mode, `allow_danger`, approval policy, sandbox and provider but not its `model` or `effort`, and does not carry over the `[launch.defaults.claude]` block it switched away from
 
 ### Requirement: launch which says whether effort was configured
 
