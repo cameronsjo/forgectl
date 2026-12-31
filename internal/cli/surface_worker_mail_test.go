@@ -171,7 +171,7 @@ func TestHcWorkerEnvReachesItsCoordinator(t *testing.T) {
 	}
 	select {
 	case frame := <-inbox:
-		if !strings.Contains(frame, "from=w1 to=coordinator") || !strings.Contains(frame, "DONE: tests pass") {
+		if !strings.Contains(frame, `<forgectl from=\"w1\" kind=\"mail\"`) || !strings.Contains(frame, "DONE: tests pass") {
 			t.Fatalf("the coordinator got %q", frame)
 		}
 	case <-time.After(5 * time.Second):
