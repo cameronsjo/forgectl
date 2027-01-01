@@ -214,8 +214,23 @@ func (c Config) LaunchUnknownKeys() []string {
 // logic (longest-prefix match, merge) lives in internal/launch — this package
 // owns only the on-disk schema.
 type LaunchConfig struct {
-	Defaults LaunchDefaults  `toml:"defaults"`
-	Projects []LaunchProject `toml:"project"`
+	Defaults LaunchDefaults `toml:"defaults"`
+	// DefaultsSource is [launch] defaults_source: an optional path to a file
+	// that `launch default set` ALSO writes the shared [launch.defaults] /
+	// [launch.defaults.<harness>] block to, so a chezmoi-managed copy can sync
+	// the defaults across machines. Empty disables the mirror and `set` writes
+	// only this machine's config.toml. forgectl writes the file but never
+	// commits or pushes it — the operator commits it to propagate (#1841).
+	DefaultsSource string `toml:"defaults_source,omitempty"`
+	// DefaultsSync is [launch] defaults_sync: when true (and defaults_source is
+	// set), `launch default set` also commits just that one file and pushes it,
+	// so the change reaches the other machines with no further step. It never
+	// force-pushes and never stages anything but the defaults file. It does not
+	// push while the branch has unpushed commits that change any other file; a
+	// push that is held back, rejected or protected stops with a message,
+	// leaving the commit local (#1841).
+	DefaultsSync bool            `toml:"defaults_sync,omitempty"`
+	Projects     []LaunchProject `toml:"project"`
 	// Worker is [launch.worker]: the posture a coordinator's worker starts
 	// with (`surface launch --worktree`). See LaunchWorker.
 	Worker LaunchWorker `toml:"worker"`

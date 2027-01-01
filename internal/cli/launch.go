@@ -470,15 +470,19 @@ func (s launchConfigSource) label() string {
 // and note.
 func resolveLaunchConfigSource(cfg config.Config) (config.LaunchConfig, launchConfigSource) {
 	path, _ := config.ConfigPath()
+	// Fill any field this machine left unset from the synced defaults_source
+	// file, so a default another machine set reaches this one. This machine's
+	// own config always wins, and with no defaults_source this is a no-op.
+	lc := overlaySyncedDefaults(cfg.Launch)
 	if cfg.HasLaunchSection() {
-		return cfg.Launch, launchConfigSource{Path: path}
+		return lc, launchConfigSource{Path: path}
 	}
 	switch _, err := os.Stat(path); {
 	case err == nil:
-		return cfg.Launch, launchConfigSource{path, "no [launch] section — built-in defaults"}
+		return lc, launchConfigSource{path, "no [launch] section — built-in defaults"}
 	case os.IsNotExist(err):
-		return cfg.Launch, launchConfigSource{path, "missing — built-in defaults"}
+		return lc, launchConfigSource{path, "missing — built-in defaults"}
 	default:
-		return cfg.Launch, launchConfigSource{path, "unreadable: " + err.Error() + " — built-in defaults"}
+		return lc, launchConfigSource{path, "unreadable: " + err.Error() + " — built-in defaults"}
 	}
 }
