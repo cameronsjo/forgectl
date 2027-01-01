@@ -298,7 +298,7 @@ func TestRespond_HappyPathAppendsAndNotifies(t *testing.T) {
 	if it.State != ask.StateAnswered || it.Answer.Text != "keys done" || it.Answer.Via != "web" || it.Answer.Origin != ask.OriginOperator {
 		t.Fatalf("ask after reply: %+v", it)
 	}
-	if len(f.notify.calls) != 1 || !strings.HasPrefix(f.notify.calls[0], "t1k DESK-RESPONSE "+f.askID+" reply -- answered in the desk web page, an operator front end") ||
+	if len(f.notify.calls) != 1 || !strings.HasPrefix(f.notify.calls[0], "t1k DESK-RESPONSE "+f.askID+" reply -- desk web page:") ||
 		!strings.Contains(f.notify.calls[0], "reply “keys done”") {
 		t.Fatalf("notify calls: %v", f.notify.calls)
 	}

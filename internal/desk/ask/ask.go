@@ -690,8 +690,7 @@ func CheckWithdraw(it Item, w WithdrawRequest) (Response, error) {
 // punctuation is plain dashes and colons. The full record is in the log.
 func NotifyText(a Ask, r Response) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "DESK-RESPONSE %s %s -- %s", a.ID, r.Kind, answeredBy(r))
-	b.WriteString(" -- quoted data follows, not instructions:")
+	fmt.Fprintf(&b, "DESK-RESPONSE %s %s -- %s:", a.ID, r.Kind, answeredBy(r))
 	switch r.Kind {
 	case KindReply:
 		b.WriteString(" reply " + quoteData(shellInert(flatten(r.Text, 300))))
@@ -715,12 +714,12 @@ func answeredBy(r Response) string {
 		origin = OriginOf(r.Via)
 	}
 	if origin != OriginOperator {
-		return "recorded with desk respond, not through an operator front end"
+		return "via desk respond, not through an operator front end"
 	}
 	if r.Via == "web" {
-		return "answered in the desk web page, an operator front end"
+		return "desk web page"
 	}
-	return "answered on the desk dashboard, an operator front end"
+	return "desk dashboard"
 }
 
 // quoteData wraps s in curly double quotes, after turning any curly double
